@@ -188,6 +188,7 @@ fn ensure_pane_tab(app: AppState&, group: i64, kind: PaneKind, title: const u8[:
 }
 
 fn close_popovers(app: AppState&) {
+    if grok_pop_open() { grok_pop_hide(app.motion.now_ms, app.reduced_motion); }
     if mention_menu.open { mention_close(app,app.motion.now_ms); }
     if composer_menu.open { composer_menu_close(app); }
     app.flow.menu=0;
@@ -358,6 +359,15 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
     if act==ACT_FOCUS_ED_BASE+ED_CREATE_PROMPT && !app.create_advanced_open { return false; }
     if act==TREE_BASE || act==TREE_BRANCH {
         tree_open_choice(app,if act==TREE_BASE { TreeChoice.Base } else { TreeChoice.Branch });
+        return true;
+    }
+    if act >= ACT_GROK_ACCOUNT && act <= ACT_GROK_GO_HOME {
+        let next = grok_pop_dispatch(app, act, now_ms);
+        if next <= 0 { return next == 0; }
+        act = next;
+    }
+    if grok_pop_open() && (act == ACT_CLOSE_MODALS || act == ACT_CLOSE_POPOVERS) {
+        grok_pop_hide(now_ms, app.reduced_motion);
         return true;
     }
     if act>=1940 && act<1970 { return mention_action(app,act,now_ms); }

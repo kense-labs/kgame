@@ -66,6 +66,7 @@ import src.ui.automations;
 import src.ui.new_tab_menu;
 import src.ui.worktree_dialog;
 import src.ui.overlays;
+import src.ui.grok_popovers;
 import src.ui.shell;
 import src.png;
 import src.app;

@@ -42,6 +42,7 @@ test:
 	$(K) build --debug tests/window_resize_test.k -o target/window_resize_test && HOME="$(CURDIR)/target/test-home" ./target/window_resize_test
 	$(K) build --debug tests/plan_payload_test.k -o target/plan_payload_test && HOME="$(CURDIR)/target/test-home" ./target/plan_payload_test
 	$(K) build --debug tests/model_menu_test.k -o target/model_menu_test && HOME="$(CURDIR)/target/test-home" ./target/model_menu_test
+	$(K) build --debug tests/grok_popovers_test.k -o target/grok_popovers_test && HOME="$(CURDIR)/target/test-home" ./target/grok_popovers_test
 	$(K) build --debug tests/resize_input_test.k -o target/resize_input_test && HOME="$(CURDIR)/target/test-home" ./target/resize_input_test
 
 app: build

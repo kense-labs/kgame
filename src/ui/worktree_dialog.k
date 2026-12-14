@@ -163,8 +163,9 @@ fn tree_create_page(ui:kgpui::Elements&,card:i64,app:AppState&,th:Theme) {
             }
         };
     };
-    let _=ui.container(card,kgpui::div(uid()).flex_col().w_full().min_w(0).p(3).rounded(11).border_1().border_color(th.border_subtle)) { u,group =>
+    let _=ui.container(card,kgpui::div(uid()).flex_col().w_full().min_w(0).p(3).rounded(12).bg(th.bg_surface).border_1().border_color(th.border_subtle)) { u,group =>
         tree_selector(u,group,th,tr(zh,"项目","Project"),project,ICON_FOLDER,ACT_CREATE_CYCLE_PROJ,"Select Project");
+        let _=u.child(group,kgpui::div(uid()).w_full().h(1).bg(th.border_subtle));
         if source==CreateFromTab.GitHub {
             let id=tree_pr_id(trim_slice(ed_create_name.text));
             let value:u8[>..]=if id>0 { str("refs/pull/",id,"/head") } else { str("refs/pull/…/head") };
@@ -176,6 +177,7 @@ fn tree_create_page(ui:kgpui::Elements&,card:i64,app:AppState&,th:Theme) {
             let base=if str_starts_with(ref,"refs/heads/") { ref[11..] } else if str_starts_with(ref,"refs/remotes/") { ref[13..] } else if ref.len>0 { ref } else { "HEAD" };
             tree_selector(u,group,th,tr(zh,"分支起点","Branch from"),base,ICON_BRANCH,TREE_BASE,"Branch from");
         }
+        let _=u.child(group,kgpui::div(uid()).w_full().h(1).bg(th.border_subtle));
         tree_selector(u,group,th,tr(zh,"智能体","Agent"),str(backend_name(cb),"  ·  ",configured_model(app,cb)),provider_icon(backend_to_provider(cb)),ACT_CREATE_CYCLE_AGENT,"Select Agent");
     };
     let t=app.motion.cur_tree_prompt;
@@ -240,7 +242,8 @@ fn build_create_worktree_modal(ui:kgpui::Elements&,parent:i64,app:AppState&,th:T
         let _=u.child(scrim,dismiss,"","Dismiss Worktree Dialog");
         let width=min(app.viewport_w-32.0,if removing { 420.0 } else { 494.0 });
         var el=kgpui::div(TREE_DIALOG_NODE).flex_col().w(width).p(18).gap(12).rounded(16).overflow_hidden()
-            .bg(th.dialog_surface).border_1().border_color(th.border_strong).opacity(0.74+0.26*fade).track_pointer().accessible(kgpui::Role.Dialog);
+            .bg(th.dialog_surface).border_1().border_color(th.border_strong).opacity(0.74+0.26*fade)
+            .centered_scale(if app.reduced_motion { 1.0 } else { 0.97 + 0.03 * p }).track_pointer().accessible(kgpui::Role.Dialog);
         if p>=0.92 { el=el.shadow_lg(); }
         let _=u.container(scrim,el,if removing { "Remove Worktree Dialog" } else { "Create Worktree Dialog" }) { v,card =>
             if removing { tree_remove_page(v,card,app,th); }

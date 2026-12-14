@@ -574,6 +574,7 @@ fn sync_composer_anchors(app:AppState&,tree:kgpui::Tree&) -> bool {
         let r=element_rect(tree,MODEL_BUTTON+app.focused_group);
         if r.w>0 && r!=app.model_anchor { app.model_anchor=r; moved=true; }
     }
+    if sync_grok_pop_anchor(app, tree) { moved=true; }
     moved
 }
 
@@ -688,6 +689,7 @@ fn ui_action(app:AppState&,act:i64,now:i64) -> bool {
     handle_action(app,act,now)
 }
 fn active_choice_menu(app:AppState&) -> i64 {
+    if grok_pop_open() { return GROK_POP_NODE; }
     if app.file_view.open { return FILE_OVERLAY; }
     if mention_menu.open { return MENTION_MENU; }
     if talk.settings { return VOICE_OPTIONS; }
@@ -751,6 +753,7 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
         return false;
     }
     if app.create_modal_open { return tree_dialog_events(app,tree,events,now_ms); }
+    if grok_pop_open() && grok_pop_events(app, events, now_ms) { return true; }
     if app.file_view.open { return attachment_events(app,tree,events,now_ms); }
     if mention_menu.open { return mention_events(app,tree,events,now_ms); }
     if composer_menu.open { return composer_menu_events(app,tree,events,now_ms); }
@@ -1889,6 +1892,7 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
         if toggle_step(live_app.chat.submit_motion,live_app.submit_with_mod,now_ms,live_app.reduced_motion) ||
             toggle_was!=live_app.chat.submit_motion.thumb { need_rebuild=true; }
         if composer_menu_tick(live_app,now_ms) { need_rebuild=true; }
+        if grok_pop_tick(live_app,now_ms) { need_rebuild=true; }
         if spring_active || was_moving { need_rebuild = true; }
 
         let fonts = ui_fonts(live_book, live_font_scale);

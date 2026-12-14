@@ -138,7 +138,7 @@ fn part_title(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,w:f32,g:i64,
     let untracked=f.status_code=='?';
     let scope=if untracked { tr(zh,"未跟踪","Untracked") } else if p.staged { tr(zh,"已暂存","Staged") } else { tr(zh,"未暂存","Unstaged") };
     let target=(p.image && app.review.cursor==p.start) || active && app.review.cursor<0 && (if app.review.target_part>=0 { n==app.review.target_part } else { n==0 || app.parts[n-1].file!=p.file });
-    let _=ui.container(parent,kgpui::div(if target { REVIEW_TARGET+g } else { uid() }).flex_row().items_center().w_full().min_w(0).h(35).px(7)
+    let _=ui.container(parent,kgpui::div(if target { REVIEW_TARGET+g } else { uid() }).flex_row().items_center().w_full().min_w(0).h(36).px(7)
         .gap(4).flex_shrink_0().border_b_1().border_color(th.border_subtle).bg(th.bg_surface).hover(th.bg_hover).on_click(review_action(g,REVIEW_FOLD,n)).overflow_hidden(),str(tr(zh,"折叠或展开 ","Toggle "),path)) { u,head =>
         let _=el_icon_btn(u,head,if p.folded { ICON_CHEVRON_RIGHT } else { ICON_CHEVRON_DOWN },th,review_action(g,REVIEW_FOLD,n),false,22,12,tr(zh,"折叠或展开","Fold or expand"));
         let name=if w<425 { path_basename(path) } else { path };

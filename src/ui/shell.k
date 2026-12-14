@@ -193,6 +193,7 @@ fn build_root_ui(ui: kgpui::Elements&, app: AppState&) {
         // Absolute Floating Overlays
         build_tab_hint(u,root,app,th);
         build_popovers(u, root, app, th);
+        build_grok_popovers(u, root, app, th);
         flow_menu(u,root,app,th);
         build_composer_menu(u,root,app,th);
         build_mentions(u,root,app,th);

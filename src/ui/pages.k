@@ -110,7 +110,7 @@ fn build_chat_preferences(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,
         let _=el_switch(u,row,app.submit_with_mod,th,ACT_MOD_SUBMIT,"Use Command Enter to submit",app.chat.submit_motion,74100000+ACT_MOD_SUBMIT);
     };
     let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().min_w(0).pt(8)) { u,section =>
-        let _=u.child(section,kgpui::div(uid()).text_size(16).line_height(24).font_weight(550).text_color(th.ink_primary)
+        let _=u.child(section,kgpui::div(uid()).w_full().text_left().text_size(15).line_height(22).font_weight(600).text_color(th.ink_primary)
             .accessible(kgpui::Role.Heading),tr(zh,"语音与听写","Voice & Dictation"));
         let _=u.container(section,chat_setting_row(compact,th)) { v,row =>
             let detail=if count>0 { str(count,tr(zh," 个本机可用音色"," voices installed on this Mac")) }
@@ -273,22 +273,31 @@ fn build_settings_shell(ui: kgpui::Elements&, parent: i64, app: AppState&, th: T
                         let _ = el_pill_btn(u4, hdr, tr(app.zh_locale, "重新扫描", "Rescan"), ICON_REFRESH, th, ACT_REFRESH_PROVIDERS, false, false, 28, "Rescan Providers");
                     };
 
-                    let _ = u3.container(content, kgpui::div(uid()).flex_col().w_full().min_w(0).gap(2)) { u4, rlist =>
-                        for rt in app.runtimes {
+                    let _ = u3.container(content, kgpui::div(uid()).flex_col().w_full().min_w(0).rounded(12).overflow_hidden()
+                        .bg(th.bg_surface).border_1().border_color(th.border_subtle)) { u4, rlist =>
+                        for ri in app.runtimes.len {
+                            let rt = app.runtimes[ri];
                             let selected = rt.backend_id == cur_b;
+                            let prov = backend_to_provider(rt.backend_id);
                             let rt_ax = str("Select Provider: ", app.txt(rt.name));
+                            if ri > 0 { let _ = u4.child(rlist, kgpui::div(uid()).w_full().h(1).bg(th.border_subtle)); }
                             let _ = u4.container(rlist, kgpui::div(uid())
-                                .flex_row().items_center().justify_between().w_full().min_w(0).px(13).py(10).gap(8).rounded(R_LG).overflow_hidden()
+                                .flex_row().items_center().justify_between().w_full().min_w(0).px(14).py(11).gap(10).overflow_hidden()
                                 .bg(if selected { th.bg_active } else { rgba(0,0,0,0) })
                                 .hover(th.bg_hover).pressed(th.bg_active).on_click(ACT_SET_BACKEND_BASE + rt.backend_id), rt_ax) { u5, row =>
-                                let _ = u5.container(row, kgpui::div(uid()).flex_row().items_center().gap(8).flex_1().min_w(0)) { u6, l =>
-                                    let _ = el_status_dot(u6, l, if rt.available { AgentStatus.Ready } else { AgentStatus.Idle }, th);
+                                let _ = u5.container(row, kgpui::div(uid()).flex_row().items_center().gap(9).flex_1().min_w(0)) { u6, l =>
+                                    let _ = el_icon(u6, l, provider_icon(prov), 15, if rt.available { provider_color(prov, th) } else { th.ink_muted });
                                     let _ = el_nowrap(u6, l, app.txt(rt.name), FS_BODY, th.ink_primary, if selected { 600 } else { 500 });
                                     let _ = el_label_grow(u6, l, app.txt(rt.detail), FS_SMALL, th.ink_muted, 400);
                                 };
-                                if selected {
-                                    let _ = el_icon(u5,row,ICON_CHECK,17,th.ink_primary);
-                                }
+                                let _ = u5.container(row, kgpui::div(uid()).flex_row().items_center().gap(8).flex_shrink_0()) { u6, r =>
+                                    if rt.available {
+                                        let _ = el_badge(u6, r, tr(app.zh_locale, "就绪", "Ready"), th.ready_bg, th.ready);
+                                    }
+                                    if selected {
+                                        let _ = el_icon(u6, r, ICON_CHECK, 15, th.ink_primary);
+                                    }
+                                };
                             };
                         }
                     };
@@ -322,21 +331,47 @@ fn build_settings_shell(ui: kgpui::Elements&, parent: i64, app: AppState&, th: T
                     let rows_lbl = [
                         tr(app.zh_locale, "深色模式", "Dark mode"),
                         tr(app.zh_locale, "中文界面", "Chinese interface"),
-                        tr(app.zh_locale, "减少动效", "Reduced Motion"),
-                        tr(app.zh_locale, "显示状态栏", "Show Bottom Status Bar"),
-                        tr(app.zh_locale,"空闲或离开编辑器时自动保存","Autosave on idle or when leaving the editor"),
-                        tr(app.zh_locale,"保存时补齐文件末尾换行","Insert a final newline on save"),
-                        tr(app.zh_locale,"差异视图自动换行","Wrap lines in diffs"),
+                        tr(app.zh_locale, "减少动效", "Reduced motion"),
+                        tr(app.zh_locale, "显示状态栏", "Show status bar"),
+                        tr(app.zh_locale, "自动保存编辑", "Autosave files"),
+                        tr(app.zh_locale, "补齐末尾换行", "Insert final newline"),
+                        tr(app.zh_locale, "差异视图自动换行", "Wrap lines in diffs"),
+                    ];
+                    let rows_desc = [
+                        tr(app.zh_locale, "在深色与浅色外观之间即时切换。", "Switch immediately between dark and light surfaces."),
+                        tr(app.zh_locale, "将导航、菜单与提示切换为简体中文。", "Display navigation, menus, and tooltips in Chinese."),
+                        tr(app.zh_locale, "关闭弹簧过渡与位移动效，立即定位界面元素。", "Disable spring transitions and motion cues."),
+                        tr(app.zh_locale, "在窗口底部显示引擎、终端与 Git 变更状态条。", "Show the bottom bar for provider, PTY, and Git status."),
+                        tr(app.zh_locale, "在停止输入或切换标签时自动写回磁盘。", "Save modified code files when idle or leaving the tab."),
+                        tr(app.zh_locale, "保存代码文件时自动确保末尾包含换行符。", "Ensure saved source files end with a trailing newline."),
+                        tr(app.zh_locale, "在差异审查视图中自动折行显示长代码行。", "Soft-wrap long lines inside the diff review pane."),
                     ];
                     let rows_ax = ["Dark Theme", "Chinese UI", "Reduced Motion", "Show Bottom Status Bar","Autosave","Insert final newline","Diff word wrap"];
                     let rows_on = [app.dark_mode, app.zh_locale, app.reduced_motion, app.show_status_bar,app.auto_save,app.final_newline,app.review.wrap];
                     let rows_act = [ACT_TOGGLE_THEME, ACT_TOGGLE_LANG, ACT_TOGGLE_REDUCED_MOTION, ACT_TOGGLE_STATUS_BAR,ACT_AUTO_SAVE,ACT_FINAL_NEWLINE,REVIEW_WRAP];
-                    for i in rows_act.len {
-                        let _ = u3.container(content, kgpui::div(uid())
-                            .flex_row().items_center().justify_between().w_full().min_w(0).px(2).py(12)
-                            .border_b_1().border_color(th.border_subtle)) { u4, r =>
-                            let _ = el_label_grow(u4, r, rows_lbl[i], FS_BODY, th.ink_primary, 500);
-                            let _ = el_switch(u4, r, rows_on[i], th, rows_act[i], rows_ax[i], app.motion.preferences[i]);
+                    let sec_titles = [
+                        tr(app.zh_locale, "界面与外观", "Interface & Appearance"),
+                        tr(app.zh_locale, "编辑器与差异审查", "Editor & Diff Review"),
+                    ];
+                    let sec_starts = [0, 4];
+                    let sec_ends = [4, 7];
+                    for si in 0..2 {
+                        let _ = u3.container(content, kgpui::div(uid()).flex_col().w_full().min_w(0).gap(8)) { u4, grp =>
+                            let _ = u4.child(grp, kgpui::div(uid()).w_full().px(2).text_left().text_size(FS_SMALL).font_weight(500).text_color(th.ink_muted), sec_titles[si]);
+                            let _ = u4.container(grp, kgpui::div(uid()).flex_col().w_full().min_w(0).rounded(12).overflow_hidden()
+                                .bg(th.bg_surface).border_1().border_color(th.border_subtle)) { u5, card =>
+                                for i in sec_starts[si]..sec_ends[si] {
+                                    if i > sec_starts[si] { let _ = u5.child(card, kgpui::div(uid()).w_full().h(1).bg(th.border_subtle)); }
+                                    let _ = u5.container(card, kgpui::div(uid())
+                                        .flex_row().items_center().justify_between().w_full().min_w(0).px(16).py(13).gap(16)) { u6, r =>
+                                        let _ = u6.container(r, kgpui::div(uid()).flex_col().flex_1().min_w(0).gap(2)) { u7, txt =>
+                                            let _ = el_text(u7, txt, rows_lbl[i], FS_BODY, th.ink_primary, 500, false);
+                                            let _ = el_text(u7, txt, rows_desc[i], FS_SMALL, th.ink_muted, 400, false);
+                                        };
+                                        let _ = el_switch(u6, r, rows_on[i], th, rows_act[i], rows_ax[i], app.motion.preferences[i]);
+                                    };
+                                }
+                            };
                         };
                     }
                 } else if app.settings_section == SettingsSection.Worktrees {
@@ -397,14 +432,17 @@ fn build_settings_shell(ui: kgpui::Elements&, parent: i64, app: AppState&, th: T
                         tr(app.zh_locale, "发送聊天消息", "Send chat message"),
                         tr(app.zh_locale,"打开或收起模型菜单","Toggle the model menu"),
                     ];
-                    for i in keys.len {
-                        let _ = u3.container(content, kgpui::div(uid())
-                            .flex_row().items_center().justify_between().w_full().px(14).py(10).rounded(R_MD)
-                            .bg(th.bg_surface).border_1().border_color(th.border_subtle)) { u4, r =>
-                            let _ = el_label_grow(u4, r, descs[i], FS_SMALL, th.ink_secondary, 500);
-                            let _ = el_kbd(u4, r, if i==keys.len-2 && !app.submit_with_mod { "↵" } else { keys[i] }, th);
-                        };
-                    }
+                    let _ = u3.container(content, kgpui::div(uid()).flex_col().w_full().min_w(0).rounded(12).overflow_hidden()
+                        .bg(th.bg_surface).border_1().border_color(th.border_subtle)) { u4, list =>
+                        for i in keys.len {
+                            if i > 0 { let _ = u4.child(list, kgpui::div(uid()).w_full().h(1).bg(th.border_subtle)); }
+                            let _ = u4.container(list, kgpui::div(uid())
+                                .flex_row().items_center().justify_between().w_full().min_w(0).px(16).py(10)) { u5, r =>
+                                let _ = el_label_grow(u5, r, descs[i], FS_SMALL, th.ink_primary, 400);
+                                let _ = el_kbd(u5, r, if i==keys.len-2 && !app.submit_with_mod { "↵" } else { keys[i] }, th);
+                            };
+                        }
+                    };
                 } else {
                     let _ = el_pill_btn(u3, content, tr(app.zh_locale, "前往 Mobile Companion 页面", "Open Mobile Companion"), ICON_MOBILE, th, ACT_NAV_MOBILE, true, false, 30, "Open Mobile Companion");
                 }

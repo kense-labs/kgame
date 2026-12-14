@@ -230,12 +230,13 @@ fn composer_menu_row(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,i:i64
     if slot<2 { item=item.aria_toggled(current); }
     let _=ui.container(parent,item,composer_item_ax(slot)) { u,row =>
         let _=el_icon(u,row,icons[slot],14,icon_ink);
-        let _=el_label_grow(u,row,composer_item_name(slot,app.zh_locale),FS_BODY,th.ink_primary);
-        if current { let _=el_icon(u,row,ICON_CHECK,14,th.ink_primary); }
-        if slot==2 { let _=el_nowrap(u,row,"@",FS_SMALL,th.ink_muted); }
+        let _=el_label_grow(u,row,composer_item_name(slot,app.zh_locale),FS_BODY,th.ink_primary,if current { 500 } else { 400 });
+        if slot==0 && !current && w>=240 { let _=el_kbd(u,row,"⇧Tab",th); }
+        if current { let _=el_icon(u,row,ICON_CHECK,14,if slot==0 { th.amber } else if slot==1 { icon_ink } else { th.ink_primary }); }
+        if slot==2 { let _=el_kbd(u,row,"@",th); }
         if slot==3 && w>=300 { let _=el_nowrap(u,row,permission_label(s.permission,app.zh_locale),FS_SMALL,th.ink_muted); }
-        if slot==4 && w>=240 { let _=el_nowrap(u,row,"⌘J",FS_SMALL,th.ink_muted); }
-        if slot==3 || slot==4 { let _=el_icon(u,row,ICON_CHEVRON_RIGHT,14,th.ink_muted); }
+        if slot==4 && w>=240 { let _=el_kbd(u,row,"⌘J",th); }
+        if slot==3 || slot==4 { let _=el_icon(u,row,ICON_CHEVRON_RIGHT,13,th.ink_muted); }
     };
 }
 fn build_composer_menu(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {

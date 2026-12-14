@@ -112,8 +112,9 @@ fn build_command_palette(ui: kgpui::Elements&, parent: i64, app: AppState&, th: 
         var dismiss = kgpui::div(uid()).absolute().top(0).left(0).size_full().accessible(kgpui::Role.Region).on_click(ACT_CLOSE_MODALS);
         dismiss.cursor = kgpui::CursorStyle.Arrow;
         let _ = u.child(scrim,dismiss,"","Dismiss Command Palette");
-        var panel = kgpui::div(9320).relative().flex_col().w(width).rounded(R_MODAL).overflow_hidden()
-            .bg(th.dialog_surface).border_1().border_color(th.border_strong).track_pointer().accessible(kgpui::Role.Dialog);
+        var panel = kgpui::div(9320).relative().flex_col().w(width).rounded(14).overflow_hidden()
+            .bg(th.dialog_surface).border_1().border_color(th.border_strong).track_pointer()
+            .centered_scale(if app.reduced_motion { 1.0 } else { 0.97 + 0.03 * p }).accessible(kgpui::Role.Dialog);
         if p >= 0.92 { panel = panel.shadow_2xl(); }
         let _ = u.container(scrim,panel,"Command Palette Dialog") { u2, card =>
             let _ = u2.container(card,kgpui::div(uid()).flex_row().items_center().w_full().h(52).px(16).gap(10)
@@ -125,7 +126,10 @@ fn build_command_palette(ui: kgpui::Elements&, parent: i64, app: AppState&, th: 
                 if app.picker==Picker.Mention && app.file_picker {
                     let _=el_pill_btn(u3,hdr,tr(zh,"浏览…","Browse…"),0,th,ACT_FILE_BROWSE,false,false,26,"Browse Mac");
                 }
-                let _ = el_pill_btn(u3,hdr,"Esc",0,th,ACT_CLOSE_MODALS,false,false,24,"Close Palette");
+                let _ = u3.container(hdr, kgpui::div(uid()).flex_row().items_center().justify_center().h(22).px(7).rounded(6).flex_shrink_0()
+                    .bg(th.kbd_bg).border_1().border_color(th.border_subtle).hover(th.pill_hover).pressed(th.pill_pressed).on_click(ACT_CLOSE_MODALS), "Close Palette") { u4, esc =>
+                    let _ = el_nowrap(u4, esc, "Esc", FS_XS, th.ink_muted, 500);
+                };
             };
             let start = picker_start(app);
             let end = min(start + picker_capacity(app), app.pick_rows.len);

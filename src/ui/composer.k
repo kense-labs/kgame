@@ -59,7 +59,8 @@ fn build_composer(ui:kgpui::Elements&,root:i64,app:AppState&,th:Theme,group:i64,
         var box=kgpui::div(COMPOSER_BOX+group).flex_col().w_full().max_w(w).min_w(0).rounded(22).overflow_hidden()
             .bg(th.bg_composer).border_1().border_color(if focused && file_drag_sid()==sid && sid>=0 { c_rgb(0x71aeff) } else { edge })
             .px(7).pt(7.0-reveal).pb(7).gap(if attached { 0.0 } else { 8.0*reveal });
-        if !entry { box=box.shadow(kgpui::elevation(2,8,0,0.12)); }
+        if !entry { box=box.shadow(kgpui::elevation(2,8,0,if th.dark { 0.14 } else { 0.08 })); }
+        else if !th.dark { box=box.shadow(kgpui::elevation(1,4,0,0.05)); }
         let _=u.container(wrap,box) { v,inner =>
             if attached { build_attachment_grid(v,inner,app,th,group,sid,available); }
             if !inline {

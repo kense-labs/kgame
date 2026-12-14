@@ -319,7 +319,7 @@ fn step_tab_hint(app: AppState&, tree: kgpui::Tree&, x: f32, y: f32, now: i64, b
     if blocked || app.context_tab>0 || app.top_view!=TopView.Workspace || app.tab_drag.phase!=kgpui::DragPhase.Idle ||
        app.drag_target!=DragTarget.None || app.text_drag.id!=ED_NONE || app.palette_open || app.create_modal_open ||
        app.model_menu_open || app.permission_menu_open || app.create_tab_menu_open || app.floating_terminal_open ||
-       app.file_view.open || mention_menu.open || composer_menu.open || talk.settings {
+       app.file_view.open || mention_menu.open || composer_menu.open || talk.settings || grok_pop_open() {
         app.tab_hint=TabHint { .. };
         return old>=0 || old_composer;
     }

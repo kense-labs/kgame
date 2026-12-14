@@ -57,7 +57,7 @@ fn flow_form(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
     let _=el_editor_box(ui,parent,ED_FLOW_NAME,app,th,tr(zh,"自动化名称","Automation name"),36,17,th.bg_composer,true);
     if app.flow.invalid==ED_FLOW_NAME { let _=el_nowrap(ui,parent,tr(zh,"请输入简短的名称","Enter a short name"),13,th.danger); }
     flow_segments(ui,parent,app,th,true);
-    let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().min_w(0).p(3).rounded(10).bg(th.bg_surface)) { u,box =>
+    let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().min_w(0).p(3).rounded(12).bg(th.bg_surface).border_1().border_color(th.border_subtle)) { u,box =>
         let target=if flow_workspace(app,a)<0 { tr(zh,"选择工作树","Choose worktree") } else { app.txt(a.dir) };
         tree_selector(u,box,th,tr(zh,"工作树","Worktree"),target,ICON_BRANCH,if app.worktrees.len>1 || flow_workspace(app,a)<0 { FLOW_TARGET } else { 0 },"Automation target",9510);
         if a.kind==FLOW_AGENT {
@@ -91,7 +91,7 @@ fn flow_form(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
     };
 }
 fn flow_heading(ui:kgpui::Elements&,parent:i64,title:const u8[:],th:Theme) {
-    let _=ui.child(parent,kgpui::div(uid()).text_left().text_size(17).line_height(24).font_weight(500).text_color(th.ink_primary)
+    let _=ui.child(parent,kgpui::div(uid()).text_left().text_size(20).line_height(26).font_weight(600).text_color(th.ink_primary)
         .min_w(0).flex_1().truncate(),title);
 }
 fn flow_text(ui:kgpui::Elements&,parent:i64,strval:const u8[:],ink:kgpui::Rgba,w:f32,header:bool=false) {
@@ -131,17 +131,17 @@ fn flow_templates(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f3
                     let i=j*cols+k;
                     if i>=3 { let _=v.child(row,kgpui::div(uid()).flex_1()); continue; }
                     let _=v.container(row,kgpui::div(70820000+i).flex_col().flex_1().min_w(0).p(16).rounded(12)
-                        .bg(th.bg_composer).hover(th.bg_active).pressed(th.pill_pressed).on_click(FLOW_TEMPLATE+i),str("Template: ",flow_label(false,i))) { w,card =>
-                        let _=w.container(card,kgpui::div(uid()).flex_row().items_center().w_full().h(28).mb(12)) { z,head =>
-                            let _=el_icon(z,head,icons[i],22,th.ink_secondary);
+                        .bg(th.bg_surface).border_1().border_color(th.border_subtle).hover(th.bg_active).pressed(th.pill_pressed).on_click(FLOW_TEMPLATE+i),str("Template: ",flow_label(false,i))) { w,card =>
+                        let _=w.container(card,kgpui::div(uid()).flex_row().items_center().justify_center().w(32).h(32).rounded(8).bg(th.bg_elevated).mb(12)) { z,head =>
+                            let _=el_icon(z,head,icons[i],17,th.ink_primary);
                         };
-                        let _=w.child(card,kgpui::div(uid()).w_full().min_w(0).text_left().text_size(14).line_height(20).text_color(th.ink_primary).truncate(),flow_template_title(zh,i));
-                        let _=w.child(card,kgpui::div(uid()).w_full().min_w(0).mt(2).text_left().text_size(14).line_height(20).text_color(th.ink_muted).whitespace_normal(),text[i]);
-                        let _=w.container(card,kgpui::div(uid()).flex_row().items_center().gap(6).mt(6).w_full().min_w(0)) { z,meta =>
-                            let _=el_icon(z,meta,ICON_CALENDAR_CLOCK,14,th.ink_muted);
-                            let _=el_nowrap(z,meta,flow_repeat(zh,if i==1 { 3 } else { 2 }),13,th.ink_muted);
-                            let _=el_icon(z,meta,ICON_ARROW_RIGHT,12,th.ink_faint);
-                            let _=el_label_grow(z,meta,flow_label(zh,i),13,th.ink_muted);
+                        let _=w.child(card,kgpui::div(uid()).w_full().min_w(0).text_left().text_size(14).line_height(20).font_weight(550).text_color(th.ink_primary).truncate(),flow_template_title(zh,i));
+                        let _=w.child(card,kgpui::div(uid()).w_full().min_w(0).mt(3).text_left().text_size(13).line_height(19).text_color(th.ink_muted).whitespace_normal(),text[i]);
+                        let _=w.container(card,kgpui::div(uid()).flex_row().items_center().gap(6).mt(10).w_full().min_w(0)) { z,meta =>
+                            let _=el_icon(z,meta,ICON_CALENDAR_CLOCK,13,th.ink_faint);
+                            let _=el_nowrap(z,meta,flow_repeat(zh,if i==1 { 3 } else { 2 }),12,th.ink_muted);
+                            let _=el_icon(z,meta,ICON_ARROW_RIGHT,11,th.ink_faint);
+                            let _=el_label_grow(z,meta,flow_label(zh,i),12,th.ink_muted);
                         };
                     };
                 }

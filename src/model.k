@@ -187,6 +187,8 @@ root struct AppState {
     chat: ChatPrefs = ChatPrefs {..},
     sidebar_open: bool = true,
     sidebar_width: f32 = 233.0,
+    sidebar_chat_filter: i64 = 0, // 0=All, 1=CurrentWorktree, 2=ActiveUnread
+    sidebar_show_projects: bool = true,
     right_sidebar_open: bool = true,
     right_sidebar_width: f32 = 296.0,
     split_ratio: f32 = 0.54,

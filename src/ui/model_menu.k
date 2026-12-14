@@ -86,7 +86,10 @@ fn model_editor(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
 
 fn model_search(u:kgpui::Elements&,box:i64,app:AppState&,th:Theme) {
     let zh=app.zh_locale;
-    let _=u.container(box,kgpui::div(uid()).flex_row().items_center().h(34).w_full().pl(8)) { v,row =>
+    var row_el = kgpui::div(uid()).flex_row().items_center().h(34).w_full().pl(8);
+    if app.model_menu.side > 0 { row_el = row_el.border_b_1().border_color(th.border_subtle); }
+    else { row_el = row_el.border_t_1().border_color(th.border_subtle); }
+    let _=u.container(box,row_el) { v,row =>
         let _=el_icon(v,row,ICON_SEARCH,14,th.ink_muted);
         let _=v.container(row,kgpui::div(uid()).flex_col().flex_1().min_w(0)) { w,field =>
             let _=el_editor_box(w,field,ED_MODEL_FILTER,app,th,tr(zh,"搜索模型","Search models"),30,FS_SMALL,rgba(0,0,0,0),false);
@@ -104,10 +107,14 @@ fn model_disclosure(u:kgpui::Elements&,box:i64,app:AppState&,th:Theme) {
     let zh=app.zh_locale;
     let toggle=if m.expanded { MODEL_FEWER } else { MODEL_MORE };
     let label=if m.expanded { tr(zh,"收起","Show fewer") } else { tr(zh,"更多模型","More models") };
+    let hidden=max(0, m.count - m.primary);
     let _=u.container(box,kgpui::div(72000000+toggle).flex_row().items_center().gap(8).px(8).h(32).rounded(6).w_full()
         .hover(th.bg_hover).pressed(th.bg_active).accessible(kgpui::Role.Button).aria_expanded(m.expanded).on_click(toggle),if m.expanded { "Fewer models" } else { "More models" }) { v,row =>
         let _=el_icon(v,row,if m.expanded { ICON_CHEVRON_DOWN } else { ICON_CHEVRON_RIGHT },14,th.ink_muted);
         let _=el_label_grow(v,row,label,FS_SMALL,th.ink_secondary);
+        if !m.expanded && hidden > 0 {
+            let _=el_nowrap(v,row,str(hidden),FS_XS,th.ink_faint,500);
+        }
     };
 }
 
@@ -148,9 +155,13 @@ fn model_popup(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
                 let _=u.container(box,kgpui::div(uid()).flex_row().items_center().w_full().h(32)) { v,line =>
                     let item=menu_line(th,i==m.cursor,MODEL_ROW+b).aria_selected(b==current).aria_position_in_set(i+1).aria_size_of_set(count);
                     let _=v.container(line,item,str("Model: ",name," · ",id)) { w,row =>
-                        let _=el_icon(w,row,provider_icon(backend_to_provider(b)),14,ink);
-                        let _=el_label_grow(w,row,id,FS_SMALL,ink);
-                        if b>=6 { let _=el_nowrap(w,row,"CLI",FS_XS,th.ink_muted); }
+                        let _=el_icon(w,row,provider_icon(backend_to_provider(b)),14,if ready { provider_color(backend_to_provider(b), th) } else { ink });
+                        let _=el_label_grow(w,row,id,FS_SMALL,ink,if b==current { 500 } else { 400 });
+                        if b>=6 {
+                            let _=w.container(row,kgpui::div(uid()).flex_row().items_center().justify_center().h(16).px(4).rounded(4).bg(th.pill_bg).flex_shrink_0()) { c,tag =>
+                                let _=el_nowrap(c,tag,"CLI",10,th.ink_muted,500);
+                            };
+                        }
                         if b==current { let _=el_icon(w,row,ICON_CHECK,14,th.ink_primary); }
                         let _=w.aria_description(row,str(name,if ready { "" } else { tr(zh," · 未配置"," · Setup required") }));
                     };

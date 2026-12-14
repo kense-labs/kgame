@@ -211,7 +211,7 @@ fn build_right_sidebar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Th
                         let diff_ax = str("Diff: ", fpath);
                         let stage_ax = str(if f.staged { "Unstage: " } else { "Stage: " }, fpath);
                         let frow = kgpui::div(uid())
-                            .flex_row().items_center().justify_between().w_full().min_w(0).h(28).px(7).gap(5).rounded(R_SM).overflow_hidden()
+                            .flex_row().items_center().justify_between().w_full().min_w(0).h(30).px(8).gap(6).rounded(7).overflow_hidden()
                             .bg(if selected { th.bg_active } else { rgba(0, 0, 0, 0) })
                             .hover(th.bg_hover).pressed(th.bg_active)
                             .on_click(ACT_DIFF_FILE_BASE + i);

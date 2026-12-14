@@ -82,17 +82,23 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                     let _=u2.container(top,kgpui::div(uid()).w_full().px(composer_inset(pane_w)).items_center().flex_col().pb(2)) { v,wrap =>
                         let wi=find_worktree_idx(app,app.active_worktree_id);
                         let title=if wi>=0 && app.worktrees[wi].name.len>0 { app.txt(app.worktrees[wi].name) } else { tr(zh,"打开项目","Open project") };
+                        let proj_open = grok_pop.kind == GROK_POP_PROJECT && grok_pop.group == group;
+                        let env_open = grok_pop.kind == GROK_POP_ENV && grok_pop.group == group;
                         let _=v.container(wrap,kgpui::div(uid()).flex_row().items_center().w_full().max_w(608).h(26).px(6).gap(2)) { a,row =>
-                            let _=a.container(row,kgpui::div(uid()).flex_row().items_center().h(26).gap(4).px(6).rounded(6)
-                                .hover(th.bg_hover).pressed(th.bg_active).on_click(if wi>=0 { ACT_JUMP } else { ACT_OPEN_FOLDER }),"Choose workspace") { b,project =>
-                                let _=b.child(project,kgpui::div(uid()).max_w(min(265.0,pane_w-198.0)).text_size(14).text_color(th.ink_secondary).truncate(),title);
-                                let _=el_icon(b,project,ICON_CHEVRON_DOWN,11,th.ink_muted);
+                            let _=a.container(row,kgpui::div(COMPOSER_PROJECT_BTN+group).flex_row().items_center().h(26).gap(4).px(6).rounded(6)
+                                .bg(if proj_open { th.bg_hover } else { rgba(0,0,0,0) })
+                                .hover(th.bg_hover).pressed(th.bg_active).aria_expanded(proj_open)
+                                .on_click(if wi>=0 { ACT_GROK_PROJECT } else { ACT_OPEN_FOLDER }),"Choose workspace") { b,project =>
+                                let _=b.child(project,kgpui::div(uid()).max_w(min(265.0,pane_w-198.0)).text_size(14).text_color(if proj_open { th.ink_primary } else { th.ink_secondary }).truncate(),title);
+                                let _=el_icon(b,project,ICON_CHEVRON_DOWN,11,if proj_open { th.ink_primary } else { th.ink_muted });
                             };
-                            let _=a.container(row,kgpui::div(uid()).flex_row().items_center().gap(5).h(26).px(6).rounded(6)
-                                .hover(th.bg_hover).pressed(th.bg_active).on_click(ACT_NAV_WORKTREES),"Worktrees") { b,device =>
-                                let _=el_icon(b,device,ICON_LAPTOP,14,th.ink_muted);
-                                let _=el_nowrap(b,device,tr(zh,"这台 Mac","This Mac"),14,th.ink_muted);
-                                let _=el_icon(b,device,ICON_CHEVRON_DOWN,11,th.ink_muted);
+                            let _=a.container(row,kgpui::div(COMPOSER_ENV_BTN+group).flex_row().items_center().gap(5).h(26).px(6).rounded(6)
+                                .bg(if env_open { th.bg_hover } else { rgba(0,0,0,0) })
+                                .hover(th.bg_hover).pressed(th.bg_active).aria_expanded(env_open)
+                                .on_click(ACT_GROK_ENV),"Worktrees") { b,device =>
+                                let _=el_icon(b,device,ICON_LAPTOP,14,if env_open { th.ink_primary } else { th.ink_muted });
+                                let _=el_nowrap(b,device,tr(zh,"这台 Mac","This Mac"),14,if env_open { th.ink_primary } else { th.ink_muted });
+                                let _=el_icon(b,device,ICON_CHEVRON_DOWN,11,if env_open { th.ink_primary } else { th.ink_muted });
                             };
                         };
                     };
@@ -118,12 +124,14 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                         match m.kind {
                             UserPrompt => {
                                 let _ = u3.container(feed, kgpui::div(uid()).flex_row().justify_end().w_full().min_w(0)) { u4, row =>
-                                    let _ = u4.container(row, kgpui::div(uid())
-                                        .flex_col().max_w(580).min_w(0).px(15).py(10).gap(5)
+                                    var bub_el = kgpui::div(uid())
+                                        .flex_col().max_w(580).min_w(0).px(14).py(10).gap(5)
                                         .rounded(18).overflow_hidden()
-                                        .bg(th.user_bubble)) { u5, bub =>
+                                        .bg(th.user_bubble);
+                                    if !th.dark { bub_el = bub_el.border_1().border_color(th.border_subtle); }
+                                    let _ = u4.container(row, bub_el) { u5, bub =>
                                         sent_attachments(u5,bub,app,th,group,session_id,m.id);
-                                        let _ = el_text(u5, bub, m_body, 15, th.ink_primary, 400, false);
+                                        let _ = u5.child(bub, kgpui::div(uid()).text_color(th.ink_primary).text_size(15).line_height(24).font_weight(400).text_left().min_w(0).whitespace_normal(), m_body);
                                         if m.kar_turn > 0 {
                                             let _ = u5.container(bub, kgpui::div(uid()).flex_row().items_center().justify_end().gap(8).pt(2)) { u6, foot =>
                                                 let _ = el_nowrap(u6, foot, str("turn #", m.kar_turn), FS_MICRO, th.ink_faint, 400);
@@ -140,16 +148,15 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                                     .flex_col().w_full().min_w(0).gap(6)
                                     .on_click(ACT_TOGGLE_MSG_BASE + m.id), "Toggle Reasoning") { u4, fold =>
                                     let _ = u4.container(fold, kgpui::div(uid())
-                                        .flex_row().items_center().gap(6).pb(6)
-                                        .border_b_1().border_color(th.border_subtle)) { u5, hdr =>
-                                        let lbl: u8[>..] = if m_title.len > 0 { str(m_title) } else if m_meta.len > 0 { str("Worked for ", m_meta) } else { str("Worked") };
-                                        let _ = u5.container(hdr, kgpui::div(uid()).flex_row().items_center().gap(5).px(8).py(3).rounded_full().hover(th.bg_hover)) { u6, pill =>
+                                        .flex_row().items_center().gap(6)) { u5, hdr =>
+                                        let lbl: u8[>..] = if m_title.len > 0 { str(m_title) } else if m_meta.len > 0 { str(tr(zh, "已思考 ", "Thought for "), m_meta) } else { str(tr(zh, "思考过程", "Thought process")) };
+                                        let _ = u5.container(hdr, kgpui::div(uid()).flex_row().items_center().gap(5).px(8).py(3).rounded(6).hover(th.bg_hover).pressed(th.bg_active)) { u6, pill =>
                                             let _ = el_nowrap(u6, pill, lbl, FS_SMALL, th.ink_muted, 500);
                                             let _ = el_icon(u6, pill, if m.expanded { ICON_CHEVRON_DOWN } else { ICON_CHEVRON_RIGHT }, 11, th.ink_faint);
                                         };
                                     };
                                     if m.expanded && m_body.len > 0 {
-                                        let _ = u4.container(fold, kgpui::div(uid()).w_full().pl(12).py(4).border_l_1().border_color(th.border)) { u5, rb =>
+                                        let _ = u4.container(fold, kgpui::div(uid()).w_full().pl(12).ml(8).py(4).border_l_1().border_color(th.border)) { u5, rb =>
                                             let _ = el_text(u5, rb, m_body, FS_SMALL, th.ink_muted, 400, false);
                                         };
                                     }
@@ -158,24 +165,28 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                             ToolRow => {
                                 let _ = u3.container(feed, kgpui::div(uid()).flex_col().w_full().min_w(0).gap(4)) { u4, twrap =>
                                     let _ = u4.container(twrap, kgpui::div(uid())
-                                        .flex_row().items_center().justify_between().w_full().min_w(0).h(26).px(6).gap(8).rounded(R_SM).overflow_hidden()
+                                        .flex_row().items_center().justify_between().w_full().min_w(0).h(28).px(8).gap(8).rounded(8).overflow_hidden()
+                                        .bg(if m.expanded { th.bg_surface } else { rgba(0, 0, 0, 0) })
                                         .hover(th.bg_hover).pressed(th.bg_active).on_click(ACT_TOGGLE_MSG_BASE + m.id), str("Tool: ", m_title, " ", m_body)) { u5, trw =>
                                         let _ = u5.container(trw, kgpui::div(uid()).flex_row().items_center().gap(7).flex_1().min_w(0)) { u6, l =>
-                                            let _ = el_icon(u6, l, ICON_TERMINAL, 12, th.ink_faint);
-                                            let _ = el_nowrap(u6, l, m_title, FS_SMALL, th.ink_muted, 500);
-                                            let _ = el_label_grow(u6, l, m_body, FS_MONO, th.ink_secondary, 400);
+                                            let _ = el_icon(u6, l, ICON_TERMINAL, 13, th.ink_muted);
+                                            let _ = el_nowrap(u6, l, m_title, FS_SMALL, th.ink_primary, 500);
+                                            let _ = el_label_grow(u6, l, m_body, FS_MONO, th.ink_muted, 400);
                                         };
-                                        if m_meta.len > 0 {
-                                            let meta_col = if m_meta[0] == '+' { th.ready } else { th.ink_faint };
-                                            let _ = el_nowrap(u5, trw, m_meta, FS_SMALL, meta_col, 500);
-                                        }
+                                        let _ = u5.container(trw, kgpui::div(uid()).flex_row().items_center().gap(6).flex_shrink_0()) { u6, r =>
+                                            if m_meta.len > 0 {
+                                                let meta_col = if m_meta[0] == '+' { th.git_added } else if m_meta[0] == '-' { th.git_deleted } else { th.ink_faint };
+                                                let _ = el_nowrap(u6, r, m_meta, FS_XS, meta_col, 500);
+                                            }
+                                            let _ = el_icon(u6, r, if m.expanded { ICON_CHEVRON_DOWN } else { ICON_CHEVRON_RIGHT }, 11, th.ink_faint);
+                                        };
                                     };
                                     if m.expanded {
                                         let _ = u4.container(twrap, kgpui::div(uid())
-                                            .flex_col().w_full().min_w(0).px(12).py(8).rounded(R_MD)
+                                            .flex_col().w_full().min_w(0).px(12).py(9).rounded(8)
                                             .bg(th.code_bg).border_1().border_color(th.border_subtle)) { u5, det =>
                                             let det_line: u8[>..] = if m_meta.len > 0 { str(m_title, " · ", m_body, "  (", m_meta, ")") } else { str(m_title, " · ", m_body) };
-                                            let _ = el_text(u5, det, det_line, FS_MONO, th.ink_muted, 400, false);
+                                            let _ = el_text(u5, det, det_line, FS_MONO, th.ink_secondary, 400, false);
                                         };
                                     }
                                 };
@@ -185,17 +196,17 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                                 let blocked=perm==PermissionMode.PlanOnly;
                                 let title=if pending { m_title } else { tr(app.zh_locale,"本地命令","Local command") };
                                 let _ = u3.container(feed, kgpui::div(uid())
-                                    .flex_col().w_full().min_w(0).p(14).gap(10).rounded(12).overflow_hidden()
+                                    .flex_col().w_full().min_w(0).p(14).gap(10).rounded(14).overflow_hidden()
                                     .bg(th.bg_surface).border_1().border_color(if pending { th.border_strong } else { th.border_subtle })) { u4, card =>
                                     let _ = u4.container(card, kgpui::div(uid()).flex_row().items_center().justify_between().w_full().min_w(0).gap(6)) { u5, hdr =>
                                         let _ = u5.container(hdr, kgpui::div(uid()).flex_row().items_center().gap(7).flex_1().min_w(0)) { u6, l =>
                                             let _ = el_icon(u6, l, ICON_SHIELD, 15, if pending { th.amber } else { th.ink_muted });
-                                            let _ = el_label_grow(u6, l, title, FS_BODY, th.ink_primary, 500);
+                                            let _ = el_label_grow(u6, l, title, FS_BODY, th.ink_primary, 550);
                                         };
                                         let _=u5.child(hdr,kgpui::div(uid()).max_w(105).text_size(FS_SM).text_color(th.ink_muted).truncate(),m_meta);
                                     };
-                                    let _ = u4.container(card, kgpui::div(uid()).w_full().min_w(0).px(11).py(8).rounded(R_MD).bg(th.code_bg).border_1().border_color(th.border_subtle)) { u5, cb =>
-                                        let _ = el_text(u5, cb, m_body, FS_MONO, th.ink_primary, 400, false);
+                                    let _ = u4.container(card, kgpui::div(uid()).w_full().min_w(0).px(12).py(9).rounded(8).bg(th.code_bg).border_1().border_color(th.border_subtle)) { u5, cb =>
+                                        let _ = el_text(u5, cb, str("$ ", m_body), FS_MONO, th.ink_primary, 400, false);
                                     };
                                     if pending {
                                         if blocked {
@@ -251,11 +262,11 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                                 let is_streaming_here = is_streaming && str_eq(app.txt(m.timestamp), "streaming");
                                 let _ = u3.container(feed, kgpui::div(uid())
                                     .flex_col().w_full().min_w(0).gap(6).py(2)) { u4, blk =>
-                                    let _ = el_text(u4, blk, m_body, 15, th.ink_primary, 400, false);
+                                    let _ = u4.child(blk, kgpui::div(uid()).text_color(th.ink_primary).text_size(15).line_height(24).font_weight(400).text_left().min_w(0).whitespace_normal(), m_body);
                                     if is_streaming_here {
-                                        let _ = u4.container(blk, kgpui::div(uid()).flex_row().items_center().gap(7).pt(2)) { u5, st =>
-                                            let _ = el_spinner(u5, st, 12, th.codex_accent);
-                                            let _ = el_nowrap(u5, st, tr(app.zh_locale, "思考中...", "Working..."), FS_SMALL, th.ink_muted, 500);
+                                        let _ = u4.container(blk, kgpui::div(uid()).flex_row().items_center().gap(8).pt(2)) { u5, st =>
+                                            let _ = el_spinner(u5, st, 13, th.ink_secondary);
+                                            let _ = el_nowrap(u5, st, tr(app.zh_locale, "思考中…", "Thinking…"), FS_SMALL, th.ink_muted, 500);
                                         };
                                     } else if app.txt(m.timestamp).len > 0 && !str_eq(app.txt(m.timestamp), "now") {
                                         let stamp = app.txt(m.timestamp);

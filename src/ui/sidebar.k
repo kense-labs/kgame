@@ -123,14 +123,19 @@ fn sidebar_chat(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,s:SessionI
 }
 
 fn sidebar_footer(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
+    let acc_open = grok_pop.kind == GROK_POP_ACCOUNT;
+    let filt_open = grok_pop.kind == GROK_POP_SIDEBAR;
+    let filt_active = app.sidebar_chat_filter != 0 || !app.sidebar_show_projects;
+    let bar_col = if filt_active { th.codex_accent } else if filt_open { th.ink_primary } else { th.ink_muted };
     let _=ui.container(parent,kgpui::div(uid()).flex_row().items_center().w_full().h(52).pl(8).pr(7).flex_shrink_0()) { u,ft =>
         let _=u.container(ft,kgpui::div(SIDEBAR_TOOLS+3).flex_row().items_center().gap(8).h(36).pl(6).pr(4).flex_1().min_w(0)
-            .rounded(8).hover(th.bg_hover).pressed(th.bg_active).on_click(ACT_NAV_WORKSPACE),"Kwork Home") { v,row =>
+            .rounded(8).bg(if acc_open { th.bg_active } else { rgba(0,0,0,0) }).hover(th.bg_hover).pressed(th.bg_active)
+            .aria_expanded(acc_open).on_click(ACT_GROK_ACCOUNT),"Kwork Home") { v,row =>
             let _=v.container(row,kgpui::div(uid()).w(24).h(24).flex_shrink_0().rounded_full()
                 .bg(if th.dark { c_rgb(0x20302f) } else { c_rgb(0xdcece9) }).items_center().justify_center()) { a,avatar =>
                 let _=el_nowrap(a,avatar,"K",11,if th.dark { c_rgb(0x8cd5c7) } else { c_rgb(0x24685c) },500);
             };
-            let _=el_label_grow(v,row,"Kwork",14,th.ink_secondary,418);
+            let _=el_label_grow(v,row,"Kwork",14,if acc_open { th.ink_primary } else { th.ink_secondary },418);
         };
         let _=u.container(ft,kgpui::div(SIDEBAR_FOOT_TOOLS).flex_row().items_center().gap(2).flex_shrink_0()
             .opacity(if app.top_view==TopView.Tasks { 1 } else { app.motion.project_tools.strength })) { v,row =>
@@ -138,9 +143,10 @@ fn sidebar_footer(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
             let _=el_icon_btn(v,row,ICON_CROSSHAIR,th,ACT_REVEAL_CURRENT,false,24,14,"Reveal Current Workspace",SIDEBAR_TOOLS+11);
         };
         let _=u.container(ft,kgpui::div(SIDEBAR_TOOLS+4).w(28).h(28).flex_col().items_center().justify_center().gap(3).flex_shrink_0()
-            .rounded(7).hover(th.bg_hover).pressed(th.bg_active).on_click(ACT_NAV_SETTINGS),"Settings") { v,settings =>
+            .rounded(7).bg(if filt_open { th.bg_active } else { rgba(0,0,0,0) }).hover(th.bg_hover).pressed(th.bg_active)
+            .aria_expanded(filt_open).on_click(ACT_GROK_SIDEBAR),"Settings") { v,settings =>
             for w in [12,8,3] {
-                let _=v.child(settings,kgpui::div(uid()).w(w).h(1.25).rounded_full().bg(th.ink_muted));
+                let _=v.child(settings,kgpui::div(uid()).w(w).h(1.25).rounded_full().bg(bar_col));
             }
         };
     };
@@ -194,10 +200,11 @@ fn build_left_sidebar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: The
             let actions=[ACT_NEW_KAR_SESSION,ACT_NAV_AUTOMATIONS,ACT_NAV_SETTINGS];
             let icons=[ICON_NEW_CHAT,ICON_AGENT_TASK,ICON_CUSTOMIZE];
             for i in 0..3 {
-                let on=if i==0 { empty } else if i==1 { app.top_view==TopView.Automations } else { false };
+                let on=if i==0 { empty } else if i==1 { app.top_view==TopView.Automations } else { app.top_view==TopView.Settings };
+                let ic_col=if on { th.ink_primary } else if th.dark { c_rgb(0xa8a8a8) } else { th.ink_muted };
                 let _=v.container(nav,sidebar_row(SIDEBAR_TOOLS+5+i,th,on).on_click(actions[i]),labels[i]) { a,row =>
-                    sidebar_icon(a,row,icons[i],if th.dark { c_rgb(0xb1b1b1) } else { th.ink_muted });
-                    let _=el_label_grow(a,row,titles[i],14,if on { th.accent_bg } else { th.ink_secondary },418);
+                    sidebar_icon(a,row,icons[i],ic_col);
+                    let _=el_label_grow(a,row,titles[i],14,if on { th.accent_bg } else { th.ink_secondary },if on { 500 } else { 418 });
                 };
             }
         };
@@ -205,35 +212,54 @@ fn build_left_sidebar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: The
         // A shared scroll region keeps both lists reachable on short windows.
         let _=u.container(sb,kgpui::div(9001).track_scroll(app.sidebar_scroll)
             .flex_col().flex_1().min_h(0).w_full().pl(8).pr(2.5).pb(12).overflow_hidden()) { v,sc =>
-            let _=v.container(sc,kgpui::div(uid()).flex_row().items_center().w_full().h(32).pl(10).pr(4).flex_shrink_0()) { a,head =>
-                let _=el_label_grow(a,head,tr(app.zh_locale,"项目","Projects"),13,th.ink_muted,500);
-                let _=a.container(head,kgpui::div(PROJECT_TOOLS).flex_row().items_center().gap(2).flex_shrink_0()
-                    .opacity(if app.top_view==TopView.Worktrees { 1 } else { app.motion.project_tools.strength })) { b,acts =>
-                    let _=el_icon_btn(b,acts,ICON_SLIDERS,th,ACT_NAV_WORKTREES,app.top_view==TopView.Worktrees,24,15,"Worktrees Board",SIDEBAR_TOOLS+12);
-                    let _=el_icon_btn(b,acts,ICON_FOLDER_PLUS,th,ACT_OPEN_FOLDER,false,24,15,"Open Folder",SIDEBAR_TOOLS+13);
-                    let _=el_icon_btn(b,acts,ICON_PLUS,th,ACT_OPEN_CREATE_MODAL,false,24,15,"Create Worktree",SIDEBAR_TOOLS+14);
+            if app.sidebar_show_projects {
+                let _=v.container(sc,kgpui::div(uid()).flex_row().items_center().w_full().h(32).pl(10).pr(4).flex_shrink_0()) { a,head =>
+                    let _=el_label_grow(a,head,tr(app.zh_locale,"项目","Projects"),13,th.ink_muted,500);
+                    let _=a.container(head,kgpui::div(PROJECT_TOOLS).flex_row().items_center().gap(2).flex_shrink_0()
+                        .opacity(if app.top_view==TopView.Worktrees { 1 } else { app.motion.project_tools.strength })) { b,acts =>
+                        let _=el_icon_btn(b,acts,ICON_SLIDERS,th,ACT_NAV_WORKTREES,app.top_view==TopView.Worktrees,24,15,"Worktrees Board",SIDEBAR_TOOLS+12);
+                        let _=el_icon_btn(b,acts,ICON_FOLDER_PLUS,th,ACT_OPEN_FOLDER,false,24,15,"Open Folder",SIDEBAR_TOOLS+13);
+                        let _=el_icon_btn(b,acts,ICON_PLUS,th,ACT_OPEN_CREATE_MODAL,false,24,15,"Create Worktree",SIDEBAR_TOOLS+14);
+                    };
                 };
-            };
-            let _=v.container(sc,kgpui::div(uid()).flex_col().gap(1).w_full().flex_shrink_0()) { a,projects =>
-                if app.projects.len==0 {
-                    let _=a.container(projects,sidebar_row(SIDEBAR_TOOLS+8,th).on_click(ACT_OPEN_FOLDER),"Add project") { b,row =>
-                        sidebar_icon(b,row,ICON_PLUS,th.ink_faint);
-                        let _=el_label_grow(b,row,tr(app.zh_locale,"新建项目","New project"),14,th.ink_muted,418);
+                let _=v.container(sc,kgpui::div(uid()).flex_col().gap(1).w_full().flex_shrink_0()) { a,projects =>
+                    if app.projects.len==0 {
+                        let _=a.container(projects,sidebar_row(SIDEBAR_TOOLS+8,th).on_click(ACT_OPEN_FOLDER),"Add project") { b,row =>
+                            sidebar_icon(b,row,ICON_PLUS,th.ink_faint);
+                            let _=el_label_grow(b,row,tr(app.zh_locale,"新建项目","New project"),14,th.ink_muted,418);
+                        };
+                    }
+                    for proj in app.projects { sidebar_project(a,projects,app,th,proj); }
+                };
+            }
+            let _=v.container(sc,kgpui::div(uid()).flex_row().items_center().w_full().h(32).mt(if app.sidebar_show_projects { 12 } else { 0 }).pl(10).pr(4).gap(4).flex_shrink_0()) { a,head =>
+                let _=el_label_grow(a,head,tr(app.zh_locale,"聊天","Chats"),13,th.ink_muted,500);
+                if app.sidebar_chat_filter != 0 {
+                    let flbl = if app.sidebar_chat_filter == 1 { tr(app.zh_locale,"当前","Local") } else { tr(app.zh_locale,"未读","Active") };
+                    let _=a.container(head,kgpui::div(uid()).flex_row().items_center().h(20).px(6).gap(3).rounded_full()
+                        .bg(th.codex_accent_soft).hover(th.bg_hover).on_click(ACT_GROK_FILTER_ALL),"Clear chat filter") { b,pill =>
+                        let _=el_nowrap(b,pill,flbl,11,th.codex_accent,500);
+                        let _=el_icon(b,pill,ICON_CLOSE,9,th.codex_accent);
                     };
                 }
-                for proj in app.projects { sidebar_project(a,projects,app,th,proj); }
-            };
-            let _=v.container(sc,kgpui::div(uid()).flex_row().items_center().w_full().h(32).mt(12).pl(10).pr(4).flex_shrink_0()) { a,head =>
-                let _=el_label_grow(a,head,tr(app.zh_locale,"聊天","Chats"),13,th.ink_muted,500);
                 let _=el_icon_btn(a,head,ICON_FOLDER_PLUS,th,ACT_NEW_KAR_SESSION,false,24,15,"New session",SIDEBAR_TOOLS+15);
             };
             let _=v.container(sc,kgpui::div(uid()).flex_col().gap(1).w_full().min_w(0).flex_shrink_0()) { a,chats =>
+                var shown = 0;
                 for pass in 0..2 {
                     for i in app.sessions.len {
                         let s=app.sessions[app.sessions.len-1-i];
                         if (s.worktree_id==app.active_worktree_id)!=(pass==0) { continue; }
+                        if app.sidebar_chat_filter == 1 && s.worktree_id != app.active_worktree_id { continue; }
+                        if app.sidebar_chat_filter == 2 && !s.unread && s.status != AgentStatus.Working && s.status != AgentStatus.NeedsYou { continue; }
                         sidebar_chat(a,chats,app,th,s,current,empty);
+                        shown++;
                     }
+                }
+                if shown == 0 && app.sidebar_chat_filter != 0 {
+                    let _=a.container(chats,kgpui::div(uid()).flex_row().items_center().w_full().h(30).px(10)) { b,empty_row =>
+                        let _=el_nowrap(b,empty_row,tr(app.zh_locale,"无匹配的聊天","No matching chats"),FS_SMALL,th.ink_faint,400);
+                    };
                 }
             };
         };

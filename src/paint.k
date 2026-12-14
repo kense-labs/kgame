@@ -228,19 +228,31 @@ fn paint_custom_node(app: AppState&, book: FontBook&, th: Theme, scene: kgpui::S
     }
 
     if slot.kind == PAINT_SPINNER {
-        // Codex smooth luminous spinner: faint background track + rotating crisp arc
-        let r = max(2.2, min(box.w, box.h) / 2.0 - 1.5);
-        let cx = box.x + box.w / 2.0;
-        let cy = box.y + box.h / 2.0;
-        scene.draw(node.mask, kgpui::Rect { cx - r, cy - r, r * 2.0, r * 2.0 }, slot.color.ink, kgpui::Paint.Stroke { r, max(1.0, slot.val - 0.3) });
-        scene.commands[scene.commands.len - 1].opacity = 0.20;
-        var pts: kgpui::Point[>..] = [];
-        for i in 0..12 {
-            let ang = (i / 11.0) * 3.8;
-            pts.push(kgpui::Point { (cos(ang) * r) as f32, (sin(ang) * r) as f32 });
+        // Grok Build signature 3x3 DotGridLoader (`braille_3x3`: viewBox 10.5, cx/cy = 1.25 + idx*4, r = 1.125)
+        let side = min(box.w, box.h);
+        let ox = box.x + (box.w - side) * 0.5;
+        let oy = box.y + (box.h - side) * 0.5;
+        let scale = side / 10.5;
+        let dr = max(0.85, 1.125 * scale);
+        let frames: i64[8] = [480, 456, 201, 75, 15, 39, 294, 420];
+        let step_ms: i64 = 180;
+        let cycle = if app.reduced_motion { 0 } else { (app.motion.now_ms / step_ms) % 8 };
+        let next_f = (cycle + 1) % 8;
+        let sub: f32 = if app.reduced_motion { 0.0 } else { clamp(((app.motion.now_ms % step_ms) as f32) / (180.0 * 0.45), 0.0, 1.0) };
+        let m0 = frames[cycle];
+        let m1 = frames[next_f];
+        for row in 0..3 {
+            for col in 0..3 {
+                let bit = 8 - (row * 3 + col);
+                let on0: f32 = if ((m0 >> bit) & 1) != 0 { 1.0 } else { 0.0 };
+                let on1: f32 = if ((m1 >> bit) & 1) != 0 { 1.0 } else { 0.0 };
+                let act = on0 + (on1 - on0) * sub;
+                let cx = ox + (1.25 + col * 4.0) * scale;
+                let cy = oy + (1.25 + row * 4.0) * scale;
+                scene.draw(node.mask, kgpui::Rect { cx - dr, cy - dr, dr * 2.0, dr * 2.0 }, slot.color.ink, kgpui::Paint.Ellipse);
+                scene.commands[scene.commands.len - 1].opacity = 0.20 + act * 0.76;
+            }
         }
-        let period: f32 = if app.reduced_motion { 0.0 } else { 0.85 };
-        scene.path(node.mask, box, slot.color.ink, pts, slot.val, period);
         return true;
     }
 

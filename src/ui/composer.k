@@ -34,8 +34,9 @@ fn build_composer(ui:kgpui::Elements&,root:i64,app:AppState&,th:Theme,group:i64,
     let w=if entry { 608.0 } else { 764.0-156.0*phase };
     let available=min(w,pane_w-inset*2);
     let multi=si>=0 && app.sessions[si].multitask;
-    let plan=si>=0 && app.sessions[si].permission==PermissionMode.PlanOnly;
-    let tag=focused && (multi || plan);
+    let plan=si>=0 && active_plan(app.sessions[si]);
+    let restricted=si>=0 && app.sessions[si].permission==PermissionMode.PlanOnly;
+    let tag=focused && (multi || plan || restricted);
     let narrow_tag=available<394;
     let purple=if th.dark { c_rgb(0xad90ff) } else { c_rgb(0x6c48ca) };
     let yellow=if th.dark { c_rgb(0xf69f16) } else { c_rgb(0xa75e00) };
@@ -77,24 +78,30 @@ fn build_composer(ui:kgpui::Elements&,root:i64,app:AppState&,th:Theme,group:i64,
                 let _=r.container(foot,kgpui::div(uid()).flex_row().items_center().gap(4).flex_shrink_0()) { u6,left =>
                     let _=u6.container(left,kgpui::div(COMPOSER_PLUS+group).flex_row().items_center().justify_center()
                         .w(28).h(28).rounded_full().flex_shrink_0().bg(th.pill_bg).hover(th.pill_hover).pressed(th.pill_pressed)
-                        .on_click(if focused { ACT_COMPOSER_MENU } else { ACT_FOCUS_GROUP_BASE+group }),"Composer actions") { u7,pb =>
+                        .on_click(if focused { ACT_COMPOSER_MENU } else { ACT_COMPOSER_PANE+group }),"Composer actions") { u7,pb =>
                         let _=el_icon(u7,pb,ICON_PLUS,16,th.ink_muted);
                     };
                     if tag {
                         let color=if multi { purple } else { yellow };
                         let blend=if multi { mix } else { 1.0 };
+                        // Grok Build / ORCA: the Plan chip opens the permission menu.
+                        // Only the trailing × exits draft plan or multitask.
+                        let open=if multi { ACT_TASK_EXIT } else { ACT_REVIEW_PLAN_PERM };
+                        let dismiss=if multi { ACT_TASK_EXIT } else if plan { ACT_PLAN_MODE } else { 0 };
                         let _=u6.container(left,kgpui::div(9621).flex_row().items_center().gap(if narrow_tag { 4 } else { 6 })
                             .pl(if narrow_tag { 6 } else { 10 }).pr(4).h(28).rounded_full().bg(lerp_rgba(th.pill_bg,color,0.14*blend))
                             .hover(lerp_rgba(th.pill_hover,color,0.22)).pressed(th.pill_pressed)
-                            .on_click(if multi { ACT_TASK_EXIT } else { ACT_PLAN_MODE }),
-                            if multi { "Remove multitask mode" } else { "Review plan permissions" }) { a,pill =>
-                            let _=el_icon(a,pill,if multi { ICON_TASKS } else { ICON_PLAN },14,color);
+                            .on_click(open),
+                            if multi { "Remove multitask mode" } else if plan { "Review plan permissions" } else { "Review plan permissions" }) { a,pill =>
+                            let _=el_icon(a,pill,if multi { ICON_TASKS } else if plan { ICON_PLAN } else { ICON_SHIELD },14,color);
                             if !narrow_tag {
-                                let title=if multi { tr(zh,"多任务","Multitask") } else { tr(zh,"规划","Plan") };
+                                let title=if multi { tr(zh,"多任务","Multitask") } else if plan { tr(zh,"规划","Plan") } else { tr(zh,"仅规划","Plan only") };
                                 let _=el_nowrap(a,pill,title,14,color,500);
                             }
-                            let _=a.container(pill,kgpui::div(uid()).w(16).h(16).flex_shrink_0().items_center().justify_center().rounded_full()) { b,close =>
-                                let _=el_icon(b,close,ICON_CLOSE,12,color);
+                            let _=a.container(pill,el_maybe_click(kgpui::div(9622).w(16).h(16).flex_shrink_0().items_center().justify_center().rounded_full()
+                                .hover(lerp_rgba(th.pill_hover,color,0.28)).pressed(th.pill_pressed),dismiss),
+                                if dismiss==ACT_PLAN_MODE { "Remove plan mode" } else if dismiss==ACT_TASK_EXIT { "Remove multitask mode" } else { "" }) { b,close =>
+                                let _=el_icon(b,close,if multi || plan { ICON_CLOSE } else { ICON_CHEVRON_DOWN },12,color);
                             };
                         };
                     }
@@ -113,12 +120,12 @@ fn build_composer(ui:kgpui::Elements&,root:i64,app:AppState&,th:Theme,group:i64,
                         .rounded(6).flex_shrink_0().overflow_hidden().hover(th.pill_hover).pressed(th.pill_pressed)
                         .on_click(ACT_PANE_MODELS+group),"Select Model") { b,mb =>
                         let _=b.child(mb,kgpui::div(uid()).max_w(chip_max-26.0).text_color(th.ink_secondary)
-                            .text_size(14).font_weight(400).whitespace_nowrap().truncate(),label);
+                            .text_size(14).line_height(20).font_weight(418).whitespace_nowrap().truncate(),label);
                         let _=el_icon(b,mb,ICON_CHEVRON_DOWN,13,th.ink_muted);
                     };
                     if !call {
                         let _=a.container(right,kgpui::div(COMPOSER_MIC+group).w(28).h(28).rounded_full().items_center().justify_center()
-                            .hover(th.bg_hover).pressed(th.bg_active).on_click(if focused { DICTATE } else { ACT_FOCUS_GROUP_BASE+group }),"Dictate") { b,mic =>
+                            .hover(th.bg_hover).pressed(th.bg_active).on_click(if focused { DICTATE } else { ACT_MIC_PANE+group }),"Dictate") { b,mic =>
                             let _=el_icon(b,mic,ICON_MIC,17,th.ink_muted);
                         };
                     }
@@ -128,7 +135,7 @@ fn build_composer(ui:kgpui::Elements&,root:i64,app:AppState&,th:Theme,group:i64,
                     } else if !typed && !attached && !multi && !call {
                         let _=a.container(right,kgpui::div(COMPOSER_VOICE+group).w(28).h(28).rounded_full().items_center().justify_center()
                             .bg(th.accent_bg).hover(th.accent_hover).pressed(th.accent_pressed)
-                            .on_click(if focused { VOICE_OPEN } else { ACT_FOCUS_GROUP_BASE+group }),"Voice Chat") { b,btn =>
+                            .on_click(if focused { VOICE_OPEN } else { ACT_VOICE_PANE+group }),"Voice Chat") { b,btn =>
                             let _=el_icon(b,btn,ICON_WAVE,16,th.bg_composer);
                         };
                     } else {

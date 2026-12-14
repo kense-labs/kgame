@@ -53,10 +53,10 @@ fn main() {
     let down=shortcut("Down");
     let esc=shortcut("Escape");
     open_menu(app,0);
-    check(kwrok::composer_menu_tick(app,80) && kwrok::composer_menu.motion.value>0 &&
-        kwrok::composer_menu.motion.value<1,"200 ms fade");
-    let _=kwrok::composer_menu_tick(app,200);
-    check(kwrok::composer_menu.motion.value==1 && !kwrok::composer_menu_tick(app,210),"settle after 200 ms");
+    check(kwrok::composer_menu_tick(app,50) && kwrok::composer_menu.motion.value>0 &&
+        kwrok::composer_menu.motion.value<1,"100 ms fade");
+    let _=kwrok::composer_menu_tick(app,120);
+    check(kwrok::composer_menu.motion.value==1 && !kwrok::composer_menu_tick(app,130),"settle after 100 ms");
     layout(app,els,tree,state);
     let box=kwrok::element_rect(tree,kwrok::COMPOSER_MENU);
     check(box.x==302 && box.y==389 && box.w==608 && box.h<=320,"home menu bounds");
@@ -84,16 +84,21 @@ fn main() {
     check(!kwrok::composer_menu.open && app.sessions[0].multitask && app.streams.len==0,"multitask without launch");
     check(kwrok::handle_action(app,kwrok::ACT_COMPOSER_MENU,300) &&
         kwrok::handle_action(app,kwrok::ACT_COMPOSER_ITEM,340) && !app.sessions[0].multitask &&
-        app.sessions[0].permission==kwrok::PermissionMode.PlanOnly,"plan applies to the owner");
+        kwrok::active_plan(app.sessions[0]) && kwrok::local_permission(app.sessions[0])==kwrok::PermissionMode.PlanOnly &&
+        app.sessions[0].permission==kwrok::PermissionMode.AskBeforeEdits,"plan applies without overwriting the saved policy");
     open_menu(app,365);
     kwrok::editor_set(kwrok::ED_SEARCH,"权限");
     let _=kwrok::composer_menu_tick(app,390);
     check(kwrok::composer_menu.count==1 && kwrok::composer_menu.rows[0]==3,"AX search refresh");
     check(!kwrok::handle_action(app,kwrok::ACT_COMPOSER_ITEM,395),"reject stale filtered row");
     route(app,tree,[enter],400);
-    check(app.permission_menu_open && app.permission_index==2 && !kwrok::composer_menu.open &&
-        app.sessions[0].permission==kwrok::PermissionMode.PlanOnly,"permission opens without elevating");
+    check(app.permission_menu_open && app.permission_index==1 && !kwrok::composer_menu.open &&
+        kwrok::local_permission(app.sessions[0])==kwrok::PermissionMode.PlanOnly &&
+        app.sessions[0].permission==kwrok::PermissionMode.AskBeforeEdits,"permission opens without elevating");
     kwrok::close_popovers(app);
+    check(kwrok::handle_action(app,kwrok::ACT_PLAN_MODE,410) && !kwrok::active_plan(app.sessions[0]) &&
+        kwrok::local_permission(app.sessions[0])==kwrok::PermissionMode.AskBeforeEdits &&
+        app.active_editor_id==kwrok::ED_COMPOSER && kwrok::ed_composer.text=="保留草稿","exit plan restores the draft and policy");
     open_menu(app,450);
     kwrok::editor_set(kwrok::ED_SEARCH,"none-matches");
     route(app,tree,[down,up,enter],460);

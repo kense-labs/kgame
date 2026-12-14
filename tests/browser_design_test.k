@@ -1,0 +1,314 @@
+// Hidden KGPUI host, two disposable HTML documents, no provider or live site.
+import kgpui from "../vendor/kgpui";
+import kgpui.desktop;
+import kgpui.macos;
+import kgpui.macos_ime;
+import gfx;
+import ui from "../vendor/ui";
+import kwrok from "..";
+import std;
+import os;
+import math;
+
+var app=kwrok::AppState {..};
+var host=desktop::Host {..};
+var images=desktop::Images {..};
+var book=kwrok::FontBook {..};
+var tree=kgpui::Tree {..};
+var els=kgpui::Elements {..};
+var scene=kgpui::Scene {..};
+var scale:i64=1;
+
+fn check(ok:bool,why:const u8[:]) { if !ok { abort(why); } }
+fn now() -> i64 { clock_ns()/1000000 }
+fn mount() {
+    let t=now();
+    let _=kwrok::step_motion(app.motion,kwrok::build_motion_targets(app,t),t);
+    check(host.render_view(tree,els,kwrok::ui_fonts(book,scale)) { ui => kwrok::build_root_ui(ui,app); },"layout");
+    kwrok::layout_web(app,tree);
+}
+fn tick() {
+    kwrok::macos_idle_pump_runloop(0.015);
+    let _=kwrok::poll_web(app,now());
+    let _=kwrok::web_drain(app,images);
+}
+fn wait_page(title:const u8[:]) {
+    mount();
+    let ti=kwrok::find_tab_idx(app,app.web_tabs[0].tab);
+    for j in 0..350 {
+        tick();
+        if kwrok::web_design_ready(app.web_tabs[0]) && app.txt(app.tabs[ti].title)==title {
+            mount();
+            return;
+        }
+    }
+    abort(str("page not ready: ",title));
+}
+fn action_rect(action:i64) -> kgpui::Rect {
+    for t in tree.targets {
+        if !t.enabled || t.bounds.w<1 || t.bounds.h<1 || els.element_action(tree,t.id)!=action { continue; }
+        let b=t.bounds;
+        if els.element_action(tree,tree.hit_target(kgpui::Point {b.x+b.w/2,b.y+b.h/2}))==action { return b; }
+    }
+    abort(str("missing or obscured control ",action));
+}
+fn press(action:i64) {
+    let b=action_rect(action);
+    let x=b.x+b.w/2; let y=b.y+b.h/2;
+    let _=kgpui::dispatch(host.state,tree.targets,kgpui::Input {x:x,y:y,down:true,..});
+    let id=kgpui::dispatch(host.state,tree.targets,kgpui::Input {x:x,y:y,up:true,..});
+    let a=els.element_action(tree,id);
+    check(a==action,str("wrong button: ",a," instead of ",action));
+    check(kwrok::ui_action(app,a,now()),str("rejected control ",a));
+    mount();
+}
+fn design(cmd:i64) { press(kwrok::design_button(1,cmd)); }
+fn image_rect() -> kgpui::Rect {
+    let d=app.web_tabs[0].design;
+    let k=kwrok::design_frame(d);
+    check(d.active && k>=0 && d.frames[k].rgba.len>0,"missing frozen frame");
+    let f=d.frames[k];
+    let r=kwrok::element_rect(tree,kwrok::design_asset(f.serial));
+    check(r.w>80 && r.h>80 && abs(r.h*f.w/f.h-r.w)<1,"stretched or clipped snapshot");
+    r
+}
+fn capture(channel:i64) -> i64 {
+    press(kwrok::web_button(1,kwrok::WEB_DESIGN));
+    let request=app.web_tabs[0].design.request;
+    check(request>0 && !app.web_tabs[0].visible && kwrok::web_flag(app.web_tabs[0].view,"isHidden"),"native page not frozen");
+    for n in 0..350 {
+        tick();
+        if app.web_tabs[0].design.request==0 { break; }
+    }
+    mount();
+    let _=image_rect();
+    let d=app.web_tabs[0].design;
+    let f=d.frames[d.latest];
+    check(f.serial==request && f.w*f.h*4==f.rgba.len,"wrong image generation or dimensions");
+    check(f.zoom==110 && color_at(f,channel)>130 && color_at(f,(channel+1)%3)<100,
+        str("expected channel ",channel," at 110%, got ",f.zoom,"%: ",color_at(f,0),",",color_at(f,1),",",color_at(f,2)));
+    f.serial
+}
+fn drag(x:f32,y:f32,end_x:f32,end_y:f32) {
+    let r=image_rect();
+    let down=gfx::Event {kind:gfx::EVENT_MOUSE_BUTTON,down:true,button:gfx::MOUSE_LEFT,x:r.x+x*r.w,y:r.y+y*r.h,..};
+    let move=gfx::Event {kind:gfx::EVENT_MOUSE_MOTION,x:r.x+end_x*r.w,y:r.y+end_y*r.h,..};
+    let up=gfx::Event {kind:gfx::EVENT_MOUSE_BUTTON,button:gfx::MOUSE_LEFT,x:move.x,y:move.y,..};
+    for event in [down,move,up] {
+        check(kwrok::handle_shortcuts_and_events(app,host,tree,[event],false,now()),"selection pointer event");
+        mount();
+    }
+}
+fn save_note(text:const u8[:]) {
+    check(app.web_tabs[0].design.editing && app.active_editor_id==kwrok::ED_ADDRESS,"note text field not focused");
+    kwrok::editor_set(kwrok::ED_ADDRESS,text);
+    mount();
+    design(kwrok::DESIGN_SAVE);
+}
+fn color_at(f:kwrok::DesignFrame,channel:i64) -> i64 { f.rgba[((f.h/2)*f.w+f.w/4)*4+channel] }
+fn check_geometry() {
+    let a=kgpui::Rect {0.2,0.3,0.4,0.5};
+    let r=kgpui::Rect {0,0,320,420};
+    for j in 0..9 {
+        let p=kgpui::Point {a.x+a.w*(j%3)/2,a.y+a.h*(j/3)/2};
+        let mode=kwrok::design_drag_mode(a,p,r);
+        let expected=[5,4,6,1,kwrok::DESIGN_MOVE,2,9,8,10];
+        check(mode==expected[j],"incorrect resize handle");
+        let b=kwrok::design_drag_area(kwrok::DesignDrag {mode,p,a},kgpui::Point {0.99,0.99},r);
+        check(b.x+b.w<1.001 && b.y+b.h<1.001 && b.w*r.w>=11.99 && b.h*r.h>=11.99,"resize limits");
+    }
+    for k in [1,2] {
+        let f=kwrok::DesignFrame {w:k*320,h:k*420,..};
+        check(kwrok::design_crop(f,a)==kwrok::DesignCrop {64*k,126*k,128*k,210*k},"1x / 2x pixel conversion");
+    }
+    let url=app.put_txt("http://localhost/demo?omit-this=1#fragment");
+    check(kwrok::design_location(app,kwrok::DesignFrame {url:url,..})=="http://localhost/demo","draft URL filtering");
+    // Only the interior pixels belong in the downsampled image.
+    var src:u8[>..]=[];
+    for y in 40 {
+        for x in 60 {
+            let red:u8=if x<10 || x>=50 || y<10 || y>=30 { 255 } else { 0 };
+            src.append([red,0,75,255]);
+        }
+    }
+    let f=kwrok::DesignFrame {w:60,h:40,rgba:src[..],..};
+    var png:u8[>..]=[];
+    check(kwrok::design_png(f,kwrok::DesignCrop {10,10,40,20},9000,png),"scaled crop");
+    var rgba:u8[>..<]=[];
+    let w,h,ok=kgpui::decode_png(rgba,png);
+    check(ok && w<40 && h<20 && w==h*2,"incorrectly scaled crop");
+    for j in w*h { check(rgba[j*4]==0 && rgba[j*4+2]==75,"scaled crop sampled an adjacent pixel"); }
+}
+fn check_crop(f:kwrok::DesignFrame,a:kgpui::Rect,index:i64) {
+    let c=kwrok::design_crop(f,a);
+    let file=app.attachments[index];
+    check(file.ready && file.image && file.message<0 && file.worktree==7 && file.sid==9,"wrong attachment owner");
+    var pixels:u8[>..<]=[];
+    let w,h,ok=kgpui::decode_png(pixels,file.data);
+    check(ok && c.w==w && c.h==h,"crop size");
+    for y in h {
+        let start=((c.y+y)*f.w+c.x)*4;
+        check(pixels[y*w*4..(y+1)*w*4]==f.rgba[start..start+w*4],"crop contains UI chrome or wrong image");
+    }
+}
+fn main() {
+    check_geometry();
+    check(host.open("Browser design test",1120,720,false,true),"hidden Metal host");
+    defer host.close(images);
+    host.pixel_scale=max(1.0,gfx::pixel_density());
+    scale=max(1,round(host.pixel_scale) as! i64);
+    kwrok::load_system_fonts(book);
+    let _=kwrok::upload_icon_atlas(images);
+    var home:u8[>..]=[];
+    check(env("HOME",home),"isolated HOME");
+    let root=str(home,"/browser-design-",time_ns());
+    check(make_dir(root),"fixture directory");
+    defer delete_dir(root);
+    let one=str(root,"/one.html"); let two=str(root,"/two.html");
+    check(write_file(one,"<!doctype html><meta charset='utf-8'><title>Red</title><style>body{margin:0;background:#cf3227}div{margin-top:175vh;height:150vh;background:#249b43;display:grid;place-items:center}span{position:absolute;left:25vw;top:24vh;color:white}</style><span>Test region</span><div>LowerTarget</div>"),"fixture A");
+    defer delete_file(one);
+    check(write_file(two,"<!doctype html><title>Blue</title><body style='background:#2242d2'>"),"fixture B");
+    defer delete_file(two);
+    defer kwrok::release_web(app);
+    defer kwrok::release_attachments(app);
+    kwrok::init_editors();
+    app.viewport_w=1120;
+    app.viewport_h=720;
+    app.active_worktree_id=7;
+    app.zh_locale=true;
+    app.reduced_motion=true;
+    app.native_titlebar_active=true;
+    app.sidebar_open=false;
+    app.right_sidebar_open=false;
+    app.web_enabled=true;
+    app.split_layout=kwrok::SplitLayout.SplitHorizontal;
+    app.split_ratio=0.5;
+    kwrok::init_motion(app.motion,false,244,false,296);
+    app.worktrees.push(kwrok::WorktreeInfo {id:7,path:app.put_txt(root),..});
+    app.worktrees.push(kwrok::WorktreeInfo {id:8,path:app.put_txt(home),..});
+    app.sessions.push(kwrok::SessionInfo {id:9,worktree_id:7,title:app.put_txt("Draft 9"),..});
+    app.sessions.push(kwrok::SessionInfo {id:10,worktree_id:8,draft:app.put_txt("Untouched"),title:app.put_txt("Other"),..});
+    let chat=kwrok::ensure_pane_tab(app,0,kwrok::PaneKind.Chat,"Draft 9",kwrok::ProviderKind.OpenAI,9,-1);
+    kwrok::editor_set(kwrok::ED_COMPOSER,"保留草稿");
+    let _=kwrok::ed_composer.select_range(0,2);
+    check(kwrok::web_new(app,1,"one.html",now()),"create browser");
+    let tid=app.active_tab_g1;
+    wait_page("Red");
+    press(kwrok::web_button(1,kwrok::WEB_MORE));
+    press(kwrok::web_button(1,kwrok::WEB_ZOOM_IN));
+    press(kwrok::web_button(1,kwrok::WEB_MORE));
+    for n in 0..8 { tick(); }
+    press(kwrok::web_button(1,kwrok::WEB_DESIGN));
+    let abandoned=app.web_tabs[0].design.request;
+    design(kwrok::DESIGN_EXIT);
+    mount();
+    let first=capture(0);
+    check(abandoned>0 && abandoned!=first,"a cancelled request became the next snapshot");
+    check(host.begin_frame(tree,[]) && kwrok::render_kwrok_frame(host,tree,els,scene,images,book,app,0.1,scale),"Metal frame");
+    let view=image_rect();
+    let screen=gfx::screen_size();
+    let rgba=gfx::read_pixels(gfx::screen());
+    let offset=(((view.y+view.h/2)*host.pixel_scale) as! i64*screen.x+((view.x+view.w/4)*host.pixel_scale) as! i64)*4;
+    check(rgba[offset]>150 && rgba[offset+1]<100,"Metal did not show the frozen image");
+    let esc=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Escape") as i32,down:true,..};
+    let down=gfx::Event {kind:gfx::EVENT_MOUSE_BUTTON,down:true,button:gfx::MOUSE_LEFT,x:view.x+20,y:view.y+20,..};
+    check(kwrok::handle_shortcuts_and_events(app,host,tree,[down,esc],false,now()) &&
+        app.web_tabs[0].design.active && app.web_tabs[0].design.drag.mode==0 && !app.web_tabs[0].design.editing,"Escape did not cancel drag");
+    drag(0.48,0.44,0.12,0.14);
+    let area=app.web_tabs[0].design.draft.area;
+    check(abs(area.x-0.12)<0.001 && abs(area.w-0.36)<0.001,"reverse drag");
+    drag(0.30,0.29,0.34,0.32);
+    drag(0.52,0.47,0.63,0.54);
+    check(abs(app.web_tabs[0].design.draft.area.w-0.47)<0.002,"move and resize region");
+    let enter=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Return") as i32,down:true,..};
+    let pre=gfx::Event {kind:desktop::PREEDIT,..};
+    check(kwrok::dispatch_input(app,host,tree,[pre,enter],[desktop::Mark {0,0,3,3,0}],"zhb",false,now()) &&
+        kwrok::ed_address.composing && app.web_tabs[0].design.count==0,"IME prematurely submitted");
+    kwrok::editor_set(kwrok::ED_ADDRESS,"改标题");
+    check(kwrok::handle_shortcuts_and_events(app,host,tree,[enter],false,now()) && app.web_tabs[0].design.count==1 &&
+        app.txt(app.web_tabs[0].url)=="one.html" && !app.web_tabs[0].pending,"Return unexpectedly navigated");
+    mount();
+    design(kwrok::DESIGN_PICK);
+    save_note("对齐标题");
+    let saved=app.web_tabs[0].design.notes[0].area;
+    drag(0.8,0.78,0.8,0.78);
+    kwrok::editor_set(kwrok::ED_ADDRESS,"不要加入");
+    check(kwrok::select_tab(app,chat,now()) && kwrok::ed_address.text.len==0 && kwrok::select_tab(app,tid,now()),"park active mark");
+    mount();
+    design(kwrok::DESIGN_FOCUS);
+    check(kwrok::ed_address.text=="不要加入" && app.txt(app.web_tabs[0].draft)=="one.html","note leaked into address draft");
+    save_note("不要加入");
+    design(kwrok::DESIGN_VIEWPORT);
+    save_note("待删除");
+    app.split_ratio=0.89;
+    mount();
+    let narrow=image_rect();
+    check(narrow.w<=330 && app.web_tabs[0].design.notes[0].area==saved,"narrow pane changed mark");
+    design(kwrok::DESIGN_QUEUE);
+    design(kwrok::DESIGN_DELETE+2);
+    design(kwrok::DESIGN_ALL);
+    check(kwrok::design_selected(app.web_tabs[0].design)==0 &&
+        !kwrok::ui_action(app,kwrok::design_button(1,kwrok::DESIGN_ATTACH),now()),"empty selection changed draft");
+    design(kwrok::DESIGN_ALL);
+    design(kwrok::DESIGN_TOGGLE+1);
+    check(app.web_tabs[0].design.count==2 && kwrok::design_selected(app.web_tabs[0].design)==1,"queue choices");
+    check(kwrok::handle_shortcuts_and_events(app,host,tree,[esc],false,now()) &&
+        app.web_tabs[0].design.active && !app.web_tabs[0].design.queue,"Escape closed more than the queue");
+    mount();
+    design(kwrok::DESIGN_EXIT);
+    check(app.web_tabs[0].visible && !app.web_tabs[0].design.active && app.attachments.len==0 && kwrok::ed_composer.text=="保留草稿","exit was not local");
+    kwrok::out_line("PASS native WebKit freeze, Metal pixels, 110% zoom, reverse drag, eight handles, IME, edit, delete and narrow queue");
+
+    app.split_ratio=0.5;
+    mount();
+    check(kwrok::web_find_text(app.web_tabs[0],"LowerTarget",false),"scroll via native page search");
+    for n in 0..80 { tick(); if n>28 && app.web_tabs[0].found==1 { break; } }
+    let lower=capture(1);
+    check(lower!=first,"fresh viewport did not follow scroll");
+    check(kwrok::element_rect(tree,kwrok::design_button(1,kwrok::DESIGN_PICK)).w==0,"mark overlaid a new viewport");
+    design(kwrok::DESIGN_EXIT);
+    check(kwrok::web_navigate(app,0,"two.html",now()),"navigate");
+    wait_page("Blue");
+    let other=capture(2);
+    design(kwrok::DESIGN_QUEUE);
+    design(kwrok::DESIGN_PICK);
+    check(kwrok::element_rect(tree,kwrok::design_asset(first)).w>100 && kwrok::ed_address.text=="对齐标题","review did not restore original image");
+    design(kwrok::DESIGN_CANCEL);
+    drag(0.1,0.2,0.25,0.39);
+    save_note("按钮改为蓝色");
+    let blue_area=app.web_tabs[0].design.notes[2].area;
+    let disk=kwrok::serialize_state_json(app);
+    check(!kwrok::str_contains_ci(disk,"对齐标题") && !kwrok::str_contains_ci(disk,"不要加入"),"annotation persisted");
+    app.active_worktree_id=8;
+    check(!kwrok::ui_action(app,kwrok::design_button(1,kwrok::DESIGN_ATTACH),now()) && app.attachments.len==0,"cross-tree handoff");
+    app.active_worktree_id=7;
+    // Fail the second image after queueing the first. The user's text,
+    // queue choices and attachments must be unchanged on a rejected batch.
+    app.file_serial=999998;
+    design(kwrok::DESIGN_ATTACH);
+    check(app.attachments.len==0 && kwrok::ed_composer.text=="保留草稿" && kwrok::current_web(app)==0 &&
+        kwrok::design_selected(app.web_tabs[0].design)==2,"partial handoff on attachment failure");
+    app.file_serial=0;
+    design(kwrok::DESIGN_ATTACH);
+    check(app.composer_session==9 && app.focused_group==0 && app.active_editor_id!=kwrok::ED_COMPOSER && app.attachments.len==2,"handoff destination");
+    let draft=kwrok::ed_composer.text[..];
+    check(kwrok::str_starts_with(draft,"保留草稿") && kwrok::str_contains_ci(draft,"对齐标题") && kwrok::str_contains_ci(draft,"按钮改为蓝色") &&
+          kwrok::str_contains_ci(draft,"one.html") && kwrok::str_contains_ci(draft,"two.html") && kwrok::str_contains_ci(draft,"110%") &&
+          !kwrok::str_contains_ci(draft,"不要加入") && !kwrok::str_contains_ci(draft,"待删除") && !kwrok::str_contains_ci(draft,root),"wrong notes or source data");
+    for n in 0..600 {
+        let _=kwrok::attachment_poll(app,images,now());
+        if app.file_job.worker<0 { break; }
+        tick();
+    }
+    check(app.attachments.len==2 && app.file_job.worker<0,"attachment worker rejected a crop");
+    check_crop(app.web_tabs[0].design.frames[app.web_tabs[0].design.notes[0].frame],saved,0);
+    check_crop(app.web_tabs[0].design.frames[app.web_tabs[0].design.notes[2].frame],blue_area,1);
+    check(app.messages.len==0 && app.streams.len==0 && app.txt(app.sessions[1].draft)=="Untouched","sent content or changed other session");
+    kwrok::release_web(app);
+    let _=kwrok::web_drain(app,images);
+    for serial in [abandoned,first,lower,other] {
+        let texture=images.assets.get(kwrok::design_asset(serial));
+        if texture { abort("design texture retained after closing tab"); }
+    }
+    kwrok::out_line("PASS scroll and navigation isolation, exact cropped PNG rows, selective local draft, no send, GPU retirement");
+}

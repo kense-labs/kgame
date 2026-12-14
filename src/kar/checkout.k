@@ -1,0 +1,248 @@
+namespace kwrok;
+import kgpui;
+import os;
+import std;
+
+// Checkout and provider execution have separate lifetimes. Never fall back
+// to a shared cwd when a requested worktree cannot be created.
+enum CheckoutPhase { Queued, Creating, Cancelled, Failed, Started, Recovered }
+struct Checkout {
+    id:i64, group:i64, parent:i64, source:i64, project:i64,
+    base:Span, branch:Span, path:Span, prompt:Span,
+    backend:i64, model:Span, endpoint:Span, permission:PermissionMode,
+    phase:CheckoutPhase=CheckoutPhase.Queued,
+    target:i64= -1, pid:i64= -1, started:i64=0,
+    out_done:bool=false,err_done:bool=false,cancel:bool=false,reason:Span,
+}
+
+let ACT_ISOLATE_TASKS:i64=4500;
+let ACT_SHARE_TASKS:i64=4501;
+let ACT_CANCEL_CHECKOUT:i64=26000000;
+let ACT_RECOVER_CHECKOUT:i64=27000000;
+let ACT_END_CHECKOUT:i64=28000000;
+
+fn checkout_head(dir:const u8[:]) -> u8[>..] {
+    var out:u8[>..]=[];
+    var err:u8[>..]=[];
+    if run_cmd_sync(["/usr/bin/git","rev-parse","--verify","HEAD^{commit}"],dir,out,err,1500)!=0 { return str(""); }
+    let head=trim_slice(out);
+    if (head.len!=40 && head.len!=64) || !tree_commit_id(head) { return str(""); }
+    str(head)
+}
+
+fn prepare_task_scope(app:AppState&,p:TaskPreview&) {
+    let wi=find_worktree_idx(app,p.worktree);
+    if wi<0 { return; }
+    let pi=find_project_idx(app,app.worktrees[wi].project_id);
+    if pi<0 || !app.projects[pi].is_git { return; }
+    p.project=app.projects[pi].id;
+    p.isolated=true;
+    let base=checkout_head(app.txt(app.worktrees[wi].path));
+    if base.len>0 { p.base=app.put_txt(base); }
+}
+
+fn checkout_pending(job:Checkout) -> bool {
+    job.phase==CheckoutPhase.Queued || job.phase==CheckoutPhase.Creating
+}
+fn checkout_count(app:AppState&) -> i64 {
+    var count=0;
+    for j in app.checkouts { if checkout_pending(j) { count++; } }
+    count
+}
+fn queue_task_checkouts(app:AppState&,p:TaskPreview,now:i64) -> bool {
+    let wi=find_worktree_idx(app,p.worktree);
+    let pi=find_project_idx(app,p.project);
+    if wi<0 || pi<0 || app.worktrees[wi].project_id!=p.project || p.base.len==0 ||
+       !app.projects[pi].is_git || checkout_head(app.txt(app.worktrees[wi].path))!=app.txt(p.base) {
+        app.task_preview=TaskPreview {..};
+        app.active_editor_id=ED_COMPOSER;
+        show_toast(app,tr(app.zh_locale,"起始提交已变更，请重新确认任务","Base commit changed. Review the tasks again."),true,now);
+        return true;
+    }
+    let group=alloc_id(app);
+    let stamp=time_ns();
+    let root=str(app.txt(app.projects[pi].path));
+    for i in p.count {
+        // Do not publish prompt text in a Git ref, directory name or argv.
+        let branch=str("kwork/task-",stamp,"-",i+1);
+        let dest=tree_destination(root,branch);
+        app.checkouts.push(Checkout {
+            id:alloc_id(app),group:group,parent:p.owner,source:p.worktree,project:p.project,
+            base:p.base,branch:app.put_txt(branch),path:app.put_txt(dest),prompt:app.put_txt(task_line(p,i)),
+            backend:p.backend,model:p.model,endpoint:p.endpoint,permission:p.permission,..
+        });
+    }
+    dock_composer(app,p.owner,now);
+    app.messages.push(ChatMsg {id:group,session_id:p.owner,kind:MsgKind.SystemNote,provider:backend_to_provider(p.backend),
+        title:app.put_txt(tr(app.zh_locale,"并行任务","Parallel tasks")),meta:p.model,expanded:true,task_group:group,..});
+    app.task_preview=TaskPreview {..};
+    app.active_editor_id=ED_COMPOSER;
+    editor_set(ED_COMPOSER,"");
+    true
+}
+
+fn checkout_current(app:AppState&,job:Checkout) -> bool {
+    let wi=find_worktree_idx(app,job.source);
+    let pi=find_project_idx(app,job.project);
+    let si=find_session_idx(app,job.parent);
+    if wi<0 || pi<0 || si<0 || !app.projects[pi].is_git || app.worktrees[wi].project_id!=job.project { return false; }
+    let s=app.sessions[si];
+    s.worktree_id==job.source && local_permission(s)==job.permission && job.permission!=PermissionMode.PlanOnly &&
+        backend_is_ready(app,job.backend) && chat_backend(app,s.id)==job.backend &&
+        menu_model(app,s.id,job.backend)==app.txt(job.model) && task_endpoint(app,job.backend)==app.txt(job.endpoint)
+}
+fn checkout_failed(app:AppState&,i:i64,why:const u8[:]) {
+    app.checkouts[i].phase=CheckoutPhase.Failed;
+    app.checkouts[i].reason=app.put_txt(why);
+}
+fn begin_checkout(app:AppState&,i:i64,now:i64) {
+    let j=app.checkouts[i];
+    let pi=find_project_idx(app,j.project);
+    let zh=app.zh_locale;
+    if pi<0 || !checkout_current(app,j) {
+        checkout_failed(app,i,tr(zh,"任务配置已变更，未启动","Task configuration changed. Not started."));
+        return;
+    }
+    let path=app.txt(j.path);
+    let parent=path_dirname(path);
+    if stat_kind(path,false)!=0 || !make_dir(parent) || stat_kind(parent,false)!=2 {
+        checkout_failed(app,i,tr(zh,"无法创建独立目录","Cannot create an isolated folder"));
+        return;
+    }
+    var argv:u8[>..]=[];
+    for arg in ["/usr/bin/git","worktree","add","--quiet","-b",app.txt(j.branch),"--",path,app.txt(j.base)] { argv_push(argv,arg); }
+    argv_finish(argv);
+    let pid=proc_spawn_ex(argv,app.txt(app.projects[pi].path),"",true,"",true,true);
+    if pid<0 { checkout_failed(app,i,tr(zh,"无法启动 Git","Cannot start Git")); return; }
+    app.checkouts[i].phase=CheckoutPhase.Creating;
+    app.checkouts[i].pid=pid;
+    app.checkouts[i].started=now;
+}
+fn finish_checkout(app:AppState&,i:i64,now:i64) {
+    let job=app.checkouts[i];
+    let zh=app.zh_locale;
+    var dir:u8[>..]=[];
+    var branch:u8[>..]=[];
+    if stat_kind(app.txt(job.path),false)!=2 || !realpath(app.txt(job.path),dir) ||
+       !git_branch_for_dir(dir,branch) || branch!=app.txt(job.branch) || checkout_head(dir)!=app.txt(job.base) {
+        checkout_failed(app,i,tr(zh,"无法核对工作树和起始提交","Cannot verify the checkout and its base"));
+        return;
+    }
+    let id=alloc_id(app);
+    app.worktrees.push(WorktreeInfo {id:id,project_id:job.project,name:job.branch,branch:job.branch,path:app.put_txt(dir),..});
+    app.checkouts[i].target=id;
+    // Let Git finish an already-started checkout on cancellation. Never
+    // remove a checkout behind the user's back, even after a launch error.
+    if job.cancel { app.checkouts[i].phase=CheckoutPhase.Cancelled; return; }
+    if !checkout_current(app,job) {
+        checkout_failed(app,i,tr(zh,"任务配置已变更，未发送","Task settings changed. Not sent."));
+        return;
+    }
+    let p=TaskPreview {owner:job.parent,worktree:id,backend:job.backend,model:job.model,endpoint:job.endpoint,permission:job.permission,..};
+    let prompt=str(app.txt(job.prompt));
+    if !launch_task(app,p,job.group,prompt,dir,now) {
+        checkout_failed(app,i,tr(zh,"工作树已保留，任务未启动","Checkout kept. Task not started."));
+        return;
+    }
+    app.checkouts[i].phase=CheckoutPhase.Started;
+}
+fn poll_checkout(app:AppState&,i:i64,now:i64) -> bool {
+    let pid=app.checkouts[i].pid;
+    if pid<0 { return false; }
+    let timeout=now-app.checkouts[i].started>120000;
+    if timeout { let _=proc_kill(pid,15); }
+    for _ in 0..4 {
+        let flags=proc_poll(pid,0);
+        if flags<=0 { break; }
+        if !app.checkouts[i].out_done && (flags & 1)!=0 {
+            var out:u8[>..]=[];
+            if proc_read_out(pid,out,16384)<=0 { app.checkouts[i].out_done=true; }
+        }
+        if !app.checkouts[i].err_done && (flags & 2)!=0 {
+            var err:u8[>..]=[];
+            if proc_read_err(pid,err,16384)<=0 { app.checkouts[i].err_done=true; }
+            else if app.checkouts[i].reason.len==0 && kgpui::valid_utf8(err) {
+                let line=trim_slice(err);
+                app.checkouts[i].reason=app.put_txt(line[..utf8_limit(line,240)]);
+            }
+        }
+        if app.checkouts[i].out_done && app.checkouts[i].err_done { break; }
+    }
+    if !app.checkouts[i].out_done || !app.checkouts[i].err_done { return false; }
+    let code=proc_wait(pid);
+    proc_close(pid);
+    app.checkouts[i].pid= -1;
+    if code==0 && !timeout { finish_checkout(app,i,now); }
+    else if app.checkouts[i].reason.len==0 {
+        checkout_failed(app,i,tr(app.zh_locale,"Git 未能创建工作树","Git could not create the worktree"));
+    } else { app.checkouts[i].phase=CheckoutPhase.Failed; }
+    true
+}
+
+// Serialize Git writers. Each completed checkout starts its own independent
+// Kar stream immediately; model execution does not occupy this queue.
+fn poll_checkouts(app:AppState&,now:i64) -> bool {
+    var changed=false;
+    for i in app.checkouts.len {
+        if app.checkouts[i].pid<0 { continue; }
+        if !poll_checkout(app,i,now) { return false; }
+        changed=true;
+    }
+    for i in app.checkouts.len {
+        if app.checkouts[i].phase!=CheckoutPhase.Queued { continue; }
+        begin_checkout(app,i,now);
+        return true;
+    }
+    changed
+}
+fn stop_checkouts(app:AppState&) {
+    for j in app.checkouts {
+        if j.pid>=0 {
+            let _=proc_kill(j.pid,15);
+            let _=proc_wait(j.pid);
+            proc_close(j.pid);
+        }
+    }
+    app.checkouts.clear();
+}
+fn checkout_action(app:AppState&,act:i64,now:i64) -> bool {
+    let cancel=act<ACT_RECOVER_CHECKOUT;
+    let id=act-(if cancel { ACT_CANCEL_CHECKOUT } else { ACT_RECOVER_CHECKOUT });
+    for i in app.checkouts.len {
+        let j=app.checkouts[i];
+        if j.id!=id { continue; }
+        if !desktop_surface_open(app) || app.active_worktree_id!=j.source { return false; }
+        if cancel {
+            if !checkout_pending(j) || j.cancel { return false; }
+            app.checkouts[i].cancel=true;
+            if j.pid<0 { app.checkouts[i].phase=CheckoutPhase.Cancelled; }
+            return true;
+        }
+        if (j.phase!=CheckoutPhase.Cancelled && j.phase!=CheckoutPhase.Failed) ||
+           ed_composer.composing || task_review_open(app,j.parent) || talk_input_locked() { return false; }
+        let si=find_session_idx(app,j.parent);
+        if si<0 || attachment_count(app,j.parent)>0 { return false; }
+        if model_owner(app)!=j.parent {
+            for tab in app.tabs {
+                if tab.worktree_id==j.source && tab.kind==PaneKind.Chat && tab.session_id==j.parent &&
+                   active_tab_id_for_group(app,tab.group)==tab.id {
+                    let _=select_tab(app,tab.id,now);
+                    break;
+                }
+            }
+        }
+        if model_owner(app)!=j.parent || app.composer_session!=j.parent { return false; }
+        if ed_composer.text.len>0 && !app.sessions[si].multitask {
+            show_toast(app,tr(app.zh_locale,"请先处理当前聊天草稿","Finish the current draft first"),false,now);
+            return true;
+        }
+        let old=str(ed_composer.text);
+        let pos=max(0,ed_composer.boundaries.len-1);
+        let _=ed_composer.select_range(pos,pos);
+        if !ed_composer.insert_text(str(if old.len>0 && old[old.len-1]!='\n' { "\n" } else { "" },app.txt(j.prompt))) { return false; }
+        task_mode(app,si,true,now);
+        app.checkouts[i].phase=CheckoutPhase.Recovered;
+        return true;
+    }
+    false
+}

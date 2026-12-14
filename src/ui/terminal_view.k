@@ -1,4 +1,5 @@
 namespace kwrok;
+import src.ui.terminal_find;
 import kgpui;
 import math;
 import std;
@@ -76,6 +77,11 @@ fn terminal_reflow(t: LivePty&) -> i64 {
 // when several independent shells have accumulated thousands of lines.
 fn terminal_screen(ui: kgpui::Elements&, parent: i64, t: LivePty&, th: Theme, group: i64, leaf: i64=0) {
     let sid = terminal_scroll_id(t.key);
+    let fi=terminal_find_index(t.key);
+    if fi>=0 && term_finds[fi].open {
+        sync_terminal_find(t,term_finds[fi]);
+        build_terminal_find(ui,parent,th,term_finds[fi]);
+    }
     let _ = ui.container(parent,kgpui::div(sid).track_scroll(kgpui::scroll_handle(sid))
         .flex_col().flex_1().w_full().min_w(0).min_h(0).px(12).py(8).overflow_hidden().bg(th.editor_surface)
         .accessible(kgpui::Role.Region).on_click(terminal_action(group,ACT_FOCUS_PTY,leaf)),str("Terminal ",t.key," output")) { u, screen =>
@@ -84,10 +90,13 @@ fn terminal_screen(ui: kgpui::Elements&, parent: i64, t: LivePty&, th: Theme, gr
         let _ = paint_index.insert(id,paint_slots.len);
         paint_slots.push(PaintSlot { node_id: id, kind: PAINT_TERMINAL, a: t.key, .. });
     };
+    if fi>=0 && term_menu.key==t.key { build_terminal_menu(ui,parent,th,term_finds[fi]); }
 }
 
 fn paint_terminal(t: LivePty&, scene: kgpui::Scene&, mask: kgpui::Rect, box: kgpui::Rect, th: Theme, caret: bool) {
     let total = terminal_reflow(t);
+    let fi=terminal_find_index(t.key);
+    let marks=fi>=0 && term_finds[fi].open && term_finds[fi].revision==t.revision && term_finds[fi].matches.len>0;
     let first = clamp(((mask.y-box.y)/TERM_ROW_H) as! i64,0,total-1);
     let last = min(total,first+2+(mask.h/TERM_ROW_H) as! i64);
     var visual = 0;
@@ -98,14 +107,18 @@ fn paint_terminal(t: LivePty&, scene: kgpui::Scene&, mask: kgpui::Rect, box: kgp
         if !current && visual+row.wrap_count <= first { visual += row.wrap_count; continue; }
         let text = if current { t.cur_line[..t.used] } else { row.text };
         let tone = if current { t.cur_tone } else { row.tone };
+        var link=terminal_next_url(text,0);
         var start = 0;
         while visual < last {
             let end, cells = terminal_segment(text,start,t.cols);
             if visual >= first {
                 let y = box.y+visual*TERM_ROW_H;
                 if end > start {
+                    let line_box=kgpui::Rect {box.x,y,box.w,TERM_ROW_H};
+                    if marks { paint_terminal_matches(scene,mask,line_box,th,text,i,start,end,term_finds[fi]); }
+                    if link.len>0 { paint_terminal_urls(scene,mask,line_box,th,text,start,end,link); }
                     let line = if kgpui::valid_utf8(text[start..end]) { text[start..end] } else { "…" };
-                    scene.label(mask,kgpui::Rect {box.x,y,box.w,TERM_ROW_H},term_tone_color(tone,th).ink,line,FS_MONO,true);
+                    scene.label(mask,line_box,term_tone_color(tone,th).ink,line,FS_MONO,true);
                     scene.commands[scene.commands.len-1].monospace = true;
                 }
                 if current && caret && t.running && t.cur_col >= start && (t.cur_col < end || end == text.len) {
@@ -122,7 +135,7 @@ fn paint_terminal(t: LivePty&, scene: kgpui::Scene&, mask: kgpui::Rect, box: kgp
 }
 
 let TERM_DRAG_NODE: i64 = 74000000;
-let TERM_CLOSE_NODE: i64 = 73000000;
+let TERM_CLOSE_NODE: i64 = 73200000;
 
 fn shell_hint_label(zh: bool, action: i64, zoom: bool) -> const u8[:] {
     if action==ACT_TERM_RIGHT { return tr(zh,"终端向右分屏","Split terminal right"); }
@@ -168,6 +181,7 @@ fn build_shell(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, tab
     let key=layout.keys[leaf];
     let i = terminal_slot(app,key);
     if i < 0 { return; }
+    let fi=terminal_find_index(key);
     let live = app.terminals[i].running;
     let editing = app.terminal_editor_key == key && app.focused_group == g && !app.floating_terminal_open;
     let dir = if app.terminals[i].cwd_bytes.len > 0 { app.terminals[i].cwd_bytes } else { active_worktree_dir(app) };
@@ -197,6 +211,16 @@ fn build_shell(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, tab
             if pane_w>=610 { let _=el_nowrap(u2,hdr,str(app.terminals[i].cols," × ",app.terminals[i].rows),FS_XS,th.ink_faint); }
             if !app.terminals[i].follow {
                 let _=el_icon_btn(u2,hdr,ICON_CHEVRON_DOWN,th,terminal_action(g,ACT_TERM_END,leaf),true,22,13,"Jump to latest output");
+            }
+            if fi>=0 && (pane_w>=292 || !folded) {
+                let act=term_finds[fi].base+TERM_FIND;
+                let _=el_icon_btn(u2,hdr,ICON_SEARCH,th,act,term_finds[fi].open,23,13,
+                    tr(app.zh_locale,"在终端中查找 ⌘F","Find in terminal ⌘F"),terminal_tool_node(act));
+            }
+            if fi>=0 && pane_w>=390 {
+                let act=term_finds[fi].base+TERM_COPY;
+                let _=el_icon_btn(u2,hdr,ICON_COPY,th,act,false,23,13,
+                    tr(app.zh_locale,"复制终端上下文","Copy terminal context"),terminal_tool_node(act));
             }
             if live && pane_w>=368 { let _=el_pill_btn(u2,hdr,"^C",0,th,terminal_action(g,ACT_PTY_CTRL_C,leaf),false,false,22,"Interrupt command"); }
             if pane_w>=428 { let _=el_pill_btn(u2,hdr,tr(app.zh_locale,"清屏","Clear"),0,th,terminal_action(g,ACT_CLEAR_TERM,leaf),false,false,22,"Clear terminal"); }

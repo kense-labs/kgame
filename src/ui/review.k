@@ -46,10 +46,21 @@ fn review_tools(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32,
             let _=el_label_grow(v,left,title,FS_SMALL,th.ink_primary,600);
         };
         var pending=0;
-        for note in app.diff_notes { if review_candidate(app,note) { pending++; } }
+        var outdated=0;
+        for note in app.diff_notes {
+            if review_candidate(app,note) { pending++; }
+            if review_outdated(app,note) { outdated++; }
+        }
+        if outdated>0 {
+            let label=if compact { str("! ",outdated) } else { str(tr(zh,"已失效 ","Outdated "),outdated) };
+            let action=if app.diff_annotating_line<0 { review_action(g,REVIEW_OPTION,REVIEW_STALE) } else { 0 };
+            let _=el_pill_btn(u,row,label,0,th,action,false,app.review.show_stale,26,tr(zh,"查看未参与发送的失效批注","Show outdated threads excluded from sending"));
+        }
         if pending>0 {
             let send_label=if compact { str(pending) } else { str(tr(zh,"发送批注 ","Send notes "),pending) };
-            let _=el_pill_btn(u,row,send_label,ICON_PAPER_PLANE,th,review_action(g,REVIEW_OPTION,ACT_DIFF_SEND_ALL_NOTES),false,false,26);
+            let send=if app.diff_annotating_line<0 { review_action(g,REVIEW_OPTION,ACT_DIFF_SEND_ALL_NOTES) } else { 0 };
+            let _=el_pill_btn(u,row,send_label,ICON_PAPER_PLANE,th,send,false,false,26,
+                str(tr(zh,"选择接收人 · 未解决批注 ","Choose recipient · Open threads "),pending));
         }
         if !all && valid {
             if !compact {
@@ -236,20 +247,37 @@ fn paint_review_text(app:AppState&,book:FontBook&,scene:kgpui::Scene&,mask:kgpui
     for i in first..scene.commands.len { scene.commands[i].monospace=true; }
 }
 
-fn review_number(ui:kgpui::Elements&,parent:i64,th:Theme,n:i64) {
-    let _=ui.container(parent,kgpui::div(uid()).w(34).h(21).flex_row().justify_end().items_center().flex_shrink_0()) { u,cell =>
-        if n>0 { let _=el_nowrap(u,cell,str(n),11,th.ink_muted); }
+fn review_number(ui:kgpui::Elements&,parent:i64,th:Theme,n:i64,active:bool,action:i64=0,old:bool=false) {
+    var el=kgpui::div(if action>0 { action } else { uid() }).w(34).h(21).flex_row().justify_end().items_center().flex_shrink_0();
+    if action>0 { el=el.rounded(4).hover(th.bg_hover).on_click(action); }
+    let label:u8[>..]=if action>0 { str(if old { "Original " } else { "Line " },n) } else { "" };
+    let _=ui.container(parent,el,label) { u,cell =>
+        if n>0 { let _=el_nowrap(u,cell,str(n),11,if active { th.codex_accent } else { th.ink_muted },if active { 600 } else { 400 }); }
     };
 }
 
 fn review_cell_line(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,w:f32,g:i64,i:i64,side:i64) {
     let split=side!=0;
-    var cell=kgpui::div(uid()).flex_row().items_start().min_w(0).flex_1().gap(5).px(6).overflow_hidden();
-    if i<0 { let _=ui.child(parent,cell.bg(th.bg_surface)); return; }
+    if i<0 { let _=ui.child(parent,kgpui::div(uid()).min_w(0).flex_1().px(6).bg(th.bg_surface)); return; }
     let dl=app.diff_lines[i];
     let add=dl.kind==DiffLineKind.Added;
     let del=dl.kind==DiffLineKind.Removed;
-    let bg=if add { th.diff_add_bg } else if del { th.diff_del_bg } else { th.editor_surface };
+    let both=!split && dl.kind==DiffLineKind.Context;
+    let old=side<0 || del;
+    let slot=if both { 2 } else if old { 1 } else { 0 };
+    let action=review_row_action(app,g,i,slot);
+    let note=review_row_action(app,g,i,slot,true);
+    let chosen=review_selected(app,g,i) && (!split || app.review.selection.anchor.removed==old);
+    let draft=app.diff_annotating_line>=0 && app.review.draft_group==g && review_note_covers(app.review.draft,dl) &&
+        (!split || app.review.draft.removed==old);
+    let selected=if app.diff_annotating_line>=0 { draft } else { chosen };
+    let left=if draft { app.review.draft.removed } else { app.review.selection.anchor.removed };
+    var pinned=false;
+    for n in app.diff_notes {
+        if !n.resolved && (!split || n.removed==old) && review_note_covers(n,dl) && review_file_matches(app,n) { pinned=true; break; }
+    }
+    let base=if add { th.diff_add_bg } else if del { th.diff_del_bg } else { th.editor_surface };
+    let bg=if selected { lerp_rgba(base,th.codex_accent,if th.dark { 0.22 } else { 0.15 }) } else { base };
     let ink=if add { th.git_added } else if del { th.git_deleted } else { th.ink_muted };
 
     let gutter:f32=if app.review.numbers { if split { 39.0 } else { 78.0 } } else { 0.0 };
@@ -263,20 +291,22 @@ fn review_cell_line(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,w:f32,
     let longest=review_text_rows(raw,app.review.spaces,cols,shown,rows);
     let size=if wrap { usable } else { max(usable,longest*7.6+6) };
     let height:f32=(rows.len-1)*21;
-    let label=str(if del { "Original " } else { "Line " },if del { dl.old_line } else { dl.new_line });
-    cell=cell.bg(bg).hover(if add || del { lerp_rgba(bg,th.ink_primary,0.05) } else { th.bg_hover }).pressed(th.bg_active).on_click(review_action(g,REVIEW_SELECT,i));
-    if i==app.review.cursor { cell=cell.border_l_1().border_color(th.codex_accent); }
+    let label=str(if old || (both && selected && left) { "Original " } else { "Line " },review_number_on(dl,old || (both && selected && left)));
+    var cell=kgpui::div(action).flex_row().items_start().min_w(0).flex_1().gap(5).px(6).overflow_hidden()
+        .bg(bg).hover(lerp_rgba(bg,th.ink_primary,0.05)).pressed(lerp_rgba(bg,th.codex_accent,0.12)).on_click(action).aria_selected(selected);
+    if selected || (i==app.review.cursor && !review_selection_current(app,g) && app.diff_annotating_line<0) {
+        cell=cell.pl(4).border_l_2().border_color(th.codex_accent);
+    } else if pinned { cell=cell.pl(4).border_l_2().border_color(th.codex_accent_border); }
     let _=ui.container(parent,cell,label) { u,box =>
         if app.review.numbers {
-            if side<=0 { review_number(u,box,th,dl.old_line); }
-            if side>=0 { review_number(u,box,th,dl.new_line); }
+            if side<=0 { review_number(u,box,th,dl.old_line,selected && left,if both { review_row_action(app,g,i,1) } else { 0 },true); }
+            if side>=0 { review_number(u,box,th,dl.new_line,selected && !left,if both { review_row_action(app,g,i,0) } else { 0 }); }
         }
-        let key=uid();
-        let note=review_action(g,REVIEW_LINE,i);
-        let button=u.child(box,kgpui::div(key).w(18).h(21).flex_shrink_0().on_click(note).accessible(kgpui::Role.Button));
-        let _=u.aria_label(button,str(tr(app.zh_locale,"添加批注 · ","Add note · "),label));
-        let _=paint_index.insert(key,paint_slots.len);
-        paint_slots.push(PaintSlot {key,PAINT_GUTTER,note,review_action(g,REVIEW_SELECT,i),if add { 1 } else if del { -1 } else { 0 },0,ink,th.codex_accent,0,0});
+        let button=u.child(box,kgpui::div(note).w(18).h(21).flex_shrink_0().on_click(note).accessible(kgpui::Role.Button));
+        let target:u8[>..]=if chosen { review_range_label(app.review.selection.anchor) } else { str(label) };
+        let _=u.aria_label(button,str(tr(app.zh_locale,"添加批注 · ","Add note · "),target));
+        let _=paint_index.insert(note,paint_slots.len);
+        paint_slots.push(PaintSlot {note,PAINT_GUTTER,note,action,if add { 1 } else if del { -1 } else { 0 },0,ink,th.codex_accent,0,0});
         var clip=kgpui::div(uid()).flex_row().flex_1().min_w(0).h(height).overflow_hidden();
         if !wrap && size>usable+1 { clip=clip.track_scroll(); }
         let _=u.container(box,clip) { v,viewport =>
@@ -297,10 +327,8 @@ fn review_cell_line(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,w:f32,
 fn review_notes(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,w:f32,g:i64,i:i64) {
     if i<0 { return; }
     let dl=app.diff_lines[i];
-    let ln=if dl.new_line>0 { dl.new_line } else { dl.old_line };
-    if app.diff_annotating_line==ln && app.active_diff_file==dl.file_idx && app.review.note_staged==dl.staged &&
-        app.review.note_old==(dl.new_line==0) && app.focused_group==g {
-        build_diff_note_composer(ui,parent,app,th,ln,w);
+    if review_draft_matches(app,dl,g) && app.review.edit_id<0 && app.review.reply_id<0 {
+        build_diff_note_composer(ui,parent,app,th,w);
     }
     if app.diff_notes.len>0 { build_diff_note_cards(ui,parent,app,th,dl,g,w); }
 }
@@ -336,10 +364,13 @@ fn review_rows(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,w:f32,g:i64
             while end<last && app.diff_lines[end].kind==DiffLineKind.Context { end++; }
             var pinned=false;
             for j in i..end {
-                if app.diff_annotating_line==app.diff_lines[j].new_line { pinned=true; }
-                for note in app.diff_notes { if review_note_matches(note,app.diff_lines[j]) { pinned=true; } }
+                if review_selected(app,g,j) || review_draft_matches(app,app.diff_lines[j],g) { pinned=true; }
+                for note in app.diff_notes {
+                    if review_note_covers(note,app.diff_lines[j]) && review_file_matches(app,note) { pinned=true; break; }
+                }
+                if pinned { break; }
             }
-            if end-i>=3 && !pinned {
+            if end-i>=3 && (!pinned || app.review.expanded==i) {
                 let expanded=app.review.expanded==i;
                 let msg=if expanded { str(tr(app.zh_locale,"折叠上下文","Hide context")) } else { str(end-i,tr(app.zh_locale," 行未更改"," unchanged lines")) };
                 let _=ui.container(parent,kgpui::div(uid()).flex_row().w_full().items_center().gap(8).h(24).px(15)
@@ -353,7 +384,7 @@ fn review_rows(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,w:f32,g:i64
             i=end;
             continue;
         }
-        if split && changed_line(line) {
+        if split && (line.kind==DiffLineKind.Added || line.kind==DiffLineKind.Removed) {
             let top=i;
             while i<last && app.diff_lines[i].kind==DiffLineKind.Removed { i++; }
             let mid=i;
@@ -374,12 +405,14 @@ fn build_review(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,w:f32,g:i6
     let tree=all && app.review.tree && w>=610;
     let tree_w=if tree { min(app.review.tree_width,w-350.0) } else { 0.0 };
     let body_w=w-(if tree { tree_w+5.0 } else { 0.0 });
+    chat_begin(g);
     let _=ui.container(parent,kgpui::div(uid()).flex_col().flex_1().w_full().min_w(0).min_h(0).overflow_hidden().bg(th.editor_surface)) { u,root =>
         review_tools(u,root,app,th,w,g);
         let _=u.container(root,kgpui::div(uid()).flex_row().flex_1().w_full().min_w(0).min_h(0).overflow_hidden()) { v,pane =>
             if tree { review_index(v,pane,app,th,tree_w,g); }
             let _=v.container(pane,kgpui::div(review_scroll(g)).track_scroll().flex_col().flex_1().h_full().min_w(0).min_h(0)
                 .pb(32).overflow_hidden()) { a,body =>
+                build_stale_review_cards(a,body,app,th,g,body_w);
                 if app.parts.len==0 && app.review.owner<0 {
                     let _=a.container(body,kgpui::div(uid()).flex_col().w_full().py(56).gap(12).items_center()) { b,empty =>
                         let _=el_icon(b,empty,ICON_DIFF,22,th.ink_muted);
@@ -412,5 +445,8 @@ fn build_review(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,w:f32,g:i6
                 }
             };
         };
+        if app.diff_annotating_line<0 && review_selection_current(app,g) {
+            build_review_selection_bar(u,root,app,th,w,g);
+        }
     };
 }

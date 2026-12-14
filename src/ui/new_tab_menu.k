@@ -51,7 +51,7 @@ fn build_new_tab_menu(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
     let y=clamp(if flip { above } else { below },8.0,max(8.0,app.viewport_h-height-8));
     let card=kgpui::div(NEW_TAB_MENU).absolute().left(x).top(y+(1-p)*(if flip { 5.0 } else { -5.0 }))
         .flex_col().w(width).min_w(0).p(9).rounded(12).opacity(p)
-        .centered_scale(if app.reduced_motion { 1.0 } else { 0.97 + 0.03 * p })
+        .centered_scale(if app.reduced_motion { 1.0 } else { 0.98 + 0.02 * p })
         .bg(th.popover).border_1().border_color(th.border).shadow_lg().track_pointer().accessible(kgpui::Role.Dialog);
     let _=ui.container(parent,card,"New Tab Menu") { u,panel =>
         if app.tab_customize {

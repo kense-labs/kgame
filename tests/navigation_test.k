@@ -752,7 +752,10 @@ fn multitask_test(root:const u8[:]) {
         var prefs:u8[>..]=[];
         check(read_file(str(dir,"/preferences.json"),prefs) &&
             !kwrok::str_contains_ci(prefs,app.txt(app.sessions[i].title)),"task text duplicated as empty title");
-        for file in ["0","1","preferences.json"] { let _=delete_file(str(dir,"/",file)); }
+        var listing:u8[>..]=[];
+        check(read_file(str(dir,"/sidebar.json"),listing) &&
+            !kwrok::str_contains_ci(listing,app.txt(app.sessions[i].title)),"sidebar state duplicated task prompt");
+        for file in ["0","1","preferences.json","sidebar.json"] { let _=delete_file(str(dir,"/",file)); }
         let _=delete_dir(dir);
     }
     let _=delete_file(str(store,"/latest"));

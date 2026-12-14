@@ -1,0 +1,299 @@
+namespace kwrok;
+import kgpui;
+import math;
+import std;
+
+// Kar reserves the assistant placeholder before it receives any reasoning.
+// Show the reasoning fold before its answer without changing the store or
+// disturbing messages interleaved from other panes.
+fn chat_message_order(app:AppState&,sid:i64,order:i64[>..<]&) {
+    for i in app.messages.len {
+        let m=app.messages[i];
+        if m.session_id!=sid { continue; }
+        if m.kind==MsgKind.ReasoningFold && m.kar_turn>0 && order.len>0 {
+            let prev=order[order.len-1];
+            if app.messages[prev].kind==MsgKind.AssistantText && app.messages[prev].kar_turn==m.kar_turn {
+                order[order.len-1]=i;
+                order.push(prev);
+                continue;
+            }
+        }
+        order.push(i);
+    }
+}
+fn chat_repair_text(s:const u8[:],out:u8[>..<]&) {
+    var at=0;
+    while at<s.len {
+        let cp,n=kgpui::utf8_decode(s,at);
+        if cp==0xfffd && n==1 { out.append("�"); }
+        else { out.append(s[at..at+n]); }
+        at+=n;
+    }
+}
+
+fn chat_icon(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,cmd:ChatCommand,icon:i64,name:const u8[:]) {
+    let act=chat_bind(cmd);
+    if act==0 { return; }
+    let done=chat_is_copy(cmd.op) && chat_copied==cmd && app.motion.now_ms<chat_copied_until;
+    let _=el_icon_btn(ui,parent,if done { ICON_CHECK } else { icon },th,act,false,26,13,
+        if done { tr(app.zh_locale,"已复制","Copied") } else { name },CHAT_CONTROL+act);
+}
+fn chat_copy(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner) {
+    chat_icon(ui,parent,app,th,ChatCommand {owner:o,op:ChatOp.CopyMessage,..},ICON_COPY,tr(app.zh_locale,"复制消息","Copy message"));
+}
+fn chat_toggle_button(cmd:ChatCommand,expanded:bool) -> kgpui::Element {
+    let act=chat_bind(cmd);
+    let id=if act>0 { CHAT_CONTROL+act } else { uid() };
+    el_maybe_click(kgpui::div(id).aria_expanded(expanded),act)
+}
+fn chat_confirm_button(ui:kgpui::Elements&,parent:i64,th:Theme,op:ChatOp,label:const u8[:]) {
+    var cmd=chat_question.command;
+    cmd.op=op; cmd.nonce=chat_question.nonce;
+    let act=chat_bind(cmd);
+    if act==0 { return; }
+    let _=ui.container(parent,kgpui::div(CHAT_CONTROL+act).h(28).px(9).items_center().justify_center().rounded(7)
+        .bg(th.pill_bg).hover(th.pill_hover).pressed(th.pill_pressed).on_click(act),label) { u,b =>
+        let _=el_nowrap(u,b,label,13,if op==ChatOp.ConfirmRollback { th.danger } else { th.ink_primary },500);
+    };
+}
+fn chat_question_panel(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner,body:const u8[:]) {
+    let zh=app.zh_locale;
+    let rollback=chat_asking(o,ChatOp.AskRollback,app.motion.now_ms);
+    let span=chat_question.command.span;
+    if !rollback && (!chat_asking(o,ChatOp.PreviewLink,app.motion.now_ms) || span.start+span.len>body.len) { return; }
+    let dest=body[span.start..span.start+span.len];
+    let kind=if rollback { 0 } else { chat_link_kind(dest) };
+    if !rollback && kind==0 { return; }
+    let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().min_w(0).flex_shrink_0().gap(8).mt(6).p(10)
+        .rounded(12).bg(th.bg_surface).border_1().border_color(if rollback { th.amber_border } else { th.border })
+        .accessible(if rollback { kgpui::Role.Alert } else { kgpui::Role.Region }),
+        if rollback { "Confirm Kar rollback" } else { "Link preview" }) { u,panel =>
+        if rollback {
+            let title=if zh { str("移除第 ",o.turn," 轮及之后的对话？") } else { str("Remove turn ",o.turn," and all later turns?") };
+            let _=el_text(u,panel,title,14,th.ink_primary,600,false);
+            let _=el_text(u,panel,tr(zh,"将永久删除这些 Kar 对话记录，不会还原工作区文件。","Permanently deletes these Kar messages. Workspace files will not be reverted."),13,th.ink_secondary,400,false);
+        } else {
+            let _=el_text(u,panel,dest,13,th.ink_secondary,400,false);
+        }
+        let _=u.container(panel,kgpui::div(uid()).flex_row().flex_wrap().w_full().min_w(0).items_center().justify_end().gap(6)) { v,row =>
+            if !rollback {
+                chat_icon(v,row,app,th,ChatCommand {o,ChatOp.CopyLink,span,chat_question.nonce},ICON_COPY,tr(zh,"复制链接","Copy link"));
+            }
+            chat_confirm_button(v,row,th,ChatOp.Dismiss,tr(zh,"取消","Cancel"));
+            if rollback { chat_confirm_button(v,row,th,ChatOp.ConfirmRollback,tr(zh,"确认回滚","Roll back")); }
+            else if app.focused_group==o.group {
+                chat_confirm_button(v,row,th,ChatOp.OpenLink,if kind==1 { tr(zh,"在浏览器中打开","Open in browser") } else { tr(zh,"打开文件","Open file") });
+            }
+        };
+    };
+}
+
+// Plain runs can be one pre-measured native label even when they occupy many
+// visual lines. The presenter must not shape the whole answer every frame.
+fn chat_native(ui:kgpui::Elements&,parent:i64,e:kgpui::Element,s:const u8[:],w:f32,h:f32) -> i64 {
+    var label=e.whitespace_nowrap();
+    label.content=kgpui::Size {max(1.0,w),h};
+    ui.child(parent,label,s)
+}
+fn chat_show_line(ui:kgpui::Elements&,parent:i64,th:Theme,o:ChatOwner,index:i64,offset:i64,leading:f32,ink:kgpui::Rgba,
+                  role:kgpui::Role=kgpui::Role.Paragraph,align:i64=0,limit:i64=0,level:i64=0) {
+    let line=chat_layouts[o.group].lines[index];
+    let rows=if limit>0 { min(limit,line.rows) } else { line.rows };
+    let height=rows*leading;
+    var el=kgpui::div(uid()).w_full().min_w(0).h(height).flex_shrink_0().accessible(role);
+    if level>0 { el=el.aria_level(level); }
+    var plain=true;
+    for p in line.pieces { if p.marks!=0 || p.link.len>0 { plain=false; break; } }
+    if plain {
+        el=el.text_color(ink).font_weight(line.style.weight).text_size(line.style.size).line_height(leading);
+        el=if align==1 { el.text_center() } else if align==2 { el.text_right() } else { el.text_left() };
+        var text:u8[>..<]=[];
+        var row=0;
+        for p in line.pieces {
+            if p.row>=rows { break; }
+            if p.row!=row { text.push('\n'); row=p.row; }
+            text.append(line.source[p.first..p.end]);
+        }
+        let _=chat_native(ui,parent,el,text,line.width,height);
+        return;
+    }
+    let _=ui.container(parent,el.relative()) { u,box =>
+        var shift:f32=0;
+        var last_link:i64= -1;
+        for i in line.pieces.len {
+            let p=line.pieces[i];
+            if p.row>=rows { break; }
+            if align>0 && (i==0 || line.pieces[i-1].row!=p.row) {
+                var j=i;
+                while j+1<line.pieces.len && line.pieces[j+1].row==p.row { j++; }
+                let space=max(0.0,line.wrap-line.pieces[j].x-line.pieces[j].width);
+                shift=if align==1 { space/2 } else { space };
+            }
+            let code=(p.marks&CHAT_MONO)!=0;
+            let link=p.link.len>0;
+            let color=if link { th.codex_accent } else { ink };
+            let h=if code { min(20.0,leading) } else { leading };
+            let width=max(1.0,min(line.wrap-shift-p.x,p.width+(if link { 0.0 } else { 1.5 })));
+            // Review notes reuse chat Markdown with message<0 so links stay
+            // visible but inert: no URL load, path leak, or chat binding.
+            let act=if link && o.message>=0 { chat_bind(ChatCommand {owner:o,op:ChatOp.PreviewLink,span:Span {offset+p.link.start,p.link.len},..}) } else { 0 };
+            let id=if act>0 { CHAT_CONTROL+act } else { uid() };
+            var run=kgpui::div(id).absolute().left(p.x+shift).top(p.row*leading+(leading-h)/2).w(width).h(h)
+                .text_left().text_color(color).text_size(chat_size(line.style,p.marks)).line_height(h)
+                .font_weight(if code { 400 } else { chat_weight(line.style,p.marks) });
+            if code { run=run.rounded(4).bg(th.code_bg); }
+            if (p.marks&CHAT_STRIKE)!=0 { run=run.line_through(); }
+            let first_link=link && last_link!=p.link.start;
+            if act>0 {
+                run=run.accessible(kgpui::Role.Link).underline().hover(th.codex_accent_soft).pressed(th.bg_active)
+                    .on_click(act,first_link).focus_ring(th.focus_ring.ink,1);
+                last_link=p.link.start;
+            } else if link {
+                run=run.underline();
+                last_link=p.link.start;
+            }
+            let text=line.source[p.first..p.end];
+            let child=if code {
+                if !link { run=run.accessible(kgpui::Role.Label); }
+                chat_code_slot(id,o.group,index,1,color,i);
+                u.child(box,run,"",text)
+            } else { chat_native(u,box,run,text,width,h) };
+            if first_link && child>=0 {
+                let _=u.aria_description(child,line.source[p.link.start..p.link.start+p.link.len]);
+            }
+        }
+    };
+}
+fn chat_prose(ui:kgpui::Elements&,parent:i64,th:Theme,o:ChatOwner,body:const u8[:],span:Span,w:f32,
+              size:f32,leading:f32,weight:i64,ink:kgpui::Rgba,role:kgpui::Role=kgpui::Role.Paragraph,align:i64=0,level:i64=0) {
+    let index=chat_layouts[o.group].count;
+    let _=chat_layout_line(o.group,body[span.start..span.start+span.len],max(8.0,w),ChatStyle {size:size,weight:weight,..});
+    chat_show_line(ui,parent,th,o,index,span.start,leading,ink,role,align,0,level);
+}
+fn chat_literal_lines(group:i64,s:const u8[:],w:f32,style:ChatStyle) -> i64,f32 {
+    var count=0;
+    var widest:f32=0;
+    var at=0;
+    while at<=s.len {
+        let end,next=kgpui::label_row(s,at);
+        let line=chat_layout_line(group,s[at..end],w,style);
+        count+=line.rows;
+        widest=max(widest,line.width);
+        at=next;
+    }
+    return count,widest;
+}
+fn chat_literal(ui:kgpui::Elements&,parent:i64,th:Theme,o:ChatOwner,body:const u8[:],w:f32,size:f32,ink:kgpui::Rgba) {
+    let first=chat_layouts[o.group].count;
+    let rows,widest=chat_literal_lines(o.group,body,max(8.0,w),ChatStyle {size:size,flow:ChatFlow.Literal,..});
+    let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().min_w(0).flex_shrink_0()) { u,col =>
+        for i in first..chat_layouts[o.group].count { chat_show_line(u,col,th,o,i,0,size+7,ink); }
+    };
+}
+fn chat_prompt(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner,body:const u8[:],w:f32,si:i64) {
+    let zh=app.zh_locale;
+    let max_width=min(w,min(560.0,max(164.0,w-82)));
+    let first=chat_layouts[o.group].count;
+    let rows,widest=chat_literal_lines(o.group,body,max(10.0,max_width-24),ChatStyle {flow:ChatFlow.Literal,..});
+    let limit=8;
+    let toggle=ChatCommand {owner:o,op:ChatOp.TogglePrompt,..};
+    let more=rows>limit;
+    let expanded=more && chat_folded(toggle);
+    let attachments=attachment_count(app,o.session,o.message);
+    let width=min(max_width,max(if more { 126.0 } else { 42.0 },max(ceil(widest)+26,attachments*40.0+16)));
+    let rollback=chat_can_rollback(app,o,si);
+    let asking=rollback && chat_asking(o,ChatOp.AskRollback,app.motion.now_ms);
+    let _=ui.container(parent,kgpui::div(uid()).relative().flex_col().items_end().min_w(0).w_full().flex_shrink_0()) { u,row =>
+        let _=u.container(row,kgpui::div(uid()).flex_col().w(width).min_w(0).px(12).py(8).rounded(20)
+            .bg(th.user_bubble).overflow_hidden()) { v,bubble =>
+            sent_attachments(v,bubble,app,th,o.group,o.session,o.message);
+            if body.len>0 {
+                var left=if expanded { rows } else { limit };
+                for i in first..chat_layouts[o.group].count {
+                    if left<=0 { break; }
+                    chat_show_line(v,bubble,th,o,i,0,24,th.ink_primary,kgpui::Role.Paragraph,0,left);
+                    left-=chat_layouts[o.group].lines[i].rows;
+                }
+            }
+            if more {
+                let label=if expanded { tr(zh,"收起","Show less") } else { tr(zh,"展开","Show more") };
+                let _=v.container(bubble,chat_toggle_button(toggle,expanded).flex_row().items_center().h(24).rounded(5)
+                    .hover(th.bg_hover).pressed(th.bg_active),label) { a,b =>
+                    let _=el_nowrap(a,b,label,13,th.ink_secondary,500);
+                };
+            }
+        };
+        // Keep the message actions in the bubble's 82px start gutter so the
+        // transcript width stays fixed while the controls stay hittable.
+        var tools=kgpui::div(uid()).relative().flex_row().items_center().justify_end().w(54).h(28).gap(2)
+            .accessible(kgpui::Role.Toolbar);
+        if w-width>=60 { tools=tools.absolute().right(width+5).top(6); }
+        let _=u.container(row,tools,"Message actions") { v,bar =>
+            if body.len>0 { chat_copy(v,bar,app,th,o); }
+            if rollback {
+                chat_icon(v,bar,app,th,ChatCommand {owner:o,op:ChatOp.AskRollback,..},ICON_MORE_H,tr(zh,"回滚选项","Rollback options"));
+            }
+        };
+        if asking { chat_question_panel(u,row,app,th,o,body); }
+    };
+}
+
+fn chat_answer(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner,body:const u8[:],stamp:const u8[:],w:f32,literal:bool) {
+    let zh=app.zh_locale;
+    let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().min_w(0).flex_shrink_0().accessible(kgpui::Role.Article),
+        tr(zh,"助手回复","Assistant message")) { u,answer =>
+        if literal { chat_code_body(u,answer,th,o,body,w,Grammar.Plain); }
+        else if body.len>0 { chat_markdown(u,answer,app,th,o,body,w); }
+        let _=u.container(answer,kgpui::div(uid()).flex_row().items_center().min_w(0).w_full().gap(6).h(28)
+            .mt(if body.len>0 { 4 } else { 0 }).accessible(kgpui::Role.Toolbar),"Turn actions") { v,bar =>
+            if body.len>0 { chat_copy(v,bar,app,th,o); }
+            if o.live {
+                let _=el_spinner(v,bar,13,th.ink_secondary);
+                let _=el_label_grow(v,bar,if body.len>0 { tr(zh,"生成中","Generating") } else { tr(zh,"思考中","Thinking") },13,th.ink_muted);
+            } else if stamp.len>0 && stamp!="now" && stamp!="completed" {
+                let info=if stamp=="stopped" { tr(zh,"已停止","Stopped") }
+                    else if stamp=="error" || stamp=="streaming" { tr(zh,"回复未完成","Incomplete response") } else { stamp };
+                let _=el_label_grow(v,bar,info,12,if stamp=="error" { th.danger } else { th.ink_muted });
+            }
+        };
+    };
+}
+
+fn chat_detail(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner,m:ChatMsg,body:const u8[:],w:f32) {
+    let zh=app.zh_locale;
+    let tool=m.kind==MsgKind.ToolRow;
+    let title=app.txt(m.title);
+    let meta=app.txt(m.meta);
+    let label=if tool || (!o.live && title.len>0) { str(title) } else if o.live { str(tr(zh,"思考中","Thinking")) }
+        else if meta.len>0 { str(tr(zh,"已思考 ","Thought for "),meta) } else { str(tr(zh,"思考过程","Thought process")) };
+    let name:u8[>..]=if tool { str("Tool: ",title," ",body) } else { str("Toggle Reasoning") };
+    let toggle=ChatCommand {owner:o,op:ChatOp.ToggleDetail,..};
+    let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().min_w(0).flex_shrink_0()) { u,fold =>
+        let _=u.container(fold,kgpui::div(uid()).flex_row().w_full().min_w(0).items_center().gap(4)) { v,row =>
+            let _=v.container(row,chat_toggle_button(toggle,m.expanded).flex_row().flex_1().min_w(0).items_center().gap(6).px(4).h(26).rounded(6)
+                .hover(th.bg_hover).pressed(th.bg_active),name) { a,hdr =>
+                if tool {
+                    let _=el_icon(a,hdr,ICON_TERMINAL,14,th.ink_muted);
+                    let end,next=kgpui::label_row(body,0);
+                    let _=a.child(hdr,kgpui::div(uid()).max_w(88).text_size(14).font_weight(500).text_color(th.ink_secondary).truncate(),label);
+                    let _=el_label_grow(a,hdr,body[..utf8_limit(body,min(512,end))],14,th.ink_muted);
+                    if meta.len>0 {
+                        let col=if meta[0]=='+' { th.git_added } else if meta[0]=='-' { th.git_deleted } else { th.ink_muted };
+                        let _=a.child(hdr,kgpui::div(uid()).max_w(68).text_size(12).text_color(col).truncate(),meta);
+                    }
+                } else {
+                    if o.live { let _=el_spinner(a,hdr,13,th.ink_secondary); }
+                    let _=a.child(hdr,kgpui::div(uid()).min_w(0).text_size(14).text_color(th.ink_muted).truncate(),label);
+                }
+                let _=el_icon(a,hdr,if m.expanded { ICON_CHEVRON_DOWN } else { ICON_CHEVRON_RIGHT },12,th.ink_faint);
+            };
+            if m.expanded && body.len>0 { chat_copy(v,row,app,th,o); }
+        };
+        if m.expanded && body.len>0 {
+            let _=u.container(fold,kgpui::div(uid()).flex_col().w_full().min_w(0).pl(15).border_l_1().border_color(th.border).py(4)) { v,detail =>
+                if tool { chat_code_body(v,detail,th,o,body,w-16,Grammar.Plain); }
+                else { chat_markdown(v,detail,app,th,o,body,w-16); }
+            };
+        }
+    };
+}

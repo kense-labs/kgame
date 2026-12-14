@@ -571,7 +571,11 @@ fn finish_stream(app: AppState&, index: i64, now_ms: i64, stopped: bool, exit_co
             app.sessions[sidx].task_finished=true;
         }
         app.sessions[sidx].worked_secs += elapsed;
-        app.sessions[sidx].unread = app.top_view != TopView.Workspace || app.composer_session != job.session_id || app.active_editor_id != ED_COMPOSER;
+        let unread=!app.window_focused || model_owner(app)!=job.session_id;
+        if unread || app.sessions[sidx].unread {
+            app.sessions[sidx].unread=unread;
+            if saved { let _=save_chat_listing(app,sidx); }
+        }
     }
     // Other sessions can prune their history while this process is running.
     for i in app.messages.len {

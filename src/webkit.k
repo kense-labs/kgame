@@ -180,6 +180,7 @@ fn web_load(page:WebTab&, root:const u8[:], text:const u8[:]) {
 }
 
 fn web_blocked(app:AppState&) -> bool {
+    grok_pop_open() || grok_pop.motion.value>0.001 ||
     app.file_view.open || mention_menu.open || composer_menu.open || talk.settings ||
     app.top_view!=TopView.Workspace || app.create_modal_open || app.palette_open || app.create_tab_menu_open ||
     app.review.options>=0 || app.model_menu_open || app.permission_menu_open || app.context_tab>0 || app.floating_terminal_open ||
@@ -202,7 +203,8 @@ fn layout_web(app:AppState&, tree:kgpui::Tree&) {
     for i in app.web_tabs.len {
         let id=app.web_tabs[i].tab;
         let r=element_rect(tree,WEB_NODE+id);
-        let show= !blocked && app.web_tabs[i].owner==app.active_worktree_id && r.w>1 && r.h>1 && app.web_tabs[i].url.len>0;
+        let show= !blocked && !app.web_tabs[i].design.active && app.web_tabs[i].owner==app.active_worktree_id &&
+            r.w>1 && r.h>1 && app.web_tabs[i].url.len>0;
         if show && app.web_tabs[i].view==0 && !app.web_tabs[i].failed {
             if !web_create(app,i,content) { app.web_tabs[i].failed=true; app.web_dirty=true; continue; }
         }
@@ -220,14 +222,15 @@ fn layout_web(app:AppState&, tree:kgpui::Tree&) {
         if web_has_focus(view,win) && (!visible || app.active_editor_id!=ED_NONE || active_tab_id_for_group(app,app.focused_group)!=id) {
             let _=macos::call(win,"makeFirstResponder:",content);
         }
-        if !visible && page_out_of_view(app,i,r) && app.web_tabs[i].snapshot>0 {
-            app.web_retired.push(WEB_NODE+id);
+        if !visible && (app.web_tabs[i].design.active || page_out_of_view(app,i,r)) {
+            if app.web_tabs[i].snapshot>0 { app.web_retired.push(WEB_NODE+id); }
             app.web_tabs[i].snapshot=0;
             app.web_tabs[i].shot_serial=0;
         }
         if visible!=app.web_tabs[i].visible {
             macos::set_value(view,"setHidden:",if visible { 0 } else { 1 });
             app.web_tabs[i].visible=visible;
+            app.web_dirty=true;
             if visible && !app.web_tabs[i].loading && app.web_tabs[i].snapshot==0 { let _=web_snapshot(app.web_tabs[i]); }
         }
     }
@@ -291,6 +294,10 @@ fn poll_web(app:AppState&, now:i64) -> bool {
         app.web_tabs[i].loading=loading;
         app.web_tabs[i].back=back;
         app.web_tabs[i].forward=forward;
+        if page.design.request>0 && (loading || finished || app.web_tabs[i].failed || now-page.design.started>10000) {
+            web_design_failed(app,i);
+            changed=true;
+        }
         if loading || app.web_tabs[i].failed { continue; }
         let raw=web_display_url(view);
         let wi=find_worktree_idx(app,page.owner);
@@ -298,8 +305,9 @@ fn poll_web(app:AppState&, now:i64) -> bool {
         let base=str(app.txt(app.worktrees[wi].path),"/");
         let url=if str_starts_with(raw,base) { raw[base.len..] } else { raw[..] };
         if url.len>0 && (web_http(url) || web_html(url)) && !str_eq(app.txt(page.url),url) {
+            if app.web_tabs[i].design.request>0 { web_design_failed(app,i); }
             app.web_tabs[i].url=app.put_txt(url);
-            if app.web_editing!=page.tab { app.web_tabs[i].draft=app.web_tabs[i].url; }
+            if app.web_editing!=page.tab || page.design.editing { app.web_tabs[i].draft=app.web_tabs[i].url; }
             changed=true;
             finished=true;
         }
@@ -373,15 +381,46 @@ fn web_find_text(page:WebTab&, text:const u8[:], reverse:bool) -> bool {
     true
 }
 
-fn web_snapshot(page:WebTab&) -> bool {
-    if page.view==0 || page.loading || page.failed || !page.visible { return false; }
+fn web_request_snapshot(page:WebTab,config:u64) -> i64 {
+    if page.view==0 || page.loading || page.failed || page.pending || !page.visible || page.design.active { return 0; }
     var storage:u8[48]=[0;48];
     web_serial++;
     let handler=web_handler(storage,c_fn_ptr(web_bitmap),page.tab,web_serial);
-    if handler==0 { return false; }
-    page.shot_serial=web_serial;
-    let _=macos::pair(page.view,"takeSnapshotWithConfiguration:completionHandler:",0,handler);
-    true
+    if handler==0 { return 0; }
+    let _=macos::pair(page.view,"takeSnapshotWithConfiguration:completionHandler:",config,handler);
+    web_serial
+}
+
+fn web_snapshot(page:WebTab&) -> bool {
+    let serial=web_request_snapshot(page,0);
+    if serial>0 { page.shot_serial=serial; }
+    serial>0
+}
+
+fn web_same_document(app:AppState&,page:WebTab) -> bool {
+    let wi=find_worktree_idx(app,page.owner);
+    if wi<0 || page.view==0 || page.pending || page.loading || page.failed || web_flag(page.view,"isLoading") { return false; }
+    let url=web_display_url(page.view);
+    let value=app.txt(page.url);
+    if web_http(value) { return str_eq(url,value); }
+    web_html(value) && str_eq(url,str(app.txt(app.worktrees[wi].path),"/",value))
+}
+
+// Take a fresh snapshot before hiding the native view. A cached background
+// image can predate scrolling, page zoom, or a change to the split size.
+fn web_capture(app:AppState&,i:i64) -> DesignFrame {
+    let page=app.web_tabs[i];
+    let pool=macos::pool_push(macos::system.push);
+    defer macos::pool_pop(macos::system.pop,pool);
+    if !web_same_document(app,page) { return DesignFrame {..}; }
+    let bounds=macos::ax_rect(macos::system.msg,page.view,macos::selector("bounds"));
+    if bounds.w<12 || bounds.h<12 { return DesignFrame {..}; }
+    let config=macos::get(macos::cls("WKSnapshotConfiguration"),"new");
+    defer macos::notify0(macos::system.msg,config,macos::selector("release"));
+    macos::set_value(config,"setAfterScreenUpdates:",1);
+    let serial=web_request_snapshot(page,config);
+    DesignFrame {serial:serial,url:page.url,zoom:page.zoom,viewport_w:round(bounds.w) as! i64,
+        viewport_h:round(bounds.h) as! i64,..}
 }
 
 fn web_pixels(image:u64, rgba:u8[>..<]&) -> i64,i64,bool {
@@ -392,6 +431,26 @@ fn web_pixels(image:u64, rgba:u8[>..<]&) -> i64,i64,bool {
     var bytes:u8[>..]=[];
     if len==0 || len>33554432 || !ffi::bytes(macos::get(png,"bytes"),len as! i64,bytes) { return 0,0,false; }
     kgpui::decode_png(rgba,bytes)
+}
+
+fn web_keep_capture(app:AppState&,images:desktop::Images&,i:i64,result:WebResponse) -> bool {
+    let p=app.web_tabs[i];
+    let k=p.design.latest;
+    if result.image==0 || !p.design.active || k<0 || !web_same_document(app,p) { return false; }
+    let f=p.design.frames[k];
+    if f.serial!=result.serial || p.url!=f.url || p.zoom!=f.zoom { return false; }
+    var rgba:u8[>..<]=[];
+    let w,h,ok=web_pixels(result.image,rgba);
+    if !ok || w<1 || h<1 || rgba.len!=w*h*4 { return false; }
+    var bytes=rgba.len;
+    for tab in app.web_tabs { for other in tab.design.frames { bytes+=other.rgba.len; } }
+    if bytes>DESIGN_MEMORY { app.web_tabs[i].design.cache_full=true; return false; }
+    if !images.upload_asset(kgpui::Asset {design_asset(result.serial),result.serial,w,h},rgba) { return false; }
+    app.web_tabs[i].design.frames[k].w=w;
+    app.web_tabs[i].design.frames[k].h=h;
+    app.web_tabs[i].design.frames[k].rgba=design_pixels.alloc_copy(rgba);
+    app.web_tabs[i].design.request=0;
+    true
 }
 
 fn web_drain(app:AppState&, images:desktop::Images&) -> bool {
@@ -406,6 +465,11 @@ fn web_drain(app:AppState&, images:desktop::Images&) -> bool {
         let i=web_index(app,result.id);
         if i>=0 && result.serial==app.web_tabs[i].find_serial {
             app.web_tabs[i].found=if result.found { 1 } else { -1 };
+            changed=true;
+        }
+        if i>=0 && result.serial>0 && result.serial==app.web_tabs[i].design.request {
+            if !web_keep_capture(app,images,i,result) { web_design_failed(app,i); }
+            app.web_dirty=true;
             changed=true;
         }
         if result.image==0 { continue; }

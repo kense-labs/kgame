@@ -1,0 +1,238 @@
+namespace kwrok;
+import kgpui;
+import kgpui.desktop;
+import dictionary;
+import slice_pool;
+import std;
+
+// Never add a Kar message ID to an action base: IDs are unbounded, and
+// neighbouring ranges include running a command and truncating a chat.
+let CHAT_CONTENT_BASE:i64=92000000;
+let CHAT_CONTENT_END:i64=93000000;
+let CHAT_CONTROL:i64=500000000;
+
+enum ChatOp { None, CopyMessage, CopyCode, ToggleCode, TogglePrompt, ToggleDetail,
+              PreviewLink, CopyLink, OpenLink, AskRollback, ConfirmRollback, Dismiss }
+struct ChatOwner {
+    group:i64, tab:i64, tree:i64, session:i64, message:i64, turn:i64,
+    kind:MsgKind=MsgKind.AssistantText, body:Span, live:bool,
+}
+struct ChatCommand {
+    owner:ChatOwner, op:ChatOp=ChatOp.None, span:Span, nonce:i64,
+}
+struct ChatBinding { command:ChatCommand, action:i64 }
+var chat_binding_pool=slice_pool<ChatBinding> {..};
+struct ChatBindings {
+    slots:ChatBinding[:]=chat_binding_pool.items[..0],
+    count:i64=0, used:i64=0, serial:i64=0,
+}
+var chat_bindings:ChatBindings[PANE_LIMIT]=[ChatBindings {..};PANE_LIMIT];
+var chat_action_slots=dictionary<i64,i64> {..};
+var chat_folds:ChatCommand[>..<]=[];
+var chat_copied=ChatCommand {..};
+var chat_copied_until:i64=0;
+struct ChatQuestion {
+    command:ChatCommand, nonce:i64, expires:i64, turns:i64, chat:Span,
+}
+var chat_question=ChatQuestion {..};
+
+fn chat_owner(app:AppState&,group:i64,m:ChatMsg,ji:i64) -> ChatOwner {
+    let live=ji>=0 && (app.streams[ji].msg_id==m.id || app.streams[ji].think_id==m.id);
+    ChatOwner {group,active_tab_id_for_group(app,group),app.active_worktree_id,m.session_id,m.id,m.kar_turn,m.kind,m.body,live}
+}
+
+// A provider chunk may end mid-scalar. Leave that suffix in StreamBuffer;
+// KGPUI rejects the *whole frame* if even one label is invalid UTF-8.
+fn chat_live_prefix(raw:const u8[:]) -> const u8[:] {
+    if raw.len==0 || raw[raw.len-1]<128 { return raw; }
+    var at=raw.len-1;
+    while at>0 && raw.len-at<4 && (raw[at]&0xc0)==0x80 { at--; }
+    let lead=raw[at];
+    let need=if lead>=0xf0 { 4 } else if lead>=0xe0 { 3 } else if lead>=0xc2 { 2 } else { 1 };
+    if raw.len-at<need { raw[..at] } else { raw }
+}
+fn chat_body(app:AppState&,m:ChatMsg,ji:i64) -> const u8[:] {
+    if ji>=0 && app.streams[ji].msg_id==m.id {
+        return chat_live_prefix(app.streams[ji].answer.data[..app.streams[ji].answer.len]);
+    }
+    if ji>=0 && app.streams[ji].think_id==m.id {
+        return chat_live_prefix(app.streams[ji].thinking.data[..app.streams[ji].thinking.len]);
+    }
+    app.txt(m.body)
+}
+
+// Rebind a pane independently. Identical controls retain their identities
+// across frames; inserting/removing a row retires any affected old presses.
+fn chat_bind(cmd:ChatCommand) -> i64 {
+    let g=cmd.owner.group;
+    var lane=chat_bindings[g];
+    let index=lane.count;
+    let capacity=(CHAT_CONTENT_END-CHAT_CONTENT_BASE)/PANE_LIMIT;
+    if index>=capacity { return 0; }
+    if index==lane.slots.len {
+        lane.slots=chat_binding_pool.realloc_slice(lane.slots,max(16,index*2));
+    }
+    let old=lane.slots[index];
+    if old.action==0 || old.command!=cmd {
+        // An open fence can grow between mouse-down and mouse-up. Keep
+        // its copy button stable and bind the newly displayed range.
+        if cmd.op==ChatOp.CopyCode && old.command.op==cmd.op && old.command.owner==cmd.owner &&
+           old.command.span.start==cmd.span.start {
+            lane.slots[index].command=cmd;
+        } else {
+            if old.action>0 { let _=chat_action_slots.remove(old.action); }
+            for attempt in capacity {
+                lane.serial=(lane.serial+1)%capacity;
+                let act=CHAT_CONTENT_BASE+lane.serial*PANE_LIMIT+g;
+                if chat_action_slots.contains(act) { continue; }
+                lane.slots[index]=ChatBinding {cmd,act};
+                let _=chat_action_slots.insert(act,index);
+                break;
+            }
+        }
+    }
+    lane.count++;
+    chat_bindings[g]=lane;
+    lane.slots[index].action
+}
+fn chat_finish_bindings(g:i64) {
+    let lane=chat_bindings[g];
+    for i in lane.count..lane.used {
+        let _=chat_action_slots.remove(lane.slots[i].action);
+        lane.slots[i]=ChatBinding {..};
+    }
+    chat_bindings[g].used=lane.count;
+}
+fn chat_command(act:i64) -> ChatCommand {
+    if act>=CHAT_CONTENT_BASE && act<CHAT_CONTENT_END {
+        let lane=chat_bindings[(act-CHAT_CONTENT_BASE)%PANE_LIMIT];
+        let i=chat_action_slots.get(act);
+        if i && i<lane.count && lane.slots[i].action==act { return lane.slots[i].command; }
+    }
+    ChatCommand {..}
+}
+fn chat_folded(cmd:ChatCommand) -> bool {
+    for f in chat_folds { if f==cmd { return true; } }
+    false
+}
+fn chat_toggle_fold(cmd:ChatCommand) {
+    for i in chat_folds.len {
+        if chat_folds[i]==cmd {
+            chat_folds[i]=chat_folds[chat_folds.len-1];
+            let _=chat_folds.pop();
+            return;
+        }
+    }
+    chat_folds.push(cmd);
+}
+fn chat_is_copy(op:ChatOp) -> bool {
+    op==ChatOp.CopyMessage || op==ChatOp.CopyCode || op==ChatOp.CopyLink
+}
+fn chat_can_rollback(app:AppState&,owner:ChatOwner,si:i64) -> bool {
+    owner.kind==MsgKind.UserPrompt && owner.turn>0 && si>=0 && app.focused_group==owner.group &&
+    app.sessions[si].kar_turns>=owner.turn && app.kar_store_dir.len>0 && kar_valid_id(app.txt(app.sessions[si].kar_chat_id)) &&
+    !session_running(app,owner.session) && !talk_input_locked()
+}
+fn chat_asking(owner:ChatOwner,op:ChatOp,now:i64) -> bool {
+    chat_question.command.owner==owner && chat_question.command.op==op && now<chat_question.expires
+}
+
+// Only link *previews* are actionable in prose. No HTML dispatch, remote
+// images, OS shell or automatic resolution of an untrusted filename.
+fn chat_link_kind(dest:const u8[:]) -> i64 {
+    if dest.len==0 || dest.len>4095 { return 0; }
+    for c in dest { if c<32 || c==127 || c=='\\' || c=='<' || c=='>' { return 0; } }
+    if web_http(dest) {
+        if str_contains_ci(dest," ") { return 0; }
+        return if str_eq(web_target("",dest),dest) { 1 } else { 0 };
+    }
+    let path,line,col=file_location(dest);
+    if path.len==0 || path[0]=='/' || path[0]=='~' || path[0]=='#' || str_contains_ci(path,":") ||
+       str_contains_ci(path,"?") || str_contains_ci(str("/",path,"/"),"/../") { return 0; }
+    2
+}
+
+fn chat_action_with_clipboard<F>(app:AppState&,act:i64,now:i64) -> bool {
+    let cmd=chat_command(act);
+    let o=cmd.owner;
+    let op=cmd.op;
+    if op==ChatOp.None || app.top_view!=TopView.Workspace || !desktop_surface_open(app) ||
+       o.tree!=app.active_worktree_id || o.group>app.plan.count || active_tab_id_for_group(app,o.group)!=o.tab { return false; }
+    let ti=find_tab_idx(app,o.tab);
+    let si=find_session_idx(app,o.session);
+    if ti<0 || si<0 || app.tabs[ti].kind!=PaneKind.Chat || app.tabs[ti].session_id!=o.session ||
+       app.tabs[ti].worktree_id!=o.tree || app.sessions[si].worktree_id!=o.tree || task_review_open(app,o.session) { return false; }
+    let ji=stream_index(app,o.session);
+    for i in app.messages.len {
+        let m=app.messages[i];
+        if m.id!=o.message || m.session_id!=o.session { continue; }
+        if chat_owner(app,o.group,m,ji)!=o { return false; }
+        let body=chat_body(app,m,ji);
+        let span=if op==ChatOp.CopyMessage { Span {0,body.len} } else { cmd.span };
+        if span.start<0 || span.len<0 || span.start+span.len>body.len { return false; }
+        let text=body[span.start..span.start+span.len];
+        let zh=app.zh_locale;
+        if cmd.nonce!=0 && (cmd.nonce!=chat_question.nonce || chat_question.command.owner!=o ||
+           chat_question.command.span!=span || now>=chat_question.expires) { return false; }
+        if op==ChatOp.Dismiss { chat_question.command=ChatCommand {..}; return true; }
+        if op==ChatOp.TogglePrompt || op==ChatOp.ToggleCode { chat_toggle_fold(cmd); return true; }
+        if op==ChatOp.ToggleDetail {
+            if m.kind!=MsgKind.ReasoningFold && m.kind!=MsgKind.ToolRow { return false; }
+            app.messages[i].expanded=!m.expanded;
+            return true;
+        }
+        if chat_is_copy(op) {
+            if op==ChatOp.CopyLink && !chat_asking(o,ChatOp.PreviewLink,now) { return false; }
+            var ok=false;
+            if text.len>0 && text.len<=desktop::CLIPBOARD_LIMIT && kgpui::clipboard_text_valid(text) {
+                var data=str(text);
+                ok=F(&data);
+            }
+            chat_copied=if ok { cmd } else { ChatCommand {..} };
+            chat_copied_until=now+2000;
+            show_toast(app,if !ok { tr(zh,"复制失败","Copy failed") }
+                else if op==ChatOp.CopyCode { tr(zh,"代码已复制","Code copied") }
+                else if op==ChatOp.CopyLink { tr(zh,"链接已复制","Link copied") }
+                else { tr(zh,"消息已复制","Message copied") },!ok,now);
+            return true;
+        }
+        if op==ChatOp.AskRollback || op==ChatOp.PreviewLink {
+            if op==ChatOp.AskRollback && !chat_can_rollback(app,o,si) { return false; }
+            if op==ChatOp.PreviewLink && chat_link_kind(text)==0 { return false; }
+            let open=chat_question.command==cmd && now<chat_question.expires;
+            chat_question=ChatQuestion {if open { ChatCommand {..} } else { cmd },chat_question.nonce+1,
+                now+30000,app.sessions[si].kar_turns,app.sessions[si].kar_chat_id};
+            return true;
+        }
+        if cmd.nonce==0 || app.focused_group!=o.group || !app.window_focused { return false; }
+        if op==ChatOp.ConfirmRollback && chat_asking(o,ChatOp.AskRollback,now) {
+            chat_question.command=ChatCommand {..};
+            if !chat_can_rollback(app,o,si) || chat_question.turns!=app.sessions[si].kar_turns ||
+               chat_question.chat!=app.sessions[si].kar_chat_id { return false; }
+            let dir=str(app.txt(app.kar_store_dir),"/",app.txt(chat_question.chat));
+            if kar_last_turn(dir)!=chat_question.turns || !rollback_session_to_turn(app,o.session,o.turn-1,now) {
+                show_toast(app,tr(zh,"未能回滚 Kar 对话","Could not roll back this Kar chat"),true,now);
+            }
+            return true;
+        }
+        if op==ChatOp.OpenLink && chat_asking(o,ChatOp.PreviewLink,now) {
+            chat_question.command=ChatCommand {..};
+            let dest=str(text);
+            let kind=chat_link_kind(dest);
+            if kind==1 { return web_new(app,o.group,dest,now); }
+            if kind!=2 { return false; }
+            let path,line,col=file_location(dest);
+            let dir=active_worktree_dir(app);
+            if dir.len==0 || !document_path_ok(dir,path) {
+                show_toast(app,tr(zh,"当前工作树中没有这个文件","File unavailable in this worktree"),true,now);
+                return true;
+            }
+            return open_document(app,path,max(1,line),col,now);
+        }
+        return false;
+    }
+    false
+}
+fn chat_content_action(app:AppState&,act:i64,now:i64) -> bool {
+    chat_action_with_clipboard(app,act,now) { bytes => desktop::exchange_clipboard(true,bytes) }
+}

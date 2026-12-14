@@ -2,6 +2,7 @@ namespace kwrok;
 import kgpui;
 import math;
 import std;
+import src.ui.jump_palette;
 
 // Orca Overlays × OpenAI Codex Tactile Sheets, Floating Popovers, Gliding Segmented Controls & Pill Toast:
 // 1. Popovers (+ New Tab, Permission Mode, Provider/Model Switcher) — rounded-14 + shadow_lg + active checkmarks
@@ -94,13 +95,17 @@ fn build_floating_terminal_drawer(ui: kgpui::Elements&, parent: i64, app: AppSta
 fn build_command_palette(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme) {
     let p = app.motion.cur_palette_modal;
     if p < 0.03 || app.picker==Picker.NewTab { return; }
+    if app.picker==Picker.Jump {
+        if app.palette_open { build_jump_palette(ui,parent,app,th,p); }
+        return;
+    }
     let zh = app.zh_locale;
     let title = match app.picker {
         NewTab => "",
         ReviewRecipient => tr(zh,"选择接收批注的会话或新智能体","Send notes to a chat or a new agent"),
         Pane => tr(zh,"在此面板打开智能体、终端或文件","Open an agent, terminal or file in this pane"),
         All => tr(zh, "搜索命令、对话、文件或工作树", "Search commands, chats, files and worktrees"),
-        Jump => tr(zh, "跳转到项目、分支或标签页", "Jump to a project, branch or tab"),
+        Jump => "",
         Files => tr(zh, "按文件名或路径查找，可添加 :行:列", "Find a file by name or path, optionally :line:column"),
         Mention => if app.file_picker { tr(zh,"搜索要附加的文件","Search files to attach") } else { tr(zh, "在对话中引用文件", "Mention a file in this chat") },
         Settings => tr(zh, "搜索设置", "Search settings"),
@@ -114,7 +119,7 @@ fn build_command_palette(ui: kgpui::Elements&, parent: i64, app: AppState&, th: 
         let _ = u.child(scrim,dismiss,"","Dismiss Command Palette");
         var panel = kgpui::div(9320).relative().flex_col().w(width).rounded(14).overflow_hidden()
             .bg(th.dialog_surface).border_1().border_color(th.border_strong).track_pointer()
-            .centered_scale(if app.reduced_motion { 1.0 } else { 0.97 + 0.03 * p }).accessible(kgpui::Role.Dialog);
+            .centered_scale(if app.reduced_motion { 1.0 } else { 0.98 + 0.02 * p }).accessible(kgpui::Role.Dialog);
         if p >= 0.92 { panel = panel.shadow_2xl(); }
         let _ = u.container(scrim,panel,"Command Palette Dialog") { u2, card =>
             let _ = u2.container(card,kgpui::div(uid()).flex_row().items_center().w_full().h(52).px(16).gap(10)

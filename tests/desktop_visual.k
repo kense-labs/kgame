@@ -11,6 +11,7 @@ import std;
 import os;
 import json;
 import kwrok from "..";
+import desktop_suite;
 
 fn run(cmd:const u8[:][:]) -> u8[>..] {
     var output:u8[>..]=[];
@@ -768,13 +769,120 @@ fn attachment_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:]) {
         write_stdout(str("PASS ",idx," ",name," -> ",expect,"\n"));
     }
 }
+// A postcondition must belong to a fresh snapshot of this exact window.
+// Save the AX tree that satisfied the assertion together with its pixels.
+fn desktop_step(tool:const u8[:],win:const u8[:],dir:const u8[:],idx:i64,
+                name:const u8[:],expect:const u8[:],input:const u8[:]="",absent:const u8[:]="") {
+    let before=visual_ready(tool,win,if name=="" { "Project: FlowFixture" } else { name },name!="");
+    if find_control(before,"Project: FlowFixture",false).len==0 { abort("Wrong fixture project"); }
+    if name=="Send Message" || name=="Start tasks" {
+        var config:u8[>..]=[];
+        if !read_file("home/.kwrok/providers.json",config) || !kwrok::str_contains_ci(config,"\"endpoint_1\":\"http://127.0.0.1:") ||
+           !kwrok::str_contains_ci(config,"\"active_model\":\"kwork-offline-e2e\"") || !kwrok::str_contains_ci(before,"kwork-offline-e2e") {
+            abort("Not the isolated loopback model");
+        }
+        if name=="Send Message" && !flow_value(before,"Chat Composer",if idx==503 { "fixture-plan" } else { "fixture-follow-up" }) {
+            abort("Unrecognized fixture prompt");
+        }
+        if name=="Start tasks" && (!flow_value(before,"Isolate each task","1") ||
+            find_control(before,"fixture-alpha",false).len==0 || find_control(before,"fixture-beta",false).len==0) {
+            abort("Unexpected task preview");
+        }
+    }
+    if name.len>0 {
+        let ref=find_control(before,name,true);
+        if input.len>0 { set_multiline(tool,ref,input); }
+        else { let _=run([tool,"click",ref]); }
+    }
+    let key=str(dir,"/",idx);
+    var raw:u8[>..]=[];
+    var ok=false;
+    for attempt in 0..35 {
+        sleep_ms(if attempt==0 { 340 } else { 140 });
+        let next=run([tool,"snapshot","--window-id",win,"--app","KworkReview"]);
+        raw.clear(); raw.append(next);
+        if !visual_window(raw,win) || find_control(raw,expect,false).len==0 { continue; }
+        if absent.len>0 && find_control(raw,absent,false).len>0 { continue; }
+        if input.len>0 && !flow_value(raw,name,input) { continue; }
+        if idx>=401 && idx<=417 && !flow_value(raw,"Chat Composer","保留草稿") { continue; }
+        if idx==420 && !flow_value(raw,"Chat Composer","") { continue; }
+        if idx==511 && (!flow_value(raw,"Share current worktree","1") || !flow_value(raw,"Isolate each task","0")) { continue; }
+        if idx==512 && !flow_value(raw,"Isolate each task","1") { continue; }
+        if idx==513 && find_control(raw,"Open task: fixture-beta",true).len==0 { continue; }
+        ok=true;
+        break;
+    }
+    if !write_file(str(key,".json"),raw) { abort("Failed to save AX evidence"); }
+    let _=run([tool,"screenshot","--window-id",win,"--app","KworkReview",str(key,".png")]);
+    if !ok || stat_size(str(key,".png"),false)<4096 { abort(str("Unexpected desktop state ",idx," ",name," -> ",expect)); }
+    write_stdout(str("PASS ",idx," ",name," -> ",expect,"\n"));
+}
+
+fn workspace_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:],restart:bool) {
+    if restart {
+        desktop_step(tool,win,dir,420,"","Session: 设计复核","","Remove plan mode");
+        desktop_step(tool,win,dir,421,"Chat options: 设计复核","Unpin chat");
+        desktop_step(tool,win,dir,422,"Archive chat","Chat Composer","","Session: 设计复核");
+        desktop_step(tool,win,dir,423,"Customize Sidebar","Sidebar Filter Archived");
+        desktop_step(tool,win,dir,424,"Sidebar Filter Archived","Chat options: 设计复核");
+        desktop_step(tool,win,dir,425,"Chat options: 设计复核","Unarchive chat");
+        desktop_step(tool,win,dir,426,"Unarchive chat","Clear chat filter","","Session: 设计复核");
+        desktop_step(tool,win,dir,427,"Clear chat filter","Session: 设计复核","","Clear chat filter");
+        return;
+    }
+    desktop_step(tool,win,dir,400,"","Choose workspace");
+    desktop_step(tool,win,dir,401,"Chat Composer","Send Message","保留草稿");
+    desktop_step(tool,win,dir,402,"Choose workspace","Pick workspace: FlowFixture");
+    desktop_step(tool,win,dir,403,"Command Search","Clear workspace search","no-match","Pick workspace: FlowFixture");
+    desktop_step(tool,win,dir,404,"Clear workspace search","Pick workspace: FlowFixture");
+    desktop_step(tool,win,dir,405,"Pick workspace: FlowFixture","Send Message","","Project Picker Menu");
+    desktop_step(tool,win,dir,406,"Run environment","Env Permission Ask");
+    desktop_step(tool,win,dir,407,"Env Permission Ask","Send Message","","Environment Picker Menu");
+    desktop_step(tool,win,dir,408,"规划新想法","Remove plan mode");
+    desktop_step(tool,win,dir,409,"Remove plan mode","规划新想法","","Review plan permissions");
+    desktop_step(tool,win,dir,410,"Chat options: FlowFixture session","Rename chat");
+    desktop_step(tool,win,dir,411,"Rename chat","Save chat name");
+    desktop_step(tool,win,dir,412,"Command Search","Save chat name","设计复核");
+    desktop_step(tool,win,dir,413,"Save chat name","Session: 设计复核","","Rename chat panel");
+    desktop_step(tool,win,dir,414,"Chat options: 设计复核","Pin chat");
+    desktop_step(tool,win,dir,415,"Pin chat","Chat Composer","","Chat actions");
+    desktop_step(tool,win,dir,416,"Kwork Home","Account Open Settings");
+    desktop_step(tool,win,dir,417,"Dismiss Popover","Chat Composer","","Account Menu");
+}
+
+fn turns_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:]) {
+    desktop_step(tool,win,dir,500,"","Choose workspace");
+    desktop_step(tool,win,dir,501,"规划新想法","Remove plan mode");
+    desktop_step(tool,win,dir,502,"Chat Composer","Send Message","fixture-plan");
+    desktop_step(tool,win,dir,503,"Send Message","收起代码","","Stop Streaming");
+    desktop_step(tool,win,dir,504,"收起代码","展开代码");
+    desktop_step(tool,win,dir,505,"展开代码","收起代码");
+    desktop_step(tool,win,dir,506,"Remove plan mode","Chat Composer","","Remove plan mode");
+    desktop_step(tool,win,dir,507,"Chat Composer","Send Message","fixture-follow-up");
+    desktop_step(tool,win,dir,508,"Send Message","Offline follow-up complete","","Stop Streaming");
+    desktop_step(tool,win,dir,509,"New chat","Multitask");
+    desktop_step(tool,win,dir,510,"Multitask","Remove multitask mode");
+    desktop_step(tool,win,dir,520,"Chat Composer","Review tasks","fixture-alpha\nfixture-beta");
+    desktop_step(tool,win,dir,521,"Review tasks","Start tasks");
+    desktop_step(tool,win,dir,511,"Share current worktree","Start tasks");
+    desktop_step(tool,win,dir,512,"Isolate each task","Start tasks");
+    desktop_step(tool,win,dir,513,"Start tasks","Open task: fixture-alpha","","Start tasks");
+    desktop_step(tool,win,dir,514,"Open task: fixture-alpha","Alpha result","","Stop Streaming");
+    desktop_step(tool,win,dir,515,"Session: fixture-beta","Beta result","","Stop Streaming");
+}
 fn main() {
     let argv=args();
+    if (argv.len==4 || argv.len==5) && argv[1]=="--suite" {
+        desktop_suite::run(argv[2],argv[3],if argv.len==5 { argv[4] } else { "all" });
+        return;
+    }
     if (argv.len!=4 && argv.len!=5) || !kwrok::str_starts_with(argv[2],"w-") { abort("Need CLI, window ID and artifact folder"); }
     let tool:const u8[:]=argv[1];
     let win:const u8[:]=argv[2];
     let dir=argv[3];
     if argv.len==5 {
+        if argv[4]=="--workspace" || argv[4]=="--workspace-restart" { workspace_scenario(tool,win,dir,argv[4]=="--workspace-restart"); return; }
+        if argv[4]=="--turns" { turns_scenario(tool,win,dir); return; }
         if kwrok::str_eq(argv[4],"--attachments") { attachment_scenario(tool,win,dir); return; }
         if kwrok::str_eq(argv[4],"--composer") { composer_scenario(tool,win,dir); return; }
         if kwrok::str_eq(argv[4],"--multitask") { multitask_scenario(tool,win,dir); return; }
@@ -801,7 +909,7 @@ fn main() {
         "添加批注 · Line 2","Cancel Note","Diff: dashboard.png","滑动","叠加",
         "在编辑器中打开","Files Tab","File: app.k","Find in File","File: dashboard.png",
         "Session: Studio session","Toggle Right Sidebar","Create Worktree","Toggle Advanced","Close Modal",
-        "New Tab","自定义新标签","完成","Close New Tab Menu","Settings",
+        "New Tab","自定义新标签","完成","Close New Tab Menu","Account Open Settings",
         "Settings: Terminal","Settings: Mobile","Settings: Appearance","Dark Theme","Back to App",
         "Worktrees Board","Back to Workbench","Toggle Left Sidebar","Toggle Left Sidebar",
         "Select Model","Model search","Model search","Clear model search","Model search","Edit model: Codex CLI","Model search",
@@ -810,7 +918,7 @@ fn main() {
         "Use default model","Back to models","Close models"
     ];
     let expect=[
-        "Chat Composer","仅规划","Permission: Plan only","Chat Composer","Configure Providers",
+        "Chat Composer","Remove plan mode","Permission: Plan only","Chat Composer","Configure Providers",
         "Back to App","Chat Composer","Close Page","Chat Composer","Close Page",
         "Chat Composer","Command Search","Chat Composer","New Tab Menu","Chat Composer",
         "Source Control Tab","Find File","Run Search","Refresh Ports","查看全部差异",
@@ -833,7 +941,17 @@ fn main() {
     for i in steps.len {
         let step=steps[i];
         if step.len>0 {
-            if i==2 { permission_entry(tool,win,raw); }
+            if i==2 {
+                let _=run([tool,"click",find_control(raw,"Remove plan mode",true)]);
+                let editor=visual_ready(tool,win,"规划新想法",true);
+                raw.clear(); raw.append(editor);
+                permission_entry(tool,win,raw);
+            }
+            if i==44 {
+                let _=run([tool,"click",find_control(raw,"Kwork Home",true)]);
+                let panel=visual_ready(tool,win,"Account Open Settings",true);
+                raw.clear(); raw.append(panel);
+            }
             if i==67 {
                 // Exercise the model disclosure and compact viewport together.
                 let _=run([tool,"resize-window","--window-id",win,"--app","KworkReview","--width","1130","--height","764"]);

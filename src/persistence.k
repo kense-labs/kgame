@@ -348,6 +348,8 @@ fn serialize_state_json(app: AppState&) -> u8[>..] {
     out.append("  \"show_status_bar\": "); json::format_bool(out, app.show_status_bar); out.append(",\n");
     out.append("  \"sidebar_open\": "); json::format_bool(out, app.sidebar_open); out.append(",\n");
     out.append("  \"sidebar_width\": "); json::format_int(out, app.sidebar_width as! i64); out.append(",\n");
+    out.append("  \"sidebar_show_projects\": "); json::format_bool(out,app.sidebar_show_projects); out.append(",\n");
+    out.append("  \"sidebar_chat_filter\": "); json::format_int(out,app.sidebar_chat_filter); out.append(",\n");
     out.append("  \"right_sidebar_open\": "); json::format_bool(out, app.right_sidebar_open); out.append(",\n");
     out.append("  \"right_sidebar_width\": "); json::format_int(out, app.right_sidebar_width as! i64); out.append(",\n");
     out.append("  \"split_ratio_pct\": "); json::format_int(out, (app.split_ratio * 100.0) as! i64); out.append(",\n");
@@ -394,6 +396,10 @@ fn apply_state_json(app: AppState&, raw: const u8[:]) -> bool {
     if ok_lo { app.sidebar_open = lo; }
     let lw, ok_lw = json::as_i64(json::member(root, "sidebar_width"));
     if ok_lw && lw >= 190 && lw <= 420 { app.sidebar_width = lw; }
+    let projects,has_projects=json::as_bool(json::member(root,"sidebar_show_projects"));
+    if has_projects { app.sidebar_show_projects=projects; }
+    let filter,has_filter=json::as_i64(json::member(root,"sidebar_chat_filter"));
+    if has_filter && filter>=0 && filter<=3 { app.sidebar_chat_filter=filter; }
     let ro, ok_ro = json::as_bool(json::member(root, "right_sidebar_open"));
     if ok_ro { app.right_sidebar_open = ro; }
     let rw, ok_rw = json::as_i64(json::member(root, "right_sidebar_width"));

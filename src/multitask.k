@@ -17,6 +17,7 @@ struct TaskPreview {
     owner:i64= -1, worktree:i64= -1, revision:i64= -1,
     backend:i64= -1, model:Span, endpoint:Span, permission:PermissionMode,
     count:i64=0, lines:Span[8]=[Span {0,0};8],
+    project:i64= -1,base:Span,isolated:bool=false,
 }
 struct TaskMotion {
     owner:i64= -1, since:i64= -1000, from:f32=0, on:bool=false,
@@ -32,6 +33,7 @@ fn task_mode(app:AppState&,si:i64,on:bool,now:i64) {
     let s=app.sessions[si];
     let from=task_mix(app,s.id,s.multitask,now);
     app.task_motion=TaskMotion {s.id,now,from,on};
+    if on { app.sessions[si].planning=false; }
     app.sessions[si].multitask=on;
     app.task_preview=TaskPreview {..};
     app.pty_focused=false;
@@ -61,6 +63,12 @@ fn task_blocker(app:AppState&,p:TaskPreview) -> const u8[:] {
     let zh=app.zh_locale;
     if p.permission==PermissionMode.PlanOnly {
         return tr(zh,"仅规划模式下无法启动并行任务，请返回编辑并检查权限。","Plan only is on. Return to the editor to review permissions.");
+    }
+    if p.isolated && p.base.len==0 {
+        return tr(zh,"没有可用的起始提交。请先提交或明确选择共享目录。","No base commit. Create a commit or explicitly choose a shared directory.");
+    }
+    if p.isolated && checkout_count(app)+p.count>32 {
+        return tr(zh,"请等候当前工作树创建完成。","Wait for the current worktrees to finish setting up.");
     }
     if !backend_is_ready(app,p.backend) || !model_id_ok(app.txt(p.model)) {
         return tr(zh,"模型暂不可用，请返回编辑并选择可用模型。","Model unavailable. Return to the editor and choose a configured model.");
@@ -97,6 +105,7 @@ fn task_review(app:AppState&,si:i64,now:i64) -> bool {
     if p.count==0 { return false; }
     p.model=app.put_txt(str(menu_model(app,s.id,b)));
     p.endpoint=app.put_txt(str(task_endpoint(app,b)));
+    prepare_task_scope(app,p);
     app.task_preview=p;
     app.active_editor_id=ED_NONE;
     app.text_drag.id=ED_NONE;
@@ -199,6 +208,7 @@ fn start_tasks(app:AppState&,si:i64,now:i64) -> bool {
         show_toast(app,tr(zh,"工作树或模型设置有变，请重新确认","Review the workspace and model again"),true,now);
         return true;
     }
+    if p.isolated { return queue_task_checkouts(app,p,now); }
     let dir=str(app.txt(app.worktrees[wi].path));
     app.task_preview=TaskPreview {..};
     app.active_editor_id=ED_COMPOSER;
@@ -232,6 +242,11 @@ fn multitask_action(app:AppState&,act:i64,now:i64) -> bool {
         return true;
     }
     if act==ACT_TASK_REVIEW { return task_review(app,si,now); }
+    if act==ACT_ISOLATE_TASKS || act==ACT_SHARE_TASKS {
+        if !task_review_open(app,s.id) || app.task_preview.project<0 { return false; }
+        app.task_preview.isolated=act==ACT_ISOLATE_TASKS;
+        return true;
+    }
     if act==ACT_TASK_EDIT {
         app.task_preview=TaskPreview {..};
         app.active_editor_id=ED_COMPOSER;

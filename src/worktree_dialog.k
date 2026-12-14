@@ -24,10 +24,16 @@ fn tree_choice_open(app:AppState&) -> bool {
 }
 
 fn tree_field_visible(app:AppState&,id:i64) -> bool {
-    if app.file_view.open { return false; }
+    if app.file_view.open || term_menu.key!=0 { return false; }
+    if jump_active(app) { return id==ED_SEARCH; }
+    if grok_pop_open() { return workspace_field(grok_pop.kind) && id==ED_SEARCH; }
     if mention_menu.open { return id==ED_COMPOSER; }
     if composer_menu.open { return id==ED_SEARCH; }
     if talk.settings { return false; }
+    if id==ED_TERM_FIND {
+        return !app.palette_open && !app.create_modal_open && app.top_view==TopView.Workspace &&
+            term_find_key!=0 && term_find_key==active_terminal_key(app) && terminal_find_open(term_find_key);
+    }
     if id==ED_COMPOSER && (talk_input_locked() || task_review_open(app,app.composer_session)) { return false; }
     if id==ED_FLOW_FILTER {
         return app.top_view==TopView.Automations && !app.flow.editing && app.flows.len>0 && !app.create_modal_open && !app.palette_open;

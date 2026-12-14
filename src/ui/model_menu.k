@@ -12,7 +12,7 @@ fn chat_popup(id:i64,anchor:kgpui::Rect,height:f32,app:AppState&,th:Theme,p:f32,
     } else { menu_y(anchor,height,app.viewport_h,1) };
     var el=kgpui::div(id).absolute().top(y).left(x)
         .flex_col().w(w).p(if compact { 4 } else { 6 }).rounded(if compact { 12 } else { 14 })
-        .opacity(p).centered_scale(if app.reduced_motion { 1.0 } else { 0.97+0.03*p }).bg(th.popover)
+        .opacity(p).centered_scale(if app.reduced_motion { 1.0 } else { 0.98+0.02*p }).bg(th.popover)
         .border_1().border_color(if compact { th.border } else { th.border_strong }).track_pointer().accessible(kgpui::Role.Menu);
     el.paint_only=!open;
     el=el.shadow_lg();

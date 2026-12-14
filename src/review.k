@@ -3,6 +3,8 @@ import kgpui;
 import os;
 import std;
 import math;
+import src.review_ranges;
+import src.review_threads;
 
 // Bound the number of materialized file sections, independently of the
 // repository size. The directory index stays available while patches load.
@@ -24,6 +26,7 @@ let REVIEW_BACK:i64=857;
 let REVIEW_FORWARD:i64=858;
 let REVIEW_PREV:i64=859;
 let REVIEW_NEXT:i64=860;
+let REVIEW_STALE:i64=861;
 let REVIEW_RESOLVE:i64=12;
 let REVIEW_INDEX_BACK:i64=862;
 let REVIEW_INDEX_NEXT:i64=863;
@@ -43,6 +46,13 @@ let REVIEW_OPTION:i64=10;
 let REVIEW_CONTEXT:i64=11;
 let REVIEW_SELECT:i64=13;
 let REVIEW_MODE:i64=14;
+// These commands fit the existing per-pane dispatch (0..19). Rendered row
+// and thread actions carry snapshot tokens, not mutable array offsets.
+let REVIEW_ROW:i64=15;
+let REVIEW_PLUS:i64=16;
+let REVIEW_THREAD:i64=17;
+let REVIEW_RANGE:i64=18;
+let REVIEW_DRAFT:i64=19;
 
 let REVIEW_GROUP:i64=2000000000;
 
@@ -58,6 +68,7 @@ struct ReviewPart {
     folded:bool=false,
     failed:bool=false,
     page:i64=0,
+    source_hash:u64=0,
 }
 struct Review {
     picture_mode:i64=0,
@@ -91,6 +102,21 @@ struct Review {
     reset_tree:bool=false,
     direction:i64=0,
     batch_owner:i64 = -1,
+    batch_path:Span,
+    batch_all:bool=false,
+    batch_hash:u64=0,
+    batch_opened:i64= -1,
+    row_base:i64=0,
+    show_stale:bool=false,
+    selection:ReviewSelection=ReviewSelection {..},
+    gesture:ReviewGesture=ReviewGesture {..},
+    consumed:i64=0,
+    draft:DiffNote=DiffNote {..},
+    draft_group:i64= -1,
+    draft_token:i64=0,
+    draft_before:Span,
+    draft_drag:TextDrag=TextDrag {..},
+    reply_id:i64= -1,
     edit_id:i64 = -1,
     note_old:bool=false,
     note_staged:bool=false,
@@ -113,23 +139,39 @@ fn stop_review(app:AppState&) {
 }
 
 fn close_review_note(app:AppState&) {
+    if app.diff_annotating_line>=0 {
+        editor_set(ED_NOTE,"");
+        clear_review_selection(app);
+        app.review.jump=false;
+    }
     app.diff_annotating_line= -1;
+    app.review.draft=DiffNote {..};
+    app.review.draft_group= -1;
+    app.review.draft_token=0;
+    app.review.draft_before=arena_empty();
+    app.review.draft_drag=TextDrag {..};
+    app.review.reply_id= -1;
     app.review.edit_id= -1;
     app.review.note_old=false;
     app.review.note_staged=false;
     if app.active_editor_id==ED_NOTE { app.active_editor_id=ED_NONE; }
+    if app.text_drag.id==ED_NOTE { app.text_drag.id=ED_NONE; }
 }
 
 fn reset_review_rows(app:AppState&) {
     close_review_note(app);
+    clear_review_selection(app);
+    clear_review_batch(app);
+    // Retire all three hit IDs of every row before its index is reused.
+    app.review.row_base=(app.review.row_base+3*(app.diff_lines.len+1))%REVIEW_STRIDE;
     for p in app.parts { retire_picture(app,p.old); retire_picture(app,p.fresh); }
     if app.drag_target==DragTarget.Picture { app.drag_target=DragTarget.None; }
     app.parts.clear();
     app.diff_bytes.clear();
     app.diff_lines.clear();
     app.diff_page=0;
+    app.review.show_stale=false;
     app.review.expanded= -1;
-    app.review.cursor= -1;
     app.review.target_part= -1;
     app.review.jump=false;
     app.review.index_jump=false;
@@ -150,7 +192,10 @@ fn add_review_part(app:AppState&, dir:const u8[:], index:i64, staged:bool, patch
     }
     if !failed { let _=apply_git_patch(app,dir,index,patch); }
     for j in first..app.diff_lines.len { app.diff_lines[j].staged=staged; }
-    app.parts.push(ReviewPart {file:index,staged:staged,start:first,end:app.diff_lines.len,failed:failed, ..});
+    let source=if f.status_code=='?' { review_untracked_source(app,first) } else { hash(patch) };
+    let part=ReviewPart {file:index,staged:staged,start:first,end:app.diff_lines.len,failed:failed,source_hash:source, ..};
+    app.parts.push(part);
+    refresh_review_anchors(app,part);
 }
 
 fn begin_review(app:AppState&, index:i64, direction:i64=0) {
@@ -168,6 +213,7 @@ fn begin_review(app:AppState&, index:i64, direction:i64=0) {
     app.review.index_jump=true;
     app.review.jump=true;
     if app.diff_files.len>0 { app.review.owner=app.active_worktree_id; }
+    restore_review_notes(app);
 }
 
 fn review_end(app:AppState&) -> i64 { min(app.diff_files.len,(app.review.batch+1)*REVIEW_BATCH) }
@@ -272,7 +318,9 @@ fn jump_change(app:AppState&, step:i64, cross:bool=true) -> bool {
         if more && (raw<0 || raw>=total) { break; }
         let i=(raw+total)%total;
         let dl=app.diff_lines[i];
-        if !changed_line(dl) || (i>0 && changed_line(app.diff_lines[i-1])) { continue; }
+        if !changed_line(dl) || (i>0 && changed_line(app.diff_lines[i-1]) && app.diff_lines[i-1].file_idx==dl.file_idx &&
+            app.diff_lines[i-1].staged==dl.staged) { continue; }
+        clear_review_selection(app);
         app.review.cursor=i;
         app.review.jump=true;
         app.active_diff_file=dl.file_idx;
@@ -295,57 +343,6 @@ fn jump_change(app:AppState&, step:i64, cross:bool=true) -> bool {
         return true;
     }
     false
-}
-
-fn review_note_matches(note:DiffNote, dl:DiffLine) -> bool {
-    note.file_idx==dl.file_idx && note.staged==dl.staged && note.removed==(dl.new_line==0) &&
-    note.line_num==(if dl.new_line>0 { dl.new_line } else { dl.old_line })
-}
-
-fn start_review_note(app:AppState&, dl:DiffLine, edit:i64= -1) -> bool {
-    if dl.file_idx<0 || dl.file_idx>=app.diff_files.len || dl.kind==DiffLineKind.HunkHeader { return false; }
-    let ln=if dl.new_line>0 { dl.new_line } else { dl.old_line };
-    if ln<=0 { return false; }
-    app.active_diff_file=dl.file_idx;
-    app.diff_annotating_line=ln;
-    app.review.note_old=dl.new_line==0;
-    app.review.note_staged=dl.staged;
-    app.review.edit_id=if edit>=0 { app.diff_notes[edit].id } else { -1 };
-    editor_set(ED_NOTE,if edit>=0 { app.txt(app.diff_notes[edit].body) } else { "" });
-    app.active_editor_id=ED_NOTE;
-    app.pty_focused=false;
-    true
-}
-
-fn save_review_note(app:AppState&, now:i64) -> bool {
-    let body=trim_slice(ed_note.text);
-    let i=app.active_diff_file;
-    if body.len==0 || app.diff_annotating_line<=0 || i<0 || i>=app.diff_files.len { return false; }
-    if app.review.edit_id>=0 {
-        var found=false;
-        for n in app.diff_notes.len {
-            let note=app.diff_notes[n];
-            if note.id!=app.review.edit_id || note.owner!=app.active_worktree_id || note.file_idx!=i { continue; }
-            if !str_eq(app.txt(note.body),body) {
-                app.diff_notes[n].body=app.put_txt(body);
-                app.diff_notes[n].sent=false;
-                app.diff_notes[n].resolved=false;
-            }
-            found=true;
-            break;
-        }
-        if !found { return false; }
-    } else {
-        app.diff_notes.push(DiffNote {
-            staged:app.review.note_staged,removed:app.review.note_old,
-            owner:app.active_worktree_id,path:app.diff_files[i].path,id:alloc_id(app),file_idx:i,
-            line_num:app.diff_annotating_line,body:app.put_txt(body),sent:false,
-        });
-    }
-    close_review_note(app);
-    editor_set(ED_NOTE,"");
-    show_toast(app,tr(app.zh_locale,"已保存批注","Note saved"),false,now);
-    true
 }
 
 fn start_review_resize(app:AppState&,tree:kgpui::Tree&,x:f32,y:f32,clicks:i64) -> bool {
@@ -389,21 +386,36 @@ fn reveal_review(app:AppState&,tree:kgpui::Tree&) {
     if !app.review.jump { return; }
     let scroll=kgpui::scroll_handle(review_scroll(group));
     if scroll.scroll_node(tree)<0 { return; }
+    let viewport=scroll.bounds(tree);
+    // A reply can be many screens below the source line. Keep the actual
+    // editor and its controls in view, preserving position when they fit.
+    if app.review.draft_group==group && app.diff_annotating_line>0 {
+        let editor=review_bounds(tree,9200+ED_NOTE);
+        if editor.w<=0 { return; }
+        let top=viewport.y+min(42.0,max(0.0,viewport.h-editor.h-50.0));
+        let bottom=max(top,viewport.y+viewport.h-editor.h-50.0);
+        let dy=clamp(editor.y,top,bottom)-editor.y;
+        if dy!=0 { let _=scroll.set_offset(tree,kgpui::Point {0,scroll.offset(tree).y+dy}); }
+        app.review.jump=false;
+        return;
+    }
     let row=review_bounds(tree,REVIEW_TARGET+group);
     if row.w<=0 { return; }
-    let top=scroll.bounds(tree).y;
-    let _=scroll.set_offset(tree,kgpui::Point {0,scroll.offset(tree).y-row.y+top+(if app.review.cursor>=0 { 48 } else { 5 })});
+    let target=if review_selection_current(app,group) {
+        clamp(row.y,viewport.y+6,max(viewport.y+6,viewport.y+viewport.h-row.h-6))
+    } else { viewport.y+(if app.review.cursor>=0 { 48 } else { 5 }) };
+    let _=scroll.set_offset(tree,kgpui::Point {0,scroll.offset(tree).y-row.y+target});
     app.review.jump=false;
 }
 
 fn focus_review_file(app:AppState&, i:i64) {
+    clear_review_selection(app);
     app.review.target_part= -1;
     app.review.tree_page=i/CHANGE_PAGE_SIZE;
     app.review.index_jump=true;
     app.changes_page=i/CHANGE_PAGE_SIZE;
     app.active_diff_file=i;
     if i/REVIEW_BATCH!=app.review.batch { begin_review(app,i); return; }
-    app.review.cursor= -1;
     app.review.jump=true;
     for j in app.parts.len {
         if app.parts[j].file==i { app.parts[j].folded=false; }
@@ -413,55 +425,46 @@ fn focus_review_file(app:AppState&, i:i64) {
 fn handle_review(app:AppState&, act:i64, now:i64) -> bool {
     let zh=app.zh_locale;
     var op=act;
-    // A single IME editor backs the inline composer. Do not retarget a
-    // draft to a different file when navigating sections or switching sides.
-    if app.diff_annotating_line>=0 && act>=REVIEW_ACTION {
-        let kind=((act-REVIEW_ACTION)%REVIEW_GROUP)/REVIEW_STRIDE;
-        if kind!=REVIEW_MODE && kind!=REVIEW_OPTION && kind!=REVIEW_RESOLVE && kind!=REVIEW_CONTEXT {
-            if trim_slice(ed_note.text).len>0 {
-                show_toast(app,tr(zh,"请先保存或取消当前批注","Save or cancel the current note first"),false,now);
-                return true;
-            }
-            close_review_note(app);
-        }
-    }
     if act>=REVIEW_ACTION {
         let group=(act-REVIEW_ACTION)/REVIEW_GROUP;
-        let ti=find_tab_idx(app,active_tab_id_for_group(app,group));
-        if ti<0 || app.tabs[ti].kind!=PaneKind.Diff || !group_visible(compute_effective_layout(app),group) { return false; }
-        app.focused_group=group;
-        app.pty_focused=false;
+        if !review_group_current(app,group) || app.palette_open || app.create_modal_open || app.floating_terminal_open { return false; }
         let cmd=((act-REVIEW_ACTION)%REVIEW_GROUP)/REVIEW_STRIDE;
         let i=(act-REVIEW_ACTION)%REVIEW_STRIDE;
+        if app.review.consumed==act { app.review.consumed=0; return true; }
+        if cmd==REVIEW_DRAFT {
+            if act!=review_draft_action(app,i%2==1) || app.diff_annotating_line<0 { return false; }
+            if i%2==0 { close_review_note(app); return true; }
+            app.focused_group=group;
+            return save_review_note(app,now);
+        }
+        // A single IME editor backs all panes. No action can re-target it or
+        // mutate its parent while the user is typing, even for an empty draft.
+        if app.diff_annotating_line>=0 && (group!=app.review.draft_group ||
+            (cmd!=REVIEW_MODE && cmd!=REVIEW_OPTION && cmd!=REVIEW_CONTEXT)) {
+            show_toast(app,tr(zh,"请先保存或取消当前批注","Save or cancel the current note first"),false,now);
+            return true;
+        }
+        if cmd==REVIEW_ROW || cmd==REVIEW_PLUS {
+            let g,row,old=review_row_hit(app,act,false);
+            if g!=group || row<0 { return false; }
+            return review_activate_row(app,g,row,old,cmd==REVIEW_PLUS,now);
+        }
+        if cmd==REVIEW_THREAD { return handle_review_thread(app,group,i,now); }
+        if cmd==REVIEW_RANGE { return handle_review_range(app,group,act); }
+        app.focused_group=group;
+        app.pty_focused=false;
         if cmd==REVIEW_OPTION { op=i; }
         else if cmd==REVIEW_MODE {
             app.review.picture_mode=clamp(i,0,2);
             return true;
         }
-        else if cmd==REVIEW_SELECT && i<app.diff_lines.len {
-            let line=app.diff_lines[i];
-            app.review.cursor=i;
-            app.active_diff_file=line.file_idx;
-            app.active_editor_id=ED_NONE;
-            let file=app.diff_files[line.file_idx];
-            if app.review.open_line && file.status_code!='D' {
-                return open_document(app,app.txt(file.path),if line.new_line>0 { line.new_line } else { line.old_line },1,now);
-            }
-            return true;
+        else if cmd==REVIEW_SELECT || cmd==REVIEW_LINE {
+            if i>=app.diff_lines.len { return false; }
+            if cmd==REVIEW_LINE { return start_review_note(app,app.diff_lines[i]); }
+            return review_activate_row(app,group,i,app.diff_lines[i].new_line==0,false,now);
         }
-        else if cmd==REVIEW_RESOLVE {
-            if i>=app.diff_notes.len || app.diff_notes[i].owner!=app.active_worktree_id { return false; }
-            app.diff_notes[i].resolved=!app.diff_notes[i].resolved;
-            return true;
-        }
-        else if cmd==REVIEW_LINE || cmd==REVIEW_EDIT {
-            if cmd==REVIEW_LINE && i<app.diff_lines.len { return start_review_note(app,app.diff_lines[i]); }
-            if cmd==REVIEW_EDIT && i<app.diff_notes.len {
-                let note=app.diff_notes[i];
-                if note.owner!=app.active_worktree_id { return false; }
-                for dl in app.diff_lines { if review_note_matches(note,dl) { return start_review_note(app,dl,i); } }
-            }
-            return false;
+        else if cmd==REVIEW_RESOLVE || cmd==REVIEW_EDIT {
+            return manage_review_note(app,group,i,if cmd==REVIEW_RESOLVE { NOTE_RESOLVE } else { NOTE_EDIT },now);
         } else if cmd==REVIEW_CONTEXT {
             if i>=app.diff_lines.len { return false; }
             app.review.expanded=if app.review.expanded==i { -1 } else { i };
@@ -469,12 +472,12 @@ fn handle_review(app:AppState&, act:i64, now:i64) -> bool {
         } else if cmd==REVIEW_UP || cmd==REVIEW_DOWN || cmd==REVIEW_FOLD {
             if i>=app.parts.len { return false; }
             let part=app.parts[i];
+            clear_review_selection(app);
             if cmd==REVIEW_FOLD { app.parts[i].folded=!part.folded; }
             else {
                 app.parts[i].page=clamp(part.page+(if cmd==REVIEW_DOWN { 1 } else { -1 }),0,max(0,part.end-part.start-1)/REVIEW_LINES);
             }
             app.active_diff_file=part.file;
-            app.review.cursor= -1;
             app.review.target_part=i;
             app.review.jump=cmd!=REVIEW_FOLD;
             return true;
@@ -530,9 +533,16 @@ fn handle_review(app:AppState&, act:i64, now:i64) -> bool {
         return true;
     }
     if op==REVIEW_PREV || op==REVIEW_NEXT { return jump_change(app,if op==REVIEW_NEXT { 1 } else { -1 }); }
+    if op==REVIEW_STALE {
+        if app.diff_annotating_line>=0 { return false; }
+        app.review.show_stale=!app.review.show_stale;
+        app.reset_diff_scroll=true;
+        app.review.jump=false;
+        return true;
+    }
     if op==ACT_DIFF_SEND_ALL_NOTES { return choose_review_recipient(app,-1,now); }
     if op == ACT_DIFF_PREV || op == ACT_DIFF_NEXT {
-        app.review.cursor= -1;
+        clear_review_selection(app);
         let step = if op == ACT_DIFF_PREV { -1 } else { 1 };
         app.diff_page = clamp(app.diff_page+step,0,max(0,app.diff_lines.len-1)/DIFF_PAGE_SIZE);
         app.reset_diff_scroll = true;
@@ -559,7 +569,7 @@ fn handle_review(app:AppState&, act:i64, now:i64) -> bool {
 }
 
 fn open_diff_file(app:AppState&,idx:i64) -> bool {
-    if idx >= 0 && idx < app.diff_files.len {
+    if idx >= 0 && idx < app.diff_files.len && app.diff_files[idx].worktree_id==app.active_worktree_id {
         app.active_editor_id = ED_NONE;
         app.changes_page = idx/CHANGE_PAGE_SIZE;
         app.active_diff_file = idx;
@@ -573,29 +583,46 @@ fn open_diff_file(app:AppState&,idx:i64) -> bool {
     return false;
 }
 
-// Snapshot note IDs when the picker opens. Neither a refreshed file index
-// nor a provider finishing in the background should add another note.
+// A batch counts threads, not replies. Unresolved threads (including ones
+// already sent for a previous revision) are eligible for the next review.
 fn review_candidate(app:AppState&,note:DiffNote) -> bool {
-    note.owner==app.active_worktree_id && note.file_idx>=0 && !note.resolved &&
-        (app.review.all || note.file_idx==app.active_diff_file)
+    note.parent_id<0 && note.id>0 && note.line_num>0 && !note.resolved && !note.stale &&
+        (app.review.all || note.file_idx==app.active_diff_file) && review_file_matches(app,note) &&
+        app.txt(note.body).len>0
 }
 
 fn choose_review_recipient(app:AppState&,only:i64,now:i64) -> bool {
-    app.review_batch.clear();
+    if app.diff_annotating_line>=0 || app.palette_open || app.create_modal_open || app.floating_terminal_open ||
+       !review_group_current(app,app.focused_group) || only< -1 || only>=app.diff_notes.len { return false; }
+    clear_review_batch(app);
     app.review.batch_owner=app.active_worktree_id;
+    app.review.batch_all=app.review.all;
+    app.review.batch_opened=now;
+    if !app.review.all {
+        if app.active_diff_file<0 || app.active_diff_file>=app.diff_files.len { return false; }
+        app.review.batch_path=app.diff_files[app.active_diff_file].path;
+    }
     for i in app.diff_notes.len {
         let note=app.diff_notes[i];
-        if (only<0 || only==i) && review_candidate(app,note) { app.review_batch.push(note.id); }
+        if (only<0 || only==i) && review_candidate(app,note) && prepare_review_anchor(app,i) { app.review_batch.push(note.id); }
     }
-    if app.review_batch.len==0 { show_toast(app,tr(app.zh_locale,"暂无待处理的批注","No open notes"),false,now); return true; }
+    if app.review_batch.len==0 {
+        clear_review_batch(app);
+        show_toast(app,tr(app.zh_locale,"暂无待处理的批注","No open notes"),false,now);
+        return true;
+    }
+    var preview:u8[>..]=[];
+    app.review.batch_hash=pack_review(app,preview,false);
+    if app.review.batch_hash==0 { clear_review_batch(app); return review_stale_notice(app,now); }
     picker_open(app,Picker.ReviewRecipient);
     true
 }
 
 fn review_recipients(app:AppState&,q:const u8[:]) {
     let zh=app.zh_locale;
+    if app.active_worktree_id!=app.review.batch_owner || app.review_batch.len==0 { return; }
     for s in app.sessions {
-        if app.active_worktree_id!=app.review.batch_owner || s.worktree_id!=app.review.batch_owner || session_running(app,s.id) { continue; }
+        if s.worktree_id!=app.review.batch_owner || session_running(app,s.id) { continue; }
         let b=chat_backend(app,s.id);
         let detail=if backend_is_ready(app,b) { str(backend_name(b)) } else { str(backend_name(b),tr(zh," · 需配置"," · Setup needed")) };
         let title=app.txt(s.title);
@@ -609,33 +636,100 @@ fn review_recipients(app:AppState&,q:const u8[:]) {
 }
 
 fn batch_note(app:AppState&,note:DiffNote) -> bool {
-    if note.owner!=app.review.batch_owner || note.file_idx<0 || note.resolved { return false; }
+    if note.owner!=app.review.batch_owner || !review_candidate(app,note) { return false; }
     for id in app.review_batch { if id==note.id { return true; } }
     false
 }
 
-fn review_prompt(app:AppState&,out:u8[>..]&) -> bool {
-    if app.active_worktree_id!=app.review.batch_owner || app.review_batch.len==0 { return false; }
+// Bind the picker to the exact text, ranges and revisions that were offered.
+// Validate each file/patch once at handoff, including non-materialized pages.
+fn pack_review(app:AppState&,out:u8[>..]&,verify:bool) -> u64 {
+    if app.active_worktree_id!=app.review.batch_owner || app.review_batch.len==0 || app.diff_annotating_line>=0 ||
+       app.review.batch_all!=app.review.all || !review_group_current(app,app.focused_group) { return 0; }
+    if !app.review.all && (app.active_diff_file<0 || app.active_diff_file>=app.diff_files.len ||
+        !str_eq(app.txt(app.diff_files[app.active_diff_file].path),app.txt(app.review.batch_path))) { return 0; }
     out.append("Review the following code comments in this worktree.\n");
-    var count=0;
-    for note in app.diff_notes {
-        if !batch_note(app,note) { continue; }
+    var verified:DiffNote[>..<]=[];
+    var stamp=hash(app.review.batch_owner);
+    for id in app.review_batch {
+        let i=review_item(app,id);
+        if i<0 { return 0; }
+        let note=app.diff_notes[i];
+        if !review_candidate(app,note) || note.end_line<note.line_num { return 0; }
+        if verify {
+            var seen=false;
+            for other in verified {
+                if other.file_idx==note.file_idx && other.staged==note.staged {
+                    if other.source_hash!=note.source_hash { return 0; }
+                    seen=true;
+                }
+            }
+            if !seen {
+                if !review_source_current(app,note) { return 0; }
+                verified.push(note);
+            }
+            for p in app.parts {
+                if p.file==note.file_idx && p.staged==note.staged && review_anchor_row(app,note)<0 { return 0; }
+            }
+        }
+        stamp=hash_mix(stamp ^ hash(id) ^ note.range_hash);
+        stamp=hash_mix(stamp ^ hash(review_version(note)) ^ note.source_hash);
         out.append("\n");
-        out.append(app.txt(note.path));
+        for c in app.txt(note.path) {
+            if c=='\n' { out.append("\\n"); }
+            else if c=='\r' { out.append("\\r"); }
+            else if c=='\t' { out.append("\\t"); }
+            else if c=='\\' { out.append("\\\\"); }
+            else if c<32 { return 0; }
+            else { out.push(c); }
+        }
         out.append(if note.staged { " (staged, " } else { " (working tree, " });
-        out.append(if note.removed { "original line " } else { "new line " });
+        out.append(if note.removed { "original " } else { "new " });
+        out.append(if note.end_line>note.line_num { "lines " } else { "line " });
         format(out,note.line_num);
+        if note.end_line>note.line_num { out.push('-'); format(out,note.end_line); }
         out.append(")\n");
         out.append(app.txt(note.body));
         out.append("\n");
-        count++;
+        for child in app.diff_notes {
+            if !review_child(app,child,note) { continue; }
+            stamp=hash_mix(stamp ^ hash(child.id));
+            stamp=hash_mix(stamp ^ hash(review_version(child)));
+            out.append("  Reply: ");
+            out.append(app.txt(child.body));
+            out.push('\n');
+        }
     }
-    count==app.review_batch.len
+    hash_mix(stamp ^ hash(out)) | 1
+}
+
+fn review_prompt(app:AppState&,out:u8[>..]&,confirmed:bool=false) -> bool {
+    if app.picker!=Picker.ReviewRecipient || (!app.palette_open && !confirmed) { return false; }
+    var checked:u8[>..]=[];
+    if app.review.batch_hash==0 || pack_review(app,checked,true)!=app.review.batch_hash { return false; }
+    out.append(checked);
+    true
 }
 
 fn deliver_review(app:AppState&,action:i64,now:i64) -> bool {
+    // The picker dispatches only a confirmed row, after closing its overlay.
+    // Preview, editing, saving, cancelling and resolving never launch a turn.
+    if app.palette_open || app.picker!=Picker.ReviewRecipient || app.pick_revision!=ed_search.revision || app.review_batch.len==0 { return false; }
+    // A toolbar activation and its Return key can arrive in the same frame.
+    // Keep the picker open until a separate, non-repeating confirmation.
+    if now==app.review.batch_opened {
+        app.palette_open=true;
+        app.active_editor_id=ED_SEARCH;
+        app.pty_focused=false;
+        return true;
+    }
+    defer clear_review_batch(app);
+    var offered=false;
+    for item in app.pick_rows { if item.action==action { offered=true; break; } }
+    let wi=find_worktree_idx(app,app.active_worktree_id);
+    if !offered || wi<0 || app.worktrees[wi].path.len==0 || !is_dir(app.txt(app.worktrees[wi].path)) { return false; }
     var prompt:u8[>..]=[];
-    if !review_prompt(app,prompt) {
+    if !review_prompt(app,prompt,true) {
         show_toast(app,tr(app.zh_locale,"批注已变化，请重新选择","Review changed. Select notes again."),true,now);
         return true;
     }
@@ -653,6 +747,7 @@ fn deliver_review(app:AppState&,action:i64,now:i64) -> bool {
     if si<0 || app.sessions[si].worktree_id!=app.active_worktree_id { return false; }
     if session_running(app,sid) { show_toast(app,tr(app.zh_locale,"该会话正在生成回复","This chat is busy"),false,now); return true; }
     let backend=chat_backend(app,sid);
+    if !backend_is_ready(app,backend) { show_toast(app,tr(app.zh_locale,"请先配置智能体","Set up this agent first"),true,now); return true; }
     let total=app.review_batch.len;
     app.messages.push(ChatMsg {
         id:alloc_id(app),session_id:sid,kind:MsgKind.UserPrompt,provider:backend_to_provider(backend),
@@ -664,7 +759,6 @@ fn deliver_review(app:AppState&,action:i64,now:i64) -> bool {
             if batch_note(app,app.diff_notes[i]) { app.diff_notes[i].sent=true; }
         }
     }
-    app.review_batch.clear();
     for t in app.tabs {
         if t.session_id==sid && t.worktree_id==app.active_worktree_id && t.kind==PaneKind.Chat { return select_tab(app,t.id,now); }
     }

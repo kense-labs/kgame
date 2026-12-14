@@ -65,6 +65,10 @@ struct SessionInfo {
     task_group: i64 = -1,
     task_status: AgentStatus = AgentStatus.Ready,
     task_finished: bool = false,
+    custom_title: bool = false,
+    pinned: bool = false,
+    archived: bool = false,
+    listing_revision:i64=0,
 }
 
 // The draft mode and the saved local command policy are independent.
@@ -133,6 +137,16 @@ struct DiffNote {
     removed: bool = false,
     owner: i64 = -1,
     path: Span = Span { 0, 0 },
+    // Only the thread root owns the inclusive, side-specific range. Replies
+    // link to its stable ID, never to a position in the current patch.
+    parent_id: i64 = -1,
+    end_line: i64 = 0,
+    version: i64 = 0,
+    first_hash: u64 = 0,
+    range_hash: u64 = 0,
+    source_hash: u64 = 0,
+    unique_anchor: bool = false,
+    stale: bool = false,
     id: i64,
     file_idx: i64,
     line_num: i64,
@@ -187,8 +201,9 @@ root struct AppState {
     chat: ChatPrefs = ChatPrefs {..},
     sidebar_open: bool = true,
     sidebar_width: f32 = 233.0,
-    sidebar_chat_filter: i64 = 0, // 0=All, 1=CurrentWorktree, 2=ActiveUnread
+    sidebar_chat_filter: i64 = 0, // 0=All, 1=CurrentWorktree, 2=ActiveUnread, 3=Archived
     sidebar_show_projects: bool = true,
+    sidebar_hover_session:i64= -1,
     right_sidebar_open: bool = true,
     right_sidebar_width: f32 = 296.0,
     split_ratio: f32 = 0.54,
@@ -278,6 +293,7 @@ root struct AppState {
     composer_session: i64 = -1,
     task_preview:TaskPreview=TaskPreview {..},
     task_motion:TaskMotion=TaskMotion {..},
+    checkouts:Checkout[>..<],
     pick_moved: bool = false,
     pick_editor: i64 = 0,
     pick_replace_at: bool = false,
@@ -337,6 +353,7 @@ root struct AppState {
     floating_terminal_open: bool = false,
     model_menu: ModelMenu = ModelMenu { .. },
     permission_index: i64 = 0,
+    permission_owner:i64= -1,
     permission_from_plan:bool=false,
     permission_menu_open: bool = false,
     model_menu_open: bool = false,

@@ -73,7 +73,7 @@ fn sweep(inspector:bool,count:i64) {
     let tab=str("Tab: ",title);
     let close=str("Close Tab: ",title);
     let controls=["Toggle Left Sidebar","Search","Back Worktree","Forward Worktree","New chat","Worktrees Board",
-        "Open Folder","Create Worktree","Tasks","Reveal Current Workspace","Settings","Kwork Home",
+        "Open Folder","Create Worktree","Tasks","Reveal Current Workspace","Customize Sidebar","Kwork Home",
         "Active Provider Status","PTY Status","Refresh Providers","View Changes","Toggle Floating Terminal",
         "New Tab","Toggle Right Sidebar","Split Vertical",tab,close];
     var prev:kgpui::SemanticNode[>..<]=[];

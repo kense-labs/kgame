@@ -136,7 +136,9 @@ fn composer_menu_dispatch(app:AppState&,act:i64,now:i64) -> i64 {
     if slot<0 || slot>=7 || ed_search.composing { return -1; }
     for i in 0..composer_menu.count {
         if composer_menu.rows[i]!=slot { continue; }
-        let actions=[ACT_PLAN_MODE,ACT_MULTITASK,ACT_MENTION,ACT_TOGGLE_PERM_MENU,ACT_JUMP,ACT_CHAT_SETTINGS,ACT_FILE_ADD];
+        let si=find_session_idx(app,composer_menu.owner);
+        let multi=if si>=0 && app.sessions[si].multitask { ACT_TASK_EXIT } else { ACT_MULTITASK };
+        let actions=[ACT_PLAN_MODE,multi,ACT_MENTION,ACT_TOGGLE_PERM_MENU,ACT_JUMP,ACT_CHAT_SETTINGS,ACT_FILE_ADD];
         // Restore the prior editor before another picker snapshots its focus.
         composer_menu_hide(app,now);
         return actions[slot];
@@ -219,7 +221,7 @@ fn composer_menu_placement(app:AppState&) -> ComposerPlacement {
 fn composer_menu_row(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,i:i64,si:i64,w:f32) {
     let s=app.sessions[si];
     let slot=composer_menu.rows[i];
-    let current=if slot==0 { s.permission==PermissionMode.PlanOnly } else { slot==1 && s.multitask };
+    let current=if slot==0 { active_plan(s) } else { slot==1 && s.multitask };
     let icons=[ICON_PLAN,ICON_TASKS,ICON_FILES,ICON_SHIELD,ICON_BRANCH,ICON_SETTINGS,ICON_PAPERCLIP];
     let icon_ink=if slot==0 { th.amber } else if slot==1 { if th.dark { c_rgb(0xad90ff) } else { c_rgb(0x6c48ca) } } else { th.ink_secondary };
     let selected=i==composer_menu.cursor;
@@ -255,7 +257,7 @@ fn build_composer_menu(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
     }
     var panel=kgpui::div(COMPOSER_MENU).absolute().left(b.x).top(b.y).w(b.w).h(b.h)
         .flex_col().min_w(0).px(6).pb(6).rounded(14).bg(th.popover).border_1().border_color(th.border_strong)
-        .shadow_lg().opacity(p).centered_scale(if app.reduced_motion { 1.0 } else { 0.97+0.03*p })
+        .shadow_lg().opacity(p).centered_scale(if app.reduced_motion { 1.0 } else { 0.98+0.02*p })
         .track_pointer().accessible(kgpui::Role.Menu);
     panel.paint_only=!m.open;
     let _=ui.container(parent,panel,"Composer menu") { u,box =>

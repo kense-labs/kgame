@@ -604,6 +604,7 @@ fn render_kwrok_frame(host: desktop::Host&, tree: kgpui::Tree&, ui_els: kgpui::E
         }
     }
     if app.model_menu_open && model_owner(app)!=app.model_menu.owner { close_popovers(app); }
+    if app.permission_menu_open && model_owner(app)!=app.permission_owner { close_popovers(app); }
     if app.model_menu_open { rebuild_model_rows(app); }
     let _=sync_composer_anchors(app,tree);
     if app.flow.menu!=0 {
@@ -655,6 +656,8 @@ fn render_kwrok_frame(host: desktop::Host&, tree: kgpui::Tree&, ui_els: kgpui::E
         }
     }
     reveal_sidebar_worktree(app,tree);
+    workspace_reveal(tree);
+    reveal_settings_row(app,tree);
     reveal_flow_item(app,tree);
     reveal_review(app,tree);
     let _=web_drain(app,images);
@@ -685,10 +688,14 @@ fn hit_element_bounds(tree: kgpui::Tree&, id: i64, x: f32, y: f32, pad_x: f32 = 
 // A mouse release or an accessibility press can arrive just after a menu
 // closed. A stale permission item must never change another chat's access.
 fn ui_action(app:AppState&,act:i64,now:i64) -> bool {
+    if jump_active(app) { return jump_action(app,act,now); }
+    if jump_action_id(act) { return false; }
     if act>=ACT_SET_PERM_BASE && act<ACT_SET_PERM_BASE+3 && !app.permission_menu_open { return false; }
     handle_action(app,act,now)
 }
 fn active_choice_menu(app:AppState&) -> i64 {
+    if jump_active(app) { return JUMP_PANEL; }
+    if term_menu.key!=0 { return TERM_MENU_NODE; }
     if grok_pop_open() { return GROK_POP_NODE; }
     if app.file_view.open { return FILE_OVERLAY; }
     if mention_menu.open { return MENTION_MENU; }
@@ -753,7 +760,8 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
         return false;
     }
     if app.create_modal_open { return tree_dialog_events(app,tree,events,now_ms); }
-    if grok_pop_open() && grok_pop_events(app, events, now_ms) { return true; }
+    if jump_active(app) { return jump_events(app,tree,events,now_ms); }
+    if grok_pop_open() { return workspace_menu_events(app,tree,events,now_ms); }
     if app.file_view.open { return attachment_events(app,tree,events,now_ms); }
     if mention_menu.open { return mention_events(app,tree,events,now_ms); }
     if composer_menu.open { return composer_menu_events(app,tree,events,now_ms); }
@@ -781,11 +789,14 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
     }
     var text_events: gfx::Event[>..<] = [];
     for e in events {
+        if terminal_tool_event(app,tree,e,text_events,now_ms) { dirty=true; continue; }
+        if web_design_event(app,tree,e,now_ms) { dirty=true; continue; }
         if inline_event(app,e,text_events.len==0,now_ms) { dirty=true; continue; }
         let send_to_pty = app.pty_focused && active_pane_is_terminal(app) && !app.create_modal_open && !app.palette_open;
         if app.palette_open && app.tab_customize && e.kind==gfx::EVENT_TEXT { continue; }
         if e.kind==gfx::EVENT_MOUSE_BUTTON && e.button==gfx::MOUSE_RIGHT && e.down {
-            if attachment_context(app,tree,e.x,e.y,now_ms) || open_tab_context(app,tree,e.x,e.y) { dirty=true; }
+            if chat_context(app,tree,e.x,e.y,now_ms) || attachment_context(app,tree,e.x,e.y,now_ms) ||
+               open_tab_context(app,tree,e.x,e.y) { dirty=true; }
             continue;
         }
         if app.context_tab>0 || app.review.options>=0 {
@@ -870,7 +881,8 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
         // Mouse drag on dividers OR empty unified native macOS titlebar!
         if e.kind == gfx::EVENT_MOUSE_BUTTON && e.button == gfx::MOUSE_LEFT {
             if e.down {
-                if (e.mods & gfx::MOD_CTRL)!=0 && attachment_context(app,tree,e.x,e.y,now_ms) { return true; }
+                if (e.mods & gfx::MOD_CTRL)!=0 && (chat_context(app,tree,e.x,e.y,now_ms) ||
+                    attachment_context(app,tree,e.x,e.y,now_ms)) { return true; }
                 if e.mods==0 && !app.palette_open && inline_pointer(app,tree,e.x,e.y,now_ms) { return true; }
                 app.review.tree_focus=false;
                 if start_picture_drag(app,tree,e.x,e.y,e.clicks) || start_review_resize(app,tree,e.x,e.y,e.clicks) {
@@ -938,14 +950,14 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
                         if handle_action(app,ACT_TASK_EXIT,now_ms) { dirty=true; }
                         continue;
                     }
-                    if si>=0 && app.sessions[si].permission==PermissionMode.PlanOnly {
+                    if si>=0 && active_plan(app.sessions[si]) {
                         if handle_action(app,ACT_PLAN_MODE,now_ms) { dirty=true; }
                         continue;
                     }
                 }
                 if ti>=0 && app.tabs[ti].kind==PaneKind.Chat && app.active_editor_id==ED_COMPOSER &&
                    !ed_composer.composing && sc==gfx::scancode("Tab") && (e.mods & gfx::MOD_SHIFT)!=0 {
-                    if handle_action(app,ACT_PLAN_MODE,now_ms) { dirty=true; }
+                    if !e.repeat && handle_action(app,ACT_PLAN_MODE,now_ms) { dirty=true; }
                     continue;
                 }
                 if ti>=0 && app.tabs[ti].kind==PaneKind.Diff {
@@ -1613,6 +1625,7 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
     live_app.run_shells = true;
     defer close_terminals(live_app);
     defer release_documents(live_app);
+    defer stop_checkouts(live_app);
     defer cancel_git_monitor(live_app);
     defer stop_review(live_app);
     defer talk_release();
@@ -1693,7 +1706,7 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
         if menu_host.drain(menu_acts) > 0 {
             for act in menu_acts {
                 if act==ACT_MENU_PASTE { native_paste=true; continue; }
-                if handle_action(live_app, act, now_ms) { need_rebuild = true; }
+                if ui_action(live_app, act, now_ms) { need_rebuild = true; }
             }
         }
         if live_app.zh_locale != last_menu_zh {
@@ -1716,7 +1729,7 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
                         }
                     },
                     Focus => {
-                        if nid >= 9201 && nid <= 9221 {
+                        if nid >= 9201 && nid <= 9200+ED_TERM_FIND {
                             if !tree_field_visible(live_app,nid-9200) || live_app.remove_target>=0 || live_app.permission_menu_open || (live_app.model_menu_open!=(nid==9217)) { continue; }
                             live_app.active_editor_id = nid - 9200;
                             live_app.pty_focused = false;
@@ -1725,7 +1738,7 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
                         need_rebuild = true;
                     },
                     Value => {
-                        if nid >= 9201 && nid <= 9221 && req.start >= 0 && req.end >= req.start && req.end <= ax_bytes.len {
+                        if nid >= 9201 && nid <= 9200+ED_TERM_FIND && req.start >= 0 && req.end >= req.start && req.end <= ax_bytes.len {
                             let ed_id = nid - 9200;
                             let val = ax_bytes[req.start..req.end];
                             if !tree_field_visible(live_app,ed_id) || live_app.remove_target>=0 || live_app.permission_menu_open || (live_app.model_menu_open!=(ed_id==ED_MODEL_FILTER)) { continue; }
@@ -1792,13 +1805,15 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
         if live_host.state.hover != prev_hover || live_host.state.capture != prev_cap { need_rebuild = true; }
 
         live_app.review.open_line=false;
+        if review_range_events(live_app,live_tree,active_events,now_ms) { need_rebuild=true; }
         var had_action_click = false;
         var dragging_tab = live_app.tab_drag.phase == kgpui::DragPhase.Active;
         for event in active_events {
             if event.kind==gfx::EVENT_MOUSE_BUTTON && event.button==gfx::MOUSE_LEFT {
                 if choice==0 && talk_button(live_app,event.down,live_host.state.capture,now_ms) { need_rebuild=true; }
-                if event.down && choice==0 && live_host.state.capture==COMPOSER_PLUS+live_app.focused_group {
-                    if ui_action(live_app,ACT_COMPOSER_MENU,now_ms) { need_rebuild=true; had_action_click=true; }
+                let plus=live_host.state.capture-COMPOSER_PLUS;
+                if event.down && choice==0 && plus>=0 && plus<PANE_LIMIT {
+                    if ui_action(live_app,ACT_COMPOSER_PANE+plus,now_ms) { need_rebuild=true; had_action_click=true; }
                 }
                 live_app.review.open_line=(event.mods & (gfx::MOD_GUI | gfx::MOD_CTRL))!=0;
             }
@@ -1846,6 +1861,7 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
         if inline_hover(live_app,live_tree,live_host.pointer.x,live_host.pointer.y,now_ms) { need_rebuild=true; }
         if attachment_tick(live_app,live_tree,live_host.pointer.x,live_host.pointer.y,live_host.state.focus,now_ms) { need_rebuild=true; }
         if mention_tick(live_app,now_ms) { need_rebuild=true; }
+        if poll_checkouts(live_app,now_ms) { need_rebuild=true; }
         let pty_dirty = poll_terminals(live_app);
         let ai_dirty = poll_ai_stream(live_app, now_ms);
         if poll_automations(live_app,now_ms,time_ns()/1000000000) { need_rebuild=true; }
@@ -1871,6 +1887,8 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
         }
         last_msg_count = live_app.messages.len;
 
+        let hot_chat=if focused && choice==0 { sidebar_session_at(live_tree,live_host.state.hover) } else { -1 };
+        if live_app.sidebar_hover_session!=hot_chat { live_app.sidebar_hover_session=hot_chat; need_rebuild=true; }
         let tools=focused && (sidebar_pointer(live_tree,live_host.state.hover,live_host.pointer.x,live_host.pointer.y) ||
             (live_host.state.keyboard && (live_tree.contains_target(PROJECT_TOOLS,live_host.state.focus) ||
             live_tree.contains_target(SIDEBAR_FOOT_TOOLS,live_host.state.focus))));
@@ -1929,7 +1947,8 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
         }
         // Publish crisp macOS Accessibility snapshot once layout settles (or immediately on non-animated changes)!
         if ax_dirty && ((!spring_active && (!live_app.file_view.open || live_app.file_view.motion.value>=0.99) &&
-            (!mention_menu.open || mention_menu.motion.value>=0.99) && (!composer_menu.open || composer_menu.motion.value>=0.99) && (!talk.settings || talk.options.value>=0.99)) || ax_host.root == 0) {
+            (!grok_pop_open() || grok_pop.motion.value>=0.99) && (!mention_menu.open || mention_menu.motion.value>=0.99) &&
+            (!composer_menu.open || composer_menu.motion.value>=0.99) && (!talk.settings || talk.options.value>=0.99)) || ax_host.root==0) {
             if live_app.active_editor_id > 0 { live_host.state.focus = 9200 + live_app.active_editor_id; }
             if live_ui_els.describe_elements(live_tree, live_host.state, ax_sem) {
                 ax_dirty = !ax_host.install(ax_sem, kgpui::Rect { 0, 0, live_app.viewport_w, live_app.viewport_h });

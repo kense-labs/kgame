@@ -3,65 +3,180 @@ import kgpui;
 import math;
 import std;
 
-fn build_diff_note_composer(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, ln_num: i64, width:f32) {
-    let editing=app.review.edit_id>=0;
+fn review_range_label(note:DiffNote) -> u8[>..] {
+    let mark=if note.removed { "−" } else { "+" };
+    let end=review_last(note);
+    if end>note.line_num { str(mark,note.line_num,"–",end) } else { str(mark,note.line_num) }
+}
+fn review_scope_label(app:AppState&,note:DiffNote) -> const u8[:] {
+    if note.staged { return tr(app.zh_locale,"已暂存","Staged"); }
+    if review_file_matches(app,note) && app.diff_files[note.file_idx].status_code=='?' { return tr(app.zh_locale,"未跟踪","Untracked"); }
+    tr(app.zh_locale,"未暂存","Unstaged")
+}
+fn build_review_selection_bar(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,w:f32,g:i64) {
     let zh=app.zh_locale;
-    let _ = ui.container(parent, kgpui::div(uid())
-        .flex_col().w(min(504.0,max(196.0,width-44))).ml(20).my(9).px(13).py(11).gap(9).rounded(R_LG).overflow_hidden()
-        .bg(th.diff_note_bg).border_1().border_color(th.border).shadow_sm()) { u, nc =>
-        let _ = u.container(nc, kgpui::div(uid()).flex_row().items_center().gap(6)) { u2, nh =>
-            let _ = el_nowrap(u2, nh, if editing { tr(zh,"编辑批注","Edit note") } else { tr(zh,"添加批注","Add note") }, FS_SMALL, th.ink_primary, 500);
-            let _ = el_badge(u2, nh, str(if app.review.note_old { "−" } else { "+" },ln_num), th.bg_search_pill, th.ink_muted);
+    let anchor=app.review.selection.anchor;
+    let _=ui.container(parent,kgpui::div(uid()).w_full().h(34).px(9).gap(5).flex_row().items_center().flex_shrink_0()
+        .bg(th.bg_surface).border_t_1().border_color(th.border_subtle).overflow_hidden()) { u,row =>
+        let _=el_badge(u,row,review_range_label(anchor),th.codex_accent_soft,th.codex_accent);
+        let desc=if w<490 { str(review_scope_label(app,anchor)) } else {
+            str(review_scope_label(app,anchor)," · ",review_last(anchor)-anchor.line_num+1,tr(zh," 行  ·  ⇧ 扩选"," lines  ·  Shift to extend"))
         };
-        let _ = el_editor_box(u, nc, ED_NOTE, app, th, tr(app.zh_locale, "描述希望 Agent 修改的问题...", "Describe what the agent should change on this line..."), 54, FS_SMALL, th.bg_canvas, true);
-        let _ = u.container(nc, kgpui::div(uid()).flex_row().items_center().justify_end().w_full().gap(6)) { u2, nb =>
-            if width>=410 { let _=el_label_grow(u2,nb,tr(zh,"⇧↵ 换行","⇧↵ New line"),11,th.ink_muted); }
-            let _ = el_pill_btn(u2, nb, tr(app.zh_locale, "取消", "Cancel"), 0, th, ACT_DIFF_CANCEL_NOTE, false, false, 26, "Cancel Note");
-            let _ = el_pill_btn(u2, nb, if editing { tr(zh,"保存更改 ↵","Save changes ↵") } else { tr(zh,"添加 ↵","Add ↵") }, 0, th, ACT_DIFF_SAVE_NOTE, true, false, 26, "Add Note");
-        };
+        let _=el_label_grow(u,row,desc,12,th.ink_muted);
+        let _=el_pill_btn(u,row,"↑",0,th,review_range_action(app,g,RANGE_UP),false,false,23,tr(zh,"向上扩选 · ⇧↑","Extend up · ⇧↑"));
+        let _=el_pill_btn(u,row,"↓",0,th,review_range_action(app,g,RANGE_DOWN),false,false,23,tr(zh,"向下扩选 · ⇧↓","Extend down · ⇧↓"));
+        let _=el_pill_btn(u,row,tr(zh,"批注 C","Note C"),if w>400 { ICON_MSG_SQUARE } else { 0 },th,review_range_action(app,g,RANGE_ADD),false,false,24,tr(zh,"为选区添加批注","Comment on selection"));
+        let _=el_icon_btn(u,row,ICON_CLOSE,th,review_range_action(app,g,RANGE_CLEAR),false,22,12,tr(zh,"清除选区","Clear selection"));
     };
 }
 
-fn build_diff_note_cards(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, dl:DiffLine, group:i64,width:f32) {
+// Align the card with the annotated side; use the full width when the diff
+// itself falls back to unified mode. The action strip stays visible at 316pt.
+fn review_card_geometry(app:AppState&,note:DiffNote,width:f32) -> f32,f32 {
+    let split=app.diff_side_by_side && width>=540;
+    let column=if split { (width-1)*0.5 } else { width };
+    let inset:f32=if column<400 { 9 } else { 16 };
+    let x=if split && !note.removed { column+1+inset } else { inset };
+    return x,min(608.0,max(1.0,column-2*inset));
+}
+fn review_card_shell(x:f32,w:f32,th:Theme,active:bool) -> kgpui::Element {
+    kgpui::div(uid()).flex_col().flex_shrink_0().min_w(0).w(w).ml(x).my(7).px(12).py(10).gap(7)
+        .rounded(RADIUS_LG).bg(th.diff_note_bg).border_1().border_color(if active { th.border_strong } else { th.border }).overflow_hidden()
+}
+fn review_note_input(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,w:f32) {
     let zh=app.zh_locale;
-    for ni in app.diff_notes.len {
-        let note = app.diff_notes[ni];
-        if note.owner==app.active_worktree_id && note.id!=app.review.edit_id && review_note_matches(note,dl) {
-            if note.resolved {
-                let _=ui.container(parent,kgpui::div(uid()).h(30).ml(20).px(9).my(4).rounded(8).gap(7).flex_row().items_center()
-                    .hover(th.bg_hover).pressed(th.bg_active).on_click(review_action(group,REVIEW_RESOLVE,ni)),tr(zh,"重新打开批注","Reopen note")) { u,row =>
-                    let _=el_icon(u,row,ICON_CHECK,13,th.ready);
-                    let _=el_nowrap(u,row,tr(zh,"已解决 · 重新打开","Resolved · Reopen"),12,th.ink_muted);
-                };
-                continue;
-            }
-            let _ = ui.container(parent, kgpui::div(uid())
-                .flex_col().w(min(504.0,max(196.0,width-44))).ml(20).my(9).px(13).py(11).gap(7).rounded(R_LG).overflow_hidden()
-                .bg(th.diff_note_bg).border_1().border_color(th.border).shadow_sm()) { u, ncard =>
-                let _ = u.container(ncard, kgpui::div(uid()).flex_row().items_center().justify_between().w_full().min_w(0).gap(8)) { u2, nh =>
-                    let _ = u2.container(nh, kgpui::div(uid()).flex_row().items_center().gap(6).flex_1().min_w(0)) { u3, l =>
-                        let _ = el_nowrap(u3, l, tr(zh,"批注","Note"), FS_SMALL, th.ink_primary, 600);
-                        let _ = el_badge(u3, l, str(if note.removed { "−" } else { "+" },note.line_num), th.bg_search_pill, th.ink_muted);
-                        if note.sent && width>320 {
-                            let _ = el_badge(u3, l, tr(zh,"已发送","Sent"), th.ready_bg, th.ready);
-                        }
-                    };
-                    let _ = u2.container(nh, kgpui::div(uid())
-                        .flex_row().items_center().h(26).px(2).rounded_full().flex_shrink_0()
-                        .bg(th.bg_canvas).border_1().border_color(th.border)) { u3, seg =>
-                        if !note.sent {
-                            let _ = el_icon_btn(u3, seg, ICON_PAPER_PLANE, th, ACT_DIFF_NOTE_SEND_BASE + ni, false, 22, 12, "Send Note");
-                            let _ = u3.child(seg, kgpui::div(uid()).w(1).h(12).bg(th.border_subtle).flex_shrink_0());
-                        }
-                        let _=el_icon_btn(u3,seg,ICON_CHECK,th,review_action(group,REVIEW_RESOLVE,ni),false,22,12,tr(zh,"解决批注","Resolve note"));
-                        let _ = el_icon_btn(u3, seg, ICON_EDIT, th, review_action(group,REVIEW_EDIT,ni), false, 22, 12, "Edit Note");
-                        let _ = u3.child(seg, kgpui::div(uid()).w(1).h(12).bg(th.border_subtle).flex_shrink_0());
-                        let _ = el_icon_btn(u3, seg, ICON_TRASH, th, ACT_DIFF_NOTE_DEL_BASE + ni, false, 22, 12, "Delete Note");
-                    };
-                };
-                let _ = el_text(u, ncard, app.txt(note.body), FS_BODY, th.ink_primary, 400, false);
-            };
+    let editing=app.review.edit_id>=0;
+    let reply=app.review.reply_id>=0;
+    let valid=trim_slice(ed_note.text).len>0 && !ed_note.composing;
+    let placeholder=if reply { tr(zh,"回复这条批注…","Reply to this thread…") } else { tr(zh,"说明需要修改的地方…","Describe the change you want…") };
+    var lines=1;
+    for c in ed_note.text { if c=='\n' { lines++; } }
+    let h:f32=clamp(lines,2,6)*20+14;
+    let _=el_editor_box(ui,parent,ED_NOTE,app,th,placeholder,h,15,th.bg_canvas,true);
+    let _=ui.container(parent,kgpui::div(uid()).w_full().min_w(0).flex_row().items_center().justify_end().gap(6)) { u,row =>
+        if w>=360 { let _=el_label_grow(u,row,tr(zh,"仅本地保存  ·  ⇧↵ 换行","Local only  ·  ⇧↵ New line"),11,th.ink_muted); }
+        let cancel=review_draft_action(app,false);
+        let save=if valid { review_draft_action(app,true) } else { 0 };
+        let _=el_pill_btn(u,row,tr(zh,"取消","Cancel"),0,th,cancel,false,false,26,tr(zh,"取消批注","Cancel Note"),cancel);
+        let label=if editing { tr(zh,"保存 ↵","Save ↵") } else if reply { tr(zh,"回复 ↵","Reply ↵") } else { tr(zh,"添加 ↵","Add ↵") };
+        let _=el_pill_btn(u,row,label,0,th,save,valid,false,26,if reply { tr(zh,"保存回复","Save reply") } else { tr(zh,"保存批注","Save note") },save);
+    };
+}
+fn build_diff_note_composer(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32) {
+    let note=app.review.draft;
+    let x,w=review_card_geometry(app,note,width);
+    let _=ui.container(parent,review_card_shell(x,w,th,true)) { u,box =>
+        let _=u.container(box,kgpui::div(uid()).w_full().min_w(0).flex_row().items_center().gap(7)) { v,row =>
+            let _=el_nowrap(v,row,tr(app.zh_locale,"添加批注","Add note"),13,th.ink_primary,500);
+            let _=el_badge(v,row,review_range_label(note),th.codex_accent_soft,th.codex_accent);
+            let _=el_label_grow(v,row,review_scope_label(app,note),12,th.ink_muted);
+        };
+        review_note_input(u,box,app,th,w);
+    };
+}
+fn review_note_icon(ui:kgpui::Elements&,parent:i64,th:Theme,g:i64,n:DiffNote,op:i64,icon:i64,label:const u8[:]) {
+    let act=review_thread_action(g,n,op);
+    let _=el_icon_btn(ui,parent,icon,th,act,false,24,13,label,act);
+}
+fn review_note_body(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,g:i64,text:const u8[:],w:f32) {
+    // Same Markdown as chat, but ChatOwner.message stays negative so links
+    // and images never bind actions or load remote/local resources.
+    let o=ChatOwner {group:g,tab:active_tab_id_for_group(app,g),tree:app.active_worktree_id,
+        session:-1,message:-1,kind:MsgKind.SystemNote,..};
+    let _=ui.container(parent,kgpui::div(uid()).w_full().min_w(0).flex_col().flex_shrink_0()) { u,col =>
+        chat_markdown(u,col,app,th,o,text,max(40.0,w-18));
+    };
+}
+fn review_reply_body(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,g:i64,item:DiffNote,w:f32) {
+    let editing=app.review.draft_group==g && app.review.edit_id==item.id;
+    let _=ui.child(parent,kgpui::div(uid()).w_full().h(1).bg(th.border_subtle).flex_shrink_0());
+    let _=ui.container(parent,kgpui::div(uid()).w_full().min_w(0).flex_row().items_center().gap(3)) { u,row =>
+        let title=if editing { tr(app.zh_locale,"编辑回复","Edit reply") } else { tr(app.zh_locale,"回复","Reply") };
+        let _=el_label_grow(u,row,title,12,th.ink_muted,500);
+        if app.diff_annotating_line<0 {
+            review_note_icon(u,row,th,g,item,NOTE_EDIT,ICON_EDIT,tr(app.zh_locale,"编辑回复","Edit reply"));
+            review_note_icon(u,row,th,g,item,NOTE_DELETE,ICON_TRASH,tr(app.zh_locale,"删除回复","Delete reply"));
         }
+    };
+    if editing { review_note_input(ui,parent,app,th,w); }
+    else { review_note_body(ui,parent,app,th,g,app.txt(item.body),w); }
+}
+fn build_diff_note_cards(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,dl:DiffLine,g:i64,width:f32) {
+    let zh=app.zh_locale;
+    let busy=app.diff_annotating_line>=0;
+    for note in app.diff_notes {
+        if !review_note_matches(note,dl) || !review_file_matches(app,note) { continue; }
+        let x,w=review_card_geometry(app,note,width);
+        if note.resolved {
+            let act=if busy { 0 } else { review_thread_action(g,note,NOTE_RESOLVE) };
+            let row=kgpui::div(if act>0 { act } else { uid() }).h(30).w(w).ml(x).px(9).my(3).gap(7).flex_row().items_center()
+                .rounded(8).flex_shrink_0().hover(th.bg_hover).pressed(th.bg_active);
+            let _=ui.container(parent,el_maybe_click(row,act),tr(zh,"重新打开批注","Reopen note")) { u,box =>
+                let _=el_icon(u,box,ICON_CHECK,13,th.ready);
+                let _=el_nowrap(u,box,review_range_label(note),12,th.ink_muted,500);
+                let _=el_label_grow(u,box,tr(zh,"已解决 · 重新打开","Resolved · Reopen"),12,th.ink_muted);
+            };
+            continue;
+        }
+        let active=busy && app.review.draft_group==g && app.review.draft.id==note.id;
+        let editing=active && app.review.edit_id==note.id;
+        let replying=active && app.review.reply_id==note.id && app.review.edit_id<0;
+        let _=ui.container(parent,review_card_shell(x,w,th,active)) { u,box =>
+            let _=u.container(box,kgpui::div(uid()).flex_row().items_center().w_full().min_w(0).gap(3)) { v,row =>
+                let label=review_range_label(note);
+                let locate=if busy { 0 } else { review_thread_action(g,note,NOTE_LOCATE) };
+                let _=el_pill_btn(v,row,label,0,th,locate,false,true,22,str(tr(zh,"定位批注 ","Show lines "),label),locate);
+                let _=el_label_grow(v,row,if editing { tr(zh,"编辑批注","Edit note") } else { review_scope_label(app,note) },12,th.ink_muted,500);
+                if !busy {
+                    review_note_icon(v,row,th,g,note,NOTE_RESOLVE,ICON_CHECK,tr(zh,"解决批注","Resolve note"));
+                    review_note_icon(v,row,th,g,note,NOTE_EDIT,ICON_EDIT,tr(zh,"编辑批注","Edit note"));
+                    review_note_icon(v,row,th,g,note,NOTE_DELETE,ICON_TRASH,tr(zh,"删除批注及回复","Delete thread"));
+                }
+            };
+            if editing { review_note_input(u,box,app,th,w); }
+            else { review_note_body(u,box,app,th,g,app.txt(note.body),w); }
+            for child in app.diff_notes {
+                if review_child(app,child,note) { review_reply_body(u,box,app,th,g,child,w); }
+            }
+            if replying {
+                let _=u.child(box,kgpui::div(uid()).w_full().h(1).bg(th.border_subtle));
+                review_note_input(u,box,app,th,w);
+            } else if !busy {
+                let _=u.container(box,kgpui::div(uid()).flex_row().items_center().gap(7).w_full().min_w(0).pt(2)) { v,row =>
+                    let reply=review_thread_action(g,note,NOTE_REPLY);
+                    let _=el_pill_btn(v,row,tr(zh,"回复","Reply"),ICON_MSG_SQUARE,th,reply,false,false,24,tr(zh,"回复批注","Reply to note"),reply);
+                    let status=if note.sent { tr(zh,"已发送 · 待复核","Sent · Verify") } else { tr(zh,"未发送","Not sent") };
+                    let _=el_label_grow(v,row,status,11,th.ink_muted);
+                    review_note_icon(v,row,th,g,note,NOTE_SEND,ICON_PAPER_PLANE,tr(zh,"选择此批注的接收人","Choose recipient for thread"));
+                };
+            }
+        };
+    }
+}
+
+fn build_stale_review_cards(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,g:i64,width:f32) {
+    if !app.review.show_stale { return; }
+    let zh=app.zh_locale;
+    for note in app.diff_notes {
+        if !review_outdated(app,note) { continue; }
+        let _=ui.container(parent,review_card_shell(9,min(608.0,width-18),th,false)) { u,box =>
+            let _=u.container(box,kgpui::div(uid()).w_full().min_w(0).flex_row().items_center().gap(6)) { v,row =>
+                let _=el_nowrap(v,row,tr(zh,"锚点失效","Outdated"),12,th.amber,500);
+                let _=el_label_grow(v,row,str(app.txt(note.path)," · ",review_scope_label(app,note)," ",review_range_label(note)),12,th.ink_muted);
+            };
+            review_note_body(u,box,app,th,g,app.txt(note.body),width);
+            for child in app.diff_notes {
+                if review_child(app,child,note) {
+                    review_note_body(u,box,app,th,g,str(tr(zh,"回复：","Reply: "),app.txt(child.body)),width);
+                }
+            }
+            if app.diff_annotating_line<0 && review_repin_allowed(app,g,note) {
+                let act=review_thread_action(g,note,NOTE_REPIN);
+                let _=el_pill_btn(u,box,str(tr(zh,"移至所选行 ","Move to selection "),review_range_label(app.review.selection.anchor)),ICON_PIN,th,act,false,false,24,"",act);
+            } else {
+                let _=el_text(u,box,tr(zh,"未加入发送。可在原文件同侧重新选行。","Excluded from sending. Reselect on the same side to reattach."),12,th.ink_muted,400,false);
+            }
+        };
     }
 }
 

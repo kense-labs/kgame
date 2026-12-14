@@ -513,10 +513,11 @@ fn load_kar_chats_for_worktree(app: AppState&, wt_id: i64, wt_path: const u8[:])
             if i == entries.len || entries[i] == '\n' {
                 let name = entries[start..i];
                 start = i + 1;
-                if !str_starts_with(name, "chat-") { continue; }
+                if !str_starts_with(name, "chat-") || !kar_valid_id(name) { continue; }
                 let in_layout = layout_includes_chat(app,layout,name);
-                if app.sessions.len-prior >= 32 && !in_layout { continue; }
                 let cdir = str(store, "/", name);
+                let listed=stat_kind(str(cdir,"/sidebar.json"),false)==1;
+                if app.sessions.len-prior>=32 && !in_layout && !listed { continue; }
                 if !is_dir(cdir) { continue; }
                 let last_t = kar_last_turn(cdir);
                 if last_t < 0 { continue; }
@@ -527,7 +528,7 @@ fn load_kar_chats_for_worktree(app: AppState&, wt_id: i64, wt_path: const u8[:])
                 if !same_directory(cwd0,wt_path) { continue; }
 
                 // Skip empty 0-turn chats if we already loaded one for this worktree
-                if last_t == 0 && loaded_sess_id > 0 && !in_layout { continue; }
+                if last_t == 0 && loaded_sess_id > 0 && !in_layout && !listed { continue; }
 
                 let sid = alloc_id(app);
                 if loaded_sess_id < 0 { loaded_sess_id = sid; }
@@ -594,7 +595,7 @@ fn load_kar_chats_for_worktree(app: AppState&, wt_id: i64, wt_path: const u8[:])
                 });
                 restore_model_choice(app,app.sessions.len-1,cdir);
                 restore_chat_preferences(app,app.sessions.len-1,cdir);
-                if layout < 0 && app.sessions.len-prior >= 32 { break; }
+                if listed { restore_chat_listing(app,app.sessions.len-1,cdir); }
             }
         }
     }

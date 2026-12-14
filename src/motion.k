@@ -55,20 +55,21 @@ fn toggle_step(s:ToggleMotion&,on:bool,now:i64,snap:bool) -> bool {
     now-s.since<200
 }
 
+// Grok Build floating menus use --cursor-duration-fast (.1s) with --ease-sharp.
 struct MenuMotion {
-    opened:bool=false, at:i64= -201, start:f32=0, value:f32=0,
+    opened:bool=false, at:i64= -101, start:f32=0, value:f32=0,
 }
 fn menu_step(m:MenuMotion&,open:bool,now:i64,reduce:bool) -> bool {
     let dt:f32=now-m.at;
-    let t=cubic_progress(dt/200,0.165,0.84,0.44,1.0);
+    let t=cubic_progress(dt/100,0.165,0.84,0.44,1.0);
     m.value=m.start+((if m.opened { 1.0 } else { 0.0 })-m.start)*t;
     if m.opened!=open {
         m.start=m.value;
         m.at=now;
         m.opened=open;
     }
-    if reduce { m.value=if open { 1.0 } else { 0.0 }; m.start=m.value; m.at=now-201; }
-    now-m.at<200
+    if reduce { m.value=if open { 1.0 } else { 0.0 }; m.start=m.value; m.at=now-101; }
+    now-m.at<100
 }
 
 struct MotionState {

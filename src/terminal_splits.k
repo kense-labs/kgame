@@ -10,7 +10,9 @@ let ACT_TERM_NEXT: i64 = 426;
 let ACT_TERM_ZOOM: i64 = 427;
 let ACT_CLOSE_CURRENT_TAB: i64 = 428;
 let ACT_SELECT_SHELL: i64 = 23000000;
-let TERM_CUT_NODE: i64 = 72000000;
+// Each group reserves PANE_LIMIT positions. Keep these clear of the
+// 72xxxxxx model menu rows even in a completely populated pane grid.
+let TERM_CUT_NODE: i64 = 73100000;
 
 // A tab survives closing its original shell. Keep process keys independent
 // of both the workbench group and the position within the terminal tree.

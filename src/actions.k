@@ -41,6 +41,7 @@ let ACT_SPLIT_TRIPLE: i64          = 133;
 
 let ACT_FOCUS_ED_BASE: i64         = 200; // + ED_*
 
+let ACT_REVIEW_PLAN_PERM:i64=4050;
 let ACT_PLAN_MODE:i64=864;
 let ACT_SEND_CHAT: i64             = 220;
 let ACT_STOP_CHAT: i64             = 221;
@@ -139,7 +140,7 @@ fn active_worktree_dir(app: AppState&) -> const u8[:] {
 fn bind_composer(app: AppState&, sid: i64) {
     let idx = find_session_idx(app,sid);
     if idx < 0 { return; }
-    if sid == app.composer_session { app.sessions[idx].unread = false; return; }
+    if sid == app.composer_session { let _=mark_chat_read(app,idx); return; }
     app.task_preview=TaskPreview {..};
     inline_sync(app);
     let previous = find_session_idx(app,app.composer_session);
@@ -155,7 +156,7 @@ fn bind_composer(app: AppState&, sid: i64) {
     let _ = ed_composer.load_text(app.txt(s.draft));
     let _ = ed_composer.select_range(s.cursor.anchor,s.cursor.cursor);
     inline_sync(app);
-    app.sessions[idx].unread = false;
+    let _=mark_chat_read(app,idx);
 }
 
 fn ensure_pane_tab(app: AppState&, group: i64, kind: PaneKind, title: const u8[:], provider: ProviderKind, session_id: i64, file_idx: i64, create_new: bool = false) -> i64 {
@@ -188,7 +189,8 @@ fn ensure_pane_tab(app: AppState&, group: i64, kind: PaneKind, title: const u8[:
 }
 
 fn close_popovers(app: AppState&) {
-    if grok_pop_open() { grok_pop_hide(app.motion.now_ms, app.reduced_motion); }
+    if term_menu.key!=0 { close_terminal_menu(); }
+    if grok_pop_open() { grok_pop_hide(app,app.motion.now_ms); }
     if mention_menu.open { mention_close(app,app.motion.now_ms); }
     if composer_menu.open { composer_menu_close(app); }
     app.flow.menu=0;
@@ -268,7 +270,7 @@ fn move_hidden_tab(app: AppState&, index: i64) {
 fn select_tab(app: AppState&, tid: i64, now_ms: i64) -> bool {
     let idx = find_tab_idx(app, tid);
     if idx >= 0 {
-        if app.model_menu_open || app.permission_menu_open { close_popovers(app); }
+        if app.model_menu_open || app.permission_menu_open || grok_pop_open() { close_popovers(app); }
         let t = app.tabs[idx];
         if t.worktree_id != app.active_worktree_id {
             if find_worktree_idx(app, t.worktree_id) < 0 { return false; }
@@ -361,14 +363,15 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         tree_open_choice(app,if act==TREE_BASE { TreeChoice.Base } else { TreeChoice.Branch });
         return true;
     }
-    if act >= ACT_GROK_ACCOUNT && act <= ACT_GROK_GO_HOME {
+    if act>=ACT_COMPOSER_PANE && act<ACT_COMPOSER_PANE_END {
+        if grok_pop_open() { return false; }
+        act=composer_pane_action(app,act,now_ms);
+        if act<=0 { return false; }
+    }
+    if workspace_menu_action(act) || grok_pop_open() {
         let next = grok_pop_dispatch(app, act, now_ms);
         if next <= 0 { return next == 0; }
         act = next;
-    }
-    if grok_pop_open() && (act == ACT_CLOSE_MODALS || act == ACT_CLOSE_POPOVERS) {
-        grok_pop_hide(now_ms, app.reduced_motion);
-        return true;
     }
     if act>=1940 && act<1970 { return mention_action(app,act,now_ms); }
     if app.file_view.open { return attachment_view_action(app,act,now_ms); }
@@ -471,7 +474,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
                     return open_document(app,app.txt(app.documents[tab.file_idx].path),app.pick_line,app.pick_column,now_ms);
                 }
             }
-            if act>=ACT_INDEX_FILE || (act>=ACT_PANE_AGENT && act<ACT_PANE_AGENT+8) {
+            if (act>=ACT_INDEX_FILE && act<ACT_STOP_SESSION_BASE) || (act>=ACT_PANE_AGENT && act<ACT_PANE_AGENT+8) {
                 app.focused_group=group;
                 restore_workspace_focus(app,now_ms);
             }
@@ -483,7 +486,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
             app.pty_focused = false;
         }
         if act >= ACT_SPLIT_SINGLE && act <= ACT_SPLIT_TRIPLE { app.top_view = TopView.Workspace; }
-        if act >= ACT_INDEX_FILE {
+        if act>=ACT_INDEX_FILE && act<ACT_STOP_SESSION_BASE {
             let fi = act - ACT_INDEX_FILE;
             if fi >= app.index_files.len || app.index_owner != app.active_worktree_id { return true; }
             let path = str(index_path(app, app.index_files[fi]));
@@ -532,6 +535,9 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
     if act == ACT_CLOSE_MODALS && app.palette_open { picker_close(app); return true; }
     if app.palette_open && act != ACT_FOCUS_ED_BASE + ED_SEARCH && act != ACT_MENU_NOOP { return false; }
     if act <= 0 || act == ACT_MENU_NOOP { return false; }
+    if act>=SET_APPEARANCE && act<SET_LIMIT { return settings_action(app,act,now_ms); }
+    if act>=CHAT_CONTENT_BASE && act<CHAT_CONTENT_END { return chat_content_action(app,act,now_ms); }
+    if terminal_tool_handles(app,act) { return terminal_tool_action(app,act,now_ms); }
     if act>=FLOW_NEW && act<FLOW_DETAIL+FLOW_LIMIT { return flow_action(app,act,now_ms); }
 
     if current_web(app)>=0 && (act==ACT_FIND || act==ACT_FIND_NEXT || act==ACT_FIND_PREV || act==ACT_FIND_CLOSE) {
@@ -540,7 +546,8 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
     }
     if act==ACT_WEB_NEW_TAB && current_web(app)<0 { act=ACT_NEW_TERMINAL; }
     if act==ACT_WEB_RELOAD && current_web(app)<0 { act=ACT_GIT_REFRESH; }
-    if (act>=ACT_BROWSER && act<=ACT_WEB_REFRESH_PORTS) || (act>=ACT_WEB_CONTROLS && act<ACT_WEB_CONTROLS+160*PANE_LIMIT) ||
+    if (act>=ACT_WEB_DESIGN && act<ACT_WEB_DESIGN+PANE_LIMIT*100) ||
+       (act>=ACT_BROWSER && act<=ACT_WEB_REFRESH_PORTS) || (act>=ACT_WEB_CONTROLS && act<ACT_WEB_CONTROLS+160*PANE_LIMIT) ||
        (act>=ACT_WEB_PORT && act<ACT_WEB_PORT+65536) { return web_action(app,act,now_ms); }
     if act==ACT_CONTEXT_CLOSE {
         let idx=find_tab_idx(app,app.context_tab);
@@ -670,6 +677,10 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         app.top_view = TopView.Workspace;
         app.projects[pi].collapsed=false;
         app.sidebar_open=true;
+        if !app.sidebar_show_projects {
+            app.sidebar_show_projects=true;
+            let _=save_default_state(app);
+        }
         app.sidebar_reveal=app.active_worktree_id;
         restore_workspace_focus(app,now_ms);
         return true;
@@ -858,7 +869,10 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
     }
 
     // Chat composer send / stop / permission / backend menus
-    if act>=ACT_MULTITASK && act<=ACT_TASK_EXIT { return multitask_action(app,act,now_ms); }
+    if (act>=ACT_MULTITASK && act<=ACT_TASK_EXIT) || act==ACT_ISOLATE_TASKS || act==ACT_SHARE_TASKS {
+        return multitask_action(app,act,now_ms);
+    }
+    if act>=ACT_CANCEL_CHECKOUT && act<ACT_END_CHECKOUT { return checkout_action(app,act,now_ms); }
     if act == ACT_SEND_CHAT {
         let idx = find_tab_idx(app,active_tab_id_for_group(app,app.focused_group));
         if app.top_view != TopView.Workspace || idx < 0 || app.tabs[idx].kind != PaneKind.Chat ||
@@ -898,7 +912,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         let dir = str(active_worktree_dir(app));
         let mid=app.messages[app.messages.len-1].id;
         if run_attached_turn(app,sid,clean,dir,now_ms,mid,files,data) {
-            if first_turn && (clean.len == 0 || clean[0] != '/') {
+            if first_turn && !app.sessions[sidx].custom_title && (clean.len == 0 || clean[0] != '/') {
                 let lim = utf8_limit(clean, 38);
                 let title_sp = app.put_txt(clean[..lim]);
                 app.sessions[sidx].title = title_sp;
@@ -927,13 +941,17 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         stop_live_ai_stream(app,sid,now_ms);
         return true;
     }
-    if act == ACT_TOGGLE_PERM_MENU {
+    if act == ACT_TOGGLE_PERM_MENU || act == ACT_REVIEW_PLAN_PERM {
+        let owner=model_owner(app);
+        let i=find_session_idx(app,owner);
+        if i<0 || owner!=app.composer_session { return false; }
         let next = !app.permission_menu_open;
         close_popovers(app);
         app.permission_menu_open = next;
         if next {
-            let i=find_session_idx(app,active_session_id(app));
-            let perm=if i>=0 { app.sessions[i].permission } else { PermissionMode.FullAccess };
+            let perm=app.sessions[i].permission;
+            app.permission_owner=owner;
+            app.permission_from_plan=act==ACT_REVIEW_PLAN_PERM;
             app.permission_index=if perm==PermissionMode.FullAccess { 0 } else if perm==PermissionMode.AskBeforeEdits { 1 } else { 2 };
         }
         return true;
@@ -945,27 +963,32 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         return true;
     }
     if act==ACT_PLAN_MODE {
-        let ti=find_tab_idx(app,active_tab_id_for_group(app,app.focused_group));
-        if ti<0 || app.tabs[ti].kind!=PaneKind.Chat { return false; }
-        let i=find_session_idx(app,app.tabs[ti].session_id);
-        if i<0 { return false; }
+        let i=task_owner(app);
+        if i<0 || ed_composer.composing || task_review_open(app,app.composer_session) { return false; }
+        let next=!active_plan(app.sessions[i]);
+        close_popovers(app);
         if app.sessions[i].multitask { task_mode(app,i,false,now_ms); }
-        // Leaving plan mode requires an explicit permission choice.
-        if app.sessions[i].permission==PermissionMode.PlanOnly { act=ACT_TOGGLE_PERM_MENU; }
-        else { act=ACT_SET_PERM_BASE+2; }
-        if act==ACT_TOGGLE_PERM_MENU { close_popovers(app); app.permission_index=2; app.permission_from_plan=true; app.permission_menu_open=true; return true; }
+        // A draft mode affects the provider turn and local tools, never the
+        // saved access policy. Leaving Plan cannot undo a manual restriction.
+        app.sessions[i].planning=next;
+        app.pty_focused=false;
+        app.active_editor_id=ED_COMPOSER;
+        return true;
     }
     if act >= ACT_SET_PERM_BASE && act < ACT_SET_PERM_BASE + 3 {
         let sid = active_session_id(app);
+        if app.permission_menu_open && (sid!=app.permission_owner || model_owner(app)!=sid) {
+            close_popovers(app);
+            return false;
+        }
         let sidx = find_session_idx(app, sid);
+        if sidx<0 { return false; }
         let idx = act - ACT_SET_PERM_BASE;
-        if sidx >= 0 {
-            if idx == 0 { app.sessions[sidx].permission = PermissionMode.FullAccess; }
-            else if idx == 1 { app.sessions[sidx].permission = PermissionMode.AskBeforeEdits; }
-            else { app.sessions[sidx].permission = PermissionMode.PlanOnly; }
-            if !save_chat_preferences(app,sidx) {
-                show_toast(app,tr(app.zh_locale,"权限仅本次生效，无法写入会话","Could not save permissions for the next launch"),true,now_ms);
-            }
+        if idx == 0 { app.sessions[sidx].permission = PermissionMode.FullAccess; }
+        else if idx == 1 { app.sessions[sidx].permission = PermissionMode.AskBeforeEdits; }
+        else { app.sessions[sidx].permission = PermissionMode.PlanOnly; }
+        if !save_chat_preferences(app,sidx) {
+            show_toast(app,tr(app.zh_locale,"权限仅本次生效，无法写入会话","Could not save permissions for the next launch"),true,now_ms);
         }
         close_popovers(app);
         return true;
@@ -1327,7 +1350,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
                 if find_worktree_idx(app,s.worktree_id)<0 { return false; }
                 switch_active_worktree(app, s.worktree_id, now_ms, true);
             }
-            app.sessions[idx].unread = false;
+            let _=mark_chat_read(app,idx);
             app.top_view = TopView.Workspace;
             for t in app.tabs {
                 if t.worktree_id == s.worktree_id && t.kind == PaneKind.Chat && t.session_id == sid { return select_tab(app,t.id,now_ms); }
@@ -1367,7 +1390,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
             if app.messages[i].id == mid && app.messages[i].kind==MsgKind.ToolApproval && app.messages[i].approval_state == 0 {
                 let si=find_session_idx(app,app.messages[i].session_id);
                 if si<0 || app.sessions[si].worktree_id!=app.active_worktree_id { return false; }
-                if app.sessions[si].permission==PermissionMode.PlanOnly {
+                if local_permission(app.sessions[si])==PermissionMode.PlanOnly {
                     show_toast(app,tr(app.zh_locale,"仅规划模式下无法执行命令","Cannot run commands in plan mode"),false,now_ms);
                     return true;
                 }

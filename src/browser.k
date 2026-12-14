@@ -1,4 +1,5 @@
 namespace kwrok;
+import src.browser_design;
 import kgpui;
 import kgpui.macos;
 import std;
@@ -33,6 +34,7 @@ let WEB_FIND:i64=11;
 let WEB_PREVIOUS:i64=12;
 let WEB_NEXT:i64=13;
 let WEB_DISMISS:i64=14;
+let WEB_DESIGN:i64=15;
 let WEB_HISTORY:i64=16;
 let WEB_LOCAL:i64=144;
 
@@ -62,6 +64,7 @@ struct WebTab {
     find_serial:i64=0,
     shot_serial:i64=0,
     snapshot:i64=0,
+    design:WebDesign=WebDesign {..},
 }
 
 fn web_index(app:AppState&, tid:i64) -> i64 {
@@ -182,12 +185,21 @@ fn web_visit(app:AppState&, i:i64) {
 
 fn web_park(app:AppState&) {
     let i=web_index(app,app.web_editing);
-    if i>=0 && !str_eq(app.txt(app.web_tabs[i].draft),ed_address.text) { app.web_tabs[i].draft=app.put_txt(ed_address.text); }
+    if i>=0 && app.web_tabs[i].design.editing {
+        // A note borrows the browser text field, never the URL or its history.
+        if !str_eq(app.txt(app.web_tabs[i].design.draft.text),ed_address.text) {
+            app.web_tabs[i].design.draft.text=app.put_txt(ed_address.text);
+        }
+        editor_set(ED_ADDRESS,"");
+    } else if i>=0 && !str_eq(app.txt(app.web_tabs[i].draft),ed_address.text) {
+        app.web_tabs[i].draft=app.put_txt(ed_address.text);
+    }
     app.web_editing= -1;
     if app.active_editor_id==ED_ADDRESS { app.active_editor_id=ED_NONE; }
 }
 
 fn web_address(app:AppState&, i:i64) {
+    if app.web_tabs[i].design.active { return; }
     app.web_find= -1;
     if app.web_editing!=app.web_tabs[i].tab {
         web_park(app);
@@ -202,6 +214,7 @@ fn web_address(app:AppState&, i:i64) {
 
 fn web_cancel_edit(app:AppState&) {
     let i=web_index(app,app.web_editing);
+    if i>=0 && app.web_tabs[i].design.editing { web_design_cancel(app,i); return; }
     web_park(app);
     if i>=0 { app.web_tabs[i].draft=app.web_tabs[i].url; }
 }
@@ -212,6 +225,7 @@ fn web_navigate(app:AppState&, i:i64, text:const u8[:], now:i64) -> bool {
         show_toast(app,tr(app.zh_locale,"请输入网址或工作树内的 HTML 文件路径","Enter a URL or a workspace HTML path"),true,now);
         return true;
     }
+    if app.web_tabs[i].design.active && !web_design_leave(app,i,now) { return true; }
     web_park(app);
     app.web_find= -1;
     app.web_tabs[i].url=app.put_txt(dest);
@@ -253,6 +267,7 @@ fn web_close(app:AppState&, tid:i64, remember:bool) {
         app.web_closed.push(WebLink {owner:page.owner,url:page.url,group:app.tabs[ti].group, ..});
     }
     if app.web_find==tid { app.web_find= -1; }
+    web_design_release(app,i);
     if page.snapshot>0 { app.web_retired.push(WEB_NODE+tid); }
     web_dispose(page.view);
     let last=app.web_tabs.len-1;
@@ -292,6 +307,7 @@ fn web_button(group:i64, act:i64) -> i64 { ACT_WEB_CONTROLS+group*160+act }
 
 fn web_action(app:AppState&, action:i64, now:i64) -> bool {
     if app.create_modal_open || app.palette_open { return false; }
+    if action>=ACT_WEB_DESIGN && action<ACT_WEB_DESIGN+PANE_LIMIT*100 { return web_design_action(app,action,now); }
     let group=app.focused_group;
     if action==ACT_BROWSER || action==ACT_WEB_NEW_TAB { return web_new(app,group,"",now); }
     if action==ACT_BROWSER_RIGHT || action==ACT_WEB_PREVIEW {
@@ -347,6 +363,11 @@ fn web_action(app:AppState&, action:i64, now:i64) -> bool {
     }
     let i=current_web(app);
     if i<0 { return false; }
+    if cmd==WEB_DESIGN { return web_design_start(app,i,now); }
+    if app.web_tabs[i].design.active {
+        if cmd==WEB_GO { return web_design_save(app,i,now); }
+        if !web_design_leave(app,i,now) { return true; }
+    }
     if cmd==WEB_ADDRESS { web_address(app,i); return true; }
     if cmd==WEB_GO {
         if app.web_editing!=app.web_tabs[i].tab || ed_address.composing { return false; }

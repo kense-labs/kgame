@@ -2,7 +2,14 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-APP_DIR="${ROOT_DIR}/target/Kwork.app"
+APP_NAME=Kwork
+APP_ID=ai.kense.kwork
+if [[ "${1:-}" == --review ]]; then
+  # The AX driver never attaches to the user's Kwork process.
+  APP_NAME=KworkReview
+  APP_ID=ai.kense.kwork.review
+fi
+APP_DIR="${ROOT_DIR}/target/${APP_NAME}.app"
 BIN_SRC="${ROOT_DIR}/target/kwrok"
 ICON_SRC="${ROOT_DIR}/assets/icons/Kwork.icns"
 VERSION="0.3.0"
@@ -35,17 +42,17 @@ cat > "${APP_DIR}/Contents/Info.plist" <<EOF
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleDisplayName</key>
-  <string>Kwork</string>
+  <string>${APP_NAME}</string>
   <key>CFBundleExecutable</key>
   <string>Kwrok</string>
   <key>CFBundleIconFile</key>
   <string>Kwork</string>
   <key>CFBundleIdentifier</key>
-  <string>ai.kense.kwork</string>
+  <string>${APP_ID}</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>Kwork</string>
+  <string>${APP_NAME}</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>

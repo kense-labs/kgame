@@ -98,22 +98,26 @@ fn sidebar_chat(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,s:SessionI
     let active=current==s.id && app.top_view==TopView.Workspace && !empty;
     let name=app.txt(s.title);
     let draft=if s.id==app.composer_session { ed_composer.text.len>0 } else { s.draft.len>0 };
-    let generated=s.kar_turns==0 && (name.len==0 || name==str(app.txt(wt.name)," session") ||
+    let generated=!s.custom_title && s.kar_turns==0 && (name.len==0 || name==str(app.txt(wt.name)," session") ||
         name==str(path_basename(app.txt(wt.path))," session"));
     let title=if generated { tr(app.zh_locale,"新聊天","New chat") } else { name };
-    let _=ui.container(parent,sidebar_row(SIDEBAR_SESSION_NODE+s.id,th,active)
-        .on_click(ACT_SELECT_SESS_BASE+s.id),str("Session: ",name)) { u,row =>
+    let menu=(grok_pop.kind==GROK_POP_CHAT || grok_pop.kind==GROK_POP_RENAME) && grok_pop.owner==s.id;
+    let _=ui.container(parent,sidebar_row(SIDEBAR_SESSION_NODE+s.id,th,active || menu)
+        .aria_selected(active).on_click(ACT_SELECT_SESS_BASE+s.id),str("Session: ",name)) { u,row =>
         let _=u.container(row,kgpui::div(uid()).w(20).h(20).items_center().justify_center().flex_shrink_0()) { a,slot =>
             if s.status==AgentStatus.Working { let _=el_spinner(a,slot,14,th.working); }
             else if s.unread || s.status==AgentStatus.NeedsYou || s.status==AgentStatus.Error {
                 let _=el_status_dot(a,slot,if s.unread { AgentStatus.Ready } else { s.status },th);
             } else {
-                let _=el_icon(a,slot,if draft { ICON_EDIT } else if s.task_group>=0 { ICON_TASKS } else { ICON_MSG_SQUARE },
+                let _=el_icon(a,slot,if s.pinned { ICON_PIN } else if draft { ICON_EDIT } else if s.task_group>=0 { ICON_TASKS } else { ICON_MSG_SQUARE },
                     16,th.ink_muted);
             }
         };
         let _=el_label_grow(u,row,title,14,if active { th.accent_bg } else { th.ink_secondary },if s.unread { 500 } else { 418 });
-        if s.worktree_id!=app.active_worktree_id {
+        if menu || app.sidebar_hover_session==s.id || current==s.id {
+            let _=el_icon_btn(u,row,ICON_MORE_H,th,ACT_CHAT_OPTIONS+s.id,menu,22,13,
+                str("Chat options: ",name),CHAT_OPTIONS_NODE+s.id);
+        } else if s.worktree_id!=app.active_worktree_id {
             let _=u.child(row,kgpui::div(uid()).max_w(68).min_w(0).text_size(12).text_color(th.ink_muted).truncate(),app.txt(wt.name));
         } else if draft && s.id!=current {
             let _=el_nowrap(u,row,tr(app.zh_locale,"草稿","Draft"),13,th.ink_muted,418);
@@ -144,7 +148,7 @@ fn sidebar_footer(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
         };
         let _=u.container(ft,kgpui::div(SIDEBAR_TOOLS+4).w(28).h(28).flex_col().items_center().justify_center().gap(3).flex_shrink_0()
             .rounded(7).bg(if filt_open { th.bg_active } else { rgba(0,0,0,0) }).hover(th.bg_hover).pressed(th.bg_active)
-            .aria_expanded(filt_open).on_click(ACT_GROK_SIDEBAR),"Settings") { v,settings =>
+            .aria_expanded(filt_open).on_click(ACT_GROK_SIDEBAR),"Customize Sidebar") { v,settings =>
             for w in [12,8,3] {
                 let _=v.child(settings,kgpui::div(uid()).w(w).h(1.25).rounded_full().bg(bar_col));
             }
@@ -235,7 +239,9 @@ fn build_left_sidebar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: The
             let _=v.container(sc,kgpui::div(uid()).flex_row().items_center().w_full().h(32).mt(if app.sidebar_show_projects { 12 } else { 0 }).pl(10).pr(4).gap(4).flex_shrink_0()) { a,head =>
                 let _=el_label_grow(a,head,tr(app.zh_locale,"聊天","Chats"),13,th.ink_muted,500);
                 if app.sidebar_chat_filter != 0 {
-                    let flbl = if app.sidebar_chat_filter == 1 { tr(app.zh_locale,"当前","Local") } else { tr(app.zh_locale,"未读","Active") };
+                    let flbl = if app.sidebar_chat_filter == 1 { tr(app.zh_locale,"当前","Local") }
+                        else if app.sidebar_chat_filter==3 { tr(app.zh_locale,"已归档","Archived") }
+                        else { tr(app.zh_locale,"未读","Active") };
                     let _=a.container(head,kgpui::div(uid()).flex_row().items_center().h(20).px(6).gap(3).rounded_full()
                         .bg(th.codex_accent_soft).hover(th.bg_hover).on_click(ACT_GROK_FILTER_ALL),"Clear chat filter") { b,pill =>
                         let _=el_nowrap(b,pill,flbl,11,th.codex_accent,500);
@@ -246,10 +252,12 @@ fn build_left_sidebar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: The
             };
             let _=v.container(sc,kgpui::div(uid()).flex_col().gap(1).w_full().min_w(0).flex_shrink_0()) { a,chats =>
                 var shown = 0;
-                for pass in 0..2 {
+                for pass in 0..3 {
                     for i in app.sessions.len {
                         let s=app.sessions[app.sessions.len-1-i];
-                        if (s.worktree_id==app.active_worktree_id)!=(pass==0) { continue; }
+                        if s.archived!=(app.sidebar_chat_filter==3) { continue; }
+                        let bucket=if s.pinned { 0 } else if s.worktree_id==app.active_worktree_id { 1 } else { 2 };
+                        if bucket!=pass || find_worktree_idx(app,s.worktree_id)<0 { continue; }
                         if app.sidebar_chat_filter == 1 && s.worktree_id != app.active_worktree_id { continue; }
                         if app.sidebar_chat_filter == 2 && !s.unread && s.status != AgentStatus.Working && s.status != AgentStatus.NeedsYou { continue; }
                         sidebar_chat(a,chats,app,th,s,current,empty);

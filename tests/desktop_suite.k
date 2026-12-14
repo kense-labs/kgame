@@ -1,0 +1,207 @@
+namespace desktop_suite;
+import kwrok;
+import os;
+import json;
+import net;
+import std;
+
+// Set up a new HOME per scenario, including an explicit Kar directory. A
+// saved user profile and a running Kwork window are never test fixtures.
+fn require(ok:bool,why:const u8[:]) { if !ok { abort(why); } }
+fn cmd(argv:const u8[:][:],dir:const u8[:],tool:bool=false) -> u8[>..] {
+    var out:u8[>..]=[]; var err:u8[>..]=[];
+    let code=kwrok::run_cmd_sync(argv,dir,out,err,45000);
+    if code!=0 || (tool && !kwrok::str_contains_ci(out,"\"ok\":true")) {
+        write_stdout(str(out[..min(800,out.len)],err,"\n"));
+        abort(str("Fixture command failed: ",argv[1]));
+    }
+    out
+}
+
+fn picture(path:const u8[:],changed:bool) {
+    var rgba:u8[>..]=[];
+    for y in 0..795 {
+        for x in 0..1220 {
+            if (x>110 && x<1110 && y>90 && y<170) || (x>110 && x<720 && y>230 && y<690) {
+                rgba.append(if changed { "\x44\x7a\xc8\xff" } else { "\x36\x8b\x63\xff" });
+            } else { rgba.append("\xed\xf0\xf5\xff"); }
+        }
+    }
+    require(kwrok::write_rgba_png(path,1220,795,rgba),"fixture PNG");
+}
+
+fn prepare(dir:const u8[:],scene:const u8[:],port:i64) {
+    let home=str(dir,"/home");
+    let tree=scene=="worktree";
+    let studio=scene=="studio";
+    let project=str(dir,if tree { "/TreeFixture" } else if studio { "/Studio" } else { "/FlowFixture" });
+    let config=str(home,"/.kwrok");
+    require(make_dir(dir) && chmod(dir,448) && make_dir(home) && make_dir(config) &&
+            make_dir(str(home,"/.kar-k")) && make_dir(project),"create fixture");
+    let _=cmd(["/usr/bin/git","init","-q","-b","main"],project);
+    let _=cmd(["/usr/bin/git","config","user.name","Local fixture"],project);
+    let _=cmd(["/usr/bin/git","config","user.email","fixture@example.invalid"],project);
+    let _=cmd(["/usr/bin/git","config","core.hooksPath","/dev/null"],project);
+    let _=cmd(["/usr/bin/git","config","commit.gpgsign","false"],project);
+    let side=str(dir,"/SideProject");
+    if tree {
+        require(make_dir(side) && write_file(str(project,"/start.txt"),"selected base\n"),"tree fixture");
+    } else if studio {
+        require(write_file(str(project,"/app.k"),"fn main() {\n    let value=1;\n}\n"),"studio fixture");
+    } else { require(write_file(str(project,"/notes.txt"),"first\n"),"flow fixture"); }
+    if studio || scene=="attachments" { picture(str(project,"/dashboard.png"),false); }
+    let _=cmd(["/usr/bin/git","add","--all"],project);
+    let _=cmd(["/usr/bin/git","commit","-qm","base"],project);
+    if tree {
+        let _=cmd(["/usr/bin/git","branch","review/source"],project);
+        let _=cmd(["/usr/bin/git","update-ref","refs/pull/42/head","HEAD"],project);
+        require(write_file(str(project,"/start.txt"),"latest head\n"),"tree head");
+        let _=cmd(["/usr/bin/git","commit","-qam","latest"],project);
+    } else if studio {
+        require(write_file(str(project,"/app.k"),"fn main() {\n    let value=2;\n}\n"),"studio edit");
+        picture(str(project,"/dashboard.png"),true);
+    } else { require(write_file(str(project,"/notes.txt"),"first\nsecond\n"),"flow edit"); }
+    var paths=str("[",kwrok::kar_json_quote(project));
+    if tree { paths.append(str(",",kwrok::kar_json_quote(side))); }
+    paths.append("]\n");
+    require(write_file(str(config,"/projects.json"),paths),"isolated projects");
+    // The only network-backed scenario uses a fresh loopback listener.
+    // All others are limited to UI operations and built-in, local commands.
+    let providers=if port>0 {
+        str("{\"active_backend\":1,\"active_model\":\"kwork-offline-e2e\",\"openai_key\":\"fixture-only\",",
+            "\"endpoint_1\":\"http://127.0.0.1:",port,"/offline\",\"ollama_url\":\"http://127.0.0.1:1\"}")
+    } else { str("{\"active_backend\":7,\"active_model\":\"gpt-5.2-codex\",\"ollama_url\":\"http://127.0.0.1:1\"}") };
+    require(write_file(str(config,"/providers.json"),providers),"fixture model");
+}
+
+fn launch(tool:const u8[:],target:const u8[:],dir:const u8[:],studio:bool,w:i64,h:i64) -> u8[>..] {
+    let home=str(dir,"/home");
+    let app=str(target,"/KworkReview.app");
+    let started=cmd([tool,"launch",app,"--no-attach","--env",str("HOME=",home),"--env",str("KAR_CHAT_DIR=",home,"/.kar-k"),
+        "--env",str("ZDOTDIR=",home),"--env","ANTHROPIC_API_KEY=","--env","OPENAI_API_KEY=",
+        "--env","OPENROUTER_API_KEY=","--env","DEEPSEEK_API_KEY=","--env","GEMINI_API_KEY=",
+        "--env","NO_PROXY=127.0.0.1,localhost","--arg=--size",str("--arg=",w),str("--arg=",h),
+        if studio { "--arg=--preset" } else { "--timeout" },if studio { "--arg=build_dark" } else { "40000" }],dir,true);
+    var nodes:json::Node[>..]=[]; var decoded:u8[>..]=[];
+    let root,err=json::parse(started,nodes,decoded);
+    let data=json::member(root,"data");
+    let window=json::member(data,"window");
+    let win=kwrok::kar_json_field(window,"id");
+    let pid,ok=json::as_i64(json::member(data,"pid"));
+    let owner,owned=json::as_i64(json::member(window,"pid"));
+    require(err.len==0 && ok && owned && owner==pid && pid>0 && kwrok::str_starts_with(win,"w-") &&
+        kwrok::kar_json_field(window,"app_name")=="KworkReview" && kwrok::kar_json_field(data,"app")=="KworkReview",
+        "Refusing to operate on a non-fixture window");
+    require(write_file(str(dir,"/launch-",win,".json"),started),"save launch metadata");
+    let _=cmd([tool,"resize-window","--window-id",win,"--app","KworkReview","--width",str(w),"--height",str(h)],dir,true);
+    str(win)
+}
+
+fn respond(listener:i64,seen:i64&) -> bool {
+    let client=net::accept(listener,0);
+    if client<=0 { return true; }
+    defer net::close(client);
+    let _=net::set_timeout(client,1000,1000);
+    var request:u8[>..]=[];
+    var complete=false;
+    while request.len<32768 {
+        if net::read(client,request,16384)<=0 { break; }
+        if request.len>0 && request[request.len-1]=='}' { complete=true; break; }
+    }
+    if !complete || !kwrok::str_starts_with(request,"POST /offline HTTP/") ||
+       !kwrok::str_contains_ci(request,"kwork-offline-e2e") { return false; }
+    let plan=kwrok::str_contains_ci(request,kwrok::plan_instructions());
+    let first=kwrok::str_contains_ci(request,"fixture-plan");
+    let follow=kwrok::str_contains_ci(request,"fixture-follow-up");
+    let alpha=kwrok::str_contains_ci(request,"fixture-alpha");
+    let beta=kwrok::str_contains_ci(request,"fixture-beta");
+    let bit=if plan && first && !follow && !alpha && !beta { 1 }
+        else if !plan && first && follow && !alpha && !beta { 2 }
+        else if !plan && !first && !follow && alpha!=beta { if alpha { 4 } else { 8 } } else { 0 };
+    if bit==0 || (seen & bit)!=0 { return false; }
+    if bit>=4 && !kwrok::str_contains_ci(request,".kwrok-worktrees/") { return false; }
+    let text=if bit==1 { "## Offline plan\n\n- Inspect **context**\n- Check `notes.txt`\n\n```k\nlet ready = true;\n```" }
+        else if bit==2 { "Offline follow-up complete" } else if bit==4 { "Alpha result" } else { "Beta result" };
+    let body=str("data: {\"choices\":[{\"delta\":{\"content\":",kwrok::kar_json_quote(text),"}}]}\n\ndata: [DONE]\n\n");
+    let response=str("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: ",body.len,"\r\nConnection: close\r\n\r\n",body);
+    if !net::write_all(client,response) { return false; }
+    seen|=bit;
+    true
+}
+
+// Run the scenario in its own process so a failed assertion still closes
+// just the window whose identity the driver verified at launch.
+fn scenario(exe:const u8[:],tool:const u8[:],target:const u8[:],dir:const u8[:],mode:const u8[:],w:i64,h:i64,listener:i64=0) {
+    let win=launch(tool,target,dir,mode=="studio",w,h);
+    let output=str(dir,"/",mode);
+    require(make_dir(output),"artifact directory");
+    var argv:u8[>..]=[];
+    for a in [exe,tool,win,if mode=="check-restart" { "--check-restart" } else { output[..] }] { kwrok::argv_push(argv,a); }
+    if mode!="studio" && mode!="check-restart" { kwrok::argv_push(argv,str("--",mode)); }
+    kwrok::argv_finish(argv);
+    let pid=proc_spawn_ex(argv,dir,"",true,"",true,true);
+    var seen=0;
+    var success=pid>=0;
+    var log:u8[>..]=[];
+    if pid>=0 {
+        let deadline=clock_ns()+420000000000;
+        var out_done=false; var err_done=false;
+        while !out_done || !err_done {
+            if listener>0 && !respond(listener,seen) { success=false; }
+            let flags=proc_poll(pid,20);
+            if flags<0 || clock_ns()>deadline || !success {
+                let _=proc_kill(pid,15);
+                success=false;
+                break;
+            }
+            var text:u8[>..]=[];
+            if !out_done && (flags & 1)!=0 && proc_read_out(pid,text,16384)<=0 { out_done=true; }
+            if !err_done && (flags & 2)!=0 && proc_read_err(pid,text,16384)<=0 { err_done=true; }
+            if text.len>0 { log.append(text); }
+        }
+        let status=proc_wait(pid);
+        proc_close(pid);
+        if status!=0 || (listener>0 && seen!=15) { success=false; }
+    }
+    let _=write_file(str(output,"/checks.log"),log);
+    let _=cmd([tool,"close-app","--window-id",win,"--app","KworkReview"],dir,true);
+    if !success { write_stdout(log); abort(str("Desktop scenario failed: ",mode,", offline request mask ",seen)); }
+    var checks=0;
+    for c in log { if c=='\n' { checks++; } }
+    write_stdout(str("PASS ",mode," ",w,"x",h," (",checks," checks) ",output,"\n"));
+}
+
+fn run(tool:const u8[:],target:const u8[:],which:const u8[:]) {
+    let args0=args();
+    var exe:u8[>..]=[];
+    require(realpath(args0[0],exe) && file_exists(tool) && is_dir(str(target,"/KworkReview.app")),"need desktop driver and KworkReview.app");
+    let root=str(target,"/desktop-e2e-",time_ns());
+    require(make_dir(root) && chmod(root,448),"fixture root");
+    write_stdout(str("Desktop artifacts: ",root,"\n"));
+    var ran=false;
+    for name in ["workspace","turns","composer","attachments","multitask","worktree","automations","studio"] {
+        if which!="all" && which!=name { continue; }
+        ran=true;
+        let repeat=name=="workspace" || name=="composer" || name=="multitask" || name=="attachments";
+        let count=if repeat { 2 } else { 1 };
+        for k in count {
+            let wide=repeat && k==1;
+            let dir=str(root,"/",name,if wide { "-wide" } else { "" });
+            let medium=name=="studio" || name=="turns";
+            let width=if wide { 1806 } else if medium { 1130 } else { 820 };
+            let height=if wide { 1188 } else if medium { 764 } else { 540 };
+            let listener=if name=="turns" { net::listen_tcp("127.0.0.1",0) } else { 0 };
+            if name=="turns" { require(listener>0,"fixture listener"); }
+            prepare(dir,name,if listener>0 { net::local_port(listener) } else { 0 });
+            scenario(exe,tool,target,dir,name,width,height,listener);
+            if listener>0 { net::close(listener); }
+            if name=="automations" { scenario(exe,tool,target,dir,"automations-restart",width,height); }
+            if name=="workspace" { scenario(exe,tool,target,dir,"workspace-restart",width,height); }
+            if name=="studio" {
+                scenario(exe,tool,target,dir,"check-restart",width,height);
+                scenario(exe,tool,target,dir,"check-approval",width,height);
+            }
+        }
+    }
+    require(ran,"unknown desktop scenario");
+}

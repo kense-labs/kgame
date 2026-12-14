@@ -16,11 +16,12 @@ fn assert_true(cond: bool, msg: const u8[:]) {
 fn menu_animation_test() {
     var pop=kwrok::MenuMotion {..};
     assert_true(kwrok::menu_step(pop,true,10,false) && pop.value==0,"menu open");
-    assert_true(kwrok::menu_step(pop,true,110,false) && pop.value>0.85 && pop.value<1,"menu easing");
+    // Grok Build floating fade is --cursor-duration-fast (.1s) with ease-sharp.
+    assert_true(kwrok::menu_step(pop,true,60,false) && pop.value>0.85 && pop.value<1,"menu easing");
     let half=pop.value;
-    assert_true(kwrok::menu_step(pop,false,110,false) && pop.value==half,"menu reversal");
-    assert_true(!kwrok::menu_step(pop,false,310,false) && pop.value==0,"menu settlement");
-    assert_true(!kwrok::menu_step(pop,true,330,true) && pop.value==1,"reduced motion menu");
+    assert_true(kwrok::menu_step(pop,false,60,false) && pop.value==half,"menu reversal");
+    assert_true(!kwrok::menu_step(pop,false,170,false) && pop.value==0,"menu settlement");
+    assert_true(!kwrok::menu_step(pop,true,190,true) && pop.value==1,"reduced motion menu");
     var scene=kgpui::Scene {..};
     let box=kgpui::Rect {100,120,200,80};
     let ink=kgpui::Color {245,245,245};

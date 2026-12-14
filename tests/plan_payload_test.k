@@ -158,19 +158,34 @@ fn test_cli(dir:const u8[:],b:i64,files:const kwrok::TurnFile[:],data:const u8[:
     let cid=kwrok::ensure_session_kar_chat(app,0,dir);
     check(cid.len>0,"create offline chat");
     let store=str(dir,"/",cid);
+    let _=kwrok::ensure_pane_tab(app,0,kwrok::PaneKind.Chat,"Plan",kwrok::backend_to_provider(b),10,-1);
+    app.active_editor_id=kwrok::ED_COMPOSER;
+    var host=desktop::Host {..};
+    var tree=kgpui::Tree {..};
+    let shift_tab=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Tab") as i32,mods:gfx::MOD_SHIFT,down:true,..};
     defer {
         for name in ["0","1","2","3","preferences.json"] { let _=delete_file(str(store,"/",name)); }
         let _=delete_file(str(dir,"/latest"));
         let _=delete_dir(store);
     }
     for turn in 1..4 {
-        app.sessions[0].planning=turn<3;
+        if turn!=2 {
+            check(kwrok::dispatch_input(app,host,tree,[shift_tab],[],"",false,turn*100),"Shift+Tab");
+        }
+        check(kwrok::active_plan(app.sessions[0])==(turn<3) &&
+            app.sessions[0].permission==kwrok::PermissionMode.AskBeforeEdits,"mode scope after Shift+Tab");
         let prompt=if turn==1 { "- 初始规划" } else if turn==2 { "附图规划" } else { "普通续聊" };
-        let id=kwrok::alloc_id(app);
         let i=app.messages.len;
-        app.messages.push(kwrok::ChatMsg {id:id,session_id:10,kind:kwrok::MsgKind.UserPrompt,body:app.put_txt(prompt),..});
-        let sent=if turn==2 { kwrok::run_attached_turn(app,10,prompt,dir,1,id,files,data) }
-            else { kwrok::run_assistant_turn(app,10,prompt,dir,1) };
+        var sent=false;
+        if turn==2 {
+            let id=kwrok::alloc_id(app);
+            app.messages.push(kwrok::ChatMsg {id:id,session_id:10,kind:kwrok::MsgKind.UserPrompt,body:app.put_txt(prompt),..});
+            sent=kwrok::run_attached_turn(app,10,prompt,dir,1,id,files,data);
+        } else {
+            kwrok::editor_set(kwrok::ED_COMPOSER,prompt);
+            sent=kwrok::ui_action(app,kwrok::ACT_SEND_CHAT,turn*100+5);
+            check(kwrok::ed_composer.text.len==0,"submitted draft remained visible");
+        }
         check(sent && app.streams.len==1 && app.txt(app.streams[0].prompt_text)==prompt,"wrong live prompt");
         let end=clock_ns()+5000000000;
         while app.streams.len>0 && clock_ns()<end {
@@ -182,11 +197,17 @@ fn test_cli(dir:const u8[:],b:i64,files:const kwrok::TurnFile[:],data:const u8[:
         var record:u8[>..]=[];
         check(read_file(str(store,"/",turn),record) && count(record,prompt)==1 &&
             count(record,kwrok::plan_instructions())==0 && count(record,"private-note")==0,"Kar stored transient context");
+        var restored=kwrok::AppState {..};
+        restored.sessions.push(kwrok::SessionInfo {..});
+        kwrok::restore_chat_preferences(restored,0,store);
+        check(!restored.sessions[0].planning && restored.sessions[0].permission==kwrok::PermissionMode.AskBeforeEdits,
+            "temporary mode persisted over the saved local policy");
     }
 }
 fn main() {
     let argv=args();
     if argv.len>1 { cli_fixture(); return; }
+    kwrok::init_editors();
     let dir=kwrok::turn_private_dir();
     check(dir.len>0,"temporary test folder");
     defer { let _=delete_dir(dir); }

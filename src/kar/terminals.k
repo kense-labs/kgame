@@ -1,4 +1,7 @@
 namespace kwrok;
+import src.kar.terminal_find;
+import src.kar.terminal_tools;
+import src.kar.terminal_links;
 import kgpui;
 import std;
 import math;
@@ -8,7 +11,9 @@ import math;
 let ACT_NEW_TERMINAL: i64 = 420;
 let ACT_TERM_INPUT: i64 = 421;
 let ACT_TERM_END: i64 = 422;
-let ACT_TERM_PANE: i64 = 3000;
+// 32 groups × 33 slots × 16 operations cannot share the small static
+// action space: e.g. leaf 2 previously aliased the workspace menu.
+let ACT_TERM_PANE: i64 = 30000000;
 let TERM_ROW_H: f32 = 19.0;
 let TERM_COL_W: f32 = 7.5;
 
@@ -63,6 +68,7 @@ fn terminal_slot(app: AppState&, key: i64) -> i64 {
         if i < 0 || app.tabs[i].kind != PaneKind.Terminal || app.tabs[i].worktree_id != app.active_worktree_id { return -1; }
     }
     app.terminals.push(LivePty { key: key, worktree_id: app.active_worktree_id, .. });
+    let _=terminal_find_slot(app.terminals[app.terminals.len-1],app.zh_locale);
     app.terminals.len-1
 }
 
@@ -99,6 +105,8 @@ fn bind_terminal_input(app: AppState&, key: i64) {
 fn close_terminal(app: AppState&, key: i64) {
     let i = terminal_index(app,key);
     if i < 0 { return; }
+    if term_menu.key==key { close_terminal_menu(); }
+    drop_terminal_find(app,key);
     if app.terminal_editor_key == key {
         app.terminal_editor_key = 0;
         editor_set(ED_TERMINAL,"");
@@ -144,12 +152,15 @@ fn send_terminal(app: AppState&, data: const u8[:]) -> bool {
 fn terminal_scroll_id(key: i64) -> i64 { 50000000 + key }
 
 fn prepare_terminals(app: AppState&, tree: kgpui::Tree&) {
+    prepare_terminal_tools(app);
     // Remember the position before KGPUI replaces the previous layout.
     for i in app.terminals.len {
         let h = kgpui::scroll_handle(terminal_scroll_id(app.terminals[i].key));
         if app.terminals[i].was_visible && h.scroll_node(tree) >= 0 {
             app.terminals[i].scroll_y = h.offset(tree).y;
-            if !app.terminals[i].follow { app.terminals[i].follow = h.is_scrolled_to_end(tree,1.0); }
+            if !app.terminals[i].follow && !terminal_find_open(app.terminals[i].key) {
+                app.terminals[i].follow = h.is_scrolled_to_end(tree,1.0);
+            }
         }
     }
     if app.top_view != TopView.Workspace { return; }
@@ -181,14 +192,17 @@ fn layout_terminals(app: AppState&, tree: kgpui::Tree&) -> bool {
         let rect = h.bounds(tree);
         let cols = clamp(((rect.w-24.0)/TERM_COL_W) as! i32,8,1024);
         let rows = clamp(((rect.h-16.0)/TERM_ROW_H) as! i32,2,512);
-        if rows != app.terminals[i].rows || cols != app.terminals[i].cols {
+        let resized=rows!=app.terminals[i].rows || cols!=app.terminals[i].cols;
+        if resized {
             if !app.terminals[i].running || pty_set_winsize(app.terminals[i].master_fd,rows,cols) {
                 app.terminals[i].rows = rows;
                 app.terminals[i].cols = cols;
                 redraw = true;
             }
         }
-        if app.terminals[i].follow && !h.is_scrolled_to_end(tree,0.5) {
+        if reveal_terminal_find(app.terminals[i],tree,h,resized) {
+            redraw=true;
+        } else if app.terminals[i].follow && !h.is_scrolled_to_end(tree,0.5) {
             let _ = h.scroll_to_bottom(tree);
             redraw = true;
         } else if !app.terminals[i].was_visible && !app.terminals[i].follow {

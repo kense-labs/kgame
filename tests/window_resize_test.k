@@ -56,7 +56,7 @@ fn popup(action:i64,box:kgpui::Rect) -> kgpui::Rect {
     let model=action==kwrok::ACT_TOGGLE_MODEL_MENU;
     let actions=action==kwrok::ACT_COMPOSER_MENU;
     let anchor=if actions { box } else if model { rect(kwrok::MODEL_BUTTON) }
-        else if action==kwrok::ACT_PLAN_MODE { rect(9621) } else { rect(kwrok::COMPOSER_PLUS) };
+        else if action==kwrok::ACT_REVIEW_PLAN_PERM { rect(9621) } else { rect(kwrok::COMPOSER_PLUS) };
     let saved=if actions { kwrok::composer_menu.anchor } else if model { app.model_anchor } else { app.permission_anchor };
     check(saved==anchor,"popup used a stale anchor");
     let r=rect(if actions { kwrok::COMPOSER_MENU } else if model { kwrok::MODEL_POPOVER } else { kwrok::PERMISSION_POPOVER });
@@ -168,7 +168,7 @@ fn main() {
     sweep(false);
     sweep(true);
     kwrok::out_line("PASS widths 820–1200 and heights 540–900 at 2x in both directions");
-    for action in [kwrok::ACT_TOGGLE_MODEL_MENU,kwrok::ACT_TOGGLE_PERM_MENU,kwrok::ACT_PLAN_MODE,kwrok::ACT_COMPOSER_MENU] {
+    for action in [kwrok::ACT_TOGGLE_MODEL_MENU,kwrok::ACT_TOGGLE_PERM_MENU,kwrok::ACT_REVIEW_PLAN_PERM,kwrok::ACT_COMPOSER_MENU] {
         check(kwrok::handle_action(app,action,tick),"open menu");
         kwrok::settle_viewport(app,tick);
         tick+=250;

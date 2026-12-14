@@ -243,7 +243,7 @@ fn build_create_worktree_modal(ui:kgpui::Elements&,parent:i64,app:AppState&,th:T
         let width=min(app.viewport_w-32.0,if removing { 420.0 } else { 494.0 });
         var el=kgpui::div(TREE_DIALOG_NODE).flex_col().w(width).p(18).gap(12).rounded(16).overflow_hidden()
             .bg(th.dialog_surface).border_1().border_color(th.border_strong).opacity(0.74+0.26*fade)
-            .centered_scale(if app.reduced_motion { 1.0 } else { 0.97 + 0.03 * p }).track_pointer().accessible(kgpui::Role.Dialog);
+            .centered_scale(if app.reduced_motion { 1.0 } else { 0.98 + 0.02 * p }).track_pointer().accessible(kgpui::Role.Dialog);
         if p>=0.92 { el=el.shadow_lg(); }
         let _=u.container(scrim,el,if removing { "Remove Worktree Dialog" } else { "Create Worktree Dialog" }) { v,card =>
             if removing { tree_remove_page(v,card,app,th); }

@@ -186,7 +186,7 @@ fn composer_hint_action(action:i64) -> i64 {
     if action>=ACT_PANE_MODELS && action<ACT_PANE_MENTION { return ACT_TOGGLE_MODEL_MENU; }
     if action>=ACT_STOP_SESSION_BASE && action<ACT_STOP_SESSION_BASE+1000000 { return ACT_STOP_CHAT; }
     if action==ACT_COMPOSER_MENU || action==ACT_TOGGLE_MODEL_MENU || action==ACT_SEND_CHAT || action==ACT_STOP_CHAT ||
-       action==ACT_MULTITASK || action==ACT_PLAN_MODE || action==ACT_TASK_REVIEW || action==ACT_TASK_EXIT ||
+       action==ACT_MULTITASK || action==ACT_PLAN_MODE || action==ACT_REVIEW_PLAN_PERM || action==ACT_TASK_REVIEW || action==ACT_TASK_EXIT ||
        (action>=DICTATE && action<=VOICE_TRANSCRIPT) || action==VOICE_REPLAY || action==VOICE_CANCEL_REPLY { return action; }
     0
 }
@@ -199,9 +199,10 @@ fn composer_hint_label(app:AppState&,action:i64) -> const u8[:] {
     if action==ACT_MULTITASK { return tr(zh,"并行处理多个任务","Work on multiple tasks in parallel"); }
     if action==ACT_TASK_EXIT { return tr(zh,"退出多任务模式","Exit multitask mode"); }
     if action==ACT_TASK_REVIEW { return tr(zh,"检查任务列表","Review tasks"); }
+    if action==ACT_REVIEW_PLAN_PERM { return tr(zh,"查看规划权限","Review plan permissions"); }
     if action==ACT_PLAN_MODE {
         let i=find_session_idx(app,app.composer_session);
-        if i>=0 && app.sessions[i].permission==PermissionMode.PlanOnly { return tr(zh,"查看规划权限","Review plan permissions"); }
+        if i>=0 && active_plan(app.sessions[i]) { return tr(zh,"退出规划模式","Exit plan mode"); }
         return tr(zh,"切换到规划模式","Switch to plan mode");
     }
     if action==DICTATE { return tr(zh,"听写","Dictate"); }

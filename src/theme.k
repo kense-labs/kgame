@@ -2,14 +2,16 @@ namespace kwrok;
 import kgpui;
 import math;
 
-// Shared split geometry and type scale. Keep tool panes compact.
-let HEADER_H: f32 = 44.0;         // Unified macOS titlebar height
-let TAB_ROW_H: f32 = 36.0;        // Tab strip height
-let TABBAR_H: f32 = 36.0;
-let TAB_PILL_H: f32 = 28.0;       // Floating pill tab height
-let PANE_HEADER_H: f32 = 34.0;    // Pane sub-header height (airy Codex rhythm)
-let STATUS_BAR_H: f32 = 24.0;     // Bottom status bar height
-let STATUSBAR_H: f32 = 24.0;
+// Pure Grok Build (Molten / Glass) geometry & typography scale
+let HEADER_H: f32 = 44.0;         // Unified 44px macOS titlebar & panel chrome height
+let TAB_ROW_H: f32 = 44.0;        // Panel header bar height
+let TABBAR_H: f32 = 44.0;
+let TAB_PILL_H: f32 = 28.0;       // Apps panel tab pill height
+let PANE_HEADER_H: f32 = 34.0;    // Sub-header height
+let SIDEBAR_DEFAULT_W: f32 = 248.0;
+let SIDEBAR_MIN_W: f32 = 210.0;
+let SIDEBAR_MAX_W: f32 = 400.0;
+let SIDEBAR_FOOTER_H: f32 = 52.0;
 let SHELL_INSET: f32 = 6.0;
 let PANE_GAP: f32 = 6.0;
 
@@ -75,6 +77,7 @@ struct Theme {
     bg_elevated: kgpui::Rgba,     // Secondary controls / segmented tracks
     bg_hover: kgpui::Rgba,        // Smooth hover fill
     bg_active: kgpui::Rgba,       // Selected sidebar / worktree card
+    bg_active_hover: kgpui::Rgba, // Hovered active button / tab fill
     bg_tab_active: kgpui::Rgba,   // Floating active pill tab
     bg_tab_unfocused: kgpui::Rgba,// Unfocused split active tab
     bg_search_pill: kgpui::Rgba,  // Sidebar search input capsule
@@ -117,6 +120,9 @@ struct Theme {
     codex_accent: kgpui::Rgba,
     codex_accent_soft: kgpui::Rgba,
     codex_accent_border: kgpui::Rgba,
+    cta_blue: kgpui::Rgba,
+    cta_blue_hover: kgpui::Rgba,
+    cta_blue_pressed: kgpui::Rgba,
 
     // Semantic & Agent status colors
     working: kgpui::Rgba,
@@ -128,6 +134,9 @@ struct Theme {
     ai_accent: kgpui::Rgba,
     ai_accent_soft: kgpui::Rgba,
     danger: kgpui::Rgba,
+    danger_bg: kgpui::Rgba,
+    danger_hover: kgpui::Rgba,
+    danger_soft: kgpui::Rgba,
     amber: kgpui::Rgba,
     amber_bg: kgpui::Rgba,
     amber_border: kgpui::Rgba,
@@ -154,53 +163,57 @@ fn dark_theme() -> Theme {
     Theme {
         dark: true,
         bg_shell: c_rgb(0x1c1c1c),
-        bg_app_canvas: c_rgb(0x181818),
-        bg_sidebar_right: c_rgb(0x1c1c1c),
+        bg_app_canvas: c_rgb(0x141414),
+        bg_sidebar_right: c_rgb(0x141414),
         bg_canvas: c_rgb(0x181818),
         bg_background: c_rgb(0x181818),
-        bg_surface: c_rgb(0x222222),
+        bg_surface: c_rgb(0x1f1f1f),
         bg_composer: c_rgb(0x1f1f1f),
-        bg_elevated: c_rgb(0x2b2b2b),
-        bg_hover: c_rgba(0xffffff, 0.066),
+        bg_elevated: c_rgb(0x282828),
+        bg_hover: c_rgba(0xf5f5f5, 0.08),
         bg_active: c_rgb(0x2f2f2f),
-        bg_tab_active: c_rgb(0x303030),
-        bg_tab_unfocused: c_rgb(0x292929),
-        bg_search_pill: c_rgb(0x242424),
-        bg_host_pill: c_rgb(0x202020),
-        editor_surface: c_rgb(0x1d1d1d),
-        diff_note_bg: c_rgb(0x242424),
-        popover: c_rgb(0x252525),
-        dialog_surface: c_rgb(0x222222),
-        user_bubble: c_rgb(0x303030),
-        code_bg: c_rgb(0x262626),
+        bg_active_hover: c_rgb(0x383838),
+        bg_tab_active: c_rgb(0x2f2f2f),
+        bg_tab_unfocused: c_rgb(0x262626),
+        bg_search_pill: c_rgb(0x232323),
+        bg_host_pill: c_rgb(0x1f1f1f),
+        editor_surface: c_rgb(0x191919),
+        diff_note_bg: c_rgb(0x1f1f1f),
+        popover: c_rgb(0x1f1f1f),
+        dialog_surface: c_rgb(0x1f1f1f),
+        user_bubble: c_rgb(0x262626),
+        code_bg: c_rgb(0x191919),
 
-        pill_bg: c_rgb(0x313131),
-        pill_hover: c_rgb(0x3b3b3b),
-        pill_pressed: c_rgb(0x464646),
-        pill_border: c_rgba(0xffffff, 0.045),
-        kbd_bg: c_rgb(0x303030),
+        pill_bg: c_rgb(0x2e2e2e),
+        pill_hover: c_rgb(0x383838),
+        pill_pressed: c_rgb(0x434343),
+        pill_border: c_rgba(0xf5f5f5, 0.06),
+        kbd_bg: c_rgb(0x2c2c2c),
 
-        border_subtle: c_rgba(0xffffff, 0.074),
-        strip_border: c_rgba(0xffffff, 0.058),
-        border: c_rgba(0xffffff, 0.12),
-        border_strong: c_rgba(0xffffff, 0.21),
-        section_divider: c_rgba(0xffffff, 0.088),
-        tab_divider: c_rgba(0xffffff, 0.09),
+        border_subtle: c_rgba(0xf5f5f5, 0.08),
+        strip_border: c_rgba(0xf5f5f5, 0.065),
+        border: c_rgba(0xf5f5f5, 0.12),
+        border_strong: c_rgba(0xf5f5f5, 0.20),
+        section_divider: c_rgba(0xf5f5f5, 0.085),
+        tab_divider: c_rgba(0xf5f5f5, 0.09),
 
-        ink_primary: c_rgb(0xe8e8e8),
-        ink_secondary: c_rgb(0xbdbdbd),
+        ink_primary: c_rgb(0xf5f5f5),
+        ink_secondary: c_rgb(0xc2c2c2),
         ink_muted: c_rgb(0xa3a3a3),
-        ink_faint: c_rgb(0x909090),
+        ink_faint: c_rgb(0x828282),
         accent_bg: c_rgb(0xf5f5f5),
-        accent_hover: c_rgb(0xe2e2e2),
-        accent_pressed: c_rgb(0xcfcfcf),
+        accent_hover: c_rgb(0xe4e4e4),
+        accent_pressed: c_rgb(0xd0d0d0),
         accent_fg: c_rgb(0x181818),
-        focus_ring: c_rgb(0x80aaf4),
-        scrim: c_rgba(0x000000, 0.62),
+        focus_ring: c_rgb(0x71aeff),
+        scrim: c_rgba(0x000000, 0.60),
 
         codex_accent: c_rgb(0x71aeff),
         codex_accent_soft: c_rgb(0x203249),
         codex_accent_border: c_rgba(0x71aeff, 0.40),
+        cta_blue: c_rgb(0x1372da),
+        cta_blue_hover: c_rgb(0x1f87fc),
+        cta_blue_pressed: c_rgb(0x0f5eb5),
 
         working: c_rgb(0xf69f16),
         working_bg: c_rgb(0x2c2314),
@@ -208,9 +221,12 @@ fn dark_theme() -> Theme {
         needs_you_bg: c_rgb(0x2d1f15),
         ready: c_rgb(0x41cb7e),
         ready_bg: c_rgb(0x16291e),
-        ai_accent: c_rgb(0xbdaaff),
-        ai_accent_soft: c_rgb(0x231e33),
+        ai_accent: c_rgb(0xad90ff),
+        ai_accent_soft: c_rgb(0x241d36),
         danger: c_rgb(0xff6161),
+        danger_bg: c_rgb(0xd72d38),
+        danger_hover: c_rgb(0xfe3241),
+        danger_soft: c_rgba(0xfe3241, 0.14),
         amber: c_rgb(0xf69f16),
         amber_bg: c_rgb(0x292316),
         amber_border: c_rgba(0xf69f16, 0.28),
@@ -235,64 +251,71 @@ fn dark_theme() -> Theme {
 fn light_theme() -> Theme {
     Theme {
         dark: false,
-        bg_shell: c_rgb(0xf7f7f7),
-        bg_app_canvas: c_rgb(0xf7f7f7),
-        bg_sidebar_right: c_rgb(0xf8f8f7),
-        bg_canvas: c_rgb(0xffffff),
-        bg_background: c_rgb(0xf7f7f7),
-        bg_surface: c_rgb(0xfafafa),
+        bg_shell: c_rgb(0xf5f5f5),
+        bg_app_canvas: c_rgb(0xfcfcfc),
+        bg_sidebar_right: c_rgb(0xfcfcfc),
+        bg_canvas: c_rgb(0xfcfcfc),
+        bg_background: c_rgb(0xfcfcfc),
+        bg_surface: c_rgb(0xffffff),
         bg_composer: c_rgb(0xffffff),
         bg_elevated: c_rgb(0xf0f0f0),
         bg_hover: c_rgba(0x1c1c1c, 0.05),
-        bg_active: c_rgb(0xeaeae8),
-        bg_tab_active: c_rgb(0xe8e8e6),
-        bg_tab_unfocused: c_rgb(0xf4f4f4),
-        bg_search_pill: c_rgb(0xeeeeee),
-        bg_host_pill: c_rgb(0xf6f6f6),
+        bg_active: c_rgba(0x1c1c1c, 0.08),
+        bg_active_hover: c_rgba(0x1c1c1c, 0.12),
+        bg_tab_active: c_rgba(0x1c1c1c, 0.08),
+        bg_tab_unfocused: c_rgba(0x1c1c1c, 0.05),
+        bg_search_pill: c_rgb(0xf0f0f0),
+        bg_host_pill: c_rgb(0xf4f4f4),
         editor_surface: c_rgb(0xffffff),
         diff_note_bg: c_rgb(0xffffff),
         popover: c_rgb(0xffffff),
         dialog_surface: c_rgb(0xffffff),
-        user_bubble: c_rgb(0xf2f2f0),
+        user_bubble: c_rgb(0xf2f2f2),
         code_bg: c_rgb(0xf7f7f7),
 
-        pill_bg: c_rgb(0xf0f0ee),
-        pill_hover: c_rgb(0xe7e7e5),
-        pill_pressed: c_rgb(0xdfdfdd),
-        pill_border: c_rgba(0x1c1c1c, 0.05),
-        kbd_bg: c_rgb(0xf0f0f0),
+        pill_bg: c_rgb(0xeeeeec),
+        pill_hover: c_rgb(0xe4e4e2),
+        pill_pressed: c_rgb(0xdadada),
+        pill_border: c_rgba(0x1c1c1c, 0.06),
+        kbd_bg: c_rgb(0xefefef),
 
         border_subtle: c_rgba(0x1c1c1c, 0.08),
         strip_border: c_rgba(0x1c1c1c, 0.07),
         border: c_rgba(0x1c1c1c, 0.12),
         border_strong: c_rgba(0x1c1c1c, 0.20),
-        section_divider: c_rgba(0x1c1c1c, 0.10),
+        section_divider: c_rgba(0x1c1c1c, 0.09),
         tab_divider: c_rgba(0x1c1c1c, 0.10),
 
         ink_primary: c_rgb(0x1c1c1c),
-        ink_secondary: c_rgb(0x454545),
+        ink_secondary: c_rgb(0x474747),
         ink_muted: c_rgb(0x6b6b6b),
-        ink_faint: c_rgb(0x888888),
-        accent_bg: c_rgb(0x181818),
-        accent_hover: c_rgb(0x333333),
-        accent_pressed: c_rgb(0x454545),
+        ink_faint: c_rgb(0x8e8e8e),
+        accent_bg: c_rgb(0x1c1c1c),
+        accent_hover: c_rgb(0x303030),
+        accent_pressed: c_rgb(0x424242),
         accent_fg: c_rgb(0xffffff),
-        focus_ring: c_rgb(0x2675da),
-        scrim: c_rgba(0x0f172a, 0.34),
+        focus_ring: c_rgb(0x0b6dd3),
+        scrim: c_rgba(0x000000, 0.36),
 
-        codex_accent: c_rgb(0x2675da),
-        codex_accent_soft: c_rgb(0xeaf3ff),
-        codex_accent_border: c_rgba(0x2675da, 0.38),
+        codex_accent: c_rgb(0x0b6dd3),
+        codex_accent_soft: c_rgb(0xe8f2fe),
+        codex_accent_border: c_rgba(0x0b6dd3, 0.36),
+        cta_blue: c_rgb(0x1680f3),
+        cta_blue_hover: c_rgb(0x0b6dd3),
+        cta_blue_pressed: c_rgb(0x0958ab),
 
-        working: c_rgb(0xd97706),
+        working: c_rgb(0xaa6300),
         working_bg: c_rgb(0xfef3dc),
-        needs_you: c_rgb(0xea580c),
+        needs_you: c_rgb(0xc14c00),
         needs_you_bg: c_rgb(0xffeedf),
-        ready: c_rgb(0x16a34a),
+        ready: c_rgb(0x00854a),
         ready_bg: c_rgb(0xe6f7ec),
-        ai_accent: c_rgb(0x7c3aed),
+        ai_accent: c_rgb(0x7547d0),
         ai_accent_soft: c_rgb(0xf2ecfe),
-        danger: c_rgb(0xdc2626),
+        danger: c_rgb(0xcd2834),
+        danger_bg: c_rgb(0xe72e3b),
+        danger_hover: c_rgb(0xfb2b3e),
+        danger_soft: c_rgba(0xfb2b3e, 0.12),
         amber: c_rgb(0xa75326),
         amber_bg: c_rgb(0xfef6e6),
         amber_border: c_rgba(0xd97706, 0.26),

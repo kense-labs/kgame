@@ -45,8 +45,17 @@ fn active_terminal_key(app: AppState&) -> i64 {
     if app.floating_terminal_open { return -app.active_worktree_id; }
     let tid = active_tab_id_for_group(app,app.focused_group);
     let i = find_tab_idx(app,tid);
-    if i < 0 || app.tabs[i].kind != PaneKind.Terminal || app.tabs[i].worktree_id != app.active_worktree_id { return 0; }
-    selected_shell(app,tid)
+    if i >= 0 && app.tabs[i].kind == PaneKind.Terminal && app.tabs[i].worktree_id == app.active_worktree_id {
+        return selected_shell(app,tid);
+    }
+    if app.apps_panel_open && app.apps_tab == AppsTab.Terminal {
+        for t in app.tabs {
+            if t.worktree_id == app.active_worktree_id && t.kind == PaneKind.Terminal {
+                return selected_shell(app, t.id);
+            }
+        }
+    }
+    0
 }
 
 fn live_terminal_count(app: AppState&, owner: i64 = -1) -> i64 {
@@ -83,6 +92,9 @@ fn start_terminal(app: AppState&, key: i64, now_ms: i64, restart: bool = false, 
         show_toast(app,tr(app.zh_locale,"无法在工作树中启动 zsh","Could not start zsh in this worktree"),true,now_ms);
         return false;
     }
+    if !restart && app.terminals[i].worktree_id > 0 && app.terminals[i].count == 0 {
+        let _ = pty_restore_scrollback(app.terminals[i], str("wt-", app.terminals[i].worktree_id, "-k", key));
+    }
     true
 }
 
@@ -111,6 +123,9 @@ fn close_terminal(app: AppState&, key: i64) {
         app.terminal_editor_key = 0;
         editor_set(ED_TERMINAL,"");
         if app.active_editor_id == ED_TERMINAL { app.active_editor_id = ED_NONE; }
+    }
+    if app.terminals[i].worktree_id > 0 && (app.terminals[i].count > 0 || app.terminals[i].used > 0) {
+        let _ = pty_save_scrollback(app.terminals[i], str("wt-", app.terminals[i].worktree_id, "-k", key));
     }
     pty_release(app.terminals[i]);
     let last = app.terminals.len-1;

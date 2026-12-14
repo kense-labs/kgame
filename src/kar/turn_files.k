@@ -40,17 +40,20 @@ fn turn_png(b:const u8[:]) -> bool {
 }
 fn turn_image_model(backend:i64,model:const u8[:]) -> bool {
     // Protocol support does not establish vision capability for arbitrary
-    // model IDs. Restrict to known families, including Ollama vision tags.
-    if backend==3 { return false; }
+    // model IDs. Restrict to known families, including Ollama & Grok vision tags.
     var id=model;
     if backend==2 {
-        for family in ["anthropic/","openai/","google/","qwen/","meta-llama/"] {
+        for family in ["anthropic/","openai/","google/","qwen/","meta-llama/","x-ai/"] {
             if str_starts_with(id,family) { id=id[family.len..]; break; }
         }
     }
     for bad in ["embedding","audio","transcribe","tts","realtime","text-only","deepseek"] {
         if str_contains_ci(id,bad) { return false; }
     }
+    if backend==1 || backend==2 || backend==3 {
+        if str_starts_with(id,"grok-2-vision") || str_starts_with(id,"grok-4") || str_contains_ci(id,"grok-vision") { return true; }
+    }
+    if backend==3 { return false; }
     if backend==5 || backend==2 {
         if str_starts_with(id,"llava") || str_starts_with(id,"gemma3:") ||
            str_starts_with(id,"llama3.2-vision") || str_starts_with(id,"minicpm-v") ||

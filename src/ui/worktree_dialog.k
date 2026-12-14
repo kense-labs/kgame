@@ -79,8 +79,9 @@ fn tree_picker_page(ui:kgpui::Elements&,card:i64,app:AppState&,th:Theme) {
                 };
             let ax=if mode==TreeChoice.Agent { "Agent: " } else if mode==TreeChoice.Project { "Repository: " }
                 else if mode==TreeChoice.Branch { "Existing branch: " } else { "Start from: " };
+            let sel=i==app.palette_selected;
             let _=u.container(rows,kgpui::div(uid()).flex_row().items_center().w_full().min_w(0).h(44).gap(10).px(10).rounded(8)
-                .bg(if i==app.palette_selected { th.bg_active } else { rgba(0,0,0,0) }).hover(th.bg_hover).pressed(th.bg_active)
+                .bg(if sel { th.bg_active } else { rgba(0,0,0,0) }).hover(if sel { th.bg_active_hover } else { th.bg_hover }).pressed(th.bg_active)
                 .accessible(kgpui::Role.MenuItem).aria_selected(current).on_click(TREE_ROW+i-start),str(ax,label)) { v,line =>
                 let _=el_icon(v,line,r.icon,16,th.ink_secondary);
                 choice_text(v,line,th,label,note,current);
@@ -97,9 +98,9 @@ fn tree_picker_page(ui:kgpui::Elements&,card:i64,app:AppState&,th:Theme) {
         }
         let _=u.child(row,kgpui::div(uid()).flex_1().min_w(0),"");
         if app.pick_rows.len>cap {
-            let _=el_icon_btn(u,row,ICON_ARROW_LEFT,th,if start>0 { TREE_PREV } else { 0 },false,24,13,"Previous worktree choices");
+            let _=el_icon_btn(u,row,ICON_ARROW_UP,th,if start>0 { TREE_PREV } else { 0 },false,24,13,"Previous worktree choices");
             let _=el_nowrap(u,row,str(1+start/cap," / ",(app.pick_rows.len+cap-1)/cap),FS_SM,th.ink_secondary);
-            let _=el_icon_btn(u,row,ICON_ARROW_RIGHT,th,if end<app.pick_rows.len { TREE_NEXT } else { 0 },false,24,13,"Next worktree choices");
+            let _=el_icon_btn(u,row,ICON_ARROW_DOWN,th,if end<app.pick_rows.len { TREE_NEXT } else { 0 },false,24,13,"Next worktree choices");
         } else { let _=el_nowrap(u,row,tr(zh,"↑ ↓ 选择    ↵ 确认","↑ ↓ Navigate    ↵ Select"),FS_SM,th.ink_muted); }
     };
 }
@@ -157,7 +158,8 @@ fn tree_create_page(ui:kgpui::Elements&,card:i64,app:AppState&,th:Theme) {
                 let _=el_label_grow(v,row,problem,FS_SM,th.amber);
             } else {
                 let _=el_icon(v,row,ICON_BRANCH,12,th.ink_muted);
-                let _=el_label_grow(v,row,branch,FS_SM,th.ink_secondary);
+                let _=v.child(row,kgpui::div(uid()).max_w(210).min_w(0).text_size(FS_SM).text_color(th.ink_secondary).whitespace_nowrap().truncate(),branch);
+                let _=el_nowrap(v,row,"·",FS_SM,th.ink_faint);
                 let _=el_icon(v,row,ICON_FOLDER,12,th.ink_muted);
                 let _=el_label_grow(v,row,path_basename(path),FS_SM,th.ink_muted);
             }
@@ -188,8 +190,10 @@ fn tree_create_page(ui:kgpui::Elements&,card:i64,app:AppState&,th:Theme) {
             let _=el_label_grow(v,row,tr(zh,"初始消息","Initial message"),FS_SMALL,th.ink_secondary,500);
             let _=el_nowrap(v,row,if app.create_advanced_open { tr(zh,"创建后自动发送","Send after creation") } else { tr(zh,"可选","Optional") },FS_SM,th.ink_muted);
         };
-        if app.create_advanced_open {
-            let _=u.container(col,kgpui::div(uid()).w_full().pt(5).flex_shrink_0().opacity(t)) { v,field =>
+        if app.create_advanced_open || t>0.02 {
+            var field_wrap=kgpui::div(uid()).w_full().pt(5).flex_shrink_0().opacity(t);
+            field_wrap.paint_only=!app.create_advanced_open;
+            let _=u.container(col,field_wrap) { v,field =>
                 let _=el_editor_box(v,field,ED_CREATE_PROMPT,app,th,tr(zh,"给智能体的任务说明","Describe the task for the agent"),58,FS_BODY,th.bg_background);
             };
         }
@@ -224,27 +228,34 @@ fn tree_remove_page(ui:kgpui::Elements&,card:i64,app:AppState&,th:Theme) {
     let _=ui.container(card,kgpui::div(uid()).flex_row().w_full().items_center().gap(9)) { u,row =>
         let _=u.child(row,kgpui::div(uid()).flex_1(),"");
         let _=el_pill_btn(u,row,tr(zh,"取消","Cancel"),0,th,TREE_CANCEL_REMOVE,false,false,30,"Cancel removal");
-        let _=el_pill_btn(u,row,tr(zh,"移除工作树","Remove worktree"),ICON_TRASH,th,TREE_CONFIRM_REMOVE,true,false,30,"Confirm removal");
+        let _=el_pill_btn(u,row,tr(zh,"移除工作树","Remove worktree"),ICON_TRASH,th,TREE_CONFIRM_REMOVE,false,false,30,"Confirm removal",0,true);
     };
 }
 
 fn build_create_worktree_modal(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
-    let removing=app.remove_target>=0;
+    let live_removing=app.remove_target>=0;
+    let open=app.create_modal_open || live_removing;
+    if live_removing { app.last_removing=true; }
+    else if app.create_modal_open { app.last_removing=false; }
     let p=app.motion.cur_create_modal;
-    if (!app.create_modal_open && !removing) || p<0.03 { return; }
+    if p<0.03 { return; }
+    let removing=if open { live_removing } else { app.last_removing };
     let chooser=tree_choice_open(app);
+    if !open && chooser && shared_search_busy(app) { return; }
+    if !open && removing && find_worktree_idx(app,app.remove_target)<0 { return; }
     let t=app.motion.cur_tree_picker;
     let fade=if chooser { t } else { 1-t };
-    let _=ui.container(parent,kgpui::div(uid()).absolute().top(0).left(0).size_full().flex_col().items_center()
-        .justify_center().pt((1-p)*20).bg(th.scrim).opacity(p)) { u,scrim =>
+    var scrim_el=kgpui::div(uid()).absolute().top(0).left(0).size_full().flex_col().items_center()
+        .justify_center().pt((1-p)*14).bg(th.scrim).opacity(p);
+    scrim_el.paint_only=!open;
+    let _=ui.container(parent,scrim_el) { u,scrim =>
         var dismiss=kgpui::div(uid()).absolute().top(0).left(0).size_full().on_click(ACT_CLOSE_MODALS);
         dismiss.cursor=kgpui::CursorStyle.Arrow;
         let _=u.child(scrim,dismiss,"","Dismiss Worktree Dialog");
         let width=min(app.viewport_w-32.0,if removing { 420.0 } else { 494.0 });
-        var el=kgpui::div(TREE_DIALOG_NODE).flex_col().w(width).p(18).gap(12).rounded(16).overflow_hidden()
-            .bg(th.dialog_surface).border_1().border_color(th.border_strong).opacity(0.74+0.26*fade)
-            .centered_scale(if app.reduced_motion { 1.0 } else { 0.98 + 0.02 * p }).track_pointer().accessible(kgpui::Role.Dialog);
-        if p>=0.92 { el=el.shadow_lg(); }
+        let el=el_safe_shadow(kgpui::div(TREE_DIALOG_NODE).flex_col().w(width).p(18).gap(12).rounded(16).overflow_hidden()
+            .bg(th.dialog_surface).border_1().border_color(th.border_strong), width, min(500.0, app.viewport_h), 18.0, 32.0, -8.0, 0.28).opacity(0.74+0.26*fade)
+            .centered_scale(if app.reduced_motion { 1.0 } else { 0.97 + 0.03 * p }).track_pointer().accessible(kgpui::Role.Dialog);
         let _=u.container(scrim,el,if removing { "Remove Worktree Dialog" } else { "Create Worktree Dialog" }) { v,card =>
             if removing { tree_remove_page(v,card,app,th); }
             else if chooser { tree_picker_page(v,card,app,th); }

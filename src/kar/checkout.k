@@ -129,6 +129,11 @@ fn finish_checkout(app:AppState&,i:i64,now:i64) {
         return;
     }
     let id=alloc_id(app);
+    let pi=find_project_idx(app,job.project);
+    if pi>=0 {
+        var setup_log: u8[>..] = [];
+        let _ = worktree_run_setup_hooks(app.txt(app.projects[pi].path), dir, setup_log);
+    }
     app.worktrees.push(WorktreeInfo {id:id,project_id:job.project,name:job.branch,branch:job.branch,path:app.put_txt(dir),..});
     app.checkouts[i].target=id;
     // Let Git finish an already-started checkout on cancellation. Never
@@ -221,7 +226,11 @@ fn checkout_action(app:AppState&,act:i64,now:i64) -> bool {
         if (j.phase!=CheckoutPhase.Cancelled && j.phase!=CheckoutPhase.Failed) ||
            ed_composer.composing || task_review_open(app,j.parent) || talk_input_locked() { return false; }
         let si=find_session_idx(app,j.parent);
-        if si<0 || attachment_count(app,j.parent)>0 { return false; }
+        if si<0 { return false; }
+        if attachment_count(app,j.parent)>0 {
+            show_toast(app,tr(app.zh_locale,"请先发送或移除当前附件","Send or remove current attachments first"),false,now);
+            return true;
+        }
         if model_owner(app)!=j.parent {
             for tab in app.tabs {
                 if tab.worktree_id==j.source && tab.kind==PaneKind.Chat && tab.session_id==j.parent &&

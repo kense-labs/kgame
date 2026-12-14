@@ -46,9 +46,9 @@ fn build_terminal_find(ui:kgpui::Elements&,parent:i64,th:Theme,f:TerminalFind) {
             let count=if f.invalid { str(tr(zh,"无效","Invalid")) } else { str(f.index+1,"/",f.matches.len,if f.limited { "+" } else { "" }) };
             let _=el_nowrap(u,bar,count,FS_XS,if has { th.ink_muted } else { th.danger });
         }
-        let _=el_icon_btn(u,bar,ICON_ARROW_LEFT,th,if has { b+TERM_PREV } else { 0 },false,21,12,
+        let _=el_icon_btn(u,bar,ICON_ARROW_UP,th,if has { b+TERM_PREV } else { 0 },false,21,12,
             tr(zh,"上一个匹配项 ⇧↵","Previous match ⇧↵"),terminal_tool_node(b+TERM_PREV));
-        let _=el_icon_btn(u,bar,ICON_ARROW_RIGHT,th,if has { b+TERM_NEXT } else { 0 },false,21,12,
+        let _=el_icon_btn(u,bar,ICON_ARROW_DOWN,th,if has { b+TERM_NEXT } else { 0 },false,21,12,
             tr(zh,"下一个匹配项 ↵","Next match ↵"),terminal_tool_node(b+TERM_NEXT));
         let _=el_icon_btn(u,bar,ICON_CLOSE,th,b+TERM_DISMISS,false,21,12,
             tr(zh,"关闭终端查找 Esc","Close terminal find Esc"),terminal_tool_node(b+TERM_DISMISS));

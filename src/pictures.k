@@ -131,6 +131,9 @@ fn poll_pictures(app:AppState&,images:desktop::Images&) -> bool {
     }
     if app.top_view!=TopView.Workspace { return changed; }
     let layout=compute_effective_layout(app);
+    if app.apps_panel_open && app.apps_tab==AppsTab.Files && is_photo(app,app.editor_doc) {
+        if queue_picture(app,app.documents[app.editor_doc].photo,app.documents[app.editor_doc].path,2) { return changed; }
+    }
     for g in 0..PANE_LIMIT {
         if !group_visible(layout,g) { continue; }
         let ti=find_tab_idx(app,active_tab_id_for_group(app,g));

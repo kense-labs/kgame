@@ -29,6 +29,16 @@ fn flow_parse_time(t:const u8[:]) -> i64 {
     if h>23 || m>59 { return -1; }
     h*100+m
 }
+fn flow_parse_schedule_time(t:const u8[:], hourly:bool) -> i64 {
+    let exact=flow_parse_time(t);
+    if exact>=0 || !hourly || t.len==0 { return exact; }
+    let sub=if t[0]==':' { t[1..] } else { t };
+    if sub.len==0 || sub.len>2 { return -1; }
+    for c in sub { if c<'0' || c>'9' { return -1; } }
+    let m=parse_i64_prefix(sub);
+    if m<0 || m>59 { return -1; }
+    m
+}
 let FLOW_STATUS:i64=0;
 let FLOW_DIFF:i64=1;
 let FLOW_AGENT:i64=2;
@@ -566,7 +576,7 @@ fn flow_commit(app:AppState&,now:i64) -> bool {
         app.flow_reveal=9200+app.active_editor_id;
         return true;
     }
-    a.hm=flow_parse_time(trim_slice(ed_flow_time.text));
+    a.hm=flow_parse_schedule_time(trim_slice(ed_flow_time.text), a.cadence==0);
     if a.hm<0 {
         app.active_editor_id=ED_FLOW_TIME;
         app.flow.invalid=ED_FLOW_TIME;

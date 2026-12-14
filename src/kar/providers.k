@@ -54,6 +54,8 @@ struct LiveAiStream {
     req_file: Span,
     cfg_file: Span,
     turn_dir: Span,
+    in_tokens: i64 = 0,
+    out_tokens: i64 = 0,
 }
 
 fn stream_index(app: AppState&, sid: i64) -> i64 {
@@ -436,6 +438,17 @@ fn build_system_context(app: AppState&, cwd_path: const u8[:]) -> u8[>..] {
     sys.append(" (");
     format(sys, dirty);
     sys.append(" modified files). Give clear, accurate, direct technical answers.");
+    if app.customize_rules_always && cwd_path.len > 0 {
+        let rpath = str(cwd_path, "/.kwrok/rules.md");
+        if stat_kind(rpath, false) == 1 && stat_size(rpath, false) <= 16384 {
+            var rraw: u8[>..] = [];
+            if read_file(rpath, rraw) && rraw.len > 0 && kgpui::valid_utf8(rraw) {
+                sys.append("\n\nWorkspace Rules:\n");
+                sys.append(trim_slice(rraw));
+            }
+        }
+    }
+    if app.agent_tools_enabled { append_skills_prompt(app, sys); }
     sys
 }
 
@@ -464,21 +477,33 @@ fn build_turn_payload(app:AppState&,backend:i64,session_id:i64,model:const u8[:]
                       out:u8[>..]&,user_msg_id:i64,turn:i64,files:const TurnFile[:],data:const u8[:]) {
     out.clear();
     var sys_prompt = build_system_context(app, cwd_path);
-    let si=find_session_idx(app,session_id);
-    if si>=0 && active_plan(app.sessions[si]) {
+    let si = find_session_idx(app, session_id);
+    let plan_on = si >= 0 && active_plan(app.sessions[si]);
+    let compact_cutoff = if si >= 0 { app.sessions[si].compacted_through_turn } else { 0 };
+    if si >= 0 && app.sessions[si].goal.status == GoalStatus.Active && app.sessions[si].goal.objective.len > 0 {
+        sys_prompt.append("\n\nActive Persistent Goal: ");
+        sys_prompt.append(app.txt(app.sessions[si].goal.objective));
+    }
+    if si >= 0 && compact_cutoff > 0 && app.sessions[si].compact_summary.len > 0 {
+        sys_prompt.append("\n\nCompacted Earlier Conversation Summary:\n");
+        sys_prompt.append(app.txt(app.sessions[si].compact_summary));
+    }
+    if plan_on {
         sys_prompt.append("\n\n");
         sys_prompt.append(plan_instructions());
     }
+    let li = agent_loop_idx(app, session_id);
 
     if backend == 0 {
         // Anthropic Messages API
         out.append("{\"model\":"); json::format_string(out, model);
         out.append(",\"max_tokens\":4096,\"stream\":true,\"system\":");
         json::format_string(out, sys_prompt);
+        append_agent_tools_schema(app, backend, plan_on, out);
         out.append(",\"messages\":[");
         var first = true;
         for m in app.messages {
-            if in_chat_context(app,m,session_id) {
+            if in_chat_context(app,m,session_id) && m.kar_turn > compact_cutoff {
                 let body = app.txt(m.body);
                 if !first { out.push(','); }
                 first = false;
@@ -490,6 +515,7 @@ fn build_turn_payload(app:AppState&,backend:i64,session_id:i64,model:const u8[:]
                 out.push('}');
             }
         }
+        if li >= 0 { append_agent_loop_messages(app, backend, li, out, first); }
         out.append("]}");
         return;
     }
@@ -498,10 +524,12 @@ fn build_turn_payload(app:AppState&,backend:i64,session_id:i64,model:const u8[:]
         // Google Gemini API
         out.append("{\"systemInstruction\":{\"parts\":[{\"text\":");
         json::format_string(out, sys_prompt);
-        out.append("}]},\"contents\":[");
+        out.append("}]}");
+        append_agent_tools_schema(app, backend, plan_on, out);
+        out.append(",\"contents\":[");
         var first = true;
         for m in app.messages {
-            if in_chat_context(app,m,session_id) {
+            if in_chat_context(app,m,session_id) && m.kar_turn > compact_cutoff {
                 let body = app.txt(m.body);
                 if !first { out.push(','); }
                 first = false;
@@ -513,17 +541,21 @@ fn build_turn_payload(app:AppState&,backend:i64,session_id:i64,model:const u8[:]
                 out.push('}');
             }
         }
+        if li >= 0 { append_agent_loop_messages(app, backend, li, out, first); }
         out.append("]}");
         return;
     }
 
     // OpenAI / OpenRouter / DeepSeek / Ollama (/chat/completions or /api/chat)
     out.append("{\"model\":"); json::format_string(out, model);
-    out.append(",\"stream\":true,\"messages\":[{\"role\":\"system\",\"content\":");
+    out.append(",\"stream\":true");
+    append_agent_tools_schema(app, backend, plan_on, out);
+    out.append(",\"messages\":[{\"role\":\"system\",\"content\":");
     json::format_string(out, sys_prompt);
     out.push('}');
+    var dummy_first = false;
     for m in app.messages {
-        if in_chat_context(app,m,session_id) {
+        if in_chat_context(app,m,session_id) && m.kar_turn > compact_cutoff {
             let body = app.txt(m.body);
             out.append(",{\"role\":");
             json::format_string(out, if m.kind == MsgKind.UserPrompt { "user" } else { "assistant" });
@@ -533,6 +565,7 @@ fn build_turn_payload(app:AppState&,backend:i64,session_id:i64,model:const u8[:]
             out.push('}');
         }
     }
+    if li >= 0 { append_agent_loop_messages(app, backend, li, out, dummy_first); }
     out.append("]}");
 }
 
@@ -551,16 +584,82 @@ fn cleanup_stream(app: AppState&, job: LiveAiStream) {
 fn finish_stream(app: AppState&, index: i64, now_ms: i64, stopped: bool, exit_code: i64) {
     let job = app.streams[index];
     let elapsed = max(1,(now_ms-job.started_ms)/1000);
-    let answer = job.answer.data[..job.answer.len];
+    let answer = str(job.answer.data[..job.answer.len]);
+    let sidx = find_session_idx(app, job.session_id);
+    let cwd_str = str(app.txt(job.cwd_path));
+    let model_str = str(app.txt(job.model_name));
+
+    // Record real or estimated token usage & cost + goal budget progress
+    if sidx >= 0 {
+        let in_tok = if job.in_tokens > 0 { job.in_tokens } else { estimate_tokens(app.txt(job.prompt_text).len) };
+        let out_tok = if job.out_tokens > 0 { job.out_tokens } else { estimate_tokens(answer.len) };
+        record_turn_tokens(app, sidx, job.backend, model_str, in_tok, out_tok);
+    }
+
+    // Autonomous Direct-Model Tool-Calling Loop continuation!
+    let tc_count = count_stream_tool_calls(job.session_id);
+    if !stopped && !job.failed && exit_code == 0 && job.backend < 6 && tc_count > 0 && app.agent_tools_enabled {
+        let li = agent_loop_begin_or_get(app, job);
+        if li >= 0 && app.agent_loops[li].step < app.agent_loops[li].max_steps {
+            for i in app.messages.len {
+                if app.messages[i].id == job.msg_id {
+                    if answer.len > 0 { app.messages[i].body = app.put_txt(answer); }
+                    app.messages[i].timestamp = app.put_txt(str("step ", app.agent_loops[li].step + 1));
+                    break;
+                }
+            }
+            let cur_step = app.agent_loops[li].step;
+            var added: i64 = 0;
+            for tc in stream_tool_calls {
+                if tc.session_id != job.session_id || tc.name.len == 0 { continue; }
+                let id_s = stc_txt(tc.id);
+                let name_s = stc_txt(tc.name);
+                let args_s = stc_txt(tc.args);
+                let cid_str = if id_s.len > 0 { str(id_s) } else { str("call_", cur_step, "_", added) };
+                app.agent_loop_calls.push(AgentToolCall {
+                    session_id: job.session_id,
+                    step: cur_step,
+                    id: app.put_txt(cid_str),
+                    name: app.put_txt(name_s),
+                    args: app.put_txt(if args_s.len > 0 { args_s } else { "{}" }),
+                    result: arena_empty(),
+                    ..
+                });
+                added++;
+            }
+            clear_stream_tool_calls(job.session_id);
+            if added > 0 {
+                app.agent_loop_steps.push(AgentStepExchange {
+                    session_id: job.session_id,
+                    step: cur_step,
+                    assistant_text: app.put_txt(answer),
+                });
+                cleanup_stream(app, job);
+                let last = app.streams.len - 1;
+                if index != last { app.streams[index] = app.streams[last]; }
+                let _ = app.streams.pop();
+                let _ = agent_loop_advance(app, li, now_ms);
+                return;
+            }
+        }
+    }
+
     let failed = !stopped && (job.failed || exit_code != 0 || answer.len == 0);
-    let reason = if stopped { "stopped_by_user" } else if failed { "provider_error" } else { "" };
+    let li_done = agent_loop_idx(app, job.session_id);
+    var tools_meta: u8[>..] = [];
+    if stopped { tools_meta.append("stopped_by_user"); }
+    else if failed { tools_meta.append("provider_error"); }
+    else if li_done >= 0 && app.agent_loops[li_done].tools_log.len > 0 { tools_meta.append(app.txt(app.agent_loops[li_done].tools_log)); }
+
     let store = app.txt(app.kar_store_dir);
     let cid = app.txt(job.chat_id);
+    let tree_after = if answer.len > 0 && !stopped { capture_worktree_tree_sha(cwd_str) } else { str("") };
     let saved = if answer.len > 0 {
-        kar_complete_turn(store,cid,job.kar_turn,app.txt(job.runtime_name),app.txt(job.bin_name),
-            app.txt(job.cwd_path),app.txt(job.model_name),app.txt(job.thread_id),app.txt(job.prompt_text),answer,reason)
-    } else { kar_acknowledge_uncertain(store,cid,job.kar_turn) };
-    let sidx = find_session_idx(app,job.session_id);
+        kar_complete_turn_with_tree(store, cid, job.kar_turn, app.txt(job.runtime_name), app.txt(job.bin_name),
+            cwd_str, model_str, app.txt(job.thread_id), app.txt(job.prompt_text), answer, tools_meta, tree_after)
+    } else { kar_acknowledge_uncertain(store, cid, job.kar_turn) };
+    agent_loop_clear(app, job.session_id);
+
     if sidx >= 0 {
         if saved { app.sessions[sidx].kar_turns = job.kar_turn; }
         app.sessions[sidx].status = if !saved || failed { AgentStatus.Error } else if stopped { AgentStatus.Idle } else { AgentStatus.Ready };
@@ -575,6 +674,12 @@ fn finish_stream(app: AppState&, index: i64, now_ms: i64, stopped: bool, exit_co
         if unread || app.sessions[sidx].unread {
             app.sessions[sidx].unread=unread;
             if saved { let _=save_chat_listing(app,sidx); }
+        }
+        if !stopped {
+            notify_attention(app,
+                if failed { tr(app.zh_locale, "智能体执行出错", "Agent turn failed") }
+                else { tr(app.zh_locale, "智能体已完成回复", "Agent turn complete") },
+                app.txt(app.sessions[sidx].title), now_ms);
         }
     }
     // Other sessions can prune their history while this process is running.
@@ -739,7 +844,10 @@ fn try_handle_slash_tool(app: AppState&, session_id: i64, prompt: const u8[:], c
         var sh_cmd:u8[>..]=[];
         if shell { sh_cmd.append(trim_slice(prompt[4..])); }
         else if git { sh_cmd.append("git "); sh_cmd.append(trim_slice(prompt[5..])); }
-        else if file_exists(str(cwd_path, "/kwrok.k")) { sh_cmd.append("git status -sb && ls -lh target/ 2>/dev/null || true"); }
+        else if file_exists(str(cwd_path, "/kwrok.k")) || file_exists(str(cwd_path, "/main.k")) {
+            sh_cmd.append(if str_eq(prompt,"/check") && file_exists(str(cwd_path, "/Makefile")) { "make check" }
+                else { "git status -sb && ls -lh target/ 2>/dev/null || true" });
+        }
         else if file_exists(str(cwd_path, "/Cargo.toml")) { sh_cmd.append("cargo check"); }
         else if file_exists(str(cwd_path, "/package.json")) { sh_cmd.append("npm test"); }
         else { sh_cmd.append("git status -sb"); }
@@ -850,6 +958,185 @@ fn try_handle_slash_tool(app: AppState&, session_id: i64, prompt: const u8[:], c
         return true;
     }
 
+    if str_eq(prompt, "/skills") || str_starts_with(prompt, "/skill ") {
+        discover_skills(app, cwd_path);
+        var rep: u8[>..] = [];
+        if str_starts_with(prompt, "/skill ") {
+            let name = trim_slice(prompt[7..]);
+            if !read_skill_body(app, name, rep) { rep.append(str("Skill not found: ", name)); }
+        } else if app.skills.len == 0 {
+            rep.append("No SKILL.md files found under `.kwrok/skills/`, `.agents/skills/`, or `~/.kwrok/skills/`.");
+        } else {
+            for sk in app.skills {
+                rep.append(str("- ", app.txt(sk.name), " (", if sk.scope == 0 { "project" } else { "global" }, "): ", app.txt(sk.desc), "\n"));
+            }
+        }
+        app.messages.push(ChatMsg {
+            id: alloc_id(app), session_id: session_id, kar_turn: 0, kind: MsgKind.SystemNote, provider: prov,
+            title: app.put_txt("Skills"), body: app.put_txt(rep), meta: app.put_txt(str(app.skills.len, " skills")),
+            timestamp: app.put_txt("now"), expanded: true, ..
+        });
+        return true;
+    }
+
+    if str_eq(prompt, "/mcp") || str_starts_with(prompt, "/mcp ") {
+        let arg = if prompt.len > 5 { trim_slice(prompt[5..]) } else { "" };
+        var rep: u8[>..] = [];
+        if str_eq(arg, "refresh") || app.mcp_servers.len == 0 {
+            load_mcp_configs(app, cwd_path);
+            for i in app.mcp_servers.len { let _ = mcp_refresh_server_tools(app, i, cwd_path); }
+        }
+        if str_starts_with(arg, "call ") {
+            let rest = trim_slice(arg[5..]);
+            var sp1: i64 = 0;
+            while sp1 < rest.len && rest[sp1] != ' ' { sp1++; }
+            let srv = rest[..sp1];
+            let rem = trim_slice(rest[sp1..]);
+            var sp2: i64 = 0;
+            while sp2 < rem.len && rem[sp2] != ' ' { sp2++; }
+            let tool = rem[..sp2];
+            let jargs = trim_slice(rem[sp2..]);
+            let _ = mcp_call_tool(app, srv, tool, jargs, cwd_path, rep);
+        } else if app.mcp_servers.len == 0 {
+            rep.append("No MCP servers configured in `~/.kwrok/mcp.json` or `.kwrok/mcp.json`.");
+        } else {
+            for srv in app.mcp_servers {
+                rep.append(str("- ", app.txt(srv.name), " [", if srv.transport == 1 { "http" } else { "stdio" }, "] ",
+                               if srv.connected { str("connected · ", srv.tool_count, " tools") } else { str("configured") }, "\n"));
+            }
+        }
+        app.messages.push(ChatMsg {
+            id: alloc_id(app), session_id: session_id, kar_turn: 0, kind: MsgKind.SystemNote, provider: prov,
+            title: app.put_txt("MCP Servers"), body: app.put_txt(rep), meta: app.put_txt(str(app.mcp_tools.len, " tools")),
+            timestamp: app.put_txt("now"), expanded: true, ..
+        });
+        return true;
+    }
+
+    if str_eq(prompt, "/goal") || str_starts_with(prompt, "/goal ") {
+        let arg = if prompt.len > 6 { prompt[6..] } else { "" };
+        return handle_goal_slash(app, session_id, arg, cwd_path, now_ms);
+    }
+
+    if str_eq(prompt, "/compact") || str_starts_with(prompt, "/compact ") {
+        let keep = if prompt.len > 9 { max(1, parse_i64_prefix(trim_slice(prompt[9..]))) } else { 2 };
+        var rep: u8[>..] = [];
+        let _ = compact_session_context(app, session_id, keep, rep);
+        app.messages.push(ChatMsg {
+            id: alloc_id(app), session_id: session_id, kar_turn: 0, kind: MsgKind.SystemNote, provider: prov,
+            title: app.put_txt(tr(app.zh_locale, "上下文压缩", "Context Compaction")),
+            body: app.put_txt(rep), meta: app.put_txt("compact"), timestamp: app.put_txt("now"), expanded: true, ..
+        });
+        return true;
+    }
+
+    if str_starts_with(prompt, "/search-chats ") {
+        let q = trim_slice(prompt[14..]);
+        var hits: TranscriptHit[>..<] = [];
+        let n = search_kar_transcripts(app, app.txt(app.kar_store_dir), q, 20, hits);
+        var rep: u8[>..] = [];
+        if n == 0 { rep.append(str("No persisted Kar turns matched `", q, "`.")); }
+        else {
+            for h in hits {
+                rep.append(str("- `", app.txt(h.chat_id), "` #", h.turn, " (", app.txt(h.model), "): ", app.txt(h.snippet), "\n"));
+            }
+        }
+        app.messages.push(ChatMsg {
+            id: alloc_id(app), session_id: session_id, kar_turn: 0, kind: MsgKind.SystemNote, provider: prov,
+            title: app.put_txt(str("Transcript Search (", n, ")")), body: app.put_txt(rep), meta: app.put_txt("search"),
+            timestamp: app.put_txt("now"), expanded: true, ..
+        });
+        return true;
+    }
+
+    if str_eq(prompt, "/web-errors") || str_eq(prompt, "/web-dom") {
+        var rep: u8[>..] = [];
+        let _ = browser_probe_summary_for_agent(app, cwd_path, "", rep);
+        app.messages.push(ChatMsg {
+            id: alloc_id(app), session_id: session_id, kar_turn: 0, kind: MsgKind.SystemNote, provider: prov,
+            title: app.put_txt("Browser Diagnostics"), body: app.put_txt(rep), meta: app.put_txt("webkit"),
+            timestamp: app.put_txt("now"), expanded: true, ..
+        });
+        return true;
+    }
+
+    if str_eq(prompt, "/adapters") || str_starts_with(prompt, "/adapter ") {
+        if app.cli_adapters.len == 0 { load_cli_adapters(app); }
+        var rep: u8[>..] = [];
+        if str_starts_with(prompt, "/adapter ") {
+            let rest = trim_slice(prompt[9..]);
+            var sp: i64 = 0;
+            while sp < rest.len && rest[sp] != ' ' { sp++; }
+            let aid = rest[..sp];
+            let subp = trim_slice(rest[sp..]);
+            var ans: u8[>..] = []; var th: u8[>..] = []; var er: u8[>..] = [];
+            if run_cli_adapter_once(app, aid, cwd_path, "", subp, "", ans, th, er) { rep.append(ans); }
+            else { rep.append(if er.len > 0 { er } else { str("Adapter failed") }); }
+        } else {
+            for ad in app.cli_adapters {
+                rep.append(str("- ", app.txt(ad.id), " (", app.txt(ad.name), ") [", cli_protocol_name(ad.protocol), "] ",
+                               if ad.available { str("READY: ", app.txt(ad.resolved_path)) } else { str("not installed") }, "\n"));
+            }
+        }
+        app.messages.push(ChatMsg {
+            id: alloc_id(app), session_id: session_id, kar_turn: 0, kind: MsgKind.SystemNote, provider: prov,
+            title: app.put_txt("CLI Adapters"), body: app.put_txt(rep), meta: app.put_txt("cli"),
+            timestamp: app.put_txt("now"), expanded: true, ..
+        });
+        return true;
+    }
+
+    false
+}
+
+// Workspace-mutating slash commands (/fork, /merge, /orch) kept separate from try_handle_slash_tool
+// so read/tool slash checks never transitively mutate editor buffers.
+fn try_handle_workspace_slash_cmd(app: AppState&, session_id: i64, prompt: const u8[:], cwd_path: const u8[:], now_ms: i64) -> bool {
+    let sidx = find_session_idx(app, session_id);
+    if sidx < 0 { return false; }
+    let prov = app.sessions[sidx].provider;
+
+    if str_eq(prompt, "/fork") || str_starts_with(prompt, "/fork ") {
+        let arg = if prompt.len > 6 { trim_slice(prompt[6..]) } else { "" };
+        let at = if arg.len > 0 { parse_i64_prefix(arg) } else { app.sessions[sidx].kar_turns };
+        var nsid: i64 = -1;
+        let ok = kar_fork_chat_to_worktree(app, session_id, at, -1, "", now_ms, nsid);
+        if !ok { show_toast(app, tr(app.zh_locale, "分叉对话失败", "Failed to fork chat"), true, now_ms); }
+        return true;
+    }
+
+    if str_eq(prompt, "/merge") || str_starts_with(prompt, "/merge ") {
+        let arg = if prompt.len > 7 { trim_slice(prompt[7..]) } else { "" };
+        let mode = if str_contains_ci(arg, "squash") { WT_MERGE_SQUASH }
+            else if str_contains_ci(arg, "cherry") { WT_MERGE_CHERRYPICK }
+            else { WT_MERGE_STANDARD };
+        let cleanup = str_contains_ci(arg, "--cleanup");
+        var rep: u8[>..] = [];
+        let ok = worktree_merge_into_primary(app, app.active_worktree_id, mode, cleanup, now_ms, rep);
+        app.messages.push(ChatMsg {
+            id: alloc_id(app), session_id: session_id, kar_turn: 0, kind: MsgKind.SystemNote, provider: prov,
+            title: app.put_txt(if ok { tr(app.zh_locale, "工作树合流完成", "Worktree Merged") } else { tr(app.zh_locale, "工作树合流失败", "Worktree Merge Failed") }),
+            body: app.put_txt(rep), meta: app.put_txt("merge"), timestamp: app.put_txt("now"), expanded: true, ..
+        });
+        return true;
+    }
+
+    if str_starts_with(prompt, "/orch ") {
+        let arg = trim_slice(prompt[6..]);
+        var rep: u8[>..] = [];
+        if str_eq(arg, "status") {
+            orch_format_json(app, -1, rep);
+        } else {
+            let _ = orch_agent_tool_spawn(app, session_id, cwd_path, arg, "worker", now_ms, rep);
+        }
+        app.messages.push(ChatMsg {
+            id: alloc_id(app), session_id: session_id, kar_turn: 0, kind: MsgKind.SystemNote, provider: prov,
+            title: app.put_txt("Orchestrator"), body: app.put_txt(rep), meta: app.put_txt("orch"),
+            timestamp: app.put_txt("now"), expanded: true, ..
+        });
+        return true;
+    }
+
     false
 }
 
@@ -859,9 +1146,17 @@ fn rollback_session_to_turn(app: AppState&, session_id: i64, keep_turn: i64, now
     let cid = app.txt(app.sessions[sidx].kar_chat_id);
     if cid.len == 0 { return false; }
     let store = app.txt(app.kar_store_dir);
-    if !kar_rollback_to_turn(store, cid, keep_turn) { return false; }
+    let wi = find_worktree_idx(app, app.sessions[sidx].worktree_id);
+    let cwd = if wi >= 0 { str(app.txt(app.worktrees[wi].path)) } else { str("") };
+    var restored_sha: u8[>..] = [];
+    if !kar_rollback_dual_track(store, cid, cwd, keep_turn, true, restored_sha) { return false; }
+    agent_loop_clear(app, session_id);
     app.sessions[sidx].kar_turns = keep_turn;
     app.sessions[sidx].kar_thread_id = arena_empty();
+    if app.sessions[sidx].compacted_through_turn > keep_turn {
+        app.sessions[sidx].compacted_through_turn = 0;
+        app.sessions[sidx].compact_summary = arena_empty();
+    }
     // Remember that the truncated CLI thread must not resume after relaunch.
     if app.sessions[sidx].model.len>0 { let _=save_model_choice(app,sidx); }
 
@@ -874,15 +1169,19 @@ fn rollback_session_to_turn(app: AppState&, session_id: i64, keep_turn: i64, now
     app.messages.clear();
     for m in kept { app.messages.push(m); }
 
+    let file_note = if restored_sha.len >= 7 {
+        str(" Restored worktree files to checkpoint `", restored_sha[..7], "`.")
+    } else { str("") };
     app.messages.push(ChatMsg {
         id: alloc_id(app), session_id: session_id, kar_turn: keep_turn, kind: MsgKind.SystemNote,
         provider: app.sessions[sidx].provider,
         title: app.put_txt(tr(app.zh_locale, "Kar 断点回滚完成", "Kar Checkpoint Rollback Complete")),
-        body: app.put_txt(str("Rolled back persisted chat `", cid, "` in ~/.kar-k/k-v1 to turn #", keep_turn, ".")),
+        body: app.put_txt(str("Rolled back persisted chat `", cid, "` in ~/.kar-k/k-v1 to turn #", keep_turn, ".", file_note)),
         meta: app.put_txt(str("turn #", keep_turn)), delta_add: 0, delta_del: 0,
         timestamp: app.put_txt("now"), expanded: true, approval_cmd: arena_empty(), approval_state: 0,
     });
-    show_toast(app, tr(app.zh_locale, "已回滚 Kar 对话历史", "Rolled back Kar conversation log"), false, now_ms);
+    if restored_sha.len > 0 { schedule_git_refresh(app, now_ms); }
+    show_toast(app, tr(app.zh_locale, "已回滚 Kar 对话与代码检查点", "Rolled back Kar conversation & file checkpoint"), false, now_ms);
     true
 }
 
@@ -921,8 +1220,20 @@ fn run_turn_impl(app: AppState&, session_id: i64, prompt: const u8[:], cwd_path:
         return false;
     }
     // 1. Built-in real pure-K workspace slash tools always work even offline!
-    if files.len==0 && clean_prompt[0] == '/' && try_handle_slash_tool(app, session_id, clean_prompt, cwd_path, now_ms) {
-        return true;
+    if files.len == 0 && clean_prompt[0] == '/' {
+        if try_handle_workspace_slash_cmd(app, session_id, clean_prompt, cwd_path, now_ms) { return true; }
+        if try_handle_slash_tool(app, session_id, clean_prompt, cwd_path, now_ms) { return true; }
+    }
+    run_turn_direct(app, session_id, clean_prompt, cwd_path, now_ms, user_msg_id, files, data)
+}
+
+fn run_turn_direct(app: AppState&, session_id: i64, prompt: const u8[:], cwd_path: const u8[:], now_ms: i64,
+                   user_msg_id:i64,files:const TurnFile[:],data:const u8[:]) -> bool {
+    let clean_prompt = trim_slice(prompt);
+    if clean_prompt.len == 0 { return false; }
+    if session_running(app,session_id) {
+        show_toast(app,tr(app.zh_locale,"此会话正在生成回复","This chat is already running"),false,now_ms);
+        return false;
     }
 
     let sidx = find_session_idx(app, session_id);
@@ -952,7 +1263,14 @@ fn run_turn_impl(app: AppState&, session_id: i64, prompt: const u8[:], cwd_path:
         return false;
     }
 
-    // 3. Atomic Kar turn reservation (`~/.kar-k/k-v1/chat-<id>/<N>` = status: pending)
+    if goal_budget_exceeded(app, session_id) {
+        discard_unsent_prompt(app, session_id, clean_prompt);
+        app.sessions[sidx].status = AgentStatus.NeedsYou;
+        show_toast(app, tr(app.zh_locale, "已达目标 Token 预算上限，请用 /goal 调整预算", "Goal token budget reached; update via /goal"), true, now_ms);
+        return false;
+    }
+
+    // 3. Atomic Kar turn reservation + Git tree_before snapshot (`~/.kar-k/k-v1/chat-<id>/<N>` = status: pending)
     let chosen_model = chat_model_span(app,session_id);
     let model_str = if files.len>0 { str(menu_model(app,session_id,backend)) }
         else if chosen_model.len > 0 { str(app.txt(chosen_model)) } else { str(backend_default_model(backend)) };
@@ -967,8 +1285,9 @@ fn run_turn_impl(app: AppState&, session_id: i64, prompt: const u8[:], cwd_path:
     let thread_str = str(app.txt(app.sessions[sidx].kar_thread_id));
     let rt_name = backend_name(backend);
     let bin_str = str(runtime_bin_for_backend(app, backend));
+    let tree_before = capture_worktree_tree_sha(cwd_path);
 
-    let reserved_turn = if cid.len > 0 { kar_reserve_turn(store,cid,clean_prompt,rt_name,bin_str,cwd_path,model_str,thread_str) } else { -1 };
+    let reserved_turn = if cid.len > 0 { kar_reserve_turn_with_tree(store,cid,clean_prompt,rt_name,bin_str,cwd_path,model_str,thread_str,tree_before) } else { -1 };
     if reserved_turn <= 0 {
         // The pending turn may still belong to another running app.
         discard_unsent_prompt(app,session_id,clean_prompt);
@@ -1065,6 +1384,7 @@ fn run_turn_impl(app: AppState&, session_id: i64, prompt: const u8[:], cwd_path:
             url.append("/api/chat");
             cfg.append("header = \"content-type: application/json\"\n");
         }
+        cfg.append("header = \"Expect:\"\n");
         cfg.append("url = "); json::format_string(cfg, url); cfg.push('\n');
         cfg.append("data-binary = "); json::format_string(cfg, str("@", req_path)); cfg.push('\n');
         if !write_file_atomic(cfg_path,cfg) || !chmod(cfg_path,384) {
@@ -1103,6 +1423,100 @@ fn run_turn_impl(app: AppState&, session_id: i64, prompt: const u8[:], cwd_path:
     true
 }
 
+// Launch the next HTTP streaming step inside an active multi-step direct-model Agent Loop,
+// reusing the same reserved Kar turn number until the model yields a final non-tool answer.
+fn launch_agent_continuation_step(app: AppState&, loop_idx: i64, now_ms: i64) -> bool {
+    if loop_idx < 0 || loop_idx >= app.agent_loops.len { return false; }
+    let lp = app.agent_loops[loop_idx];
+    let si = find_session_idx(app, lp.session_id);
+    if si < 0 || lp.backend >= 6 { return false; }
+    let cwd_path = str(app.txt(lp.cwd_path));
+    let model_str = str(app.txt(lp.model_name));
+    let store = str(app.txt(app.kar_store_dir));
+    let prov = backend_to_provider(lp.backend);
+
+    let msg_idx = app.messages.len;
+    app.messages.push(ChatMsg {
+        id: alloc_id(app), session_id: lp.session_id, kar_turn: lp.kar_turn,
+        kind: MsgKind.AssistantText, provider: prov,
+        title: arena_empty(), body: arena_empty(), meta: lp.model_name,
+        timestamp: app.put_txt("streaming"), expanded: true, ..
+    });
+    app.sessions[si].status = AgentStatus.Working;
+
+    var job = LiveAiStream {
+        backend: lp.backend, session_id: lp.session_id, msg_id: app.messages[msg_idx].id,
+        kar_turn: lp.kar_turn, started_ms: now_ms, chat_id: lp.chat_id,
+        runtime_name: lp.runtime_name, bin_name: lp.bin_name,
+        cwd_path: lp.cwd_path, model_name: lp.model_name,
+        prompt_text: lp.prompt_text, thread_id: lp.thread_id, ..
+    };
+
+    var payload: u8[>..] = [];
+    build_turn_payload(app, lp.backend, lp.session_id, model_str, cwd_path, payload, -1, lp.kar_turn, [], "");
+    let req_path = str(store, "/.req-", getpid(), "-", now_ms, "-", job.msg_id, ".json");
+    let cfg_path = str(store, "/.cfg-", getpid(), "-", now_ms, "-", job.msg_id, ".curl");
+    if !write_file_atomic(req_path, payload) || !chmod(req_path, 384) {
+        let _ = delete_file(req_path);
+        stream_launch_error(app, job, msg_idx, si, "error: failed to write continuation payload");
+        agent_loop_clear(app, lp.session_id);
+        return false;
+    }
+    let custom_url = trim_slice(app.txt(app.provider_cfg.endpoints[lp.backend]));
+    let api_key = provider_key_for_backend(app, lp.backend);
+    var url: u8[>..] = [];
+    var cfg: u8[>..] = [];
+    if lp.backend == 0 {
+        url.append(if custom_url.len > 0 { custom_url } else { "https://api.anthropic.com/v1/messages" });
+        cfg.append("header = \"content-type: application/json\"\nheader = \"anthropic-version: 2023-06-01\"\nheader = \"x-api-key: ");
+        cfg.append(api_key); cfg.append("\"\n");
+    } else if lp.backend == 1 {
+        url.append(if custom_url.len > 0 { custom_url } else { "https://api.openai.com/v1/chat/completions" });
+        cfg.append("header = \"content-type: application/json\"\nheader = \"Authorization: Bearer ");
+        cfg.append(api_key); cfg.append("\"\n");
+    } else if lp.backend == 2 {
+        url.append(if custom_url.len > 0 { custom_url } else { "https://openrouter.ai/api/v1/chat/completions" });
+        cfg.append("header = \"content-type: application/json\"\nheader = \"Authorization: Bearer ");
+        cfg.append(api_key); cfg.append("\"\n");
+    } else if lp.backend == 3 {
+        url.append(if custom_url.len > 0 { custom_url } else { "https://api.deepseek.com/v1/chat/completions" });
+        cfg.append("header = \"content-type: application/json\"\nheader = \"Authorization: Bearer ");
+        cfg.append(api_key); cfg.append("\"\n");
+    } else if lp.backend == 4 {
+        url.append("https://generativelanguage.googleapis.com/v1beta/models/");
+        url.append(model_str); url.append(":streamGenerateContent?alt=sse&key="); url.append(api_key);
+        cfg.append("header = \"content-type: application/json\"\n");
+    } else {
+        let obase = app.txt(app.provider_cfg.ollama_url);
+        url.append(if obase.len > 0 { obase } else { "http://127.0.0.1:11434" });
+        url.append("/api/chat");
+        cfg.append("header = \"content-type: application/json\"\n");
+    }
+    cfg.append("header = \"Expect:\"\n");
+    cfg.append("url = "); json::format_string(cfg, url); cfg.push('\n');
+    cfg.append("data-binary = "); json::format_string(cfg, str("@", req_path)); cfg.push('\n');
+    if !write_file_atomic(cfg_path, cfg) || !chmod(cfg_path, 384) {
+        let _ = delete_file(req_path); let _ = delete_file(cfg_path);
+        stream_launch_error(app, job, msg_idx, si, "error: failed to write continuation curl config");
+        agent_loop_clear(app, lp.session_id);
+        return false;
+    }
+    job.req_file = app.put_txt(req_path);
+    job.cfg_file = app.put_txt(cfg_path);
+    var argv: u8[>..] = [];
+    for a in ["/usr/bin/curl", "-sS", "-N", "--no-buffer", "--max-time", "180", "-K", cfg_path] { argv_push(argv, a); }
+    argv_finish(argv);
+    let pid = proc_spawn_ex(argv, cwd_path, "", true, "", true, true);
+    if pid < 0 {
+        stream_launch_error(app, job, msg_idx, si, "Could not launch continuation step.");
+        agent_loop_clear(app, lp.session_id);
+        return false;
+    }
+    job.proc_id = pid;
+    app.streams.push(job);
+    true
+}
+
 fn process_stream_lines(app: AppState&, job: LiveAiStream&, chunk: const u8[:]) -> bool {
     var updated = false;
     var start = 0;
@@ -1112,7 +1526,10 @@ fn process_stream_lines(app: AppState&, job: LiveAiStream&, chunk: const u8[:]) 
         start = i+1;
         var text: u8[>..] = []; var thought: u8[>..] = [];
         var thread: u8[>..] = []; var error_text: u8[>..] = [];
-        let parsed = parse_sse_line_delta(job.backend,job.line_buf.data[..job.line_buf.len],text,thought,thread,error_text);
+        let line_slice = job.line_buf.data[..job.line_buf.len];
+        let _ = parse_sse_usage(job.backend, line_slice, job.in_tokens, job.out_tokens);
+        if job.backend < 6 { let _ = parse_sse_tool_calls(job.backend, job.session_id, line_slice); }
+        let parsed = parse_sse_line_delta(job.backend, line_slice, text, thought, thread, error_text);
         job.line_buf.len = 0;
         if !parsed { continue; }
         if thread.len > 0 {

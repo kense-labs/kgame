@@ -77,10 +77,11 @@ fn main() {
     app.sessions.push(kwrok::SessionInfo {id:9,worktree_id:7, ..});
     app.sessions.push(kwrok::SessionInfo {id:10,worktree_id:8, ..});
     app.sidebar_open=false;
-    app.right_sidebar_open=false;
+    app.apps_panel_open=false;
+    app.apps_panel_width=560;
     app.web_enabled=true;
     app.reduced_motion=true;
-    kwrok::init_motion(app.motion,false,244,false,296);
+    kwrok::init_motion(app.motion,false,260,false,560);
     for j in 0..14 { kwrok::record_listener(app,"other",20000+j,j); }
     kwrok::record_listener(app,"ControlCe",5000,22);
     kwrok::record_listener(app,"node",5173,54);
@@ -101,11 +102,10 @@ fn main() {
         check(kwrok::web_target(root,invalid).len==0,str("bad address accepted ",invalid));
     }
     let _=kwrok::ensure_pane_tab(app,0,kwrok::PaneKind.Chat,"Chat",kwrok::ProviderKind.OpenAI,9,-1);
-    let split=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("B") as i32,mods:gfx::MOD_GUI|gfx::MOD_ALT,down:true, ..};
     var tree=kgpui::Tree { .. };
-    check(kwrok::handle_shortcuts_and_events(app,host,tree,[split],false,1),"open split");
-    let tid=app.active_tab_g1;
-    check(tid>0 && app.focused_group==1 && app.active_editor_id==kwrok::ED_ADDRESS,"split address");
+    check(kwrok::handle_action(app,kwrok::ACT_BROWSER,1),"open browser in Right Apps Panel");
+    let tid=app.web_tabs[0].tab;
+    check(tid>0 && app.apps_panel_open && app.apps_tab==kwrok::AppsTab.Browser && app.active_editor_id==kwrok::ED_ADDRESS,"apps panel browser address");
     kwrok::editor_set(kwrok::ED_ADDRESS,str(base,"/one"));
     let enter=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Return") as i32,down:true, ..};
     check(kwrok::handle_shortcuts_and_events(app,host,tree,[enter],false,2),"submit URL");
@@ -139,7 +139,7 @@ fn main() {
             check(app.web_tabs[0].forward,"no forward");
             let _=kwrok::handle_action(app,kwrok::ACT_WEB_FORWARD,12);
             wait_page(app,listener,tid,"Second Page");
-            let _=kwrok::handle_action(app,kwrok::web_button(1,kwrok::WEB_ZOOM_IN),13);
+            let _=kwrok::handle_action(app,kwrok::web_button(0,kwrok::WEB_ZOOM_IN),13);
             check(macos::ax_double_value(macos::system.msg,view,macos::selector("pageZoom"))>1.09,"page zoom");
             check(kwrok::handle_action(app,kwrok::ACT_FIND,15) && app.active_editor_id==kwrok::ED_WEB_FIND,"web find");
             kwrok::editor_set(kwrok::ED_WEB_FIND,"Kwork");
@@ -169,7 +169,7 @@ fn main() {
         } else if pass==2 {
             check(kwrok::web_flag(view,"isHidden"),"palette obscured");
             app.palette_open=false;
-            app.split_ratio=0.41;
+            app.apps_panel_width=680;
         } else if pass==3 {
             check(!kwrok::web_flag(view,"isHidden") && macos::ax_rect(macos::system.msg,view,macos::selector("frame")).w>620,"resize");
             let win=macos::get(view,"window");
@@ -191,12 +191,12 @@ fn main() {
             check(kwrok::handle_shortcuts_and_events(app,host,tree,[enter],false,33),"HTML");
         } else if pass==4 {
             check(kwrok::web_flag(view,"isHidden"),"inactive view");
-            wait_page(app,listener,app.active_tab_g1,"HTML Preview");
+            wait_page(app,listener,app.web_tabs[app.web_tabs.len-1].tab,"HTML Preview");
             check(app.web_profiles.len==1,"store shared in tree");
             check(kwrok::handle_action(app,kwrok::ACT_CLOSE_CURRENT_TAB,15) && app.web_tabs.len==1,"close browser tab");
             check(kwrok::handle_action(app,kwrok::ACT_WEB_REOPEN,16),"reopen");
         } else if pass==5 {
-            wait_page(app,listener,app.active_tab_g1,"HTML Preview");
+            wait_page(app,listener,app.web_tabs[app.web_tabs.len-1].tab,"HTML Preview");
             kwrok::switch_active_worktree(app,8,17,false);
             check(kwrok::web_new(app,0,str(base,"/one"),18),"second worktree");
         } else if pass==6 {

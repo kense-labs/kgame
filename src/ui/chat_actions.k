@@ -12,7 +12,8 @@ let CHAT_CONTENT_END:i64=93000000;
 let CHAT_CONTROL:i64=500000000;
 
 enum ChatOp { None, CopyMessage, CopyCode, ToggleCode, TogglePrompt, ToggleDetail,
-              PreviewLink, CopyLink, OpenLink, AskRollback, ConfirmRollback, Dismiss }
+              PreviewLink, CopyLink, OpenLink, AskRollback, ConfirmRollback, Dismiss,
+              SpeakMessage, RetryTurn }
 struct ChatOwner {
     group:i64, tab:i64, tree:i64, session:i64, message:i64, turn:i64,
     kind:MsgKind=MsgKind.AssistantText, body:Span, live:bool,
@@ -35,6 +36,7 @@ struct ChatQuestion {
     command:ChatCommand, nonce:i64, expires:i64, turns:i64, chat:Span,
 }
 var chat_question=ChatQuestion {..};
+var chat_retry_pending_send: bool = false;
 
 fn chat_owner(app:AppState&,group:i64,m:ChatMsg,ji:i64) -> ChatOwner {
     let live=ji>=0 && (app.streams[ji].msg_id==m.id || app.streams[ji].think_id==m.id);
@@ -175,6 +177,42 @@ fn chat_action_with_clipboard<F>(app:AppState&,act:i64,now:i64) -> bool {
         if cmd.nonce!=0 && (cmd.nonce!=chat_question.nonce || chat_question.command.owner!=o ||
            chat_question.command.span!=span || now>=chat_question.expires) { return false; }
         if op==ChatOp.Dismiss { chat_question.command=ChatCommand {..}; return true; }
+        if op==ChatOp.SpeakMessage {
+            if voice_speaking() && app.speaking_msg_id==o.message {
+                voice_silence();
+                app.speaking_msg_id= -1;
+                return true;
+            }
+            let speeds:f32[4]=[0.75,1.0,1.2,1.5];
+            let sp=speeds[clamp(app.chat.speed,0,3)];
+            if voice_say(text,voice_uses_zh(app),app.chat.voice,sp) {
+                app.speaking_msg_id=o.message;
+            } else {
+                app.speaking_msg_id= -1;
+                show_toast(app,tr(zh,"当前系统没有可用的本地语音","No local system voice available"),true,now);
+            }
+            return true;
+        }
+        if op==ChatOp.RetryTurn {
+            if o.live || session_running(app,o.session) || o.group!=app.focused_group || talk_input_locked() { return false; }
+            var prompt_txt:u8[>..]=[];
+            var k=i;
+            while k>0 {
+                k--;
+                let pm=app.messages[k];
+                if pm.session_id==o.session && pm.kind==MsgKind.UserPrompt && (o.turn<=0 || pm.kar_turn==o.turn || pm.kar_turn==0) {
+                    prompt_txt.append(app.txt(pm.body));
+                    break;
+                }
+            }
+            if prompt_txt.len==0 { return false; }
+            bind_composer(app,o.session);
+            editor_set(ED_COMPOSER,prompt_txt);
+            app.active_editor_id=ED_COMPOSER;
+            app.pty_focused=false;
+            chat_retry_pending_send=true;
+            return true;
+        }
         if op==ChatOp.TogglePrompt || op==ChatOp.ToggleCode { chat_toggle_fold(cmd); return true; }
         if op==ChatOp.ToggleDetail {
             if m.kind!=MsgKind.ReasoningFold && m.kind!=MsgKind.ToolRow { return false; }
@@ -211,7 +249,7 @@ fn chat_action_with_clipboard<F>(app:AppState&,act:i64,now:i64) -> bool {
                chat_question.chat!=app.sessions[si].kar_chat_id { return false; }
             let dir=str(app.txt(app.kar_store_dir),"/",app.txt(chat_question.chat));
             if kar_last_turn(dir)!=chat_question.turns || !rollback_session_to_turn(app,o.session,o.turn-1,now) {
-                show_toast(app,tr(zh,"未能回滚 Kar 对话","Could not roll back this Kar chat"),true,now);
+                show_toast(app,tr(zh,"未能回滚对话","Could not roll back this chat"),true,now);
             }
             return true;
         }

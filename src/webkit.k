@@ -9,6 +9,7 @@ import math;
 // WebKit is loaded only when a document is actually opened. All native
 // views are owned by their tabs and attached on AppKit's main thread.
 extern ptr fn web_init(fp:u64, obj:u64, sel:u64, rect:macos::AXRect, config:u64) -> u64;
+extern ptr fn web_script_init(fp:u64, obj:u64, sel:u64, src:u64, time:i64, main_only:i8) -> u64;
 extern ptr fn web_scale(fp:u64, obj:u64, sel:u64, value:f64);
 extern ptr fn web_decision(fp:u64, handler:u64, policy:i64);
 var web_library:u64=0;
@@ -114,6 +115,18 @@ fn web_create(app:AppState&, i:i64, content:u64) -> bool {
     let config=macos::get(macos::cls("WKWebViewConfiguration"),"new");
     defer macos::notify0(macos::system.msg,config,macos::selector("release"));
     macos::set_value(config,"setWebsiteDataStore:",store);
+    // Inject zero-dependency DOM / Console / Network probe at document start
+    let ucc=macos::get(config,"userContentController");
+    let script_cls=macos::cls("WKUserScript");
+    if ucc!=0 && script_cls!=0 {
+        let alloc_sc=macos::get(script_cls,"alloc");
+        let sc=web_script_init(macos::system.msg,alloc_sc,macos::selector("initWithSource:injectionTime:forMainFrameOnly:"),
+            macos::string(web_probe_bootstrap_js()),0,1);
+        if sc!=0 {
+            macos::set_value(ucc,"addUserScript:",sc);
+            let _=macos::get(sc,"release");
+        }
+    }
     let view=web_init(macos::system.msg,macos::get(macos::cls("WKWebView"),"alloc"),macos::selector("initWithFrame:configuration:"),
         macos::AXRect {0,0,320,240},config);
     if view==0 { return false; }
@@ -182,9 +195,9 @@ fn web_load(page:WebTab&, root:const u8[:], text:const u8[:]) {
 fn web_blocked(app:AppState&) -> bool {
     grok_pop_open() || grok_pop.motion.value>0.001 ||
     app.file_view.open || mention_menu.open || composer_menu.open || talk.settings ||
-    app.top_view!=TopView.Workspace || app.create_modal_open || app.palette_open || app.create_tab_menu_open ||
-    app.review.options>=0 || app.model_menu_open || app.permission_menu_open || app.context_tab>0 || app.floating_terminal_open ||
-    app.tab_drag.phase==kgpui::DragPhase.Active || app.drag_target!=DragTarget.None || app.tab_hint.shown>=0 ||
+    app.top_view!=TopView.Workspace || app.create_modal_open || app.palette_open ||
+    app.review.options>=0 || app.model_menu_open || app.permission_menu_open || app.floating_terminal_open ||
+    app.tab_drag.phase==kgpui::DragPhase.Active || app.drag_target!=DragTarget.None ||
     app.motion.cur_palette_modal>0.02 || app.motion.cur_floating_drawer>0.02 || app.motion.cur_create_modal>0.02 ||
     app.motion.cur_model_pop>0.02 || app.motion.cur_perm_pop>0.02 || app.motion.cur_toast>0.02 ||
     (app.toast_text.len>0 && app.motion.now_ms<app.toast_until_ms)
@@ -219,7 +232,8 @@ fn layout_web(app:AppState&, tree:kgpui::Tree&) {
             }
         }
         let visible=show && !app.web_tabs[i].failed;
-        if web_has_focus(view,win) && (!visible || app.active_editor_id!=ED_NONE || active_tab_id_for_group(app,app.focused_group)!=id) {
+        let apps_browser = app.apps_panel_open && app.apps_tab == AppsTab.Browser;
+        if web_has_focus(view,win) && (!visible || app.active_editor_id!=ED_NONE || (active_tab_id_for_group(app,app.focused_group)!=id && !apps_browser)) {
             let _=macos::call(win,"makeFirstResponder:",content);
         }
         if !visible && (app.web_tabs[i].design.active || page_out_of_view(app,i,r)) {
@@ -320,6 +334,7 @@ fn poll_web(app:AppState&, now:i64) -> bool {
         if finished {
             web_visit(app,i);
             if app.web_tabs[i].visible { let _=web_snapshot(app.web_tabs[i]); }
+            let _=web_eval_js(app.web_tabs[i], WEB_PROBE_DIAG, web_probe_collect_diag_js());
         }
     }
     web_events.clear();
@@ -333,7 +348,7 @@ extern ptr fn web_find_native(fp:u64, obj:u64, sel:u64, query:u64, config:u64, h
 var web_description:u64=0;
 var web_stack_class:u64=0;
 var web_serial:i64=0;
-struct WebResponse { id:i64, serial:i64, found:bool, image:u64 }
+struct WebResponse { id:i64, serial:i64, found:bool, image:u64, js_str:u64 }
 var web_results:WebResponse[>..<]=[];
 
 fn web_handler(storage:u8[:], invoke:u64, id:i64, serial:i64) -> u64 {
@@ -356,11 +371,33 @@ fn web_handler(storage:u8[:], invoke:u64, id:i64, serial:i64) -> u64 {
 }
 
 export raw "kwork_web_found" fn web_found(callback:u64, result:u64) {
-    web_results.push(WebResponse { ffi::load_u64(callback+32) as! i64,ffi::load_u64(callback+40) as! i64,web_flag(result,"matchFound"),0 });
+    web_results.push(WebResponse { ffi::load_u64(callback+32) as! i64,ffi::load_u64(callback+40) as! i64,web_flag(result,"matchFound"),0,0 });
 }
 
 export raw "kwork_web_bitmap" fn web_bitmap(callback:u64, image:u64, error:u64) {
-    web_results.push(WebResponse { ffi::load_u64(callback+32) as! i64,ffi::load_u64(callback+40) as! i64,false,macos::get(image,"retain") });
+    web_results.push(WebResponse { ffi::load_u64(callback+32) as! i64,ffi::load_u64(callback+40) as! i64,false,macos::get(image,"retain"),0 });
+}
+
+export raw "kwork_web_js_done" fn web_js_done(callback:u64, result:u64, error:u64) {
+    var retained: u64 = 0;
+    if error == 0 && result != 0 && macos::flag1(macos::system.msg, result, macos::selector("isKindOfClass:"), macos::cls("NSString")) != 0 {
+        retained = macos::get(result, "retain");
+    }
+    web_results.push(WebResponse { ffi::load_u64(callback+32) as! i64, ffi::load_u64(callback+40) as! i64, false, 0, retained });
+}
+
+fn web_eval_js(page: WebTab&, kind: i64, js: const u8[:]) -> bool {
+    if page.view == 0 || js.len == 0 { return false; }
+    let pool = macos::pool_push(macos::system.push);
+    defer macos::pool_pop(macos::system.pop, pool);
+    var storage: u8[48] = [0; 48];
+    web_serial++;
+    let handler = web_handler(storage, c_fn_ptr(web_js_done), page.tab, web_serial);
+    if handler == 0 { return false; }
+    if kind == WEB_PROBE_DOM { page.probe.dom_serial = web_serial; }
+    else { page.probe.diag_serial = web_serial; }
+    let _ = macos::pair(page.view, "evaluateJavaScript:completionHandler:", macos::string(js), handler);
+    true
 }
 
 fn web_find_text(page:WebTab&, text:const u8[:], reverse:bool) -> bool {
@@ -471,6 +508,14 @@ fn web_drain(app:AppState&, images:desktop::Images&) -> bool {
             if !web_keep_capture(app,images,i,result) { web_design_failed(app,i); }
             app.web_dirty=true;
             changed=true;
+        }
+        if result.js_str != 0 {
+            let js_bytes = web_string(result.js_str);
+            let _ = macos::get(result.js_str, "release");
+            if i >= 0 && js_bytes.len > 1 &&
+               (result.serial == app.web_tabs[i].probe.diag_serial || result.serial == app.web_tabs[i].probe.dom_serial) {
+                if web_probe_apply_json(app, i, js_bytes, app.motion.now_ms) { changed = true; }
+            }
         }
         if result.image==0 { continue; }
         if i>=0 && result.serial==app.web_tabs[i].shot_serial {

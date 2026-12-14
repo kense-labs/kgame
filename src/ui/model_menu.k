@@ -10,7 +10,9 @@ fn chat_popup(id:i64,anchor:kgpui::Rect,height:f32,app:AppState&,th:Theme,p:f32,
     let y=if id==MODEL_POPOVER && app.model_menu.side>0 {
         clamp(anchor.y+anchor.h+7,8.0,max(8.0,app.viewport_h-height-8.0))
     } else { menu_y(anchor,height,app.viewport_h,1) };
-    var el=kgpui::div(id).absolute().top(y).left(x)
+    let opens_down = (id==MODEL_POPOVER && app.model_menu.side>0) || (anchor.y-height < 15.0);
+    let dy = if app.reduced_motion { 0.0 } else { (1.0-p) * (if opens_down { -2.0 } else { 2.0 }) };
+    var el=kgpui::div(id).absolute().top(y+dy).left(x)
         .flex_col().w(w).p(if compact { 4 } else { 6 }).rounded(if compact { 12 } else { 14 })
         .opacity(p).centered_scale(if app.reduced_motion { 1.0 } else { 0.98+0.02*p }).bg(th.popover)
         .border_1().border_color(if compact { th.border } else { th.border_strong }).track_pointer().accessible(kgpui::Role.Menu);
@@ -22,7 +24,7 @@ fn chat_popup(id:i64,anchor:kgpui::Rect,height:f32,app:AppState&,th:Theme,p:f32,
 fn menu_line(th:Theme,cursor:bool,action:i64) -> kgpui::Element {
     let focus=if th.dark { c_rgba(0xf5f5f5,0.07843) } else { th.bg_hover };
     kgpui::div(72000000+action).flex_row().items_center().min_w(0).flex_1().h(32).gap(8).px(8).rounded(6)
-        .bg(if cursor { focus } else { rgba(0,0,0,0) }).pressed(th.bg_active)
+        .bg(if cursor { focus } else { rgba(0,0,0,0) }).hover(focus).pressed(th.bg_active)
         .accessible(kgpui::Role.MenuItem).on_click(action)
 }
 

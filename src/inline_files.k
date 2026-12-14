@@ -347,7 +347,7 @@ fn inline_active(app:AppState&) -> bool {
         inline_tree==app.active_worktree_id && app.active_editor_id==ED_COMPOSER && app.window_focused &&
         inline_painted==ed_composer.revision && !ed_composer.composing && !app.pty_focused &&
         !app.model_menu_open && !app.permission_menu_open && !app.file_view.open && !composer_menu.open &&
-        !mention_menu.open && app.remove_target<0 && app.context_tab<0 && app.review.options<0 &&
+        !mention_menu.open && app.remove_target<0 && app.review.options<0 &&
         !talk_input_locked() && model_owner(app)==inline_owner && !task_review_open(app,inline_owner)
 }
 fn inline_focused(app:AppState&) -> bool {

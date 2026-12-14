@@ -292,8 +292,8 @@ fn mention_label(ui:kgpui::Elements&,parent:i64,text:const u8[:],q:const u8[:],i
         }
     }
     if hit<0 { let _=el_text(ui,parent,text,13,ink); return; }
-    if hit>0 { let _=el_text(ui,parent,text[..hit],13,ink); }
-    let _=el_text(ui,parent,text[hit..hit+q.len],13,blue);
+    if hit>0 { let _=el_nowrap(ui,parent,text[..hit],13,ink); }
+    let _=el_nowrap(ui,parent,text[hit..hit+q.len],13,blue);
     if hit+q.len<text.len { let _=el_text(ui,parent,text[hit+q.len..],13,ink); }
 }
 fn mention_row(ui:kgpui::Elements&,list:i64,app:AppState&,th:Theme,i:i64,w:f32) {
@@ -308,7 +308,7 @@ fn mention_row(ui:kgpui::Elements&,list:i64,app:AppState&,th:Theme,i:i64,w:f32) 
     let y:f32=i*32-mention_menu.scroll;
     var el=kgpui::div(MENTION_ROW+file).absolute().left(0).top(y).w(w).h(32)
         .flex_row().items_center().min_w(0).gap(8).px(8).rounded(6)
-        .bg(if selected { focus } else { rgba(0,0,0,0) }).pressed(th.bg_active)
+        .bg(if selected { focus } else { rgba(0,0,0,0) }).hover(focus).pressed(th.bg_active)
         .accessible(kgpui::Role.ListBoxOption).aria_selected(selected)
         .aria_position_in_set(i+1).aria_size_of_set(mention_menu.count);
     if mention_menu.open { el=el.on_click(ACT_MENTION_ITEM+i,false); }
@@ -332,7 +332,9 @@ fn build_mentions(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
     if b.w<64 || b.h<12 { return; }
     let p=mention_menu.motion.value;
     var menu=kgpui::div(MENTION_MENU).absolute().left(b.x).top(b.y).w(b.w).h(b.h)
-        .flex_col().rounded(12).bg(th.popover).opacity(p).track_pointer().accessible(kgpui::Role.ListBox);
+        .flex_col().rounded(12).bg(th.popover).border_1().border_color(th.border).opacity(p)
+        .centered_scale(if app.reduced_motion { 1.0 } else { 0.98 + 0.02 * p })
+        .track_pointer().accessible(kgpui::Role.ListBox);
     menu.paint_only=!mention_menu.open;
     let _=ui.container(parent,menu,"Mentions") { u,box =>
         let opacity:f32=if th.dark { 0.18 } else { 0.09 };

@@ -111,8 +111,9 @@ fn design_queue(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,d:WebDesig
     let _=ui.child(parent,kgpui::div(uid()).absolute().top(0).left(0).size_full().bg(c_rgba(0x0f1720,0.15))
         .on_click(design_button(g,DESIGN_QUEUE),false),"","Close design notes");
     let height=max(48.0,min(42.0+40*d.count,h-10));
-    let card=kgpui::div(uid()).absolute().right(6).top(5).flex_col().w(min(300.0,w-12)).h(height).p(5)
-        .rounded(12).bg(th.popover).outline(th.border,1).shadow_lg().track_pointer().accessible(kgpui::Role.List);
+    let card_w=min(300.0,w-12);
+    let card=el_safe_shadow(kgpui::div(uid()).absolute().right(6).top(5).flex_col().w(card_w).h(height).p(5)
+        .rounded(12).bg(th.popover).outline(th.border,1), card_w, height, 10.0, 15.0, -3.0, 0.16).track_pointer().accessible(kgpui::Role.List);
     let zh=app.zh_locale;
     let _=ui.container(parent,card,"Design note queue") { u,box =>
         let _=u.container(box,kgpui::div(uid()).flex_row().items_center().w_full().px(5).h(32).flex_shrink_0()) { v,header =>
@@ -265,6 +266,11 @@ fn build_web_pane(ui:kgpui::Elements&, parent:i64, app:AppState&, th:Theme, tab:
                 let _=el_icon_btn(v,bar,ICON_SEARCH,th,web_button(g,WEB_FIND),app.web_find==tab.id,25,14,"Find in page");
             }
             if page.url.len>0 {
+                let err_total = page.probe.error_count + page.probe.net_fail_count;
+                if err_total > 0 && width >= 470 {
+                    let _ = el_pill_btn(v, bar, str(err_total, tr(zh, " 报错", " err")), ICON_SHIELD, th,
+                        web_button(g, WEB_PROBE_SEND), false, true, 26, "Send browser errors and DOM context to chat");
+                }
                 let enter=if web_design_ready(page) || page.design.count>0 { web_button(g,WEB_DESIGN) } else { 0 };
                 let label=if page.design.count>0 { str(tr(zh,"批注 ","Notes "),page.design.count) } else { str(tr(zh,"设计模式","Design Mode")) };
                 if width>=430 {
@@ -276,12 +282,23 @@ fn build_web_pane(ui:kgpui::Elements&, parent:i64, app:AppState&, th:Theme, tab:
             let _=el_icon_btn(v,bar,ICON_MORE_H,th,web_button(g,WEB_MORE),page.more,25,15,"Browser options");
         };
         if page.more {
-            let _=u.container(body,kgpui::div(uid()).flex_row().items_center().justify_center().w_full().h(39).gap(6).flex_shrink_0()
+            let _=u.container(body,kgpui::div(uid()).flex_row().items_center().justify_center().w_full().h(39).px(8).gap(6).flex_shrink_0().overflow_hidden()
                 .border_b_1().border_color(th.border_subtle)) { v, opts =>
                 let _=el_pill_btn(v,opts,"−",0,th,web_button(g,WEB_ZOOM_OUT),false,false,24,"Zoom out");
                 let _=el_pill_btn(v,opts,str(page.zoom,"%"),0,th,web_button(g,WEB_RESET),false,false,24,"Reset zoom");
                 let _=el_pill_btn(v,opts,"+",0,th,web_button(g,WEB_ZOOM_IN),false,false,24,"Zoom in");
                 let _=el_pill_btn(v,opts,tr(zh,"强制刷新","Hard reload"),0,th,web_button(g,WEB_HARD),false,false,24,"Reload from origin");
+                if page.url.len > 0 {
+                    let _=el_pill_btn(v,opts,tr(zh,"诊断→聊天","Probe→Chat"),0,th,web_button(g,WEB_PROBE_SEND),false,false,24,"Attach DOM/Console/Network probe to chat");
+                }
+                if width >= 540 {
+                    let _=v.child(opts,kgpui::div(uid()).w(1).h(16).mx(2).bg(th.border_subtle).flex_shrink_0());
+                    let vp_labels=[tr(zh,"自适应","Auto"),"390","768","1280"];
+                    let vp_vals=[0,390,768,1280];
+                    for k in 0..4 {
+                        let _=el_pill_btn(v,opts,vp_labels[k],0,th,web_button(g,WEB_VP_AUTO+k),false,page.viewport_preset==vp_vals[k],24,str("Viewport ",vp_labels[k]));
+                    }
+                }
             };
         }
         if app.web_find==tab.id && app.focused_group==g {
@@ -291,8 +308,8 @@ fn build_web_pane(ui:kgpui::Elements&, parent:i64, app:AppState&, th:Theme, tab:
                     let _=el_editor_box(v2,field,ED_WEB_FIND,app,th,tr(zh,"在网页中查找","Find in page"),28,FS_SMALL,th.bg_composer);
                 };
                 if page.found<0 { let _=el_nowrap(v,bar,tr(zh,"无结果","No match"),FS_XS,th.danger); }
-                let _=el_icon_btn(v,bar,ICON_ARROW_LEFT,th,web_button(g,WEB_PREVIOUS),false,23,13,"Previous match");
-                let _=el_icon_btn(v,bar,ICON_ARROW_RIGHT,th,web_button(g,WEB_NEXT),false,23,13,"Next match");
+                let _=el_icon_btn(v,bar,ICON_ARROW_UP,th,web_button(g,WEB_PREVIOUS),false,23,13,"Previous match");
+                let _=el_icon_btn(v,bar,ICON_ARROW_DOWN,th,web_button(g,WEB_NEXT),false,23,13,"Next match");
                 let _=el_icon_btn(v,bar,ICON_CLOSE,th,web_button(g,WEB_DISMISS),false,23,12,"Close find");
             };
         }
@@ -301,6 +318,26 @@ fn build_web_pane(ui:kgpui::Elements&, parent:i64, app:AppState&, th:Theme, tab:
                 web_history_rows(v,list,app,th,g,ed_address.text,3);
             };
         }
+        let constrained=page.viewport_preset>0 && page.url.len>0 && !page.failed && (page.viewport_preset as f32)<width-8;
+        if constrained {
+            let _=u.container(body,kgpui::div(uid()).flex_col().items_center().justify_center().flex_1().min_h(0).w_full().min_w(0)
+                .overflow_hidden().bg(th.bg_background)) { s, stage =>
+                let vp_area=kgpui::div(WEB_NODE+tab.id).flex_col().items_center().justify_center().w(page.viewport_preset as f32).h_full().min_h(0)
+                    .overflow_hidden().bg(th.editor_surface).border_x_1().border_color(th.border_subtle).accessible(kgpui::Role.Region);
+                let _=s.container(stage,vp_area,"Web content") { v, canvas =>
+                    if page.snapshot>0 {
+                        let id=WEB_NODE+tab.id;
+                        let _=paint_index.insert(id,paint_slots.len);
+                        paint_slots.push(PaintSlot {node_id:id,kind:PAINT_WEB,a:page.snapshot, ..});
+                    } else if page.loading || page.pending {
+                        let _=el_spinner(v,canvas,18,th.codex_accent);
+                    } else {
+                        let _=el_icon(v,canvas,ICON_BROWSER,24,th.ink_faint);
+                        let _=el_nowrap(v,canvas,app.txt(tab.title),FS_SMALL,th.ink_faint);
+                    }
+                };
+            };
+        } else {
         let area=kgpui::div(WEB_NODE+tab.id).flex_col().items_center().justify_center().flex_1().min_h(0).w_full().min_w(0)
             .overflow_hidden().bg(th.editor_surface).accessible(kgpui::Role.Region);
         let _=u.container(body,area,"Web content") { v, canvas =>
@@ -344,5 +381,6 @@ fn build_web_pane(ui:kgpui::Elements&, parent:i64, app:AppState&, th:Theme, tab:
                 let _=el_nowrap(v,canvas,app.txt(tab.title),FS_SMALL,th.ink_faint);
             }
         };
+        }
     };
 }

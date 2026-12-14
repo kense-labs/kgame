@@ -20,6 +20,7 @@ var live_tree: kgpui::Tree         = kgpui::Tree { .. };
 var live_ui_els: kgpui::Elements   = kgpui::Elements { .. };
 var live_scene: kgpui::Scene       = kgpui::Scene { .. };
 var live_dpr: f32                  = 1.0;
+var render_pixel_scale: f32        = 1.0;
 var live_font_scale: i64           = 1;
 var live_t0: i64                   = 0;
 var live_resize_armed: bool        = false;
@@ -110,44 +111,35 @@ fn create_from_slot_index(tab: CreateFromTab) -> f32 {
     }
 }
 
-fn right_tab_slot_index(rt: RightTab) -> f32 {
-    match rt {
-        Files => 0.0,
-        Search => 1.0,
-        Changes => 2.0,
-        Ports => 3.0,
-    }
-}
-
 fn current_view_key(app: AppState&) -> i64 {
     let tv: i64 = match app.top_view {
         Workspace => 0,
         Settings => 1,
-        Tasks => 2,
-        Automations => 3,
-        Worktrees => 4,
-        Mobile => 5,
+        Automations => 2,
+        Customize => 3,
     };
     let ss: i64 = match app.settings_section {
-        Providers => 0,
+        General => 0,
         Appearance => 1,
-        Worktrees => 2,
-        Terminal => 3,
-        Shortcuts => 4,
-        Chat => 6,
-        Mobile => 5,
+        Chat => 2,
+        Providers => 3,
+        Voice => 4,
+        Source => 5,
+        Terminal => 6,
+        Shortcuts => 7,
     };
-    tv * 16 + (if tv==1 { ss } else if tv==3 && app.flow.deleting>=0 { 2 } else if tv==3 && app.flow.editing { 1 } else { 0 })
+    tv * 16 + (if tv==1 { ss } else if tv==3 { app.customize_tab } else if tv==2 && app.flow.deleting>=0 { 2 } else if tv==2 && app.flow.editing { 1 } else { 0 })
 }
 
 fn build_motion_targets(app: AppState&, now_ms: i64) -> MotionTargets {
     var targets=MotionTargets {
+        task_policy_index: if app.task_preview.isolated { 0.0 } else { 1.0 },
         picture_mode:app.review.picture_mode,
         sidebar_open: app.sidebar_open,
         sidebar_target: app.sidebar_width,
         sidebar_dragging: app.drag_target == DragTarget.LeftSidebar,
-        right_open: app.right_sidebar_open && app.top_view == TopView.Workspace,
-        right_target: app.right_sidebar_width,
+        right_open: app.apps_panel_open && app.top_view == TopView.Workspace,
+        right_target: app.apps_panel_width,
         right_dragging: app.drag_target == DragTarget.RightSidebar,
         split_target: app.split_ratio,
         split_dragging: app.drag_target == DragTarget.PaneCut,
@@ -156,8 +148,8 @@ fn build_motion_targets(app: AppState&, now_ms: i64) -> MotionTargets {
         create_modal_open: app.create_modal_open || app.remove_target>=0,
         tree_picker: tree_choice_open(app),
         tree_prompt: app.create_modal_open && app.create_advanced_open,
-        palette_open: app.palette_open && app.picker!=Picker.NewTab,
-        create_tab_open: app.create_tab_menu_open || app.context_tab>0 || app.review.options>=0,
+        palette_open: app.palette_open,
+        review_pop_open: app.review.options>=0,
         perm_open: app.permission_menu_open,
         model_open: app.model_menu_open,
         model_editing: app.model_menu_open && app.model_menu.editing>=0,
@@ -167,16 +159,24 @@ fn build_motion_targets(app: AppState&, now_ms: i64) -> MotionTargets {
         composer_height: composer_height_target(app),
         composer_focused: app.window_focused && app.active_editor_id == ED_COMPOSER && !app.pty_focused,
         composer_has_text: !session_running(app,app.composer_session) && trim_slice(ed_composer.text).len > 0,
-        task_index: app.task_section,
         flow_open:app.flow.menu!=0, flow_kind:app.flow.draft.kind, flow_cadence:app.flow.draft.cadence, flow_enabled:app.flow.draft.enabled,
-        right_tab_index: right_tab_slot_index(app.right_tab),
         create_from_index: create_from_slot_index(app.create_from_tab),
         dark_mode: app.dark_mode,
         zh_locale: app.zh_locale,
-        show_status_bar: app.show_status_bar,
-        tab_hidden: app.tab_hidden,
         create_more: app.create_more,
-        auto_save: app.auto_save, final_newline: app.final_newline,diff_wrap:app.review.wrap,
+        auto_save: app.auto_save, final_newline: app.final_newline, diff_wrap: app.review.wrap,
+        diff_side_by_side: app.diff_side_by_side,
+        diff_numbers: app.review.numbers,
+        diff_spaces: app.review.spaces,
+        diff_collapse: app.review.collapse,
+        diff_tree: app.review.tree,
+        submit_with_mod: app.submit_with_mod,
+        flow_filter_index: app.flow_filter,
+        customize_tab_index: app.customize_tab,
+        customize_switches_mask: app.customize_plugins,
+        customize_mcps_mask: app.customize_mcps,
+        customize_hooks_mask: app.customize_hooks,
+        customize_rules_always: app.customize_rules_always,
         view_key: current_view_key(app),
     };
     if app.top_view==TopView.Automations && !app.flow.editing {
@@ -192,328 +192,65 @@ fn build_motion_targets(app: AppState&, now_ms: i64) -> MotionTargets {
 fn apply_scene_preset(app: AppState&, preset: const u8[:], now_ms: i64) {
     if preset.len == 0 { return; }
     app.review.options= -1;
-    app.context_tab=-1;
-    app.tab_hint=TabHint { .. };
     close_find(app);
     close_disk_review(app);
+    close_popovers(app);
     app.dark_mode = true;
-    app.zh_locale = false;
+    app.zh_locale = true;
     app.top_view = TopView.Workspace;
     app.create_modal_open = false;
     app.palette_open = false;
-    app.create_tab_menu_open = false;
-    app.tab_customize=false;
+    app.palette_tab = 0;
     app.permission_menu_open = false;
     app.model_menu_open = false;
     app.floating_terminal_open = false;
     close_review_note(app);
     app.sidebar_open = true;
-    app.right_sidebar_open = true;
+    app.sidebar_width = SIDEBAR_DEFAULT_W;
+    app.apps_panel_open = false;
+    app.apps_panel_width = 540.0;
+    app.apps_fullscreen = false;
+    app.apps_tab = AppsTab.Empty;
+    app.apps_open_mask = 0;
     app.split_layout = SplitLayout.Single;
-    app.pane_tree=PaneTree { .. };
-    app.right_tab = RightTab.Changes;
+    app.pane_tree = PaneTree { .. };
     app.focused_group = 0;
 
     for tab in app.tabs {
         if tab.worktree_id == app.active_worktree_id && tab.kind == PaneKind.Chat && tab.group == 0 {
             app.active_tab_g0 = tab.id;
+            bind_composer(app, tab.session_id);
             break;
         }
     }
     app.pty_focused = false;
     app.active_editor_id = ED_COMPOSER;
-    if str_eq(preset,"build_dark") || str_eq(preset,"build_light") {
-        app.dark_mode=str_eq(preset,"build_dark");
-        app.zh_locale=true;
-        app.show_status_bar=false;
-        app.right_sidebar_open=false;
-    } else if str_eq(preset, "workspace_dark") {
-        // Clean spacious single-pane default!
-    } else if str_eq(preset, "workspace_light") {
-        app.dark_mode = false;
-    } else if str_eq(preset, "zh_dark") {
+    if str_eq(preset, "build_dark") || str_eq(preset, "workspace_dark") {
+        app.messages.clear();
+        app.dark_mode = true;
         app.zh_locale = true;
-    } else if str_eq(preset,"new_tab") || str_eq(preset,"tab_search") || str_eq(preset,"tab_actions") {
-        app.zh_locale=true;
-        app.dark_mode=!str_eq(preset,"tab_search");
-        app.right_sidebar_open=false;
-        app.reduced_motion=true;
-        app.create_tab_group=0;
-        picker_open(app,Picker.NewTab);
-        if str_eq(preset,"tab_search") {
-            while index_step(app) {}
-            editor_set(ED_SEARCH,"src/ui/");
-            picker_refresh(app);
-        }
-        app.tab_customize=str_eq(preset,"tab_actions");
-    } else if str_eq(preset,"chat_groups") {
-        app.sidebar_open = false;
-        app.right_sidebar_open = false;
-        app.split_layout = SplitLayout.SplitHorizontal;
-        let sid = alloc_id(app);
-        app.sessions.push(SessionInfo { id: sid, worktree_id: app.active_worktree_id, title: app.put_txt("Review"), .. });
-        let _ = set_chat_backend(app,sid,5);
-        let _ = ensure_pane_tab(app,1,PaneKind.Chat,"Review",ProviderKind.Ollama,sid,-1);
-        begin_model_menu(app);
-        app.reduced_motion = true;
-    } else if str_eq(preset,"browser") || str_eq(preset,"browser_split") || str_eq(preset,"browser_light") {
-        app.zh_locale=true;
-        app.dark_mode=!str_eq(preset,"browser_light");
-        app.reduced_motion=true;
-        app.right_sidebar_open=false;
-        app.sidebar_open=app.viewport_w>=1050;
-        let _=step_motion(app.motion,build_motion_targets(app,now_ms),now_ms);
-        if str_eq(preset,"browser_split") { let _=web_action(app,ACT_BROWSER_RIGHT,now_ms); }
-        else { let _=web_new(app,0,"",now_ms); }
-    } else if str_eq(preset,"terminal_grid") || str_eq(preset,"terminal_grid_light") || str_eq(preset,"terminal_menu") || str_eq(preset,"terminal_idle") {
-        let live=!str_eq(preset,"terminal_idle");
-        app.zh_locale=true;
-        app.dark_mode=!str_eq(preset,"terminal_grid_light");
-        app.sidebar_open=app.viewport_w>=1050;
-        app.right_sidebar_open=false;
-        app.reduced_motion=true;
-        let _=step_motion(app.motion,build_motion_targets(app,now_ms),now_ms);
-        let _=new_terminal(app,0,now_ms);
-        let tid=app.active_tab_g0;
-        let _=shell_command(app,ACT_TERM_RIGHT,now_ms);
-        let _=shell_command(app,ACT_TERM_DOWN,now_ms);
-        let layout=terminal_layout(app,tid);
-        if live {
-            let cmds=["pwd; ls -1 src/*.k\r","cd src/kar && pwd && ls -1\r","pwd; git branch --show-current\r"];
-            for i in 0..layout.tree.count+1 {
-                let _=focus_shell(app,tid,i,now_ms);
-                let _=start_terminal(app,layout.keys[i],now_ms);
-            }
-            for _ in 0..45 {
-                let _=poll_terminals(app);
-                var ready=true;
-                for i in 0..layout.tree.count+1 {
-                    let ti=terminal_index(app,layout.keys[i]);
-                    if ti>=0 && app.terminals[ti].used==0 { ready=false; }
-                }
-                if ready { break; }
-                sleep_ms(15);
-            }
-            for i in 0..layout.tree.count+1 {
-                let _=focus_shell(app,tid,i,now_ms);
-                let _=send_terminal(app,cmds[i]);
-            }
-            for _ in 0..55 { let _=poll_terminals(app); sleep_ms(15); }
-        }
-        if str_eq(preset,"terminal_menu") {
-            app.context_tab=tid;
-            app.context_point=kgpui::Point { if app.sidebar_open { 360 } else { 145 },31 };
-        }
-    } else if str_eq(preset,"terminal_pair") || str_eq(preset,"terminal_stack") {
-        app.sidebar_open = false;
-        app.right_sidebar_open = false;
-        app.split_layout = if str_eq(preset,"terminal_stack") { SplitLayout.SplitVertical } else { SplitLayout.SplitHorizontal };
-        app.active_editor_id = ED_NONE;
-        app.reduced_motion = true;
-        let sid = active_session_id(app);
-        for g in 0..2 {
-            let key = ensure_pane_tab(app,g,PaneKind.Terminal,"zsh",ProviderKind.Shell,sid,-1,true);
-            let _ = start_terminal(app,key,now_ms);
-        }
-        for _ in 0..50 {
-            let _ = poll_terminals(app);
-            if app.terminals.len>=2 && app.terminals[0].used>0 && app.terminals[1].used>0 { break; }
-            sleep_ms(15);
-        }
-        // This CLI screenshot preset runs only read-only inspection commands.
-        for g in 0..2 {
-            app.focused_group = g;
-            let _ = send_terminal(app,if g == 0 { "pwd; git branch --show-current\r" } else { "cd src && pwd && ls -1 *.k\r" });
-        }
-        app.pty_focused = true;
-    } else if str_eq(preset, "split_terminal") {
-        app.split_layout = SplitLayout.SplitHorizontal;
-        let sid = active_session_id(app);
-        let _ = ensure_pane_tab(app, 1, PaneKind.Terminal, str("zsh · ", path_basename(active_worktree_dir(app))), ProviderKind.Shell, sid, -1);
-        app.pty_focused = true;
-    } else if str_eq(preset, "terminal_live") {
-        app.split_layout = SplitLayout.Single;
-        let sid = active_session_id(app);
-        let _ = ensure_pane_tab(app, 0, PaneKind.Terminal, str("zsh · ", path_basename(active_worktree_dir(app))), ProviderKind.Shell, sid, -1);
-        app.pty_focused = true;
-        if app.run_shells && start_terminal(app,active_terminal_key(app),now_ms) {
-            let _ = send_terminal(app, "echo 'Kwork Pure-K POSIX PTY Live!' && git status -sb\r");
-        }
-    } else if str_starts_with(preset,"photo_") {
-        app.zh_locale=true;
-        app.sidebar_open=false;
-        app.right_sidebar_open=false;
-        app.review.picture_mode=if str_eq(preset,"photo_swipe") { 1 } else if str_eq(preset,"photo_overlay") { 2 } else { 0 };
-        let dir=str(active_worktree_dir(app));
-        for i in app.diff_files.len {
-            let path=str(app.txt(app.diff_files[i].path));
-            if !picture_path(path) { continue; }
-            if str_eq(preset,"photo_file") { let _=open_document(app,path,0,1,now_ms); }
-            else {
-                let _=git_load_diff_for_file(app,dir,i);
-                let _=ensure_pane_tab(app,0,PaneKind.Diff,path_basename(path),ProviderKind.Anthropic,active_session_id(app),i);
-            }
-            break;
-        }
-    } else if str_eq(preset,"review_all") || str_eq(preset,"review_light") || str_eq(preset,"review_split") || str_eq(preset,"review_options") {
-        app.zh_locale=true;
-        app.dark_mode=!str_eq(preset,"review_light");
-        app.sidebar_open=false;
-        app.right_sidebar_open=!str_eq(preset,"review_split");
-        app.diff_side_by_side=str_eq(preset,"review_split");
-        app.review.wrap=true;
-        let _=handle_action(app,REVIEW_ALL,now_ms);
-        let _=ensure_pane_tab(app,0,PaneKind.Diff,"全部变更",ProviderKind.Anthropic,active_session_id(app),-1);
-        let deadline=clock_ns()+5000000000;
-        while app.review.owner>=0 && clock_ns()<deadline { let _=poll_review(app); sleep_ms(3); }
-        stop_review(app);
-        if str_eq(preset,"review_options") { app.review.options=0; }
-    } else if str_eq(preset, "diff_notes") || str_eq(preset,"diff_wrap") || str_eq(preset,"review_send") {
-        app.review.wrap=str_eq(preset,"diff_wrap");
-        app.split_layout = SplitLayout.Single;
-        let dir = str(active_worktree_dir(app));
-        git_refresh_changes(app, dir);
-        var pick_idx: i64 = 0;
-        for fi in app.diff_files.len {
-            if app.diff_files[fi].additions > 0 && app.diff_files[fi].deletions > 0 {
-                pick_idx = fi;
-                break;
-            }
-        }
-        if app.diff_files.len > 0 { let _ = git_load_diff_for_file(app, dir, pick_idx); }
-        let _ = ensure_pane_tab(app, 0, PaneKind.Diff, "Diff", ProviderKind.Anthropic, active_session_id(app), pick_idx);
-        if app.diff_lines.len > 4 {
-            var target_ln: i64 = 1;
-            for dl in app.diff_lines {
-                if dl.kind == DiffLineKind.Added && dl.new_line > 0 {
-                    target_ln = dl.new_line;
-                    break;
-                }
-            }
-            app.diff_notes.push(DiffNote {
-                staged:app.diff_files[pick_idx].staged,owner: app.active_worktree_id, path: app.diff_files[pick_idx].path,
-                id: alloc_id(app), file_idx: pick_idx, line_num: target_ln,
-                body: app.put_txt("Verify narrow viewport scaling below 900px preserves right-sidebar alignment."),
-                sent: !str_eq(preset,"review_send"),
-            });
-            if str_eq(preset,"review_send") {
-                app.zh_locale=true;
-                let _=choose_review_recipient(app,-1,now_ms);
-            }
-        }
-    } else if str_eq(preset, "create_modal") {
-        app.create_modal_open = true;
-        app.create_from_tab = CreateFromTab.Smart;
-        editor_set(ED_CREATE_NAME, "Speed up checkout CI");
-        editor_set(ED_CREATE_PROMPT, "Add Anthropic & Ollama streaming verification tests");
-        app.active_editor_id = ED_CREATE_NAME;
-    } else if str_eq(preset,"files_tree") {
-        app.right_tab = RightTab.Files;
-        toggle_folder(app,"src");
-        toggle_folder(app,"src/ui");
-        let _ = open_document(app,"src/ui/tab_bar.k",25,5,now_ms);
-        app.reduced_motion = true;
-    } else if str_eq(preset,"split_files") {
-        app.sidebar_open = false;
-        app.right_sidebar_open = false;
-        app.split_layout = SplitLayout.SplitHorizontal;
-        let _ = open_document(app,"src/actions.k",1,1,now_ms);
-        let _ = open_document(app,"src/model.k",1,1,now_ms);
-        app.focused_group = 1;
-        let _ = open_document(app,"src/navigation.k",120,3,now_ms);
-        app.reduced_motion = true;
-    } else if str_eq(preset,"empty_split") || str_eq(preset,"pane_picker") {
-        app.reduced_motion=true;
-        app.sidebar_open=false;
-        app.right_sidebar_open=false;
-        app.split_layout=SplitLayout.SplitHorizontal;
-        app.focused_group=1;
-        set_active_tab_for_group(app,1,-1);
-        app.active_editor_id=ED_NONE;
-        if str_eq(preset,"pane_picker") { picker_open(app,Picker.Pane); }
-    } else if str_eq(preset,"nested") || str_eq(preset,"nested_light") || str_eq(preset,"nested_menu") || str_eq(preset,"nested_files") {
-        app.reduced_motion=true;
-        app.sidebar_open=false;
-        app.right_sidebar_open=false;
-        app.dark_mode=!str_eq(preset,"nested_light");
-        var panes=PaneTree { .. };
-        let _=append_cut(panes,0,false,0.46);
-        let _=append_cut(panes,0,true,0.56);
-        let _=append_cut(panes,1,true,0.63);
-        store_tree(app,panes);
-        app.focused_group=1;
-        let _=open_document(app,"src/pane_tree.k",13,1,now_ms);
-        app.focused_group=2;
-        let _=open_document(app,"src/ui/tab_bar.k",19,3,now_ms);
-        app.focused_group=3;
-        let _=open_document(app,"src/syntax.k",22,1,now_ms);
-        if str_eq(preset,"nested_files") {
-            let _=append_cut(panes,3,false,0.47);
-            store_tree(app,panes);
-            app.focused_group=0;
-            let _=open_document(app,"src/preview.k",1,1,now_ms);
-            app.focused_group=4;
-            let _=open_document(app,"src/find.k",3,1,now_ms);
-        }
-        if str_eq(preset,"nested_menu") {
-            app.create_tab_group=2;
-            picker_open(app,Picker.NewTab);
-        }
-    } else if str_eq(preset,"tab_hint") || str_eq(preset,"tab_menu") {
-        app.right_sidebar_open=false;
-        app.reduced_motion=true;
-        let _=open_document(app,"src/ui/diff_editor_view.k",1,1,now_ms);
-        let _=open_document(app,"src/kar/git_workspace.k",1,1,now_ms);
-    } else if str_eq(preset,"editor_find") {
-        app.right_sidebar_open = false;
-        let _ = open_document(app,"src/syntax.k",1,1,now_ms);
-        let _ = find_action(app,ACT_FIND_REPLACE,now_ms);
-        editor_set(ED_FIND,"Grammar");
-        editor_set(ED_REPLACE,"Language");
-        refresh_find(app,0);
-    } else if str_eq(preset,"editor_settings") {
-        app.top_view = TopView.Settings;
-        app.settings_section = SettingsSection.Appearance;
-    } else if str_eq(preset,"code_light") {
+    } else if str_eq(preset, "build_light") || str_eq(preset, "workspace_light") {
+        app.messages.clear();
         app.dark_mode = false;
-        app.right_tab = RightTab.Files;
-        toggle_folder(app,"src");
-        let _ = open_document(app,"src/syntax.k",22,1,now_ms);
-    } else if str_eq(preset,"editor_jump") {
-        let _ = open_document(app, "src/navigation.k", 120, 3, now_ms);
-        app.reduced_motion = true;
-    } else if str_eq(preset,"composer_long") {
-        app.active_editor_id = ED_COMPOSER;
-        editor_set(ED_COMPOSER,"请检查以下行为，并给出复现步骤。\n\n1. 通过快捷键切换工作树\n2. 搜索并打开 @src/navigation.k\n3. 保留未提交的编辑\n4. 检查中文输入和撤销\n5. 运行测试");
-    } else if str_eq(preset, "quick_open") || str_eq(preset, "jump") {
-        picker_open(app, if str_eq(preset, "jump") { Picker.Jump } else { Picker.Files });
-        while index_step(app) {}
-        if app.picker == Picker.Files { editor_set(ED_SEARCH,"src ui"); }
-        picker_refresh(app);
-    } else if str_eq(preset, "tasks_dark") {
-        app.top_view = TopView.Tasks;
-    } else if str_eq(preset, "orca_chat") {
-        // Pure visual-verification preset mirroring Orca's readme-hero transcript anatomy (never shown on normal launch!)
-        app.right_sidebar_open = false;
+        app.zh_locale = true;
+    } else if str_eq(preset, "build_en") {
+        app.messages.clear();
+        app.dark_mode = true;
+        app.zh_locale = false;
+    } else if str_eq(preset, "chat_active") || str_eq(preset, "grok_chat") {
         let sid = active_session_id(app);
         app.messages.clear();
         app.messages.push(ChatMsg {
             id: alloc_id(app), session_id: sid, kar_turn: 1, kind: MsgKind.UserPrompt, provider: ProviderKind.Anthropic,
             title: Span { 0, 0 },
-            body: app.put_txt("Verify the pure-K Kar store and update the Metal viewport layout checks."),
-            meta: Span { 0, 0 }, delta_add: 0, delta_del: 0, timestamp: app.put_txt("3:01 PM"), expanded: false, approval_cmd: Span { 0, 0 }, approval_state: 0,
+            body: app.put_txt("检查右侧 Apps 面板与纯 K 渲染管线，确保暗色模式与 Grok Build 完全对齐。"),
+            meta: Span { 0, 0 }, delta_add: 0, delta_del: 0, timestamp: app.put_txt("23:18"), expanded: false, approval_cmd: Span { 0, 0 }, approval_state: 0,
         });
         app.messages.push(ChatMsg {
             id: alloc_id(app), session_id: sid, kar_turn: 1, kind: MsgKind.ReasoningFold, provider: ProviderKind.Anthropic,
-            title: app.put_txt("Worked for 4s"),
-            body: app.put_txt("Checked src/kar/store.k atomic lock path and src/ui/shell.k card bounds."),
-            meta: app.put_txt("4s"), delta_add: 0, delta_del: 0, timestamp: Span { 0, 0 }, expanded: false, approval_cmd: Span { 0, 0 }, approval_state: 0,
-        });
-        app.messages.push(ChatMsg {
-            id: alloc_id(app), session_id: sid, kar_turn: 1, kind: MsgKind.AssistantText, provider: ProviderKind.Anthropic,
-            title: Span { 0, 0 },
-            body: app.put_txt("Inspected the Kar store reservation path and shell card seam. Updating the layout tokens and running the pure-K test suites next."),
-            meta: Span { 0, 0 }, delta_add: 0, delta_del: 0, timestamp: Span { 0, 0 }, expanded: false, approval_cmd: Span { 0, 0 }, approval_state: 0,
+            title: app.put_txt("已思考 3s"),
+            body: app.put_txt("核对 src/ui/shell.k 三栏布局与 src/ui/apps_panel.k 面板尺寸。"),
+            meta: app.put_txt("3s"), delta_add: 0, delta_del: 0, timestamp: Span { 0, 0 }, expanded: false, approval_cmd: Span { 0, 0 }, approval_state: 0,
         });
         app.messages.push(ChatMsg {
             id: alloc_id(app), session_id: sid, kar_turn: 1, kind: MsgKind.ToolRow, provider: ProviderKind.Anthropic,
@@ -522,28 +259,79 @@ fn apply_scene_preset(app: AppState&, preset: const u8[:], now_ms: i64) {
         });
         app.messages.push(ChatMsg {
             id: alloc_id(app), session_id: sid, kar_turn: 1, kind: MsgKind.ToolRow, provider: ProviderKind.Anthropic,
-            title: app.put_txt("Edited"), body: app.put_txt("src/theme.k"), meta: app.put_txt("+14"),
-            delta_add: 14, delta_del: 0, timestamp: Span { 0, 0 }, expanded: false, approval_cmd: Span { 0, 0 }, approval_state: 0,
-        });
-        app.messages.push(ChatMsg {
-            id: alloc_id(app), session_id: sid, kar_turn: 1, kind: MsgKind.SystemNote, provider: ProviderKind.OpenAI,
-            title: app.put_txt("Update from check  motion_ui_gpu_test"),
-            body: app.put_txt("The headless Metal checks cover keyboard navigation, split panes and responsive layouts."),
-            meta: app.put_txt("3:02 PM"), delta_add: 0, delta_del: 0, timestamp: Span { 0, 0 }, expanded: false, approval_cmd: Span { 0, 0 }, approval_state: 0,
+            title: app.put_txt("Edited"), body: app.put_txt("src/ui/apps_panel.k"), meta: app.put_txt("+42"),
+            delta_add: 42, delta_del: 6, timestamp: Span { 0, 0 }, expanded: false, approval_cmd: Span { 0, 0 }, approval_state: 0,
         });
         app.messages.push(ChatMsg {
             id: alloc_id(app), session_id: sid, kar_turn: 1, kind: MsgKind.AssistantText, provider: ProviderKind.Anthropic,
             title: Span { 0, 0 },
-            body: app.put_txt("Everything is verified and green. Ready to bundle and sign /Applications/Kwork.app?"),
-            meta: Span { 0, 0 }, delta_add: 0, delta_del: 0, timestamp: app.put_txt("3:02 PM"), expanded: false, approval_cmd: Span { 0, 0 }, approval_state: 0,
+            body: app.put_txt("已完成三栏纯 Grok Build 布局对齐：\n\n1. **左侧栏** `260px`（`#1c1c1c`），仅保留原生图标、新建聊天/自动化/自定义导航与筛选按钮。\n2. **中央主画布** `#181818`，底部输入框圆角 `20px`，仅保留 `规划新想法 ⇧Tab` 与 `多任务`。\n3. **右侧 Apps 面板** 支持 `变更 / 文件 / 终端 / 浏览器` 与全屏切换。"),
+            meta: Span { 0, 0 }, delta_add: 0, delta_del: 0, timestamp: app.put_txt("23:18"), expanded: false, approval_cmd: Span { 0, 0 }, approval_state: 0,
         });
-    } else if str_eq(preset, "settings_providers") {
+    } else if str_eq(preset, "apps_empty") {
+        app.apps_panel_open = true;
+        app.apps_tab = AppsTab.Empty;
+    } else if str_eq(preset, "apps_changes") || str_eq(preset, "diff_notes") || str_eq(preset, "review_all") {
+        apps_open_tab(app, AppsTab.Changes, now_ms);
+        if str_eq(preset, "review_all") {
+            let _ = handle_action(app, REVIEW_ALL, now_ms);
+            let deadline = clock_ns() + 5000000000;
+            while app.review.owner >= 0 && clock_ns() < deadline { let _ = poll_review(app); sleep_ms(3); }
+            stop_review(app);
+        }
+    } else if str_eq(preset, "apps_files") || str_eq(preset, "files_tree") || str_eq(preset, "code_light") {
+        if str_eq(preset, "code_light") { app.dark_mode = false; }
+        let _ = open_document(app, "src/ui/shell.k", 1, 1, now_ms);
+        apps_open_tab(app, AppsTab.Files, now_ms);
+        app.reduced_motion = true;
+    } else if str_eq(preset, "apps_terminal") || str_eq(preset, "terminal_idle") {
+        apps_open_tab(app, AppsTab.Terminal, now_ms);
+    } else if str_eq(preset, "apps_browser") || str_eq(preset, "browser") {
+        apps_open_tab(app, AppsTab.Browser, now_ms);
+    } else if str_eq(preset, "apps_fullscreen") {
+        apps_open_tab(app, AppsTab.Files, now_ms);
+        let _ = open_document(app, "src/ui/apps_panel.k", 1, 1, now_ms);
+        app.apps_fullscreen = true;
+    } else if str_eq(preset, "split_chat") || str_eq(preset, "chat_groups") {
+        app.split_layout = SplitLayout.SplitHorizontal;
+        let sid = alloc_id(app);
+        app.sessions.push(SessionInfo { id: sid, worktree_id: app.active_worktree_id, title: app.put_txt("Review"), .. });
+        let _ = set_chat_backend(app, sid, 5);
+        let _ = ensure_pane_tab(app, 1, PaneKind.Chat, "Review", ProviderKind.Ollama, sid, -1);
+        app.reduced_motion = true;
+    } else if str_eq(preset, "create_modal") {
+        app.create_modal_open = true;
+        app.create_from_tab = CreateFromTab.Smart;
+        editor_set(ED_CREATE_NAME, "Speed up checkout CI");
+        editor_set(ED_CREATE_PROMPT, "Add Anthropic & Ollama streaming verification tests");
+        app.active_editor_id = ED_CREATE_NAME;
+    } else if str_eq(preset, "editor_find") {
+        let _ = open_document(app, "src/syntax.k", 1, 1, now_ms);
+        let _ = find_action(app, ACT_FIND_REPLACE, now_ms);
+        editor_set(ED_FIND, "Grammar");
+        editor_set(ED_REPLACE, "Language");
+        refresh_find(app, 0);
+    } else if str_eq(preset, "composer_long") {
+        app.active_editor_id = ED_COMPOSER;
+        editor_set(ED_COMPOSER, "请检查以下行为，并给出复现步骤。\n\n1. 通过快捷键切换工作树\n2. 搜索并打开 @src/navigation.k\n3. 保留未提交的编辑\n4. 检查中文输入和撤销\n5. 运行测试");
+    } else if str_eq(preset, "palette_all") || str_eq(preset, "quick_open") || str_eq(preset, "jump") {
+        picker_open(app, if str_eq(preset, "jump") { Picker.Jump } else if str_eq(preset, "quick_open") { Picker.Files } else { Picker.All });
+        while index_step(app) {}
+        if app.picker == Picker.Files { editor_set(ED_SEARCH, "src ui"); }
+        picker_refresh(app);
+    } else if str_eq(preset, "customize") || str_eq(preset, "customize_mcps") || str_eq(preset, "customize_skills") || str_eq(preset, "customize_rules") {
+        app.top_view = TopView.Customize;
+        app.customize_tab = if str_eq(preset, "customize_mcps") { 1 } else if str_eq(preset, "customize_skills") { 2 } else if str_eq(preset, "customize_rules") { 4 } else { 0 };
+        customize_sync_rules(app);
+        app.active_editor_id = if app.customize_tab == 4 { ED_CUSTOMIZE_RULES } else { ED_NONE };
+    } else if str_eq(preset, "automations") {
+        app.top_view = TopView.Automations;
+        app.active_editor_id = ED_NONE;
+    } else if str_eq(preset, "settings") || str_eq(preset, "settings_providers") || str_eq(preset, "settings_appearance") {
         app.top_view = TopView.Settings;
-        app.settings_section = SettingsSection.Providers;
+        app.settings_section = if str_eq(preset, "settings_providers") { SettingsSection.Providers }
+            else if str_eq(preset, "settings_appearance") { SettingsSection.Appearance } else { SettingsSection.General };
         sync_provider_editors(app);
-    } else if str_eq(preset, "mobile_dark") {
-        app.top_view = TopView.Mobile;
-        if !app.companion_running { companion_toggle(app, now_ms); }
     }
 
     var tgt = build_motion_targets(app, now_ms);
@@ -557,10 +345,11 @@ fn sync_composer_anchors(app:AppState&,tree:kgpui::Tree&) -> bool {
         let r=element_rect(tree,VOICE_SETTINGS_BUTTON);
         if r.w>0 && r!=talk.option_anchor { talk.option_anchor=r; moved=true; }
     }
-    if mention_menu.open || composer_menu.open {
+    if mention_menu.open || composer_menu.open || slash_menu.open {
         let box=element_rect(tree,COMPOSER_BOX+app.focused_group);
         if box.w>0 && mention_menu.open && mention_menu.anchor!=box { mention_menu.anchor=box; moved=true; }
         if box.w>0 && composer_menu.open && composer_menu.anchor!=box { composer_menu.anchor=box; moved=true; }
+        if box.w>0 && slash_menu.open && slash_menu.anchor!=box { slash_menu.anchor=box; moved=true; }
     }
     if app.permission_menu_open {
         var r=element_rect(tree,COMPOSER_PLUS+app.focused_group);
@@ -581,6 +370,7 @@ fn sync_composer_anchors(app:AppState&,tree:kgpui::Tree&) -> bool {
 fn render_kwrok_frame(host: desktop::Host&, tree: kgpui::Tree&, ui_els: kgpui::Elements&,
                       scene: kgpui::Scene&, images: desktop::Images&, book: FontBook&,
                       app: AppState&, seconds: f64, font_scale: i64 = 1) -> bool {
+    render_pixel_scale = max(1.0, host.pixel_scale);
     let fonts = ui_fonts(book, font_scale);
     if app.top_view == TopView.Workspace && !group_visible(compute_effective_layout(app), app.focused_group) {
         app.focused_group = 0;
@@ -594,14 +384,6 @@ fn render_kwrok_frame(host: desktop::Host&, tree: kgpui::Tree&, ui_els: kgpui::E
     if app.review.options>=0 {
         let anchor=element_rect(tree,REVIEW_MENU_NODE+app.review.options);
         if anchor.w>0 { app.review.anchor=anchor; }
-    }
-    if app.create_tab_menu_open {
-        let button = element_rect(tree,NEW_TAB_NODE+app.create_tab_group);
-        if button.w > 0 { app.tab_menu_anchor = button; }
-        if !group_visible(compute_effective_layout(app),app.create_tab_group) {
-            picker_close(app);
-            restore_workspace_focus(app,app.motion.now_ms);
-        }
     }
     if app.model_menu_open && model_owner(app)!=app.model_menu.owner { close_popovers(app); }
     if app.permission_menu_open && model_owner(app)!=app.permission_owner { close_popovers(app); }
@@ -655,7 +437,6 @@ fn render_kwrok_frame(host: desktop::Host&, tree: kgpui::Tree&, ui_els: kgpui::E
             talk.reveal=false;
         }
     }
-    reveal_sidebar_worktree(app,tree);
     workspace_reveal(tree);
     reveal_settings_row(app,tree);
     reveal_flow_item(app,tree);
@@ -667,6 +448,24 @@ fn render_kwrok_frame(host: desktop::Host&, tree: kgpui::Tree&, ui_els: kgpui::E
     for g in 0..PANE_LIMIT {
         if previews[g].serial>=0 && element_rect(tree,70000700+g).w<=0 { release_preview(previews[g]); }
     }
+    if app.chat_scroll_to_end_mask != 0 {
+        for g in 0..PANE_LIMIT {
+            if (app.chat_scroll_to_end_mask & (1 << g)) != 0 {
+                let _ = scroll_handle_for_group(app, g).scroll_to_bottom(tree);
+            }
+        }
+        app.chat_scroll_to_end_mask = 0;
+    }
+    var off_bottom: i64 = 0;
+    if app.top_view == TopView.Workspace {
+        for g in 0..PANE_LIMIT {
+            let sc = scroll_handle_for_group(app, g);
+            if sc.scroll_node(tree) >= 0 && !sc.is_scrolled_to_end(tree, 84.0) {
+                off_bottom |= 1 << g;
+            }
+        }
+    }
+    app.chat_off_bottom_mask = off_bottom;
     app.hover_active = update_button_feedback(app,tree,ui_els,host.state);
     let th = active_theme(app.dark_mode);
     let ok_paint = ui_els.paint_elements_with(tree, host.state, scene, host.pixel_scale) { canvas, idx, node =>
@@ -693,12 +492,93 @@ fn ui_action(app:AppState&,act:i64,now:i64) -> bool {
     if act>=ACT_SET_PERM_BASE && act<ACT_SET_PERM_BASE+3 && !app.permission_menu_open { return false; }
     handle_action(app,act,now)
 }
+fn open_popover_panel(app: AppState&) -> i64 {
+    if app.palette_open || app.create_modal_open ||
+       app.remove_target >= 0 || app.file_view.open { return 0; }
+    if grok_pop_open() { return GROK_POP_NODE; }
+    if composer_menu.open { return COMPOSER_MENU; }
+    if slash_menu.open { return SLASH_MENU; }
+    if mention_menu.open { return MENTION_MENU; }
+    if app.model_menu_open { return MODEL_POPOVER; }
+    if app.permission_menu_open { return PERMISSION_POPOVER; }
+    if app.review.options >= 0 { return REVIEW_OPTIONS_PANEL; }
+    if talk.settings { return VOICE_OPTIONS; }
+    if term_menu.key != 0 { return TERM_MENU_NODE; }
+    0
+}
+
+fn open_popover_trigger(app: AppState&) -> i64 {
+    if grok_pop_open() {
+        let k = grok_pop.kind;
+        if k == GROK_POP_ACCOUNT { return SIDEBAR_TOOLS + 3; }
+        if k == GROK_POP_SIDEBAR { return SIDEBAR_TOOLS + 4; }
+        if k == GROK_POP_PROJECT { return COMPOSER_PROJECT_BTN + grok_pop.group; }
+        if k == GROK_POP_ENV { return COMPOSER_ENV_BTN + grok_pop.group; }
+        if k == GROK_POP_HEADER { return HEADER_MENU_NODE + grok_pop.group; }
+        return CHAT_OPTIONS_NODE + grok_pop.owner;
+    }
+    if composer_menu.open { return COMPOSER_PLUS + app.focused_group; }
+    if app.model_menu_open { return MODEL_BUTTON + app.focused_group; }
+    if app.permission_menu_open {
+        return if app.permission_from_plan { 9621 } else { COMPOSER_PLUS + app.focused_group };
+    }
+    if app.review.options >= 0 { return REVIEW_MENU_NODE + app.review.options; }
+    if talk.settings { return VOICE_SETTINGS_BUTTON; }
+    0
+}
+
+fn is_popover_backdrop_action(act: i64) -> bool {
+    act == ACT_CLOSE_POPOVERS || act == ACT_GROK_DISMISS || act == ACT_COMPOSER_DISMISS ||
+        act == VOICE_SETTINGS_CLOSE || act == FLOW_DISMISS
+}
+
+// 1-click seamless popover handoff (Grok Build Glass behavior):
+// Clicking outside an open popover directly onto another underlying interactive
+// button, tab, sidebar row, or editor closes the popover and routes the click
+// in one single frame, while clicking empty canvas or the popover's own trigger
+// simply dismisses/toggles the popover closed.
+fn route_popover_handoff(app: AppState&, host: desktop::Host&, tree: kgpui::Tree&,
+                         ui_els: kgpui::Elements&, book: FontBook&, font_scale: i64,
+                         events: const gfx::Event[:], now_ms: i64) -> bool {
+    let panel = open_popover_panel(app);
+    if panel <= 0 { return false; }
+    for e in events {
+        if e.kind != gfx::EVENT_MOUSE_BUTTON || e.button != gfx::MOUSE_LEFT || !e.down { continue; }
+        if hit_element_bounds(tree, panel, e.x, e.y) { return false; }
+        let trig = open_popover_trigger(app);
+        if trig > 0 && hit_element_bounds(tree, trig, e.x, e.y) { return false; }
+        var underlying_interactive = false;
+        var i = tree.targets.len;
+        while i > 0 {
+            i--;
+            let t = tree.targets[i];
+            if !t.enabled || !kgpui::inside(t.bounds, e.x, e.y) { continue; }
+            if tree.contains_target(panel, t.id) { continue; }
+            let act = ui_els.element_action(tree, t.id);
+            if is_popover_backdrop_action(act) { continue; }
+            if act > 0 || (t.id >= 9201 && t.id <= 9200 + ED_CUSTOMIZE_RULES) {
+                underlying_interactive = true;
+            }
+            break;
+        }
+        if !underlying_interactive { return false; }
+        app.motion.now_ms = now_ms;
+        if talk.settings { let _ = talk_menu_action(app, VOICE_SETTINGS_CLOSE, now_ms); }
+        else { close_popovers(app); }
+        let fonts = ui_fonts(book, font_scale);
+        let _ = host.render_view(tree, ui_els, fonts) { draft => build_root_ui(draft, app); };
+        return true;
+    }
+    false
+}
+
 fn active_choice_menu(app:AppState&) -> i64 {
     if jump_active(app) { return JUMP_PANEL; }
     if term_menu.key!=0 { return TERM_MENU_NODE; }
     if grok_pop_open() { return GROK_POP_NODE; }
     if app.file_view.open { return FILE_OVERLAY; }
     if mention_menu.open { return MENTION_MENU; }
+    if slash_menu.open { return SLASH_MENU; }
     if talk.settings { return VOICE_OPTIONS; }
     if composer_menu.open { return COMPOSER_MENU; }
     if app.permission_menu_open { return PERMISSION_POPOVER; }
@@ -710,7 +590,7 @@ fn active_choice_menu(app:AppState&) -> i64 {
 // topmost target, including disabled buttons, before starting a native drag.
 fn desktop_surface_open(app:AppState&) -> bool {
     active_choice_menu(app)==0 && !app.create_modal_open && app.remove_target<0 && !app.palette_open &&
-        !app.create_tab_menu_open && app.context_tab<=0 && app.review.options<0 && !app.floating_terminal_open &&
+        app.review.options<0 && !app.floating_terminal_open &&
         app.drag_target==DragTarget.None && app.tab_drag.phase==kgpui::DragPhase.Idle
 }
 fn desktop_background(tree:kgpui::Tree&,x:f32,y:f32,divider:i64) -> bool {
@@ -719,7 +599,7 @@ fn desktop_background(tree:kgpui::Tree&,x:f32,y:f32,divider:i64) -> bool {
         i--;
         let t=tree.targets[i];
         if !kgpui::inside(t.bounds,x,y) { continue; }
-        return t.enabled && (t.id==divider || t.id==SIDEBAR_ROOT || (t.id>=PANE_NODE && t.id<PANE_NODE+PANE_LIMIT));
+        return t.enabled && (t.id==divider || t.id==SIDEBAR_ROOT || t.id==APPS_PANEL_NODE || (t.id>=PANE_NODE && t.id<PANE_NODE+PANE_LIMIT));
     }
     true
 }
@@ -731,19 +611,8 @@ fn desktop_title_hit(app:AppState&,tree:kgpui::Tree&,x:f32,y:f32) -> bool {
     if !app.native_titlebar_active || x<80 || x>=app.viewport_w || y<0 || y>=HEADER_H ||
         !desktop_surface_open(app) || !desktop_background(tree,x,y,0) { return false; }
     if hit_element_bounds(tree,ID_DIV_LEFT,x,y,5.0) || hit_element_bounds(tree,ID_DIV_RIGHT,x,y,5.0) { return false; }
-    y<TABBAR_H || hit_element_bounds(tree,ID_TITLE_DRAG,x,y) ||
-        (app.top_view==TopView.Workspace && blank_home(app,compute_effective_layout(app)))
-}
-fn sidebar_pointer(tree:kgpui::Tree&,hover:i64,x:f32,y:f32) -> bool {
-    if tree.contains_target(SIDEBAR_ROOT,hover) { return true; }
-    // Disabled history arrows suppress KGPUI hover on their parent.
-    hover==0 && (kgpui::inside(element_rect(tree,9630),x,y) || kgpui::inside(element_rect(tree,9631),x,y))
-}
-fn transparent_sidebar_tool(tree:kgpui::Tree&,els:kgpui::Elements&,id:i64) -> bool {
-    if id<SIDEBAR_TOOLS+10 || id>SIDEBAR_TOOLS+14 { return false; }
-    let index=tree.ids.get(id);
-    guard index else { return false; }
-    els.records[index].element.alpha<=0.01
+    y<HEADER_H || hit_element_bounds(tree,ID_TITLE_DRAG,x,y) ||
+        (app.top_view==TopView.Workspace && is_home_empty(app,active_session_id(app)))
 }
 struct AxBinding { id:i64, action:i64 }
 fn published_press(actions:const AxBinding[:],id:i64,action:i64) -> bool {
@@ -764,6 +633,7 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
     if grok_pop_open() { return workspace_menu_events(app,tree,events,now_ms); }
     if app.file_view.open { return attachment_events(app,tree,events,now_ms); }
     if mention_menu.open { return mention_events(app,tree,events,now_ms); }
+    if slash_menu.open { return slash_events(app,tree,events,now_ms); }
     if composer_menu.open { return composer_menu_events(app,tree,events,now_ms); }
     if app.model_menu_open || app.permission_menu_open { return menu_events(app,tree,events,now_ms); }
     for e in events { if talk_key(app,e,now_ms) { return true; } }
@@ -792,14 +662,12 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
         if terminal_tool_event(app,tree,e,text_events,now_ms) { dirty=true; continue; }
         if web_design_event(app,tree,e,now_ms) { dirty=true; continue; }
         if inline_event(app,e,text_events.len==0,now_ms) { dirty=true; continue; }
-        let send_to_pty = app.pty_focused && active_pane_is_terminal(app) && !app.create_modal_open && !app.palette_open;
-        if app.palette_open && app.tab_customize && e.kind==gfx::EVENT_TEXT { continue; }
+        let send_to_pty = app.pty_focused && (app.floating_terminal_open || (app.apps_panel_open && app.apps_tab == AppsTab.Terminal)) && !app.create_modal_open && !app.palette_open;
         if e.kind==gfx::EVENT_MOUSE_BUTTON && e.button==gfx::MOUSE_RIGHT && e.down {
-            if chat_context(app,tree,e.x,e.y,now_ms) || attachment_context(app,tree,e.x,e.y,now_ms) ||
-               open_tab_context(app,tree,e.x,e.y) { dirty=true; }
+            if chat_context(app,tree,e.x,e.y,now_ms) || attachment_context(app,tree,e.x,e.y,now_ms) { dirty=true; }
             continue;
         }
-        if app.context_tab>0 || app.review.options>=0 {
+        if app.review.options>=0 {
             if e.kind==gfx::EVENT_FOCUS_LOST || (e.kind==gfx::EVENT_KEY && e.down) {
                 close_popovers(app);
                 dirty=true;
@@ -808,18 +676,9 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
         }
         if e.kind==gfx::EVENT_TEXT && (e.codepoint==99 || e.codepoint==67) && app.active_editor_id==ED_NONE &&
            !app.create_modal_open && !app.palette_open && !app.floating_terminal_open && app.top_view==TopView.Workspace &&
-           app.diff_annotating_line<0 && app.review.cursor>=0 && app.review.cursor<app.diff_lines.len {
-            let ti=find_tab_idx(app,active_tab_id_for_group(app,app.focused_group));
-            if ti>=0 && app.tabs[ti].kind==PaneKind.Diff {
-                if start_review_note(app,app.diff_lines[app.review.cursor]) { dirty=true; }
-                continue;
-            }
-        }
-        if e.kind==gfx::EVENT_TEXT && e.codepoint==47 && app.top_view==TopView.Workspace &&
-           !app.create_modal_open && !app.palette_open && !app.floating_terminal_open &&
-           app.active_editor_id==ED_NONE && active_tab_id_for_group(app,app.focused_group)<0 {
-            let _=handle_action(app,ACT_SEARCH_PANE+app.focused_group,now_ms);
-            dirty=true;
+           app.diff_annotating_line<0 && app.review.cursor>=0 && app.review.cursor<app.diff_lines.len &&
+           app.apps_panel_open && app.apps_tab==AppsTab.Changes {
+            if start_review_note(app,app.diff_lines[app.review.cursor]) { dirty=true; }
             continue;
         }
         if e.kind==gfx::EVENT_FOCUS_LOST && app.drag_target!=DragTarget.None {
@@ -895,7 +754,7 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
                 } else if divider_hit(app,tree,ID_DIV_RIGHT,e.x,e.y) {
                     app.drag_target = DragTarget.RightSidebar;
                     app.drag_start_x = e.x;
-                    app.drag_start_val = app.right_sidebar_width;
+                    app.drag_start_val = app.apps_panel_width;
                     dirty = true;
                 } else if start_cut_resize(app,tree,e.x,e.y,e.clicks) || start_shell_resize(app,tree,e.x,e.y,e.clicks) {
                     dirty=true;
@@ -918,10 +777,11 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
             let dx = e.x - app.drag_start_x;
             let dy = e.y - app.drag_start_y;
             if app.drag_target == DragTarget.LeftSidebar {
-                app.sidebar_width = clamp(app.drag_start_val + dx, 190.0, 400.0);
+                app.sidebar_width = clamp(app.drag_start_val + dx, SIDEBAR_MIN_W, SIDEBAR_MAX_W);
                 dirty = true;
             } else if app.drag_target == DragTarget.RightSidebar {
-                app.right_sidebar_width = clamp(app.drag_start_val - dx, 230.0, 460.0);
+                let max_r = max(320.0, app.viewport_w - app.sidebar_width - 360.0);
+                app.apps_panel_width = clamp(app.drag_start_val - dx, 320.0, max_r);
                 dirty = true;
             } else if app.drag_target==DragTarget.Picture {
                 scrub_picture(app,e.x);
@@ -960,9 +820,8 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
                     if !e.repeat && handle_action(app,ACT_PLAN_MODE,now_ms) { dirty=true; }
                     continue;
                 }
-                if ti>=0 && app.tabs[ti].kind==PaneKind.Diff {
+                if app.apps_panel_open && app.apps_tab==AppsTab.Changes {
                     let shift=(e.mods & gfx::MOD_SHIFT)!=0;
-
                     if sc==gfx::scancode("F7") && app.diff_annotating_line<0 {
                         if jump_change(app,if shift { -1 } else { 1 }) { dirty=true; }
                         continue;
@@ -977,19 +836,6 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
                     }
                 }
             }
-            if ctrl && !cmd && !alt && (e.mods & gfx::MOD_SHIFT)==0 && !send_to_pty &&
-               app.top_view==TopView.Workspace && !app.create_modal_open && !app.floating_terminal_open &&
-               (!app.palette_open || app.picker==Picker.NewTab) {
-                var slot:i64 = -1;
-                for n in 0..5 {
-                    if app.tab_keys[n]>0 && sc==gfx::scancode(str(app.tab_keys[n])) { slot=n; break; }
-                }
-                if slot>=0 {
-                    if !app.palette_open { app.create_tab_group=app.focused_group; }
-                    if handle_action(app,ACT_CREATE_TAB_KIND_BASE+slot,now_ms) { dirty=true; }
-                    continue;
-                }
-            }
             if app.review_doc>=0 && app.active_editor_id==ED_CODE && !cmd && !ctrl && sc!=gfx::scancode("Escape") { continue; }
             if !cmd && (sc == gfx::scancode("Up") || sc == gfx::scancode("Down")) && !app.palette_open && !send_to_pty {
                 let dir: i64 = if sc == gfx::scancode("Up") { -1 } else { 1 };
@@ -998,6 +844,7 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
                     app.editor_reveal = true; dirty = true; continue;
                 }
                 if app.active_editor_id == ED_COMPOSER && move_visual_line(ed_composer, tl_composer, dir, extend) { dirty = true; continue; }
+                if app.active_editor_id == ED_CUSTOMIZE_RULES && move_visual_line(ed_customize_rules, tl_customize_rules, dir, extend) { dirty = true; continue; }
             }
             if ctrl && sc == gfx::scancode("Tab") && !app.palette_open {
                 if cycle_tab(app,ACT_TAB_RECENT,now_ms) { dirty = true; }
@@ -1063,11 +910,16 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
                 continue;
             }
             if cmd && sc == gfx::scancode("N") {
-                if handle_action(app, ACT_OPEN_CREATE_MODAL, now_ms) { dirty = true; }
+                let next = if (e.mods & gfx::MOD_SHIFT) != 0 { ACT_OPEN_CREATE_MODAL } else { ACT_NEW_KAR_SESSION };
+                if handle_action(app, next, now_ms) { dirty = true; }
                 continue;
             }
             if cmd && sc == gfx::scancode("S") && app.active_editor_id == ED_CODE {
                 if handle_action(app, ACT_SAVE_CODE_FILE, now_ms) { dirty = true; }
+                continue;
+            }
+            if cmd && sc == gfx::scancode("S") && app.active_editor_id == ED_CUSTOMIZE_RULES {
+                if handle_action(app, ACT_CUSTOMIZE_SAVE_RULES, now_ms) { dirty = true; }
                 continue;
             }
             if cmd && !alt && !ctrl && (sc==gfx::scancode("L") || sc==gfx::scancode("R") || sc==gfx::scancode("[") || sc==gfx::scancode("]")) {
@@ -1077,7 +929,7 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
                 continue;
             }
             if cmd && sc == gfx::scancode("B") {
-                let act = if alt { ACT_BROWSER_RIGHT } else if (e.mods & gfx::MOD_SHIFT)!=0 { ACT_TOGGLE_RIGHT } else { ACT_TOGGLE_SIDEBAR };
+                let act = if alt || (e.mods & gfx::MOD_SHIFT) != 0 { ACT_APPS_TOGGLE } else { ACT_TOGGLE_SIDEBAR };
                 if handle_action(app, act, now_ms) { dirty = true; }
                 continue;
             }
@@ -1094,11 +946,9 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
                 continue;
             }
             if cmd && alt && sc==gfx::scancode("W") { if handle_action(app,ACT_CLOSE_EDITORS,now_ms) { dirty=true; } continue; }
-            if cmd && sc==gfx::scancode("5") { if handle_action(app,ACT_RESTORE_NESTED,now_ms) { dirty=true; } continue; }
             if cmd && sc == gfx::scancode("1") { if handle_action(app, ACT_SPLIT_SINGLE, now_ms) { dirty = true; } continue; }
             if cmd && sc == gfx::scancode("2") { if handle_action(app, ACT_SPLIT_H, now_ms) { dirty = true; } continue; }
             if cmd && sc == gfx::scancode("3") { if handle_action(app, ACT_SPLIT_V, now_ms) { dirty = true; } continue; }
-            if cmd && sc == gfx::scancode("4") { if handle_action(app, ACT_SPLIT_TRIPLE, now_ms) { dirty = true; } continue; }
 
             if !send_to_pty && cmd && !alt && (e.mods & gfx::MOD_SHIFT)==0 && sc==gfx::scancode("V") &&
                app.active_editor_id==ED_COMPOSER && (e.repeat || file_paste(app,now_ms)) {
@@ -1131,9 +981,11 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
                 continue;
             }
 
-            // Command Palette Up/Down keyboard navigation
-            if app.palette_open && app.tab_customize {
-                if sc==gfx::scancode("Return") { let _=handle_action(app,ACT_TAB_CUSTOMIZE,now_ms); dirty=true; }
+            // Command Palette Up/Down & Left/Right tab keyboard navigation
+            if app.palette_open && app.picker == Picker.All && ed_search.text.len == 0 && (sc == gfx::scancode("Left") || sc == gfx::scancode("Right")) {
+                let next_tab = (app.palette_tab + (if sc == gfx::scancode("Right") { 1 } else { 2 })) % 3;
+                let _ = handle_action(app, ACT_PALETTE_TAB_BASE + next_tab, now_ms);
+                dirty = true;
                 continue;
             }
             if app.palette_open && (sc == gfx::scancode("Up") || sc == gfx::scancode("Down")) {
@@ -1187,6 +1039,14 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
                         text_events.clear();
                     }
                     if ed_code.insert_text(if app.documents[app.editor_doc].crlf { "\r\n" } else { "\n" }) { code_changed(app); dirty = true; }
+                    continue;
+                }
+                if app.active_editor_id == ED_CUSTOMIZE_RULES && !ed_customize_rules.composing && !cmd && !ctrl {
+                    if text_events.len > 0 {
+                        if editor_edit_events(ED_CUSTOMIZE_RULES, text_events) { app.customize_rules_dirty = true; }
+                        text_events.clear();
+                    }
+                    if ed_customize_rules.insert_text("\n") { app.customize_rules_dirty = true; dirty = true; }
                     continue;
                 }
                 if app.active_editor_id==ED_COMPOSER && app.top_view==TopView.Workspace && !send_to_pty {
@@ -1265,9 +1125,21 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
                         let _=mention_show(app,now_ms);
                         break;
                     }
+                    if e.kind == gfx::EVENT_TEXT && e.codepoint == 47 {
+                        let _=slash_show(app,now_ms);
+                        break;
+                    }
                 }
             }
             if app.active_editor_id == ED_SEARCH && app.palette_open { picker_refresh(app); }
+            if app.active_editor_id == ED_CUSTOMIZE_RULES { app.customize_rules_dirty = true; }
+            if app.active_editor_id == ED_WEB_FIND {
+                let wi = current_web(app);
+                if wi >= 0 {
+                    if ed_web_find.text.len == 0 { app.web_tabs[wi].found = 0; }
+                    else if !ed_web_find.composing { let _ = web_find_text(app.web_tabs[wi], ed_web_find.text, false); }
+                }
+            }
             dirty = true;
         }
     }
@@ -1297,16 +1169,14 @@ fn run_headless_screenshot(preset: const u8[:], out_path: const u8[:], w: i64 = 
     app.native_titlebar_active = true;
     init_editors();
     hydrate_real_workspace(app, 1000, false);
-    init_motion(app.motion, app.sidebar_open, app.sidebar_width, app.right_sidebar_open, app.right_sidebar_width);
+    init_motion(app.motion, app.sidebar_open, app.sidebar_width, app.apps_panel_open, app.apps_panel_width);
     apply_scene_preset(app, preset, 1000);
     let deadline=clock_ns()+15000000000;
     let _=poll_pictures(app,images);
     while app.picture_job.key!=0 && clock_ns()<deadline { sleep_ms(4); let _=poll_pictures(app,images); }
     if str_eq(preset,"editor_conflict") {
-        // Screenshot-only unsaved buffer, compared against the real file.
         app.auto_save = false;
         app.sidebar_open = false;
-        app.right_sidebar_open = false;
         app.zh_locale = true;
         let _ = open_document(app,"src/syntax.k",10,1,1000);
         if app.editor_doc < 0 { return 1; }
@@ -1315,9 +1185,6 @@ fn run_headless_screenshot(preset: const u8[:], out_path: const u8[:], w: i64 = 
         app.documents[app.editor_doc].state = DiskState.Conflict;
         replace_bytes(app.documents[app.editor_doc].disk,app.editor_original);
         let _ = disk_action(app,ACT_COMPARE_DISK,1000);
-    }
-    if str_eq(preset,"terminal_pair") || str_eq(preset,"terminal_stack") {
-        for _ in 0..60 { let _ = poll_terminals(app); sleep_ms(15); }
     }
 
     var tree = kgpui::Tree { .. };
@@ -1337,18 +1204,6 @@ fn run_headless_screenshot(preset: const u8[:], out_path: const u8[:], w: i64 = 
             return 1;
         }
         let _ = reveal_document(app,tree);
-        if str_eq(preset,"tab_hint") || str_eq(preset,"tab_menu") {
-            for tab in app.tabs {
-                if tab.kind==PaneKind.Editor && tab.id!=app.active_tab_g0 && tab.worktree_id==app.active_worktree_id {
-                    let rect=element_rect(tree,TAB_NODE+tab.id);
-                    if rect.w>0 {
-                        if str_eq(preset,"tab_menu") { let _=open_tab_context(app,tree,rect.x+16,rect.y+22); }
-                        else { let _=step_tab_hint(app,tree,rect.x+8,rect.y+8,1000+f*500,false); }
-                        break;
-                    }
-                }
-            }
-        }
     }
 
     let pixels = gfx::read_pixels(gfx::screen());
@@ -1389,7 +1244,7 @@ fn run_headless_smoke() -> i32 {
     app.native_titlebar_active = true;
     init_editors();
     hydrate_real_workspace(app, 1000, false);
-    init_motion(app.motion, app.sidebar_open, app.sidebar_width, app.right_sidebar_open, app.right_sidebar_width);
+    init_motion(app.motion, app.sidebar_open, app.sidebar_width, app.apps_panel_open, app.apps_panel_width);
 
     var tree = kgpui::Tree { .. };
     var ui_els = kgpui::Elements { .. };
@@ -1397,7 +1252,7 @@ fn run_headless_smoke() -> i32 {
     let fonts = ui_fonts(book);
     let _ = host.render_view(tree, ui_els, fonts) { draft => build_root_ui(draft, app); };
 
-    let scenes = ["workspace_dark", "split_terminal", "diff_notes", "create_modal", "settings_providers", "mobile_dark", "workspace_light", "zh_dark", "quick_open", "jump", "composer_long", "split_files", "files_tree", "code_light", "editor_find", "editor_settings", "nested", "nested_light", "nested_menu", "empty_split", "pane_picker", "terminal_idle", "browser", "browser_split", "new_tab", "tab_search", "tab_actions", "review_all", "review_split", "review_options", "review_send"];
+    let scenes = ["build_dark", "build_light", "build_en", "chat_active", "apps_empty", "apps_changes", "apps_files", "apps_terminal", "apps_browser", "apps_fullscreen", "split_chat", "create_modal", "settings", "settings_providers", "settings_appearance", "customize", "customize_mcps", "customize_skills", "customize_rules", "automations", "palette_all", "quick_open", "jump", "composer_long", "code_light", "editor_find", "review_all"];
     var dark_sum: i64 = 0;
     var light_sum: i64 = 0;
     var sem = kgpui::Semantics { .. };
@@ -1418,43 +1273,49 @@ fn run_headless_smoke() -> i32 {
         var i: i64 = 0;
         while i < px.len { sum += px[i]; i += 64; }
         if sum <= 0 { out_line(str("FAIL: blank framebuffer on ", s)); return 1; }
-        if str_eq(s, "workspace_dark") { dark_sum = sum; }
-        if str_eq(s, "workspace_light") { light_sum = sum; }
+        if str_eq(s, "build_dark") { dark_sum = sum; }
+        if str_eq(s, "build_light") { light_sum = sum; }
         out_line(str("PASS smoke [", s, "]: ", ui_els.records.len, " elements, ", sem.nodes.len, " ax_nodes, luma_sample=", sum));
     }
 
-    // Verify zero frame failures across RightTab.Files (with directories!), Search, Ports, Split Diff, Code Editor, Tasks, Automations, Worktrees, Popovers & Palette!
-    apply_scene_preset(app, "workspace_dark", 3000);
+    // Verify pure Grok Build interactive states: Right Apps Panel, Customize 7 tabs, Automations, Settings, Popovers, Palette 3 tabs!
+    apply_scene_preset(app, "build_dark", 3000);
     let extra_acts = [
-        ACT_RIGHT_TAB_BASE + 1, // Files (tests directory rows!)
-        ACT_RIGHT_TAB_BASE + 2, // Search
-        ACT_RIGHT_TAB_BASE + 3, // Ports
-        ACT_RIGHT_TAB_BASE + 0, // Changes
-        ACT_CREATE_TAB_KIND_BASE + 2, // Diff
-        ACT_DIFF_TOGGLE_MODE,   // Side-by-Side Split Diff!
-        ACT_CREATE_TAB_KIND_BASE + 3, // file picker
+        ACT_APPS_TOGGLE,
+        ACT_APPS_SELECT_BASE + 1,
+        ACT_DIFF_TOGGLE_MODE,
+        ACT_APPS_SELECT_BASE + 2,
+        ACT_APPS_SELECT_BASE + 3,
+        ACT_APPS_SELECT_BASE + 4,
+        ACT_APPS_FULLSCREEN,
+        ACT_APPS_FULLSCREEN,
+        ACT_APPS_TOGGLE,
+        ACT_TOGGLE_PERM_MENU,
+        ACT_TOGGLE_MODEL_MENU,
+        ACT_OPEN_PALETTE,
+        ACT_PALETTE_TAB_BASE + 1,
+        ACT_PALETTE_TAB_BASE + 2,
+        ACT_PALETTE_TAB_BASE + 0,
         ACT_CLOSE_MODALS,
-        ACT_SELECT_SESS_BASE+active_session_id(app),
-        ACT_TOGGLE_PERM_MENU,   // Permission popover
-        ACT_TOGGLE_MODEL_MENU,  // Model popover
-        ACT_OPEN_PALETTE,       // Command palette
-        ACT_CLOSE_MODALS,
-        ACT_NAV_TASKS,
-        ACT_TASK_SECTION,
-        ACT_TASK_SECTION + 2,
-        ACT_TASK_SECTION + 1,
         ACT_NAV_AUTOMATIONS,
-        ACT_NAV_WORKTREES,
+        ACT_NAV_CUSTOMIZE,
+        ACT_CUSTOMIZE_TAB_BASE + 1,
+        ACT_CUSTOMIZE_TAB_BASE + 2,
+        ACT_CUSTOMIZE_TAB_BASE + 3,
+        ACT_CUSTOMIZE_TAB_BASE + 4,
+        ACT_CUSTOMIZE_TAB_BASE + 5,
+        ACT_CUSTOMIZE_TAB_BASE + 6,
+        ACT_CUSTOMIZE_TAB_BASE + 0,
+        ACT_NAV_SETTINGS,
         ACT_NAV_WORKSPACE,
     ];
     for act in extra_acts {
         if !handle_action(app, act, 3100) { out_line(str("FAIL ignored action ",act)); return 1; }
         if (act == ACT_TOGGLE_PERM_MENU && !app.permission_menu_open) ||
            (act == ACT_TOGGLE_MODEL_MENU && !app.model_menu_open) ||
-           (act == ACT_NAV_TASKS && app.top_view != TopView.Tasks) ||
-           (act >= ACT_TASK_SECTION && act < ACT_TASK_SECTION+3 && app.task_section != act-ACT_TASK_SECTION) ||
            (act == ACT_NAV_AUTOMATIONS && app.top_view != TopView.Automations) ||
-           (act == ACT_NAV_WORKTREES && app.top_view != TopView.Worktrees) ||
+           (act == ACT_NAV_CUSTOMIZE && app.top_view != TopView.Customize) ||
+           (act == ACT_NAV_SETTINGS && app.top_view != TopView.Settings) ||
            (act == ACT_OPEN_PALETTE && !app.palette_open) {
             out_line(str("FAIL unexpected state after action ",act)); return 1;
         }
@@ -1491,6 +1352,9 @@ fn run_headless_smoke() -> i32 {
         if app.palette_open || app.active_editor_id != ED_CODE || !str_eq(app.txt(app.editor_file_path),"src/navigation.k") {
             out_line("FAIL open editor by location"); return 1;
         }
+        var open_tgt = build_motion_targets(app, 3330);
+        open_tgt.reduced_motion = true;
+        let _ = step_motion(app.motion, open_tgt, 3330);
         for _ in 0..3 {
             if !host.begin_frame(tree,[]) || !render_kwrok_frame(host,tree,ui_els,scene,images,book,app,0.85) { return 1; }
             let _ = reveal_document(app,tree);
@@ -1568,8 +1432,8 @@ fn run_headless_smoke() -> i32 {
 }
 
 fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[:] = "") -> i32 {
-    if !live_host.open("Kwork", init_w, init_h, false) {
-        out_line("error: failed to open Kwork Metal window");
+    if !live_host.open("Grok Build", init_w, init_h, false) {
+        out_line("error: failed to open Grok Build Metal window");
         return 1;
     }
     defer live_host.close(live_images);
@@ -1591,9 +1455,9 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
     live_app.viewport_h = max(480.0, dim0.y / live_dpr);
     init_editors();
     if !load_default_state(live_app) {
-        live_app.right_sidebar_open=false;
-        live_app.show_status_bar=false;
-        live_app.zh_locale=true;
+        live_app.apps_panel_open = false;
+        live_app.sidebar_width = SIDEBAR_DEFAULT_W;
+        live_app.zh_locale = true;
     }
 
     // Configure true native macOS unified borderless titlebar + NSAppearance + minimum size!
@@ -1635,7 +1499,7 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
         apply_scene_preset(live_app, init_preset, 0);
         macos_sync_appearance(live_app.dark_mode);
     }
-    init_motion(live_app.motion, live_app.sidebar_open, live_app.sidebar_width, live_app.right_sidebar_open, live_app.right_sidebar_width);
+    init_motion(live_app.motion, live_app.sidebar_open, live_app.sidebar_width, live_app.apps_panel_open, live_app.apps_panel_width);
     var initial_motion = build_motion_targets(live_app,0);
     initial_motion.reduced_motion = true;
     let _ = step_motion(live_app.motion,initial_motion,0);
@@ -1729,7 +1593,7 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
                         }
                     },
                     Focus => {
-                        if nid >= 9201 && nid <= 9200+ED_TERM_FIND {
+                        if nid >= 9201 && nid <= 9200+ED_CUSTOMIZE_RULES {
                             if !tree_field_visible(live_app,nid-9200) || live_app.remove_target>=0 || live_app.permission_menu_open || (live_app.model_menu_open!=(nid==9217)) { continue; }
                             live_app.active_editor_id = nid - 9200;
                             live_app.pty_focused = false;
@@ -1738,11 +1602,12 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
                         need_rebuild = true;
                     },
                     Value => {
-                        if nid >= 9201 && nid <= 9200+ED_TERM_FIND && req.start >= 0 && req.end >= req.start && req.end <= ax_bytes.len {
+                        if nid >= 9201 && nid <= 9200+ED_CUSTOMIZE_RULES && req.start >= 0 && req.end >= req.start && req.end <= ax_bytes.len {
                             let ed_id = nid - 9200;
                             let val = ax_bytes[req.start..req.end];
                             if !tree_field_visible(live_app,ed_id) || live_app.remove_target>=0 || live_app.permission_menu_open || (live_app.model_menu_open!=(ed_id==ED_MODEL_FILTER)) { continue; }
                             editor_set(ed_id, val);
+                            if ed_id == ED_CUSTOMIZE_RULES { live_app.customize_rules_dirty = true; }
                             if live_app.flow.invalid==ed_id { live_app.flow.invalid=ED_NONE; }
                             if ed_id==ED_MODEL_FILTER { rebuild_model_rows(live_app); }
                             if ed_id==ED_SEARCH && tree_choice_open(live_app) { tree_refresh_rows(live_app); }
@@ -1785,6 +1650,11 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
 
         let prev_hover = live_host.state.hover;
         let prev_cap = live_host.state.capture;
+        if active_events.len > 0 {
+            if route_popover_handoff(live_app, live_host, live_tree, live_ui_els, live_book, live_font_scale, active_events, now_ms) {
+                need_rebuild = true;
+            }
+        }
         let choice=active_choice_menu(live_app);
         if choice!=0 {
             // The menu owns key navigation and wheel input. Do not also
@@ -1799,9 +1669,6 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
             for e in active_events { if !inline_route(live_app,e) { routed.push(e); } }
             let _=live_host.route_frame(live_tree,[],routed);
         } else { let _=live_host.route_frame(live_tree,[],active_events); }
-        // A press on a still transparent tool must not activate on release
-        // as the hover animation catches up. Keyboard and AX stay available.
-        if transparent_sidebar_tool(live_tree,live_ui_els,live_host.state.capture) { live_host.state.capture=0; }
         if live_host.state.hover != prev_hover || live_host.state.capture != prev_cap { need_rebuild = true; }
 
         live_app.review.open_line=false;
@@ -1822,7 +1689,6 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
         }
         for id in live_host.actions {
             if dragging_tab || (id==COMPOSER_PLUS+live_app.focused_group && composer_menu.open) { continue; }
-            if !live_host.state.keyboard && transparent_sidebar_tool(live_tree,live_ui_els,id) { continue; }
             let act = live_ui_els.element_action(live_tree, id);
             if act > 0 {
                 had_action_click = true;
@@ -1838,12 +1704,8 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
         if scroll_selection(live_app,live_tree,now_ms) { need_rebuild=true; }
         let focused=gfx::focused();
         if live_app.window_focused!=focused { live_app.window_focused=focused; need_rebuild=true; place_buttons=true; }
-        var dismiss_hint=live_host.state.capture>0 || !focused;
-        for event in active_events {
-            if event.kind==gfx::EVENT_KEY || event.kind==gfx::EVENT_MOUSE_BUTTON || event.kind==gfx::EVENT_FOCUS_LOST { dismiss_hint=true; }
-        }
-        if step_tab_hint(live_app,live_tree,live_host.pointer.x,live_host.pointer.y,now_ms,dismiss_hint,live_host.state.hover,live_ui_els.element_action(live_tree,live_host.state.hover)) { need_rebuild=true; }
-        if live_app.palette_open && (live_app.picker == Picker.NewTab || live_app.picker == Picker.Pane || live_app.picker == Picker.Files || live_app.picker == Picker.Mention || live_app.picker == Picker.All) && index_step(live_app) {
+        if step_tab_hint(live_app, live_tree, live_ui_els, live_host.state, now_ms) { need_rebuild = true; }
+        if live_app.palette_open && (live_app.picker == Picker.Files || live_app.picker == Picker.Mention || live_app.picker == Picker.All) && index_step(live_app) {
             picker_refresh(live_app, live_app.pick_moved);
             need_rebuild = true;
         }
@@ -1861,10 +1723,17 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
         if inline_hover(live_app,live_tree,live_host.pointer.x,live_host.pointer.y,now_ms) { need_rebuild=true; }
         if attachment_tick(live_app,live_tree,live_host.pointer.x,live_host.pointer.y,live_host.state.focus,now_ms) { need_rebuild=true; }
         if mention_tick(live_app,now_ms) { need_rebuild=true; }
+        if slash_tick(live_app,now_ms) { need_rebuild=true; }
+        if live_app.speaking_msg_id >= 0 && !voice_speaking() { live_app.speaking_msg_id = -1; need_rebuild = true; }
         if poll_checkouts(live_app,now_ms) { need_rebuild=true; }
+        if orch_sync_workers(live_app, now_ms) { need_rebuild = true; }
         let pty_dirty = poll_terminals(live_app);
         let ai_dirty = poll_ai_stream(live_app, now_ms);
         if poll_automations(live_app,now_ms,time_ns()/1000000000) { need_rebuild=true; }
+        if now_ms - live_app.last_event_poll_ms >= 5000 {
+            live_app.last_event_poll_ms = now_ms;
+            if poll_event_rules(live_app, now_ms) > 0 { need_rebuild = true; }
+        }
         if pty_dirty || ai_dirty { need_rebuild = true; }
         companion_poll_once(live_app);
 
@@ -1889,12 +1758,6 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
 
         let hot_chat=if focused && choice==0 { sidebar_session_at(live_tree,live_host.state.hover) } else { -1 };
         if live_app.sidebar_hover_session!=hot_chat { live_app.sidebar_hover_session=hot_chat; need_rebuild=true; }
-        let tools=focused && (sidebar_pointer(live_tree,live_host.state.hover,live_host.pointer.x,live_host.pointer.y) ||
-            (live_host.state.keyboard && (live_tree.contains_target(PROJECT_TOOLS,live_host.state.focus) ||
-            live_tree.contains_target(SIDEBAR_FOOT_TOOLS,live_host.state.focus))));
-        let old_tools=live_app.motion.project_tools.strength;
-        if button_sample(live_app.motion.project_tools,tools,now_ms,live_app.reduced_motion) ||
-            old_tools!=live_app.motion.project_tools.strength { need_rebuild=true; }
         if !focused {
             if talk.phase==SPEECH_PENDING && (talk.long_press || talk.push_key) {
                 if talk_action(live_app,DICTATE_DISCARD,now_ms) { need_rebuild=true; }
@@ -1948,6 +1811,7 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
         // Publish crisp macOS Accessibility snapshot once layout settles (or immediately on non-animated changes)!
         if ax_dirty && ((!spring_active && (!live_app.file_view.open || live_app.file_view.motion.value>=0.99) &&
             (!grok_pop_open() || grok_pop.motion.value>=0.99) && (!mention_menu.open || mention_menu.motion.value>=0.99) &&
+            (!slash_menu.open || slash_menu.motion.value>=0.99) &&
             (!composer_menu.open || composer_menu.motion.value>=0.99) && (!talk.settings || talk.options.value>=0.99)) || ax_host.root==0) {
             if live_app.active_editor_id > 0 { live_host.state.focus = 9200 + live_app.active_editor_id; }
             if live_ui_els.describe_elements(live_tree, live_host.state, ax_sem) {

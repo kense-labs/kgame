@@ -4,9 +4,11 @@ import kgpui.desktop;
 import math;
 import std;
 
+let REVIEW_OPTIONS_PANEL: i64 = 9488;
+
 fn review_options(ui:kgpui::Elements&, parent:i64, app:AppState&, th:Theme) {
     let zh=app.zh_locale;
-    let p=app.motion.cur_create_tab_pop;
+    let p=app.motion.cur_review_pop;
     let anchor=app.review.anchor;
     let x=clamp(anchor.x+anchor.w-232,8.0,max(8.0,app.viewport_w-240.0));
     let y=clamp(anchor.y+anchor.h+6.0,8.0,max(8.0,app.viewport_h-229.0));
@@ -14,8 +16,9 @@ fn review_options(ui:kgpui::Elements&, parent:i64, app:AppState&, th:Theme) {
         tr(zh,"自动换行","Word wrap"),tr(zh,"折叠未更改的行","Collapse context"),tr(zh,"刷新变更","Refresh changes")];
     let acts=[ACT_DIFF_TOGGLE_MODE,REVIEW_LINES_OPTION,REVIEW_SPACES,REVIEW_WRAP,REVIEW_COLLAPSE,ACT_GIT_REFRESH];
     let enabled=[app.diff_side_by_side,app.review.numbers,app.review.spaces,app.review.wrap,app.review.collapse,false];
-    let _=ui.container(parent,kgpui::div(uid()).absolute().left(x).top(y-4*(1-p)).w(232).flex_col().p(6)
-        .bg(th.popover).border_1().border_color(th.border).rounded(10).shadow_lg().opacity(p).track_pointer(),"Diff options") { u,card =>
+    let _=ui.container(parent,kgpui::div(REVIEW_OPTIONS_PANEL).absolute().left(x).top(y-3*(1-p)).w(232).flex_col().p(6)
+        .bg(th.popover).border_1().border_color(th.border).rounded(12).shadow_lg().opacity(p)
+        .centered_scale(if app.reduced_motion { 1.0 } else { 0.98 + 0.02 * p }).track_pointer(),"Diff options") { u,card =>
         for i in labels.len {
             if i==5 { let _=u.child(card,kgpui::div(uid()).h(1).w_full().my(4).bg(th.border_subtle)); }
             let _=u.container(card,kgpui::div(uid()).flex_row().items_center().gap(8).h(33).w_full().px(9).rounded(8)
@@ -89,9 +92,9 @@ fn review_tools(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32,
         let start=app.diff_page*DIFF_PAGE_SIZE;
         let end=min(app.diff_lines.len,start+DIFF_PAGE_SIZE);
         let _=ui.container(parent,kgpui::div(uid()).flex_row().items_center().justify_end().gap(6).px(8).h(28).w_full().flex_shrink_0()) { u,row =>
-            let _=el_icon_btn(u,row,ICON_ARROW_LEFT,th,if start>0 { review_action(g,REVIEW_OPTION,ACT_DIFF_PREV) } else { 0 },false,22,12,"Previous page");
+            let _=el_icon_btn(u,row,ICON_ARROW_UP,th,if start>0 { review_action(g,REVIEW_OPTION,ACT_DIFF_PREV) } else { 0 },false,22,12,"Previous page");
             let _=el_nowrap(u,row,str(start+1,"–",end," / ",app.diff_lines.len),11,th.ink_muted);
-            let _=el_icon_btn(u,row,ICON_ARROW_RIGHT,th,if end<app.diff_lines.len { review_action(g,REVIEW_OPTION,ACT_DIFF_NEXT) } else { 0 },false,22,12,"Next page");
+            let _=el_icon_btn(u,row,ICON_ARROW_DOWN,th,if end<app.diff_lines.len { review_action(g,REVIEW_OPTION,ACT_DIFF_NEXT) } else { 0 },false,22,12,"Next page");
         };
     }
 }
@@ -168,9 +171,9 @@ fn part_title(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,w:f32,g:i64,
             if f.deletions>0 { let _=el_nowrap(u,head,str("−",f.deletions),11,th.git_deleted,500); }
         }
         if app.review.all && p.end-p.start>REVIEW_LINES {
-            let _=el_icon_btn(u,head,ICON_ARROW_LEFT,th,if p.page>0 { review_action(g,REVIEW_UP,n) } else { 0 },false,20,11,"Previous lines");
+            let _=el_icon_btn(u,head,ICON_ARROW_UP,th,if p.page>0 { review_action(g,REVIEW_UP,n) } else { 0 },false,20,11,"Previous lines");
             let _=el_nowrap(u,head,str(p.page+1,"/",(p.end-p.start+REVIEW_LINES-1)/REVIEW_LINES),11,th.ink_muted);
-            let _=el_icon_btn(u,head,ICON_ARROW_RIGHT,th,if p.start+(p.page+1)*REVIEW_LINES<p.end { review_action(g,REVIEW_DOWN,n) } else { 0 },false,20,11,"Next lines");
+            let _=el_icon_btn(u,head,ICON_ARROW_DOWN,th,if p.start+(p.page+1)*REVIEW_LINES<p.end { review_action(g,REVIEW_DOWN,n) } else { 0 },false,20,11,"Next lines");
         }
         if f.status_code!='D' {
             if web_html(path) && document_path_ok(active_worktree_dir(app),path) {
@@ -296,14 +299,21 @@ fn review_cell_line(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,w:f32,
         .bg(bg).hover(lerp_rgba(bg,th.ink_primary,0.05)).pressed(lerp_rgba(bg,th.codex_accent,0.12)).on_click(action).aria_selected(selected);
     if selected || (i==app.review.cursor && !review_selection_current(app,g) && app.diff_annotating_line<0) {
         cell=cell.pl(4).border_l_2().border_color(th.codex_accent);
-    } else if pinned { cell=cell.pl(4).border_l_2().border_color(th.codex_accent_border); }
+    } else if pinned {
+        cell=cell.pl(4).border_l_2().border_color(th.codex_accent_border);
+    } else if add {
+        cell=cell.pl(4).border_l_2().border_color(c_rgba(0x41b45d, 0.65));
+    } else if del {
+        cell=cell.pl(4).border_l_2().border_color(c_rgba(0xdf4047, 0.65));
+    }
     let _=ui.container(parent,cell,label) { u,box =>
         if app.review.numbers {
             if side<=0 { review_number(u,box,th,dl.old_line,selected && left,if both { review_row_action(app,g,i,1) } else { 0 },true); }
             if side>=0 { review_number(u,box,th,dl.new_line,selected && !left,if both { review_row_action(app,g,i,0) } else { 0 }); }
         }
         let button=u.child(box,kgpui::div(note).w(18).h(21).flex_shrink_0().on_click(note).accessible(kgpui::Role.Button));
-        let target:u8[>..]=if chosen { review_range_label(app.review.selection.anchor) } else { str(label) };
+        let multi_sel=chosen && review_last(app.review.selection.anchor)>app.review.selection.anchor.line_num;
+        let target:u8[>..]=if multi_sel { review_range_label(app.review.selection.anchor) } else { str(label) };
         let _=u.aria_label(button,str(tr(app.zh_locale,"添加批注 · ","Add note · "),target));
         let _=paint_index.insert(note,paint_slots.len);
         paint_slots.push(PaintSlot {note,PAINT_GUTTER,note,action,if add { 1 } else if del { -1 } else { 0 },0,ink,th.codex_accent,0,0});
@@ -449,4 +459,5 @@ fn build_review(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,w:f32,g:i6
             build_review_selection_bar(u,root,app,th,w,g);
         }
     };
+    chat_end(g);
 }

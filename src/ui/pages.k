@@ -1,37 +1,33 @@
 namespace kwrok;
 import kgpui;
 import std;
-import src.ui.tasks;
+
+// Pure Grok Build (Molten / Glass) Full-Page Settings Mode + Clean Cover Page Headers.
+// Zero Orca Tasks/Worktrees/Mobile pages. Zero floating Orca modal frame.
 
 fn build_page_header(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, eff: EffectiveLayout,
                      title: const u8[:], subtitle: const u8[:]) {
-    let pl_inset: f32 = if eff.traffic_in_center { 80.0 } else { 14.0 };
+    let pl_inset: f32 = if eff.traffic_in_center { 76.0 } else { 14.0 };
     let _ = ui.container(parent, kgpui::div(if eff.traffic_in_center { ID_TITLE_DRAG } else { uid() })
-        .flex_row().items_center().justify_between().w_full().h(TABBAR_H).pl(pl_inset).pr(12).gap(8).flex_shrink_0().overflow_hidden()
-        .bg(th.bg_background).border_b_1().border_color(th.strip_border)) { u, hdr =>
-        let _ = u.container(hdr, kgpui::div(uid()).flex_row().items_center().gap(8).flex_1().min_w(0)) { u2, l =>
-            if eff.left_w < 4.0 && (app.top_view!=TopView.Tasks || app.viewport_w>=720) {
-                let _ = el_icon_btn(u2, l, ICON_SIDEBAR_LEFT, th, ACT_TOGGLE_SIDEBAR, false, 24, 15, "Toggle Left Sidebar");
+        .flex_row().items_center().justify_between().w_full().h(HEADER_H).pl(pl_inset).pr(12).gap(8).flex_shrink_0().overflow_hidden()
+        .bg(th.bg_canvas)) { u, hdr =>
+        let _ = u.container(hdr, kgpui::div(uid()).flex_row().items_center().gap(6).flex_1().min_w(0)) { u2, l =>
+            if eff.left_w < 4.0 {
+                let _ = el_icon_btn(u2, l, ICON_SIDEBAR_LEFT, th, ACT_TOGGLE_SIDEBAR, false, 28, 14, "Toggle Left Sidebar");
             }
-            let _ = el_icon_btn(u2, l, ICON_CLOSE, th, ACT_NAV_WORKSPACE, false, 24, 12, "Close Page");
-            let _ = el_nowrap(u2, l, title, FS_BODY, th.ink_primary, 600);
+            let _ = el_nowrap(u2, l, title, 13, th.ink_primary, 500);
             if !eff.compact && subtitle.len > 0 {
-                let _ = el_label_grow(u2, l, subtitle, FS_SMALL, th.ink_faint, 400);
+                let _ = el_label_grow(u2, l, subtitle, 12, th.ink_faint, 400);
             }
         };
-        if app.top_view==TopView.Tasks && eff.center_w<400 {
-            let _=el_icon_btn(u,hdr,ICON_KWROK,th,ACT_NAV_WORKSPACE,false,26,15,"Back to Workbench");
-        } else {
-            let _ = el_pill_btn(u, hdr, tr(app.zh_locale, "返回工作台", "Back to Workbench"), ICON_KWROK, th, ACT_NAV_WORKSPACE, false, false, 24, "Back to Workbench");
-        }
+        let _ = el_icon_btn(u, hdr, ICON_CLOSE, th, ACT_NAV_WORKSPACE, false, 28, 13, "Back to Chat");
     };
 }
 
 // Grok Build settings: 13/18 body, 12/16 section captions, 12px insets
-// on both the setting row and its hairline. Match the container breakpoint,
-// not the window width, when moving a control below its description.
+// on both the setting row and its hairline.
 fn settings_card(th:Theme) -> kgpui::Element {
-    kgpui::div(uid()).flex_col().w_full().min_w(0).flex_shrink_0().rounded(16).overflow_hidden()
+    kgpui::div(uid()).flex_col().w_full().min_w(0).flex_shrink_0().rounded(14).overflow_hidden()
         .bg(th.bg_surface).border_1().border_color(th.border_subtle)
 }
 
@@ -42,8 +38,8 @@ fn settings_divider(ui:kgpui::Elements&,parent:i64,th:Theme) {
 }
 
 fn settings_caption(ui:kgpui::Elements&,parent:i64,title:const u8[:],th:Theme) {
-    let _=ui.child(parent,kgpui::div(uid()).w_full().pl(8).pr(4).text_left().text_size(12).line_height(16)
-        .font_weight(400).text_color(th.ink_secondary).accessible(kgpui::Role.Heading).aria_level(2),title);
+    let _=ui.child(parent,kgpui::div(uid()).w_full().pl(4).pr(4).text_left().text_size(12).line_height(16)
+        .font_weight(500).text_color(th.ink_secondary).accessible(kgpui::Role.Heading).aria_level(2),title);
 }
 
 fn setting_text(ui:kgpui::Elements&,parent:i64,title:const u8[:],description:const u8[:],th:Theme,compact:bool=false) {
@@ -53,7 +49,7 @@ fn setting_text(ui:kgpui::Elements&,parent:i64,title:const u8[:],description:con
         let _=u.child(body,kgpui::div(uid()).w_full().text_size(13).line_height(18).text_color(th.ink_primary)
             .font_weight(400).text_left().whitespace_normal(),title);
         if description.len>0 {
-            let _=u.child(body,kgpui::div(uid()).w_full().text_size(13).line_height(18).text_color(th.ink_muted)
+            let _=u.child(body,kgpui::div(uid()).w_full().text_size(12).line_height(17).text_color(th.ink_muted)
                 .font_weight(400).text_left().whitespace_normal(),description);
         }
     };
@@ -70,13 +66,11 @@ fn settings_switches(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,page:
         var first=true;
         for i in settings_rows.len {
             let row=settings_rows[i];
-            if settings_target_page(row.id)!=page || (page==SET_CHAT && row.action!=ACT_MOD_SUBMIT) { continue; }
+            if settings_target_page(row.id)!=page || page==SET_VOICE { continue; }
             if !first { settings_divider(u,card,th); }
             first=false;
             let on=setting_enabled(app,row.action);
             let hint=setting_description(row,app.zh_locale,app.submit_with_mod);
-            // One semantic switch and one keyboard stop. Labels and whitespace
-            // are part of the same hit target as the painted thumb.
             let el=setting_row(row.id,th).hover(th.bg_hover).pressed(th.bg_active)
                 .accessible(kgpui::Role.Switch,if on { 1 } else { 0 }).on_click(row.action);
             let _=u.container(card,el,row.ax) { v,item =>
@@ -117,6 +111,7 @@ fn voice_segments(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,lang:boo
         }
     };
 }
+
 fn voice_options(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,count:i64) {
     let start=app.chat.page*VOICE_PAGE_SIZE;
     let end=min(count,start+VOICE_PAGE_SIZE);
@@ -138,22 +133,80 @@ fn voice_options(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,count:i64
             let _=u.container(list,kgpui::div(uid()).flex_row().w_full().items_center().gap(6).h(34).px(5)
                 .border_t_1().border_color(th.border_subtle)) { v,bar =>
                 let _=el_label_grow(v,bar,str(start+1,"–",end," / ",count),12,th.ink_muted);
-                let _=el_icon_btn(v,bar,ICON_ARROW_LEFT,th,if start>0 { ACT_VOICE_PAGE_BACK } else { 0 },false,26,14,"Previous voices");
-                let _=el_icon_btn(v,bar,ICON_ARROW_RIGHT,th,if end<count { ACT_VOICE_PAGE_NEXT } else { 0 },false,26,14,"Next voices");
+                let _=el_icon_btn(v,bar,ICON_ARROW_UP,th,if start>0 { ACT_VOICE_PAGE_BACK } else { 0 },false,26,14,"Previous voices");
+                let _=el_icon_btn(v,bar,ICON_ARROW_DOWN,th,if end<count { ACT_VOICE_PAGE_NEXT } else { 0 },false,26,14,"Next voices");
             };
         }
     };
 }
-fn build_chat_preferences(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,compact:bool) {
+
+fn settings_general(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
+    let zh=app.zh_locale;
+    let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().min_w(0).gap(8)) { u,sec =>
+        settings_caption(u,sec,tr(zh,"账号与本地环境","Account & Environment"),th);
+        let _=u.container(sec,settings_card(th)) { v,card =>
+            let _=v.container(card,setting_row(SET_GENERAL+1,th).gap(12)) { w,row =>
+                let _=w.container(row,kgpui::div(uid()).w(34).h(34).rounded_full().flex_shrink_0()
+                    .bg(th.bg_active).items_center().justify_center()) { a,av =>
+                    let _=el_nowrap(a,av,"G",14,th.ink_primary,600);
+                };
+                setting_text(w,row,"Grok Build",tr(zh,"本地原生工作台 · 这台 Mac","Local native workbench · This Mac"),th);
+                let _=el_badge(w,row,tr(zh,"本机模式","Local"),th.pill_bg,th.ink_secondary);
+            };
+            settings_divider(v,card,th);
+            let _=v.container(card,setting_row(SET_GENERAL+2,th)) { w,row =>
+                let dir=app.txt(app.kar_store_dir);
+                setting_text(w,row,tr(zh,"本地会话目录","Local Session Storage"),
+                    if dir.len>0 { dir } else { tr(zh,"未配置","Not configured") },th);
+                let _=el_nowrap(w,row,str(app.kar_total_chats,tr(zh," 个对话"," chats")),12,th.ink_muted);
+            };
+            settings_divider(v,card,th);
+            let _=v.container(card,setting_row(SET_GENERAL+3,th)) { w,row =>
+                setting_text(w,row,tr(zh,"已打开项目与工作树","Projects & Worktrees"),
+                    str(app.projects.len,tr(zh," 个项目 · "," projects · "),app.worktrees.len,tr(zh," 个工作树"," worktrees")),th);
+                let _=el_pill_btn(w,row,tr(zh,"打开文件夹","Open Folder"),ICON_FOLDER_PLUS,th,ACT_OPEN_FOLDER,false,false,28,"Open Folder");
+            };
+        };
+        settings_caption(u,sec,tr(zh,"移动端 Web 伴侣与注意力收件箱","Mobile Web Companion & Attention Inbox"),th);
+        let _=u.container(sec,settings_card(th)) { v,card =>
+            let _=v.container(card,setting_row(uid(),th)) { w,row =>
+                let c_desc = if app.companion_running { app.txt(app.companion_web_url) }
+                    else { tr(zh,"启用带 128 位配对令牌的移动端 Web 控制面板（支持审批、发送消息与中断）。","Enable a 128-bit token-authenticated mobile web control plane (approve, send, stop).") };
+                setting_text(w,row,tr(zh,"移动端 Web 伴侣","Mobile Web Companion"),c_desc,th);
+                let _=w.container(row,kgpui::div(uid()).flex_row().items_center().gap(6).flex_shrink_0()) { a,acts =>
+                    if app.companion_running {
+                        let _=el_pill_btn(a,acts,tr(zh,"复制链接","Copy URL"),0,th,ACT_COPY_WEB_COMPANION_URL,false,false,26,"Copy mobile companion URL");
+                        let _=el_pill_btn(a,acts,tr(zh,"轮换令牌","Rotate"),0,th,ACT_COMPANION_ROTATE,false,false,26,"Rotate pairing token");
+                    }
+                    let _=el_pill_btn(a,acts,if app.companion_lan_mode { "LAN" } else { "Local" },0,th,ACT_COMPANION_LAN,false,app.companion_lan_mode,26,"Toggle LAN bind mode");
+                    let _=el_pill_btn(a,acts,if app.companion_running { tr(zh,"停止","Stop") } else { tr(zh,"启动","Start") },0,th,ACT_COMPANION_TOGGLE,true,false,26,"Toggle Mobile Companion");
+                };
+            };
+            settings_divider(v,card,th);
+            let attn_n = attention_inbox_count(app);
+            let _=v.container(card,setting_row(uid(),th)) { w,row =>
+                let attn_desc: u8[>..] = if attn_n > 0 { str(attn_n, tr(zh," 项待处理审批 / 报错 / 完成任务"," pending approval / error / completed items")) }
+                    else { str(tr(zh,"当前没有需要立即处理的跨项目任务。","All clear across all projects and worktrees.")) };
+                setting_text(w,row,tr(zh,"全局注意力收件箱","Global Attention Inbox"),attn_desc,th);
+                if attn_n > 0 {
+                    let _=el_pill_btn(w,row,tr(zh,"立即跳转","Jump to Next"),ICON_ARROW_RIGHT,th,ACT_INBOX_JUMP_TOP,true,false,26,"Jump to highest-priority attention item");
+                } else {
+                    let _=el_badge(w,row,tr(zh,"已清空","All clear"),th.ready_bg,th.ready);
+                }
+            };
+        };
+    };
+}
+
+fn settings_voice(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,compact:bool) {
     let zh=app.zh_locale;
     let count=voice_names(voice_uses_zh(app));
-    settings_switches(ui,parent,app,th,SET_CHAT);
     let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().min_w(0).gap(8)) { u,section =>
         settings_caption(u,section,tr(zh,"语音与听写","Voice & Dictation"),th);
         let _=u.container(section,settings_card(th)) { v,card =>
             for pref in settings_rows {
-                if pref.id<SET_CHAT+2 || pref.id>SET_CHAT+4 { continue; }
-                if pref.id!=SET_CHAT+2 { settings_divider(v,card,th); }
+                if pref.id<SET_VOICE+1 || pref.id>SET_VOICE+3 { continue; }
+                if pref.id!=SET_VOICE+1 { settings_divider(v,card,th); }
                 let _=v.container(card,setting_row(pref.id,th,compact)) { w,row =>
                     let title=tr(zh,pref.cn,pref.en);
                     if pref.action!=ACT_VOICE_PICKER {
@@ -180,9 +233,9 @@ fn build_chat_preferences(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,
                 if pref.action==ACT_VOICE_PICKER && app.chat.picker && count>0 { voice_options(v,card,app,th,count); }
             }
         };
-        let _=u.container(section,kgpui::div(uid()).flex_row().w_full().min_w(0).px(8).gap(6).items_start()) { v,info =>
+        let _=u.container(section,kgpui::div(uid()).flex_row().w_full().min_w(0).px(4).gap(6).items_start()) { v,info =>
             let _=el_icon(v,info,ICON_SHIELD,14,th.ink_muted);
-            let _=v.child(info,kgpui::div(uid()).flex_1().min_w(0).text_size(12).line_height(16).text_color(th.ink_muted).whitespace_normal(),
+            let _=v.child(info,kgpui::div(uid()).flex_1().min_w(0).text_left().text_size(12).line_height(16).text_color(th.ink_muted).whitespace_normal(),
                 tr(zh,"朗读使用本机 Apple 音色。更改这些设置不会启用麦克风或发送消息。",
                 "Speech uses local Apple voices. Changing these settings won’t activate the microphone or send a message."));
         };
@@ -196,13 +249,13 @@ let SETTINGS_FRAME:i64=95000953;
 let SETTINGS_COLUMN:i64=95000954;
 
 fn settings_nav_row(ui:kgpui::Elements&,parent:i64,th:Theme,icon:i64,label:const u8[:],id:i64,selected:bool,ax:const u8[:]) {
-    let el=kgpui::div(id).flex_row().items_center().w_full().min_w(0).h(30).px(8).gap(6).rounded(8).flex_shrink_0()
+    let el=kgpui::div(id).flex_row().items_center().w_full().min_w(0).h(32).px(8).gap(8).rounded(8).flex_shrink_0()
         .bg(if selected { th.bg_active } else { rgba(0,0,0,0) })
         .hover(if selected { th.bg_active } else { th.bg_hover }).pressed(th.bg_active)
         .accessible(kgpui::Role.Tab).aria_selected(selected).on_click(id);
     let _=ui.container(parent,el,ax) { u,row =>
-        sidebar_icon(u,row,icon,if selected { th.ink_primary } else { th.ink_muted },14);
-        let _=el_label_grow(u,row,label,13,if selected { th.ink_primary } else { th.ink_secondary },400);
+        sidebar_icon(u,row,icon,if selected { th.ink_primary } else { th.ink_muted },15);
+        let _=el_label_grow(u,row,label,13,if selected { th.ink_primary } else { th.ink_secondary },if selected { 500 } else { 400 });
     };
 }
 
@@ -220,15 +273,14 @@ fn settings_search(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f
 }
 
 fn settings_nav(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,active:i64) {
-    // A separate scroll owner keeps the workspace history and settings independent.
     let _=ui.container(parent,kgpui::div(SETTINGS_SCROLL).track_scroll().flex_col().flex_1().min_h(0).w_full()
-        .px(8).pb(16).gap(12).overflow_hidden().accessible(kgpui::Role.TabList),"Settings") { u,sc =>
+        .px(10).pb(16).gap(14).overflow_hidden().accessible(kgpui::Role.TabList),"Settings") { u,sc =>
         for group in 0..4 {
             if group==3 && app.projects.len==0 { continue; }
             let label=settings_group(app.zh_locale,group);
-            let _=u.container(sc,kgpui::div(uid()).flex_col().w_full().gap(1).flex_shrink_0().accessible(kgpui::Role.Group),label) { v,list =>
-                let _=v.child(list,kgpui::div(uid()).w_full().pl(11).py(4).text_left().text_size(12).line_height(16)
-                    .text_color(th.ink_muted).font_weight(400),label);
+            let _=u.container(sc,kgpui::div(uid()).flex_col().w_full().gap(2).flex_shrink_0().accessible(kgpui::Role.Group),label) { v,list =>
+                let _=v.child(list,kgpui::div(uid()).w_full().pl(8).py(3).text_left().text_size(12).line_height(16)
+                    .text_color(th.ink_faint).font_weight(500),label);
                 for page in settings_pages {
                     if page.group==group {
                         settings_nav_row(v,list,th,page.icon,tr(app.zh_locale,page.cn,page.en),page.id,active==page.id,page.ax);
@@ -249,10 +301,10 @@ fn settings_nav(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,active:i64
 
 fn settings_compact_header(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
     let menu=settings_location.menu;
-    let left:f32=if app.native_titlebar_active { 80 } else { 12 };
+    let left:f32=if app.native_titlebar_active { 76 } else { 12 };
     let _=ui.container(parent,kgpui::div(ID_TITLE_DRAG).flex_row().items_center().w_full().min_w(0)
-        .pl(left).pr(12).h(48).gap(6).flex_shrink_0().bg(th.bg_shell)) { u,bar =>
-        let _=el_icon_btn(u,bar,ICON_CLOSE,th,ACT_NAV_WORKSPACE,false,28,13,"Back to App",SETTINGS_BACK);
+        .pl(left).pr(12).h(HEADER_H).gap(6).flex_shrink_0().bg(th.bg_shell).border_b_1().border_color(th.border_subtle)) { u,bar =>
+        let _=el_icon_btn(u,bar,ICON_ARROW_LEFT,th,ACT_NAV_WORKSPACE,false,28,14,"Back to App",SETTINGS_BACK);
         let _=u.container(bar,kgpui::div(SET_CATEGORIES).flex_row().items_center().gap(5).h(30).px(6).rounded(8)
             .hover(th.bg_hover).pressed(th.bg_active).aria_expanded(menu).on_click(SET_CATEGORIES),"Settings categories") { v,button =>
             let _=el_icon(v,button,if menu { ICON_ARROW_LEFT } else { ICON_SIDEBAR_LEFT },14,th.ink_secondary);
@@ -266,15 +318,15 @@ fn settings_compact_header(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme
 
 fn settings_sidebar(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32,traffic:bool,active:i64) {
     let _=ui.container(parent,kgpui::div(uid()).flex_col().w(width).h_full().min_h(0).flex_shrink_0()
-        .bg(th.bg_shell).accessible(kgpui::Role.Navigation),"Settings Navigation") { u,side =>
+        .bg(th.bg_shell).border_r_1().border_color(th.border_subtle).accessible(kgpui::Role.Navigation),"Settings Navigation") { u,side =>
         if traffic { let _=u.child(side,kgpui::div(ID_TITLE_DRAG).w_full().h(HEADER_H).flex_shrink_0()); }
-        let _=u.container(side,kgpui::div(uid()).flex_col().w_full().px(12).pt(12).pb(18).gap(8).flex_shrink_0()) { v,top =>
-            let _=v.container(top,kgpui::div(SETTINGS_BACK).flex_row().items_center().gap(8).w_full().h(28).px(7).rounded(8)
+        let _=u.container(side,kgpui::div(uid()).flex_col().w_full().px(10).pt(if traffic { 4 } else { 12 }).pb(12).gap(8).flex_shrink_0()) { v,top =>
+            let _=v.container(top,kgpui::div(SETTINGS_BACK).flex_row().items_center().gap(8).w_full().h(32).px(8).rounded(8)
                 .hover(th.bg_hover).pressed(th.bg_active).on_click(ACT_NAV_WORKSPACE),"Back to App") { w,row =>
                 let _=el_icon(w,row,ICON_ARROW_LEFT,14,th.ink_muted);
-                let _=el_label_grow(w,row,tr(app.zh_locale,"返回应用","Back to app"),13,th.ink_secondary);
+                let _=el_label_grow(w,row,tr(app.zh_locale,"返回应用","Back to app"),13,th.ink_secondary,500);
             };
-            settings_search(v,top,app,th,width-24);
+            settings_search(v,top,app,th,width-20);
         };
         settings_nav(u,side,app,th,active);
     };
@@ -285,8 +337,8 @@ fn settings_models(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f
     let b=app.provider_cfg.active_backend;
     let dirty=settings_dirty(app);
     let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().min_w(0).gap(8)) { u,section =>
-        let _=u.container(section,kgpui::div(uid()).flex_row().items_center().w_full().min_w(0).gap(8).pl(8)) { v,bar =>
-            let _=el_label_grow(v,bar,tr(zh,"默认模型服务","Default Provider"),12,th.ink_secondary);
+        let _=u.container(section,kgpui::div(uid()).flex_row().items_center().w_full().min_w(0).gap(8).pl(4)) { v,bar =>
+            let _=el_label_grow(v,bar,tr(zh,"默认模型服务","Default Provider"),12,th.ink_secondary,500);
             let _=el_pill_btn(v,bar,tr(zh,"重新扫描","Rescan"),ICON_REFRESH,th,if dirty { 0 } else { ACT_REFRESH_PROVIDERS },
                 false,false,28,"Rescan Providers",SETTINGS_FRAME+3);
         };
@@ -354,8 +406,6 @@ fn settings_models(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f
     };
 }
 
-// Keep save/discard/test reachable while the provider list scrolls — matching
-// Grok Build's sticky settings actions instead of burying them under runtimes.
 fn settings_provider_actions(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,inset:f32) {
     let zh=app.zh_locale;
     let b=app.provider_cfg.active_backend;
@@ -368,7 +418,7 @@ fn settings_provider_actions(ui:kgpui::Elements&,parent:i64,app:AppState&,th:The
         else if !can_test { tr(zh,"需要可用的模型服务和工作区才能测试。","Testing requires a configured provider and an open workspace.") }
         else { tr(zh,"测试会新建对话并发送一条测试消息。","Testing sends one message in a new chat.") };
     let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().min_w(0).flex_shrink_0()
-        .px(inset).pt(10).pb(12).gap(8).bg(th.bg_background).border_t_1().border_color(th.border_subtle)
+        .px(inset).pt(10).pb(12).gap(8).items_center().bg(th.bg_canvas).border_t_1().border_color(th.border_subtle)
         .accessible(kgpui::Role.Group),"Provider actions") { u,bar =>
         let _=u.container(bar,kgpui::div(uid()).flex_col().w_full().max_w(680).min_w(0).gap(8)) { v,inner =>
             let _=el_text(v,inner,hint,12,th.ink_muted,400,false);
@@ -389,18 +439,15 @@ fn settings_terminals(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
     let zh=app.zh_locale;
     let has_workspace=find_worktree_idx(app,app.active_worktree_id)>=0;
     let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().gap(8)) { u,group =>
-        let _=u.container(group,kgpui::div(uid()).flex_row().items_center().w_full().pl(8).gap(8)) { v,bar =>
-            let _=el_label_grow(v,bar,str(tr(zh,"运行中","Running"),"  ",live_terminal_count(app)),12,th.ink_secondary);
-            let _=el_pill_btn(v,bar,tr(zh,"新建终端","New terminal"),ICON_PLUS,th,if has_workspace { ACT_NEW_TERMINAL } else { 0 },
-                true,false,28,"New terminal",SET_TERMINAL+1);
+        let _=u.container(group,kgpui::div(uid()).flex_row().items_center().w_full().pl(4).gap(8)) { v,bar =>
+            let _=el_label_grow(v,bar,str(tr(zh,"本地终端运行中","Running Terminals"),"  ",live_terminal_count(app)),12,th.ink_secondary,500);
+            let _=el_pill_btn(v,bar,tr(zh,"打开终端","Open Terminal"),ICON_TERMINAL,th,if has_workspace { ACT_APPS_SELECT_BASE+3 } else { 0 },
+                true,false,28,"Open Terminal",SET_EDITOR+3);
         };
         let _=u.container(group,settings_card(th)) { v,card =>
             var first=true;
             for t in app.terminals {
                 if !t.attempted { continue; }
-                let ti=if t.key>0 { find_tab_idx(app,shell_tab(app,t.key)) } else { -1 };
-                let tab=ti>=0 && app.tabs[ti].kind==PaneKind.Terminal && app.tabs[ti].worktree_id==t.worktree_id &&
-                    find_worktree_idx(app,t.worktree_id)>=0;
                 let drawer=t.key<0 && t.key== -app.active_worktree_id && t.worktree_id==app.active_worktree_id;
                 if !first { settings_divider(v,card,th); }
                 first=false;
@@ -409,17 +456,15 @@ fn settings_terminals(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
                     let kind=if t.key<0 { tr(zh,"悬浮终端","Drawer") } else { "zsh" };
                     let state=if t.running { str("PID ",t.child_pid," · ",t.cols," × ",t.rows) } else { str(tr(zh,"已退出","Exited")) };
                     setting_text(w,row,str(kind," · ",state),t.cwd_bytes,th);
-                    if tab || drawer {
-                        let act=if drawer { ACT_TOGGLE_FLOATING_TERM } else { ACT_SELECT_SHELL+t.key };
-                        let _=el_icon_btn(w,row,ICON_ARROW_RIGHT,th,act,false,28,14,"Go to terminal");
-                    }
+                    let act=if drawer { ACT_TOGGLE_FLOATING_TERM } else { ACT_APPS_SELECT_BASE+3 };
+                    let _=el_icon_btn(w,row,ICON_ARROW_RIGHT,th,act,false,28,14,"Go to terminal");
                 };
             }
             if first {
                 let _=v.container(card,setting_row(uid(),th)) { w,item =>
-                    let hint=if has_workspace { tr(zh,"新建终端后可在这里查看运行状态。","Start a terminal to see its status here.") }
+                    let hint=if has_workspace { tr(zh,"打开应用面板中的终端后可在此查看运行状态。","Open Terminal in the Apps panel to see active shells here.") }
                         else { tr(zh,"请先打开本地文件夹。","Open a local folder first.") };
-                    setting_text(w,item,tr(zh,"暂无终端","No terminals yet"),hint,th);
+                    setting_text(w,item,tr(zh,"暂无运行中的终端","No running terminals"),hint,th);
                 };
             }
         };
@@ -465,59 +510,29 @@ fn settings_project(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,proj:P
     };
 }
 
-fn settings_store(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
-    let zh=app.zh_locale;
-    let _=ui.container(parent,settings_card(th)) { u,card =>
-        let _=u.container(card,setting_row(SET_STORE+1,th)) { v,row =>
-            let path=app.txt(app.kar_store_dir);
-            setting_text(v,row,tr(zh,"本地存储目录","Local Store Directory"),
-                if path.len>0 { path } else { tr(zh,"未配置","Not configured") },th);
-        };
-        let titles=[tr(zh,"已保存的对话","Persisted Chats"),tr(zh,"已加载的项目","Loaded Projects"),tr(zh,"工作树","Worktrees")];
-        let counts=[app.kar_total_chats,app.projects.len,app.worktrees.len];
-        for i in titles.len {
-            settings_divider(u,card,th);
-            let _=u.container(card,setting_row(SET_STORE+2+i,th)) { v,row =>
-                let _=el_label_grow(v,row,titles[i],13,th.ink_primary);
-                let _=el_nowrap(v,row,str(counts[i]),13,th.ink_secondary);
-            };
-        }
-    };
-}
-
-fn settings_companion(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,compact:bool) {
-    let zh=app.zh_locale;
-    let _=ui.container(parent,settings_card(th)) { u,card =>
-        let _=u.container(card,setting_row(SET_COMPANION+1,th,compact)) { v,row =>
-            let state=if app.companion_running { tr(zh,"服务运行中","Server Listening") } else { tr(zh,"服务未启动","Server Stopped") };
-            setting_text(v,row,state,tr(zh,"仅在本机提供工作区状态，不支持手机配对。",
-                "Workspace status is available only on this Mac. Phone pairing is unavailable."),th,compact);
-            let _=el_pill_btn(v,row,tr(zh,"管理服务","Manage Service"),ICON_MOBILE,th,ACT_NAV_MOBILE,false,false,28,"Open Mobile Companion");
-        };
-    };
-}
-
 fn settings_content(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,page:SettingsPage,project:i64,width:f32,single:bool) {
-    let inset:f32=if single { 16 } else { 28 };
+    let inset:f32=if single { 16 } else { 32 };
     let column=min(680.0,width-2*inset);
     let title=if project>=0 { app.txt(app.projects[project].name) } else { tr(app.zh_locale,page.cn,page.en) };
     let models=project<0 && page.id==SET_MODELS;
-    let _=ui.container(parent,kgpui::div(uid()).flex_col().flex_1().min_w(0).min_h(0).overflow_hidden().bg(th.bg_background)
+    let _=ui.container(parent,kgpui::div(uid()).flex_col().flex_1().min_w(0).min_h(0).overflow_hidden().bg(th.bg_canvas)
         .accessible(kgpui::Role.TabPanel),title) { u,panel =>
         let _=u.container(panel,kgpui::div(9006).track_scroll(app.page_scroll).flex_col().items_center().flex_1()
             .min_w(0).min_h(0).px(inset).pt(if single { 20 } else { 48 }).pb(if models { 20 } else { 48 }).overflow_hidden()) { v,scroll =>
-            let _=v.container(scroll,kgpui::div(SETTINGS_COLUMN).flex_col().w_full().max_w(680).min_w(0).flex_shrink_0().gap(20)
+            let _=v.container(scroll,kgpui::div(SETTINGS_COLUMN).flex_col().w_full().max_w(680).min_w(0).flex_shrink_0().gap(22)
                 .opacity(0.86+app.motion.cur_view_fade*0.14)) { w,content =>
                 let _=w.child(content,kgpui::div(uid()).w_full().min_w(0).text_left().text_color(th.ink_primary)
                     .text_size(22).line_height(26).font_weight(500).truncate().accessible(kgpui::Role.Heading).aria_level(1),title);
-                let _=w.container(content,kgpui::div(uid()).flex_col().w_full().min_w(0).flex_shrink_0().gap(36)) { x,groups =>
+                let _=w.container(content,kgpui::div(uid()).flex_col().w_full().min_w(0).flex_shrink_0().gap(28)) { x,groups =>
                     if project>=0 { settings_project(x,groups,app,th,app.projects[project]); }
+                    else if page.id==SET_GENERAL { settings_general(x,groups,app,th); }
                     else if page.id==SET_MODELS { settings_models(x,groups,app,th,column); }
-                    else if page.id==SET_CHAT { build_chat_preferences(x,groups,app,th,column<=500); }
+                    else if page.id==SET_VOICE { settings_voice(x,groups,app,th,column<=500); }
+                    else if page.id==SET_EDITOR {
+                        settings_switches(x,groups,app,th,SET_EDITOR);
+                        settings_terminals(x,groups,app,th);
+                    }
                     else if page.id==SET_KEYS { settings_shortcuts(x,groups,app,th,column); }
-                    else if page.id==SET_STORE { settings_store(x,groups,app,th); }
-                    else if page.id==SET_TERMINAL { settings_terminals(x,groups,app,th); }
-                    else if page.id==SET_COMPANION { settings_companion(x,groups,app,th,column<=500); }
                     else { settings_switches(x,groups,app,th,page.id); }
                 };
             };
@@ -526,144 +541,25 @@ fn settings_content(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,page:S
     };
 }
 
+// Pure Grok Build Full-Page Settings Mode:
+// Full window edge-to-edge (`260px` Settings Sidebar | `1px` border | Scrollable `max-w: 680px` panel).
 fn build_settings_shell(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,eff:EffectiveLayout) {
     let page=settings_current_page(app);
-    let project=if page.id==SET_STORE && settings_location.target>=SET_PROJECT {
+    let project=if page.id==SET_GENERAL && settings_location.target>=SET_PROJECT {
         find_project_idx(app,settings_location.target-SET_PROJECT)
     } else { -1 };
     let active=if project>=0 { settings_location.target } else { page.id };
     let single=app.viewport_w<636;
-    let available=app.viewport_h-(if app.show_status_bar { STATUSBAR_H } else { 0.0 });
-    let floating=app.viewport_w>=1000 && available>=700;
-    let width=if floating { clamp(app.viewport_w*0.75,960.0,1200.0) } else { app.viewport_w };
-    let height=if floating { clamp(app.viewport_h*0.8,640.0,800.0) } else { available };
-    let sidebar=if single { 0.0 } else { clamp(width-557.0,180.0,240.0) };
-    let traffic=(eff.traffic_in_sidebar || eff.traffic_in_center) && available-height<2*HEADER_H;
-    let _=ui.container(parent,kgpui::div(uid()).size_full().items_center().justify_center().overflow_hidden()
-        .bg(if floating { th.bg_app_canvas } else { th.bg_shell })) { u,root =>
-        var frame=kgpui::div(SETTINGS_FRAME).w(width).h(height).min_h(0).min_w(0).overflow_hidden().bg(th.bg_shell)
-            .accessible(kgpui::Role.Region);
-        frame=if single { frame.flex_col() } else { frame.flex_row() };
-        if floating { frame=frame.rounded(20).shadow_xl().border_1().border_color(th.border); }
-        let _=u.container(root,frame,tr(app.zh_locale,"设置","Settings")) { v,dialog =>
-            if single {
-                settings_compact_header(v,dialog,app,th);
-                if settings_location.menu { settings_nav(v,dialog,app,th,active); return; }
-            } else { settings_sidebar(v,dialog,app,th,sidebar,traffic,active); }
-            settings_content(v,dialog,app,th,page,project,width-sidebar,single);
-        };
-    };
-}
-
-fn build_tasks_page(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,eff:EffectiveLayout) {
-    let scope=task_page_scope(app);
-    let inset:f32=if eff.center_w<480 { 12 } else { 28 };
-    let width=min(760.0,eff.center_w-2*inset);
-    let _=ui.container(parent,kgpui::div(uid()).flex_col().flex_1().w_full().h_full().min_w(0).min_h(0).overflow_hidden()
-        .bg(th.bg_canvas)) { u,root =>
-        build_page_header(u,root,app,th,eff,tr(app.zh_locale,"任务","Tasks"),"");
-        // Keep the view selector, refresh and pagination visible above long lists.
-        let _=u.container(root,kgpui::div(uid()).flex_col().items_center().w_full().px(inset).pt(16).flex_shrink_0()) { v,head =>
-            let _=v.container(head,kgpui::div(uid()).flex_col().w_full().max_w(760).min_w(0).gap(10).pb(4)
-                .border_b_1().border_color(th.border_subtle)) { w,tools =>
-                task_tabs(w,tools,app,th,scope,width);
-                task_toolbar(w,tools,app,th,scope,width);
-            };
-        };
-        let _=u.container(root,kgpui::div(9006).track_scroll(app.page_scroll).flex_col().items_center().flex_1()
-            .w_full().min_w(0).min_h(0).px(inset).pt(6).pb(24).overflow_hidden()) { v,scroll =>
-            let _=v.container(scroll,kgpui::div(TASK_LIST).flex_col().w_full().max_w(760).min_w(0).gap(2).flex_shrink_0()) { w,rows =>
-                if app.task_section==0 { task_worktrees(w,rows,app,th); }
-                else if app.task_section==1 { task_changes(w,rows,app,th,scope); }
-                else { task_chats(w,rows,app,th,scope); }
-            };
-        };
-    };
-}
-
-fn build_worktrees_page(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,eff:EffectiveLayout) {
-    let zh=app.zh_locale;
-    let _=ui.container(parent,kgpui::div(uid()).flex_col().flex_1().w_full().h_full().min_w(0).min_h(0).overflow_hidden().bg(th.bg_canvas)) { u,root =>
-        build_page_header(u,root,app,th,eff,tr(zh,"工作树","Worktrees"),"");
-        let _=u.container(root,kgpui::div(9006).track_scroll(app.page_scroll).flex_col().flex_1().items_center().w_full()
-            .min_w(0).min_h(0).px(20).py(24).overflow_hidden()) { v,scroll =>
-            let _=v.container(scroll,kgpui::div(uid()).flex_col().w_full().max_w(880).min_w(0).flex_shrink_0().gap(22)) { w,body =>
-                let _=w.container(body,kgpui::div(uid()).flex_row().w_full().min_w(0).items_center().gap(8)) { z,bar =>
-                    let _=el_label_grow(z,bar,tr(zh,"本地工作树","Local worktrees"),18,th.ink_primary,600);
-                    let _=el_pill_btn(z,bar,tr(zh,"添加项目","Add project"),ICON_FOLDER_PLUS,th,ACT_OPEN_FOLDER,false,false,30,"Add project to board");
-                    let _=el_pill_btn(z,bar,tr(zh,"新建工作树","New worktree"),ICON_PLUS,th,ACT_OPEN_CREATE_MODAL,true,false,30,"New worktree from board");
-                };
-                for proj in app.projects {
-                    let _=w.container(body,kgpui::div(uid()).flex_col().w_full().min_w(0).gap(8).flex_shrink_0()) { z,section =>
-                        let _=z.container(section,kgpui::div(uid()).flex_row().items_center().w_full().min_w(0).gap(7).px(3)) { a,h =>
-                            let _=el_icon(a,h,ICON_FOLDER,15,th.ink_muted);
-                            let _=el_label_grow(a,h,app.txt(proj.name),FS_BODY,th.ink_secondary,500);
-                        };
-                        let _=z.container(section,kgpui::div(uid()).flex_col().w_full().min_w(0).rounded(12).overflow_hidden()
-                            .border_1().border_color(th.border_subtle).bg(th.bg_surface)) { a,list =>
-                            var n=0;
-                            for wt in app.worktrees {
-                                if wt.project_id!=proj.id { continue; }
-                                let current=wt.id==app.active_worktree_id;
-                                let branch=app.txt(wt.branch);
-                                let path=app.txt(wt.path);
-                                if n>0 { let _=a.child(list,kgpui::div(uid()).w_full().h(1).bg(th.border_subtle),""); }
-                                n++;
-                                let _=a.container(list,kgpui::div(uid()).flex_row().items_center().gap(7).w_full().min_w(0).h(66).px(9)) { b,row =>
-                                    let _=b.container(row,kgpui::div(uid()).flex_row().items_center().gap(10).flex_1().min_w(0).px(7).h(54).rounded(8)
-                                        .hover(th.bg_hover).pressed(th.bg_active).on_click(ACT_SELECT_WT_BASE+wt.id),str("Open worktree: ",path)) { c,content =>
-                                        let _=el_icon(c,content,ICON_BRANCH,16,if current { th.ink_primary } else { th.ink_muted });
-                                        let _=c.container(content,kgpui::div(uid()).flex_col().flex_1().min_w(0).gap(5)) { d,col =>
-                                            let _=el_text(d,col,if proj.is_git { branch } else { app.txt(wt.name) },FS_BODY,th.ink_primary,500);
-                                            let _=el_text(d,col,path,FS_SM,th.ink_muted);
-                                        };
-                                    };
-                                    if wt.is_primary && proj.is_git { let _=el_nowrap(b,row,tr(zh,"主目录","Primary"),FS_SM,th.ink_muted); }
-                                    if wt.changed_files>0 { let _=el_nowrap(b,row,str(wt.changed_files,tr(zh," 项变更"," changed")),FS_SM,th.amber); }
-                                    if current { let _=el_badge(b,row,tr(zh,"当前","Current"),th.bg_active,th.ink_secondary); }
-                                    let _=el_icon_btn(b,row,ICON_ARROW_RIGHT,th,ACT_SELECT_WT_BASE+wt.id,false,28,14,str("Switch to: ",branch));
-                                    if !wt.is_primary {
-                                        let _=el_icon_btn(b,row,ICON_TRASH,th,ACT_REMOVE_WT_BASE+wt.id,false,28,14,str("Remove worktree: ",branch));
-                                    }
-                                };
-                            }
-                        };
-                    };
-                }
-            };
-        };
-    };
-}
-
-fn build_mobile_page(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, eff: EffectiveLayout) {
-    let _ = ui.container(parent, kgpui::div(uid()).flex_col().flex_1().w_full().h_full().min_w(0).min_h(0).overflow_hidden().bg(th.bg_canvas)) { u, root =>
-        build_page_header(u, root, app, th, eff,
-            tr(app.zh_locale, "本机状态服务", "Companion Status"),
-            tr(app.zh_locale, "仅限本机访问", "Only available on this Mac"));
-
-        let _ = u.container(root, kgpui::div(9006).track_scroll(app.page_scroll)
-            .flex_col().flex_1().w_full().min_w(0).min_h(0).p(24).gap(16).overflow_hidden()) { u2, body =>
-            let _ = u2.container(body, kgpui::div(uid())
-                .flex_row().items_center().justify_between().w_full().min_w(0).p(18).gap(16).rounded(R_XL).overflow_hidden()
-                .bg(th.bg_surface).border_1().border_color(th.border)) { u3, card =>
-                let _ = u3.container(card, kgpui::div(uid()).flex_col().flex_1().min_w(0).gap(8)) { u4, info =>
-                    let _ = el_nowrap(u4, info, if app.companion_running { tr(app.zh_locale, "服务运行中", "Server Listening") } else { tr(app.zh_locale, "服务未启动", "Server Stopped") }, FS_TITLE, if app.companion_running { th.ready } else { th.ink_primary }, 600);
-                    let mob_desc: u8[>..] = if app.companion_running {
-                        str(app.txt(app.companion_url))
-                    } else {
-                        str(tr(app.zh_locale, "启动后可在本机读取工作树数量、会话数量和终端状态。", "Read workspace counts and terminal status from a local JSON endpoint."))
-                    };
-                    let _ = el_text(u4, info, mob_desc, FS_SMALL, th.ink_muted, 400, false);
-                    let _ = el_text(u4,info,tr(app.zh_locale,"仅限这台 Mac 使用，暂不支持手机配对。","This endpoint is local to this Mac. Phone pairing is unavailable."),FS_SMALL,th.ink_muted,400,false);
-                    let _ = u4.container(info, kgpui::div(uid()).flex_row().items_center().gap(8).pt(4)) { u5, b =>
-                        let _ = el_pill_btn(u5, b, if app.companion_running { tr(app.zh_locale, "停止服务", "Stop Server") } else { tr(app.zh_locale, "启动伴侣服务", "Start Companion Server") }, ICON_MOBILE, th, ACT_COMPANION_TOGGLE, !app.companion_running, app.companion_running, 28, "Toggle Companion Server");
-                    };
-                };
-
-                if app.companion_running {
-                    let _ = el_pill_btn(u3,card,tr(app.zh_locale,"复制地址","Copy URL"),0,th,ACT_COPY_STATUS_URL,false,false,28,"Copy Local Status URL");
-                }
-            };
-        };
+    let sidebar:f32=if single { 0.0 } else { SIDEBAR_DEFAULT_W };
+    let traffic=app.native_titlebar_active;
+    var frame=kgpui::div(SETTINGS_FRAME).size_full().min_h(0).min_w(0).overflow_hidden().bg(th.bg_shell)
+        .accessible(kgpui::Role.Region);
+    frame=if single { frame.flex_col() } else { frame.flex_row() };
+    let _=ui.container(parent,frame,tr(app.zh_locale,"设置","Settings")) { v,shell =>
+        if single {
+            settings_compact_header(v,shell,app,th);
+            if settings_location.menu { settings_nav(v,shell,app,th,active); return; }
+        } else { settings_sidebar(v,shell,app,th,sidebar,traffic,active); }
+        settings_content(v,shell,app,th,page,project,max(320.0,app.viewport_w-sidebar),single);
     };
 }

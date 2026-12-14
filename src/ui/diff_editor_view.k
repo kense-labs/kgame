@@ -57,7 +57,7 @@ fn review_note_input(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,w:f32
         if w>=360 { let _=el_label_grow(u,row,tr(zh,"仅本地保存  ·  ⇧↵ 换行","Local only  ·  ⇧↵ New line"),11,th.ink_muted); }
         let cancel=review_draft_action(app,false);
         let save=if valid { review_draft_action(app,true) } else { 0 };
-        let _=el_pill_btn(u,row,tr(zh,"取消","Cancel"),0,th,cancel,false,false,26,tr(zh,"取消批注","Cancel Note"),cancel);
+        let _=el_pill_btn(u,row,tr(zh,"取消","Cancel"),0,th,cancel,false,false,26,"Cancel Note",cancel);
         let label=if editing { tr(zh,"保存 ↵","Save ↵") } else if reply { tr(zh,"回复 ↵","Reply ↵") } else { tr(zh,"添加 ↵","Add ↵") };
         let _=el_pill_btn(u,row,label,0,th,save,valid,false,26,if reply { tr(zh,"保存回复","Save reply") } else { tr(zh,"保存批注","Save note") },save);
     };
@@ -186,7 +186,7 @@ fn build_diff_or_editor_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, 
     if is_editor {
         let rel = app.txt(app.editor_file_path);
         let di = app.editor_doc;
-        let blocked = di>=0 && (app.documents[di].state==DiskState.Conflict || app.documents[di].state==DiskState.Unavailable);
+        let blocked = di>=0 && ((app.documents[di].state==DiskState.Conflict && !app.documents[di].kept) || app.documents[di].state==DiskState.Unavailable);
         let pending = di>=0 && app.auto_save && app.documents[di].due>0;
         let pane = kgpui::div(uid())
             .flex_col().flex_1().w_full().h_full().min_w(0).min_h(0).overflow_hidden()
@@ -196,7 +196,7 @@ fn build_diff_or_editor_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, 
                 .flex_row().items_center().justify_between().w_full().h(PANE_HEADER_H).px(12).gap(8).flex_shrink_0().overflow_hidden()
                 .bg(th.editor_surface).border_b_1().border_color(th.border_subtle)) { u2, hdr =>
                 let _ = u2.container(hdr, kgpui::div(uid()).flex_row().items_center().gap(6).flex_1().min_w(0)) { u3, l =>
-                    let _ = el_label_grow(u3, l, if rel.len > 0 { rel } else { tr(app.zh_locale, "在右侧 Files 选择文件打开", "Select a file from Files inspector") }, FS_SMALL, th.ink_muted, 400);
+                    let _ = el_label_grow(u3, l, if rel.len > 0 { rel } else { tr(app.zh_locale, "选择文件打开", "Select a file to open") }, FS_SMALL, th.ink_muted, 400);
                     if app.editor_file_dirty && !pending && !blocked {
                         let _ = el_badge(u3, l, tr(app.zh_locale, "未保存", "Modified"), th.needs_you_bg, th.needs_you);
                     }
@@ -219,7 +219,7 @@ fn build_diff_or_editor_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, 
                 let ed_h = max(420.0, (max(app.editor_file_lines, app.editor_visual_lines) as f32) * (FS_MONO + 5.0) + 48.0);
                 let _ = u.container(root, kgpui::div(9008).track_scroll(app.code_scroll)
                     .flex_col().flex_1().w_full().min_w(0).min_h(0).p(10).overflow_hidden()) { u2, wrap =>
-                    let _ = el_editor_box(u2, wrap, ED_CODE, app, th, tr(app.zh_locale, "点击右侧 Files 中的任意源码文件即可直接编辑并 ⌘S 保存到磁盘...", "Click any source file in the right Files panel to edit live and press ⌘S to save to disk..."), ed_h, FS_MONO, th.editor_surface, false);
+                    let _ = el_editor_box(u2, wrap, ED_CODE, app, th, tr(app.zh_locale, "点击左侧文件树中的任意源码文件即可直接编辑并 ⌘S 保存到磁盘...", "Click any source file in the file tree to edit live and press ⌘S to save to disk..."), ed_h, FS_MONO, th.editor_surface, false);
                 };
             }
         };

@@ -114,12 +114,18 @@ fn chat_code_block(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatO
     let inert=o.message<0;
     let cmd=ChatCommand {owner:o,op:ChatOp.ToggleCode,span:Span {payload.start,0},..};
     let folded=!inert && chat_folded(cmd);
+    var line_n:i64=if payload.len>0 { 1 } else { 0 };
+    if !o.live && w>=380.0 && payload.len>0 {
+        for ch in s[payload.start..payload.start+payload.len] { if ch=='\n' { line_n++; } }
+    }
     let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().min_w(0).flex_shrink_0().rounded(12)
-        .bg(th.code_bg).border_1().border_color(th.border_subtle).overflow_hidden()) { u,box =>
-        let _=u.container(box,kgpui::div(uid()).flex_row().items_center().w_full().min_w(0).h(34).px(6).gap(6)) { v,hdr =>
+        .bg(th.editor_surface).border_1().border_color(th.border).overflow_hidden()) { u,box =>
+        var hdr_el=kgpui::div(uid()).flex_row().items_center().w_full().min_w(0).h(34).px(6).gap(6).bg(th.code_bg);
+        if !folded { hdr_el=hdr_el.border_b_1().border_color(th.border_subtle); }
+        let _=u.container(box,hdr_el) { v,hdr =>
             if inert {
                 let _=v.container(hdr,kgpui::div(uid()).flex_row().items_center().min_w(0).flex_1().gap(6).px(5).h(26)) { a,b =>
-                    let _=el_icon(a,b,ICON_CHEVRON_DOWN,11,th.ink_muted);
+                    let _=el_icon(a,b,ICON_CODE,12,th.ink_muted);
                     let _=el_label_grow(a,b,label,12,th.ink_secondary,500);
                 };
             } else {
@@ -127,15 +133,24 @@ fn chat_code_block(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatO
                     .h(26).rounded(6).hover(th.bg_hover).pressed(th.bg_active),
                     if folded { tr(zh,"展开代码","Expand code") } else { tr(zh,"收起代码","Collapse code") }) { a,b =>
                     let _=el_icon(a,b,if folded { ICON_CHEVRON_RIGHT } else { ICON_CHEVRON_DOWN },11,th.ink_muted);
+                    let _=el_icon(a,b,ICON_CODE,12,th.ink_muted);
                     let _=el_label_grow(a,b,label,12,th.ink_secondary,500);
                 };
+                if !o.live && w>=380.0 && line_n>=2 {
+                    let _=el_nowrap(v,hdr,str(line_n,tr(zh," 行"," lines")),11,th.ink_faint,400);
+                }
                 if payload.len>0 {
-                    chat_icon(v,hdr,app,th,ChatCommand {owner:o,op:ChatOp.CopyCode,span:payload,..},ICON_COPY,tr(zh,"复制代码","Copy Code"));
+                    let cp_cmd=ChatCommand {owner:o,op:ChatOp.CopyCode,span:payload,..};
+                    let cp_done=chat_copied==cp_cmd && app.motion.now_ms<chat_copied_until;
+                    if cp_done && !o.live && w>=380.0 {
+                        let _=el_nowrap(v,hdr,tr(zh,"已复制","Copied"),11,th.ready,500);
+                    }
+                    chat_icon(v,hdr,app,th,cp_cmd,ICON_COPY,tr(zh,"复制代码","Copy Code"));
                 }
             }
         };
         if !folded {
-            let _=u.container(box,kgpui::div(uid()).flex_col().w_full().min_w(0).px(12).pt(3).pb(10)) { v,area =>
+            let _=u.container(box,kgpui::div(uid()).flex_col().w_full().min_w(0).px(12).pt(7).pb(10)) { v,area =>
                 chat_code_body(v,area,th,o,s[payload.start..payload.start+payload.len],w-26,chat_grammar(lang));
             };
         }

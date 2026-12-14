@@ -43,7 +43,7 @@ fn terminal_find_slot(t:LivePty&,zh:bool) -> i64 {
 }
 fn terminal_tool_group(app:AppState&,key:i64) -> i64 {
     if app.top_view!=TopView.Workspace || app.create_modal_open || app.palette_open || app.remove_target>=0 ||
-       app.file_view.open || app.context_tab>0 || app.review.options>=0 || app.drag_target!=DragTarget.None ||
+       app.file_view.open || app.review.options>=0 || app.drag_target!=DragTarget.None ||
        app.tab_drag.phase!=kgpui::DragPhase.Idle { return -1; }
     if app.floating_terminal_open {
         return if key== -app.active_worktree_id { PANE_LIMIT } else { -1 };
@@ -53,7 +53,8 @@ fn terminal_tool_group(app:AppState&,key:i64) -> i64 {
     let ti=find_tab_idx(app,tid);
     if ti<0 || app.tabs[ti].kind!=PaneKind.Terminal || app.tabs[ti].worktree_id!=app.active_worktree_id { return -1; }
     let g=app.tabs[ti].group;
-    if active_tab_id_for_group(app,g)!=tid || !group_visible(compute_effective_layout(app),g) { return -1; }
+    let in_apps=app.apps_panel_open && app.apps_tab==AppsTab.Terminal;
+    if !in_apps && (active_tab_id_for_group(app,g)!=tid || !group_visible(compute_effective_layout(app),g)) { return -1; }
     let layout=terminal_layout(app,tid);
     var plan=PanePlan {..};
     plan_shells(app,g,layout,plan);

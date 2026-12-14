@@ -10,6 +10,7 @@ let CHAT_OPTIONS_NODE:i64=79000000;
 let WORKSPACE_ROW:i64=98000000;
 let GROK_POP_CHAT:i64=5;
 let GROK_POP_RENAME:i64=6;
+let GROK_POP_HEADER:i64=7;
 let ACT_GROK_ARCHIVED:i64=4153;
 let ACT_GROK_PIN:i64=4154;
 let ACT_GROK_RENAME:i64=4155;
@@ -25,7 +26,9 @@ let ACT_PROJECT_PANE:i64=ACT_COMPOSER_PANE+PANE_LIMIT;
 let ACT_ENV_PANE:i64=ACT_PROJECT_PANE+PANE_LIMIT;
 let ACT_MIC_PANE:i64=ACT_ENV_PANE+PANE_LIMIT;
 let ACT_VOICE_PANE:i64=ACT_MIC_PANE+PANE_LIMIT;
-let ACT_COMPOSER_PANE_END:i64=ACT_VOICE_PANE+PANE_LIMIT;
+let ACT_SEND_PANE:i64=ACT_VOICE_PANE+PANE_LIMIT;
+let ACT_TASK_REVIEW_PANE:i64=ACT_SEND_PANE+PANE_LIMIT;
+let ACT_COMPOSER_PANE_END:i64=ACT_TASK_REVIEW_PANE+PANE_LIMIT;
 
 fn composer_pane_action(app:AppState&,act:i64,now:i64) -> i64 {
     let group=(act-ACT_COMPOSER_PANE)%PANE_LIMIT;
@@ -37,7 +40,7 @@ fn composer_pane_action(app:AppState&,act:i64,now:i64) -> i64 {
     if ti<0 || app.tabs[ti].kind!=PaneKind.Chat || app.tabs[ti].worktree_id!=app.active_worktree_id { return -1; }
     if group!=app.focused_group && !select_tab(app,tid,now) { return -1; }
     if model_owner(app)!=app.tabs[ti].session_id || app.composer_session!=app.tabs[ti].session_id { return -1; }
-    let actions=[ACT_COMPOSER_MENU,ACT_GROK_PROJECT,ACT_GROK_ENV,DICTATE,VOICE_OPEN];
+    let actions=[ACT_COMPOSER_MENU,ACT_GROK_PROJECT,ACT_GROK_ENV,DICTATE,VOICE_OPEN,ACT_SEND_CHAT,ACT_TASK_REVIEW];
     actions[(act-ACT_COMPOSER_PANE)/PANE_LIMIT]
 }
 
@@ -45,7 +48,7 @@ fn workspace_field(kind:i64) -> bool {
     kind==GROK_POP_PROJECT || kind==GROK_POP_RENAME
 }
 fn workspace_menu_action(act:i64) -> bool {
-    (act>=ACT_GROK_ACCOUNT && act<=ACT_GROK_NEXT) ||
+    (act>=ACT_GROK_ACCOUNT && act<=ACT_GROK_NEXT) || act==ACT_HEADER_CHAT_MENU ||
     (act>=ACT_GROK_WT_SELECT_BASE && act<ACT_CHAT_OPTIONS+1000000)
 }
 fn workspace_session(app:AppState&,sid:i64) -> bool {
@@ -61,6 +64,7 @@ fn workspace_menu_valid(app:AppState&) -> bool {
             grok_pop.owner==app.composer_session && grok_pop.tree==app.active_worktree_id &&
             workspace_session(app,grok_pop.owner) && !task_review_open(app,grok_pop.owner);
     }
+    if k==GROK_POP_HEADER { return app.top_view==TopView.Workspace; }
     if !app.sidebar_open { return false; }
     if k==GROK_POP_CHAT || k==GROK_POP_RENAME { return workspace_session(app,grok_pop.owner); }
     true
@@ -76,16 +80,19 @@ fn workspace_choices(app:AppState&) {
     grok_pop.revision=ed_search.revision;
     let k=grok_pop.kind;
     if k==GROK_POP_ACCOUNT {
-        workspace_rows.append([ACT_GROK_GO_HOME,ACT_GROK_TOGGLE_THEME,ACT_GROK_TOGGLE_LANG,
-            ACT_GROK_TOGGLE_STATUS,ACT_GROK_OPEN_SETTINGS,ACT_GROK_OPEN_SHORTCUTS,ACT_GROK_OPEN_TASKS,ACT_GROK_OPEN_WORKTREES]);
+        workspace_rows.append([ACT_GROK_OPEN_SETTINGS,ACT_GROK_TOGGLE_THEME,ACT_GROK_TOGGLE_LANG,
+            ACT_GROK_ARCHIVED,ACT_GROK_OPEN_SHORTCUTS,ACT_GROK_JUMP]);
     } else if k==GROK_POP_SIDEBAR {
         workspace_rows.append([ACT_GROK_FILTER_ALL,ACT_GROK_FILTER_WT,ACT_GROK_FILTER_UNREAD,ACT_GROK_ARCHIVED,
-            ACT_GROK_TOGGLE_PROJECTS,ACT_GROK_MARK_ALL_READ,ACT_GROK_TOGGLE_STATUS,ACT_GROK_OPEN_SETTINGS]);
+            ACT_GROK_TOGGLE_PROJECTS,ACT_GROK_MARK_ALL_READ,ACT_GROK_OPEN_SETTINGS]);
     } else if k==GROK_POP_ENV {
         workspace_rows.append([ACT_GROK_ENV_PERM_BASE,ACT_GROK_ENV_PERM_BASE+1,ACT_GROK_ENV_PERM_BASE+2,
-            ACT_GROK_CREATE_WT,ACT_GROK_FLOAT_TERM,ACT_GROK_OPEN_WORKTREES]);
+            ACT_GROK_CREATE_WT,ACT_GROK_FLOAT_TERM]);
+    } else if k==GROK_POP_HEADER {
+        workspace_rows.append([ACT_SPLIT_RIGHT,ACT_SPLIT_DOWN,ACT_SPLIT_SINGLE,
+            ACT_APPS_TOGGLE,ACT_APPS_SELECT_BASE+1,ACT_APPS_SELECT_BASE+3,ACT_NEW_KAR_SESSION]);
     } else if k==GROK_POP_CHAT {
-        workspace_rows.append([ACT_GROK_PIN,ACT_GROK_RENAME,ACT_GROK_READ,ACT_GROK_ARCHIVE]);
+        workspace_rows.append([ACT_GROK_PIN,ACT_GROK_RENAME,ACT_GROK_READ,ACT_FORK_CHAT,ACT_GROK_ARCHIVE]);
     } else if k==GROK_POP_RENAME {
         workspace_rows.append([ACT_GROK_RENAME_SAVE,ACT_GROK_RENAME_BACK]);
     } else if k==GROK_POP_PROJECT {
@@ -174,7 +181,7 @@ fn sidebar_session_at(tree:kgpui::Tree&,target:i64) -> i64 {
     -1
 }
 fn chat_context(app:AppState&,tree:kgpui::Tree&,x:f32,y:f32,now:i64) -> bool {
-    if app.palette_open || app.floating_terminal_open || app.file_view.open || app.context_tab>0 { return false; }
+    if app.palette_open || app.floating_terminal_open || app.file_view.open { return false; }
     let sid=sidebar_session_at(tree,tree.hit_target(kgpui::Point {x,y}));
     sid>=0 && handle_action(app,ACT_CHAT_OPTIONS+sid,now)
 }

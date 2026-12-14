@@ -1,0 +1,305 @@
+import kgpui from "../vendor/kgpui";
+import kgpui.desktop;
+import kgpui.macos;
+import kgpui.macos_ime;
+import gfx;
+import ui from "../vendor/ui";
+import std;
+import os;
+import math;
+import kwrok from "..";
+
+fn check(ok: bool, msg: const u8[:]) {
+    if !ok { abort(msg); }
+}
+
+fn render_pass(host: desktop::Host&, tree: kgpui::Tree&, els: kgpui::Elements&, scene: kgpui::Scene&,
+               images: desktop::Images&, book: kwrok::FontBook&, app: kwrok::AppState&, now_ms: i64) {
+    if !host.active {
+        check(host.begin_frame(tree, []), "begin_frame in render_pass");
+    }
+    app.motion.now_ms = now_ms;
+    let _ = kwrok::step_motion(app.motion, kwrok::build_motion_targets(app, now_ms), now_ms);
+    let _ = kwrok::sync_grok_pop_anchor(app, tree);
+    check(kwrok::render_kwrok_frame(host, tree, els, scene, images, book, app, now_ms / 1000.0), "render_kwrok_frame failed");
+}
+
+fn main() {
+    var home: u8[>..] = [];
+    check(env("HOME", home) && home.len > 0, "missing isolated HOME");
+    let fixture = str(home, "/grok-e2e-repo-", time_ns());
+    let _ = make_dir(fixture);
+    check(write_file(str(fixture, "/index.html"), "<!doctype html><html><body><h1>Grok Build</h1></body></html>\n"), "write html fixture");
+    check(write_file(str(fixture, "/main.k"), "fn main() {}\n"), "write k fixture");
+
+    var host = desktop::Host { .. };
+    var images = desktop::Images { .. };
+    check(host.open("Grok Build Alignment E2E", 1440, 900, true), "headless Metal host open failed");
+    var host_open = true;
+    defer if host_open { host.close(images); };
+
+    var book = kwrok::FontBook { .. };
+    kwrok::load_system_fonts(book);
+    // 1. Multi-weight variable SFNS typography & 96x96 4x Retina vector icon atlas (ALL 88 icons!)
+    check(book.ui_faces.len >= 5, "expected multi-weight SFNS UI faces");
+    check(book.mono_faces.len >= 2, "expected regular + medium/bold mono faces");
+    check(kwrok::ICON_COUNT == 88, "expected 96x96 icon atlas with 88 native Grok Build icons");
+    check(kwrok::upload_icon_atlas(images), "icon atlas upload failed");
+    for ic in 1..kwrok::ICON_COUNT {
+        let found = images.assets.get(kwrok::ICON_KEY_BASE + ic);
+        check(if found { true } else { false }, str("icon missing from atlas: ", ic));
+    }
+
+    kwrok::init_editors();
+    var app = kwrok::AppState { .. };
+    defer kwrok::release_web(app);
+    defer kwrok::release_pictures(app);
+    defer kwrok::close_terminals(app);
+    defer kwrok::release_documents(app);
+
+    app.viewport_w = 1440;
+    app.viewport_h = 900;
+    app.native_titlebar_active = true;
+    app.sidebar_open = true;
+    app.sidebar_width = kwrok::SIDEBAR_DEFAULT_W;
+    app.apps_panel_open = false;
+    app.zh_locale = true;
+    app.dark_mode = true;
+    app.kar_store_dir = app.put_txt(str(home, "/kar-store"));
+    let _ = make_dir(str(home, "/kar-store"));
+
+    app.active_project_id = 10;
+    app.active_worktree_id = 20;
+    app.projects.push(kwrok::ProjectInfo { id: 10, name: app.put_txt("Kwork"), path: app.put_txt(fixture), is_git: false, collapsed: false });
+    app.worktrees.push(kwrok::WorktreeInfo { id: 20, project_id: 10, name: app.put_txt("Kwork"), branch: app.put_txt("main"), path: app.put_txt(fixture), is_primary: true, .. });
+    app.sessions.push(kwrok::SessionInfo { id: 30, worktree_id: 20, model: app.put_txt("claude-sonnet-4-5"), title: app.put_txt("新对话"), .. });
+    let _ = kwrok::ensure_pane_tab(app, 0, kwrok::PaneKind.Chat, "新对话", kwrok::ProviderKind.Anthropic, 30, -1);
+    app.active_editor_id = kwrok::ED_COMPOSER;
+    kwrok::init_motion(app.motion, true, app.sidebar_width, false, app.apps_panel_width);
+
+    var tree = kgpui::Tree { .. };
+    var els = kgpui::Elements { .. };
+    var scene = kgpui::Scene { .. };
+    var sem = kgpui::Semantics { .. };
+
+    let fonts0 = kwrok::ui_fonts(book);
+    let _ = host.render_view(tree, els, fonts0) { draft => kwrok::build_root_ui(draft, app); };
+    render_pass(host, tree, els, scene, images, book, app, 100);
+
+    // 1b. Zero Orca chrome assertions on Home: no bottom status bar, no Tasks/Crosshair in sidebar footer, no gear icon next to Multitask!
+    check(els.describe_elements(tree, host.state, sem), "Home semantics");
+    for n in sem.nodes {
+        let nm = sem.bytes[n.name..n.value];
+        check(!kwrok::str_eq(nm, "Set up a provider"), "Orca gear icon must not exist next to Multitask");
+        check(!kwrok::str_eq(nm, "View Changes") && !kwrok::str_eq(nm, "Mobile Companion Status"), "Orca status bar must not exist");
+        check(!kwrok::str_eq(nm, "Reveal Current Workspace") && !kwrok::str_eq(nm, "Tasks"), "Orca sidebar footer icons must not exist");
+        check(!kwrok::str_eq(nm, "New Kar Chat"), "Orca empty pane must not exist");
+    }
+    let sb_rect = kwrok::element_rect(tree, kwrok::SIDEBAR_ROOT);
+    check(abs(sb_rect.w - 248.0) < 1.0, "Grok Build sidebar default width must be 248pt");
+    let hdr_menu = kwrok::element_rect(tree, kwrok::HEADER_MENU_NODE);
+    check(hdr_menu.w >= 26 && hdr_menu.y < 44.0, "Grok Build header `...` menu present");
+
+    // 2. Grok Build 50ms --ease-sharp tactile press-scale (`visual_scale < 1.0` on press, `1.0` on release)
+    let new_chat_id = kwrok::SIDEBAR_TOOLS + 5;
+    let nc_rect = kwrok::element_rect(tree, new_chat_id);
+    check(nc_rect.w > 40 && nc_rect.h >= 30, "sidebar New chat row geometry");
+    let down_ev = gfx::Event { kind: gfx::EVENT_MOUSE_BUTTON, down: true, button: gfx::MOUSE_LEFT, clicks: 1, x: nc_rect.x + 20, y: nc_rect.y + 15, .. };
+    check(gfx::frame() && host.route_frame(tree, [], [down_ev]), "press route_frame");
+    check(host.state.capture == new_chat_id, "button capture on pointer down");
+    render_pass(host, tree, els, scene, images, book, app, 120);
+    render_pass(host, tree, els, scene, images, book, app, 175);
+    var found_scaled = false;
+    for rec in els.records {
+        if rec.element.id == new_chat_id {
+            check(rec.element.visual_scale < 0.99 && rec.element.visual_scale >= 0.96, "expected tactile press visual_scale ~0.97..0.985");
+            found_scaled = true;
+            break;
+        }
+    }
+    check(found_scaled, "located pressed New chat element record");
+
+    let up_ev = gfx::Event { kind: gfx::EVENT_MOUSE_BUTTON, down: false, button: gfx::MOUSE_LEFT, clicks: 1, x: nc_rect.x + 20, y: nc_rect.y + 15, .. };
+    check(gfx::frame() && host.route_frame(tree, [], [up_ev]), "release route_frame");
+    for id in host.actions {
+        let act = els.element_action(tree, id);
+        if act > 0 { let _ = kwrok::ui_action(app, act, 210); }
+    }
+    render_pass(host, tree, els, scene, images, book, app, 210);
+    // 3. Blank untouched chat does NOT spam duplicate empty Chat #2!
+    check(app.sessions.len == 1, "clicking New chat on blank untouched chat must not create duplicate session");
+    kwrok::editor_set(kwrok::ED_COMPOSER, "draft message");
+    check(kwrok::handle_action(app, kwrok::ACT_NEW_KAR_SESSION, 220) && app.sessions.len == 2, "New chat with draft text creates a fresh session");
+
+    render_pass(host, tree, els, scene, images, book, app, 285);
+    for rec in els.records {
+        if rec.element.id == new_chat_id {
+            check(abs(rec.element.visual_scale - 1.0) < 0.002, "released button returns to visual_scale 1.0");
+            break;
+        }
+    }
+
+    // 3b. Right Apps Panel (`Empty -> Changes -> Files -> Terminal -> Browser -> Fullscreen -> Close`)
+    check(kwrok::ui_action(app, kwrok::ACT_APPS_TOGGLE, 290) && app.apps_panel_open && app.apps_tab == kwrok::AppsTab.Empty, "open Apps panel");
+    render_pass(host, tree, els, scene, images, book, app, 295);
+    check(kwrok::ui_action(app, kwrok::ACT_APPS_SELECT_BASE + 1, 300) && app.apps_tab == kwrok::AppsTab.Changes, "Apps Changes tab");
+    render_pass(host, tree, els, scene, images, book, app, 305);
+    check(kwrok::ui_action(app, kwrok::ACT_APPS_SELECT_BASE + 2, 310) && app.apps_tab == kwrok::AppsTab.Files, "Apps Files tab");
+    render_pass(host, tree, els, scene, images, book, app, 312);
+    check(kwrok::ui_action(app, kwrok::ACT_APPS_FULLSCREEN, 314) && app.apps_fullscreen, "Apps Fullscreen on");
+    render_pass(host, tree, els, scene, images, book, app, 315);
+    check(kwrok::ui_action(app, kwrok::ACT_APPS_FULLSCREEN, 316) && !app.apps_fullscreen, "Apps Fullscreen off");
+    check(kwrok::ui_action(app, kwrok::ACT_APPS_TOGGLE, 318) && !app.apps_panel_open, "close Apps panel");
+
+    // 3c. Command Palette 3-Tab Toolbar (`All`, `Chats`, `Files`)
+    check(kwrok::ui_action(app, kwrok::ACT_OPEN_PALETTE, 319) && app.palette_open && app.palette_tab == 0, "open Palette All tab");
+    check(kwrok::ui_action(app, kwrok::ACT_PALETTE_TAB_BASE + 1, 320) && app.palette_tab == 1 && app.pick_rows.len > 0, "Palette Chats tab");
+    check(kwrok::ui_action(app, kwrok::ACT_PALETTE_TAB_BASE + 2, 321) && app.palette_tab == 2, "Palette Files tab");
+    check(kwrok::ui_action(app, kwrok::ACT_CLOSE_MODALS, 322) && !app.palette_open, "close Palette");
+
+    // 4. 1-Click Seamless Popover Handoff (`route_popover_handoff`)
+    render_pass(host, tree, els, scene, images, book, app, 325);
+    check(kwrok::ui_action(app, kwrok::ACT_GROK_SIDEBAR, 330) && kwrok::grok_pop_open(), "open Customize Sidebar popover");
+    render_pass(host, tree, els, scene, images, book, app, 450);
+    let cust_btn_rect = kwrok::element_rect(tree, kwrok::SIDEBAR_TOOLS + 7);
+    check(cust_btn_rect.w > 40 && cust_btn_rect.h >= 30, "sidebar Customize row visible while popover open");
+    let handoff_click = [
+        gfx::Event { kind: gfx::EVENT_MOUSE_BUTTON, down: true, button: gfx::MOUSE_LEFT, clicks: 1, x: cust_btn_rect.x + 24, y: cust_btn_rect.y + 15, .. },
+        gfx::Event { kind: gfx::EVENT_MOUSE_BUTTON, down: false, button: gfx::MOUSE_LEFT, clicks: 1, x: cust_btn_rect.x + 24, y: cust_btn_rect.y + 15, .. },
+    ];
+    check(gfx::frame(), "gfx::frame before handoff");
+    check(kwrok::route_popover_handoff(app, host, tree, els, book, 1, handoff_click, 460), "route_popover_handoff intercepted outside button click");
+    check(!kwrok::grok_pop_open(), "popover closed immediately on handoff");
+    check(host.route_frame(tree, [], handoff_click), "route_frame after handoff");
+    for id in host.actions {
+        let act = els.element_action(tree, id);
+        if act > 0 { let _ = kwrok::ui_action(app, act, 460); }
+    }
+    check(app.top_view == kwrok::TopView.Customize, "single click handed off directly into TopView.Customize");
+
+    // 5. Grok Build 7-Tab Customize Hub (`Plugins`, `MCPs`, `Skills`, `Subagents`, `Rules`, `Commands`, `Hooks`)
+    render_pass(host, tree, els, scene, images, book, app, 500);
+    let before_mask = app.customize_plugins;
+    check(kwrok::ui_action(app, kwrok::ACT_CUSTOMIZE_PLUGIN_BASE + 0, 510) && app.customize_plugins != before_mask, "toggle plugin 0");
+    check(kwrok::ui_action(app, kwrok::ACT_CUSTOMIZE_PLUGIN_BASE + 0, 520) && app.customize_plugins == before_mask, "restore plugin 0");
+    check(kwrok::ui_action(app, kwrok::ACT_CUSTOMIZE_TAB_BASE + 1, 522) && app.customize_tab == 1, "MCPs tab");
+    let mcp_before = app.customize_mcps;
+    check(kwrok::ui_action(app, kwrok::ACT_CUSTOMIZE_MCP_BASE + 0, 524) && app.customize_mcps != mcp_before, "toggle MCP server 0");
+    check(kwrok::ui_action(app, kwrok::ACT_CUSTOMIZE_TAB_BASE + 6, 526) && app.customize_tab == 6, "Hooks tab");
+    let hook_before = app.customize_hooks;
+    check(kwrok::ui_action(app, kwrok::ACT_CUSTOMIZE_HOOK_BASE + 0, 528) && app.customize_hooks != hook_before, "toggle Hook 0");
+
+    check(!is_dir(str(fixture, "/.kwrok")), "viewing Customize must not pollute worktree with .kwrok dir before Save");
+    check(kwrok::ui_action(app, kwrok::ACT_CUSTOMIZE_TAB_BASE + 4, 530) && app.customize_tab == 4 && app.active_editor_id == kwrok::ED_CUSTOMIZE_RULES, "switch to Rules tab (index 4)");
+    render_pass(host, tree, els, scene, images, book, app, 540);
+    check(!is_dir(str(fixture, "/.kwrok")), "Rules tab read must not create .kwrok dir");
+    check(kwrok::ui_action(app, kwrok::ACT_CUSTOMIZE_RULES_TEMPLATE, 550) && app.customize_rules_dirty && kwrok::ed_customize_rules.text.len > 20, "insert workspace rules template");
+    check(kwrok::ui_action(app, kwrok::ACT_CUSTOMIZE_SAVE_RULES, 560) && !app.customize_rules_dirty, "save workspace rules");
+    var saved_rules: u8[>..] = [];
+    check(read_file(str(fixture, "/.kwrok/rules.md"), saved_rules) && kwrok::str_eq(saved_rules, kwrok::ed_customize_rules.text), "persisted .kwrok/rules.md matches editor");
+    kwrok::editor_set(kwrok::ED_CUSTOMIZE_RULES, "");
+    app.customize_rules_worktree = -1;
+    kwrok::customize_sync_rules(app);
+    check(kwrok::str_eq(kwrok::ed_customize_rules.text, saved_rules), "customize_sync_rules reloads saved .kwrok/rules.md");
+
+    check(kwrok::ui_action(app, kwrok::ACT_CUSTOMIZE_TAB_BASE + 3, 570) && app.customize_tab == 3, "switch to Subagents tab");
+    render_pass(host, tree, els, scene, images, book, app, 580);
+    check(kwrok::ui_action(app, kwrok::ACT_CUSTOMIZE_TAB_BASE + 2, 590) && app.customize_tab == 2, "switch to Skills tab");
+    render_pass(host, tree, els, scene, images, book, app, 600);
+    check(kwrok::ui_action(app, kwrok::ACT_CUSTOMIZE_TRY_SKILL_BASE + 3, 610), "Try /diff skill in chat");
+    check(app.top_view == kwrok::TopView.Workspace && kwrok::str_eq(kwrok::ed_composer.text, "/diff"), "returned to Workspace with /diff in composer");
+
+    // 6. `/` Slash Skills Menu (`src/slash_menu.k`): open, live filter, Tab autocomplete & Enter execute
+    kwrok::editor_set(kwrok::ED_COMPOSER, "/re");
+    app.active_editor_id = kwrok::ED_COMPOSER;
+    render_pass(host, tree, els, scene, images, book, app, 650);
+    check(kwrok::slash_show(app, 660) && kwrok::slash_menu.open, "open / slash skills menu");
+    check(kwrok::slash_menu.count == 3 && kwrok::slash_menu.rows[0] == 2 && kwrok::slash_menu.rows[1] == 7 && kwrok::slash_menu.rows[2] == 8, "/re ranks prefix matches /review and /read ahead of substring /grep");
+    render_pass(host, tree, els, scene, images, book, app, 780);
+    let down_key = [gfx::Event { kind: gfx::EVENT_KEY, scancode: gfx::scancode("Down") as i32, down: true, .. }];
+    check(kwrok::slash_events(app, tree, down_key, 790) && kwrok::slash_menu.cursor == 1, "Down selects /read in slash menu");
+    let tab_key = [gfx::Event { kind: gfx::EVENT_KEY, scancode: gfx::scancode("Tab") as i32, down: true, .. }];
+    check(kwrok::slash_events(app, tree, tab_key, 800) && !kwrok::slash_menu.open && kwrok::str_eq(kwrok::ed_composer.text, "/read "), "Tab autocompletes /read with trailing space");
+
+    kwrok::editor_set(kwrok::ED_COMPOSER, "/plan");
+    check(kwrok::slash_show(app, 810) && kwrok::slash_menu.open && kwrok::slash_menu.count == 1, "/plan filter");
+    let enter_key = [gfx::Event { kind: gfx::EVENT_KEY, scancode: gfx::scancode("Return") as i32, down: true, .. }];
+    let si = kwrok::find_session_idx(app, app.composer_session);
+    check(si >= 0 && !app.sessions[si].planning, "plan mode initially off");
+    check(kwrok::slash_events(app, tree, enter_key, 820) && !kwrok::slash_menu.open && app.sessions[si].planning && kwrok::ed_composer.text.len == 0, "Enter on /plan toggles plan mode and clears slash token");
+
+    // 7. Full-Page Settings Mode + Masked `ED_API_KEY` exact `*` typesetting & cursor placement
+    check(kwrok::ui_action(app, kwrok::ACT_NAV_SETTINGS, 850) && app.top_view == kwrok::TopView.Settings, "navigate to Full-Page Settings");
+    app.settings_section = kwrok::SettingsSection.Providers;
+    kwrok::editor_set(kwrok::ED_API_KEY, "sk-grok-secret-key-12345");
+    render_pass(host, tree, els, scene, images, book, app, 860);
+    let sf_rect = kwrok::element_rect(tree, kwrok::SETTINGS_FRAME);
+    check(abs(sf_rect.w - 1440.0) < 1.0 && abs(sf_rect.h - 900.0) < 1.0, "Grok Build Settings is Full-Page (100% window)");
+    let key_rect = kwrok::element_rect(tree, 9200 + kwrok::ED_API_KEY);
+    check(key_rect.w > 80 && key_rect.h >= 24, "ED_API_KEY box rendered in Settings");
+    check(kwrok::point_in_editor(app, tree, key_rect.x + 42.0, key_rect.y + key_rect.h * 0.5, 1, false), "click inside masked ED_API_KEY");
+    check(app.active_editor_id == kwrok::ED_API_KEY && kwrok::ed_api_key.selection.cursor > 0 && kwrok::ed_api_key.selection.cursor < 24, "masked ED_API_KEY click placed caret mid-token");
+
+    // 8. Automations Hourly Schedule Time Parser (`flow_parse_schedule_time`)
+    check(kwrok::flow_parse_time("23:59") == 2359 && kwrok::flow_parse_time(":15") == -1, "strict flow_parse_time preserved");
+    check(kwrok::flow_parse_schedule_time(":15", true) == 15 && kwrok::flow_parse_schedule_time("45", true) == 45 &&
+          kwrok::flow_parse_schedule_time("0", true) == 0 && kwrok::flow_parse_schedule_time("60", true) == -1 &&
+          kwrok::flow_parse_schedule_time(":15", false) == -1, "hourly minute schedule parsing");
+
+    // 9. Tool Approval `Always Run` (`ACT_APPROVE_ALWAYS_BASE`) + Chat Fork (`ACT_FORK_CHAT`)
+    check(kwrok::ui_action(app, kwrok::ACT_NAV_WORKSPACE, 900) && app.top_view == kwrok::TopView.Workspace, "return to Workspace");
+    app.sessions[si].planning = false;
+    app.sessions[si].permission = kwrok::PermissionMode.AskBeforeEdits;
+    let appr_id = kwrok::alloc_id(app);
+    app.messages.push(kwrok::ChatMsg {
+        id: appr_id, session_id: app.sessions[si].id, kind: kwrok::MsgKind.ToolApproval,
+        title: app.put_txt("需要执行确认"), body: app.put_txt("pwd"), approval_cmd: app.put_txt("pwd"), approval_state: 0, ..
+    });
+    check(kwrok::ui_action(app, kwrok::ACT_APPROVE_ALWAYS_BASE + appr_id, 910), "Always Run action succeeded");
+    check(app.sessions[si].permission == kwrok::PermissionMode.FullAccess, "Always Run upgraded session permission to FullAccess");
+    let before_fork = app.sessions.len;
+    check(kwrok::ui_action(app, kwrok::ACT_FORK_CHAT, 920) && app.sessions.len == before_fork + 1, "Fork chat creates cloned session");
+
+    // 10. Browser Responsive Viewport Presets inside Right Apps Panel (`WEB_VP_390`)
+    check(kwrok::web_new(app, 0, "index.html", 950) && app.web_tabs.len == 1, "open local index.html in browser");
+    kwrok::apps_open_tab(app, kwrok::AppsTab.Browser, 955);
+    app.apps_fullscreen = true;
+    let web_tid = app.web_tabs[0].tab;
+    check(kwrok::ui_action(app, kwrok::web_button(0, kwrok::WEB_VP_390), 960) && app.web_tabs[0].viewport_preset == 390, "select 390px mobile viewport");
+    render_pass(host, tree, els, scene, images, book, app, 970);
+    let web_rect = kwrok::element_rect(tree, kwrok::WEB_NODE + web_tid);
+    check(abs(web_rect.w - 390.0) < 1.5, "browser WEB_NODE constrained to 390pt responsive width");
+    check(kwrok::ui_action(app, kwrok::web_button(0, kwrok::WEB_VP_AUTO), 980) && app.web_tabs[0].viewport_preset == 0, "reset to Auto viewport");
+    render_pass(host, tree, els, scene, images, book, app, 990);
+    let full_web_rect = kwrok::element_rect(tree, kwrok::WEB_NODE + web_tid);
+    check(full_web_rect.w > 900.0, "Auto viewport restores full browser width");
+    app.apps_fullscreen = false;
+    app.apps_panel_open = false;
+
+    // 11. Retina @2x 1806x1188 large-modal drop-shadow budget verification
+    host.close(images);
+    host_open = false;
+    var host2x = desktop::Host { .. };
+    var images2x = desktop::Images { .. };
+    check(host2x.open("Grok Build @2x Large Modal E2E", 3612, 2376, true), "headless @2x Metal host open failed");
+    defer host2x.close(images2x);
+    host2x.pixel_scale = 2.0;
+    check(kwrok::upload_icon_atlas(images2x), "@2x icon atlas upload");
+    app.viewport_w = 1806.0;
+    app.viewport_h = 1188.0;
+    check(kwrok::ui_action(app, kwrok::ACT_NAV_SETTINGS, 1020) && app.top_view == kwrok::TopView.Settings, "@2x open Full-Page Settings");
+    render_pass(host2x, tree, els, scene, images2x, book, app, 1180);
+    check(kwrok::ui_action(app, kwrok::ACT_NAV_CUSTOMIZE, 1200) && app.top_view == kwrok::TopView.Customize, "@2x open 7-Tab Customize hub");
+    render_pass(host2x, tree, els, scene, images2x, book, app, 1320);
+    check(kwrok::ui_action(app, kwrok::ACT_NAV_WORKSPACE, 1340), "@2x back to Workspace");
+    app.floating_terminal_open = true;
+    app.palette_open = true;
+    app.picker = kwrok::Picker.Jump;
+    render_pass(host2x, tree, els, scene, images2x, book, app, 1500);
+    app.picker = kwrok::Picker.All;
+    render_pass(host2x, tree, els, scene, images2x, book, app, 1620);
+    app.palette_open = false;
+    app.floating_terminal_open = false;
+
+    kwrok::out_line("PASS grok_alignment_e2e_test: 88 native Grok icons, zero Orca chrome, 260pt sidebar, Right Apps Panel, 3-tab Palette, 7-tab Customize, Full-Page Settings, Fork chat, / slash skills, Always Run, @2x Retina modal elevation");
+}

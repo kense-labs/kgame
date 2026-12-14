@@ -62,7 +62,7 @@ fn press(action:i64) {
     check(kwrok::ui_action(app,a,now()),str("rejected control ",a));
     mount();
 }
-fn design(cmd:i64) { press(kwrok::design_button(1,cmd)); }
+fn design(cmd:i64) { press(kwrok::design_button(0,cmd)); }
 fn image_rect() -> kgpui::Rect {
     let d=app.web_tabs[0].design;
     let k=kwrok::design_frame(d);
@@ -73,7 +73,7 @@ fn image_rect() -> kgpui::Rect {
     r
 }
 fn capture(channel:i64) -> i64 {
-    press(kwrok::web_button(1,kwrok::WEB_DESIGN));
+    press(kwrok::web_button(0,kwrok::WEB_DESIGN));
     let request=app.web_tabs[0].design.request;
     check(request>0 && !app.web_tabs[0].visible && kwrok::web_flag(app.web_tabs[0].view,"isHidden"),"native page not frozen");
     for n in 0..350 {
@@ -179,11 +179,12 @@ fn main() {
     app.reduced_motion=true;
     app.native_titlebar_active=true;
     app.sidebar_open=false;
-    app.right_sidebar_open=false;
+    app.apps_panel_open=false;
+    app.apps_panel_width=560;
     app.web_enabled=true;
     app.split_layout=kwrok::SplitLayout.SplitHorizontal;
     app.split_ratio=0.5;
-    kwrok::init_motion(app.motion,false,244,false,296);
+    kwrok::init_motion(app.motion,false,260,false,560);
     app.worktrees.push(kwrok::WorktreeInfo {id:7,path:app.put_txt(root),..});
     app.worktrees.push(kwrok::WorktreeInfo {id:8,path:app.put_txt(home),..});
     app.sessions.push(kwrok::SessionInfo {id:9,worktree_id:7,title:app.put_txt("Draft 9"),..});
@@ -191,14 +192,14 @@ fn main() {
     let chat=kwrok::ensure_pane_tab(app,0,kwrok::PaneKind.Chat,"Draft 9",kwrok::ProviderKind.OpenAI,9,-1);
     kwrok::editor_set(kwrok::ED_COMPOSER,"保留草稿");
     let _=kwrok::ed_composer.select_range(0,2);
-    check(kwrok::web_new(app,1,"one.html",now()),"create browser");
-    let tid=app.active_tab_g1;
+    check(kwrok::web_new(app,0,"one.html",now()),"create browser");
+    let tid=app.web_tabs[0].tab;
     wait_page("Red");
-    press(kwrok::web_button(1,kwrok::WEB_MORE));
-    press(kwrok::web_button(1,kwrok::WEB_ZOOM_IN));
-    press(kwrok::web_button(1,kwrok::WEB_MORE));
+    press(kwrok::web_button(0,kwrok::WEB_MORE));
+    press(kwrok::web_button(0,kwrok::WEB_ZOOM_IN));
+    press(kwrok::web_button(0,kwrok::WEB_MORE));
     for n in 0..8 { tick(); }
-    press(kwrok::web_button(1,kwrok::WEB_DESIGN));
+    press(kwrok::web_button(0,kwrok::WEB_DESIGN));
     let abandoned=app.web_tabs[0].design.request;
     design(kwrok::DESIGN_EXIT);
     mount();
@@ -240,7 +241,7 @@ fn main() {
     save_note("不要加入");
     design(kwrok::DESIGN_VIEWPORT);
     save_note("待删除");
-    app.split_ratio=0.89;
+    app.apps_panel_width=320;
     mount();
     let narrow=image_rect();
     check(narrow.w<=330 && app.web_tabs[0].design.notes[0].area==saved,"narrow pane changed mark");
@@ -248,7 +249,7 @@ fn main() {
     design(kwrok::DESIGN_DELETE+2);
     design(kwrok::DESIGN_ALL);
     check(kwrok::design_selected(app.web_tabs[0].design)==0 &&
-        !kwrok::ui_action(app,kwrok::design_button(1,kwrok::DESIGN_ATTACH),now()),"empty selection changed draft");
+        !kwrok::ui_action(app,kwrok::design_button(0,kwrok::DESIGN_ATTACH),now()),"empty selection changed draft");
     design(kwrok::DESIGN_ALL);
     design(kwrok::DESIGN_TOGGLE+1);
     check(app.web_tabs[0].design.count==2 && kwrok::design_selected(app.web_tabs[0].design)==1,"queue choices");
@@ -259,13 +260,13 @@ fn main() {
     check(app.web_tabs[0].visible && !app.web_tabs[0].design.active && app.attachments.len==0 && kwrok::ed_composer.text=="保留草稿","exit was not local");
     kwrok::out_line("PASS native WebKit freeze, Metal pixels, 110% zoom, reverse drag, eight handles, IME, edit, delete and narrow queue");
 
-    app.split_ratio=0.5;
+    app.apps_panel_width=560;
     mount();
     check(kwrok::web_find_text(app.web_tabs[0],"LowerTarget",false),"scroll via native page search");
     for n in 0..80 { tick(); if n>28 && app.web_tabs[0].found==1 { break; } }
     let lower=capture(1);
     check(lower!=first,"fresh viewport did not follow scroll");
-    check(kwrok::element_rect(tree,kwrok::design_button(1,kwrok::DESIGN_PICK)).w==0,"mark overlaid a new viewport");
+    check(kwrok::element_rect(tree,kwrok::design_button(0,kwrok::DESIGN_PICK)).w==0,"mark overlaid a new viewport");
     design(kwrok::DESIGN_EXIT);
     check(kwrok::web_navigate(app,0,"two.html",now()),"navigate");
     wait_page("Blue");
@@ -280,7 +281,7 @@ fn main() {
     let disk=kwrok::serialize_state_json(app);
     check(!kwrok::str_contains_ci(disk,"对齐标题") && !kwrok::str_contains_ci(disk,"不要加入"),"annotation persisted");
     app.active_worktree_id=8;
-    check(!kwrok::ui_action(app,kwrok::design_button(1,kwrok::DESIGN_ATTACH),now()) && app.attachments.len==0,"cross-tree handoff");
+    check(!kwrok::ui_action(app,kwrok::design_button(0,kwrok::DESIGN_ATTACH),now()) && app.attachments.len==0,"cross-tree handoff");
     app.active_worktree_id=7;
     // Fail the second image after queueing the first. The user's text,
     // queue choices and attachments must be unchanged on a rejected batch.

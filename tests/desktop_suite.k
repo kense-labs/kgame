@@ -10,12 +10,15 @@ import std;
 fn require(ok:bool,why:const u8[:]) { if !ok { abort(why); } }
 fn cmd(argv:const u8[:][:],dir:const u8[:],tool:bool=false) -> u8[>..] {
     var out:u8[>..]=[]; var err:u8[>..]=[];
-    let code=kwrok::run_cmd_sync(argv,dir,out,err,45000);
-    if code!=0 || (tool && !kwrok::str_contains_ci(out,"\"ok\":true")) {
-        write_stdout(str(out[..min(800,out.len)],err,"\n"));
-        abort(str("Fixture command failed: ",argv[1]));
+    for _ in 0..3 {
+        out.clear(); err.clear();
+        let code=kwrok::run_cmd_sync(argv,dir,out,err,45000);
+        if code==0 && (!tool || kwrok::str_contains_ci(out,"\"ok\":true")) { return out; }
+        if !tool || (!kwrok::str_contains_ci(out,"POLICY_DENIED") && !kwrok::str_contains_ci(out,"global_window_inventory_unstable")) { break; }
+        sleep_ms(200);
     }
-    out
+    write_stdout(str(out[..min(800,out.len)],err,"\n"));
+    abort(str("Fixture command failed: ",argv[1]));
 }
 
 fn picture(path:const u8[:],changed:bool) {
@@ -74,27 +77,66 @@ fn prepare(dir:const u8[:],scene:const u8[:],port:i64) {
     require(write_file(str(config,"/providers.json"),providers),"fixture model");
 }
 
-fn launch(tool:const u8[:],target:const u8[:],dir:const u8[:],studio:bool,w:i64,h:i64) -> u8[>..] {
-    let home=str(dir,"/home");
-    let app=str(target,"/KworkReview.app");
-    let started=cmd([tool,"launch",app,"--no-attach","--env",str("HOME=",home),"--env",str("KAR_CHAT_DIR=",home,"/.kar-k"),
-        "--env",str("ZDOTDIR=",home),"--env","ANTHROPIC_API_KEY=","--env","OPENAI_API_KEY=",
-        "--env","OPENROUTER_API_KEY=","--env","DEEPSEEK_API_KEY=","--env","GEMINI_API_KEY=",
-        "--env","NO_PROXY=127.0.0.1,localhost","--arg=--size",str("--arg=",w),str("--arg=",h),
-        if studio { "--arg=--preset" } else { "--timeout" },if studio { "--arg=build_dark" } else { "40000" }],dir,true);
+fn find_review_window(raw:const u8[:]) -> u8[>..] {
     var nodes:json::Node[>..]=[]; var decoded:u8[>..]=[];
-    let root,err=json::parse(started,nodes,decoded);
+    let root,err=json::parse(raw,nodes,decoded);
+    if err.len>0 { return str(""); }
     let data=json::member(root,"data");
-    let window=json::member(data,"window");
-    let win=kwrok::kar_json_field(window,"id");
-    let pid,ok=json::as_i64(json::member(data,"pid"));
-    let owner,owned=json::as_i64(json::member(window,"pid"));
-    require(err.len==0 && ok && owned && owner==pid && pid>0 && kwrok::str_starts_with(win,"w-") &&
-        kwrok::kar_json_field(window,"app_name")=="KworkReview" && kwrok::kar_json_field(data,"app")=="KworkReview",
-        "Refusing to operate on a non-fixture window");
-    require(write_file(str(dir,"/launch-",win,".json"),started),"save launch metadata");
+    guard data else { return str(""); }
+    var item=data.first;
+    while item {
+        let win=kwrok::kar_json_field(item,"id");
+        let app_name=kwrok::kar_json_field(item,"app_name");
+        let acc,acc_ok=json::as_bool(json::member(item,"accessible"));
+        let pid,pid_ok=json::as_i64(json::member(item,"pid"));
+        if acc_ok && acc && pid_ok && pid>0 && app_name=="KworkReview" && kwrok::str_starts_with(win,"w-") {
+            return str(win);
+        }
+        item .= item.next;
+    }
+    str("")
+}
+
+fn probe_review_window(tool:const u8[:],dir:const u8[:],out:u8[>..]&) -> u8[>..] {
+    out.clear();
+    var err:u8[>..]=[];
+    let code=kwrok::run_cmd_sync([tool,"list-windows","--app","KworkReview"],dir,out,err,15000);
+    if code!=0 || !kwrok::str_contains_ci(out,"\"ok\":true") { return str(""); }
+    find_review_window(out)
+}
+
+fn launch(tool:const u8[:],target:const u8[:],dir:const u8[:],studio:bool,w:i64,h:i64) -> u8[>..],i64 {
+    let home=str(dir,"/home");
+    var before:u8[>..]=[];
+    require(probe_review_window(tool,dir,before).len==0,"Refusing to attach to an already-running KworkReview window");
+    let bin=str(target,"/KworkReview.app/Contents/MacOS/Kwrok");
+    var argv:u8[>..]=[];
+    for a in ["/usr/bin/env",str("HOME=",home),str("KAR_CHAT_DIR=",home,"/.kar-k"),str("ZDOTDIR=",home),
+        "SDL_MAC_BACKGROUND_APP=1",
+        "ANTHROPIC_API_KEY=","OPENAI_API_KEY=","OPENROUTER_API_KEY=","DEEPSEEK_API_KEY=","GEMINI_API_KEY=",
+        "NO_PROXY=127.0.0.1,localhost",bin,"--size",str(w),str(h)] { kwrok::argv_push(argv,a); }
+    if studio { kwrok::argv_push(argv,"--preset"); kwrok::argv_push(argv,"build_dark"); }
+    kwrok::argv_finish(argv);
+    let app_pid=proc_spawn_ex(argv,dir,"",true,"",true,true);
+    require(app_pid>=0,"Failed to spawn KworkReview");
+    var win=str("");
+    var listed:u8[>..]=[];
+    let deadline=clock_ns()+20000000000;
+    while clock_ns()<deadline {
+        sleep_ms(80);
+        win=probe_review_window(tool,dir,listed);
+        if win.len>0 { break; }
+    }
+    if win.len==0 {
+        let _=proc_kill(app_pid,15);
+        let _=proc_wait(app_pid);
+        proc_close(app_pid);
+        abort("Timed out waiting for KworkReview AX window");
+    }
+    require(write_file(str(dir,"/launch-",win,".json"),listed),"save launch metadata");
+    let _=cmd([tool,"move-window","--window-id",win,"--app","KworkReview","--x","40","--y","40"],dir,true);
     let _=cmd([tool,"resize-window","--window-id",win,"--app","KworkReview","--width",str(w),"--height",str(h)],dir,true);
-    str(win)
+    return win,app_pid
 }
 
 fn respond(listener:i64,seen:i64&) -> bool {
@@ -132,8 +174,8 @@ fn respond(listener:i64,seen:i64&) -> bool {
 // Run the scenario in its own process so a failed assertion still closes
 // just the window whose identity the driver verified at launch.
 fn scenario(exe:const u8[:],tool:const u8[:],target:const u8[:],dir:const u8[:],mode:const u8[:],w:i64,h:i64,listener:i64=0) {
-    let win=launch(tool,target,dir,mode=="studio",w,h);
-    let output=str(dir,"/",mode);
+    let win,app_pid=launch(tool,target,dir,mode=="studio",w,h);
+    let output=str(dir,"/out-",mode);
     require(make_dir(output),"artifact directory");
     var argv:u8[>..]=[];
     for a in [exe,tool,win,if mode=="check-restart" { "--check-restart" } else { output[..] }] { kwrok::argv_push(argv,a); }
@@ -164,7 +206,14 @@ fn scenario(exe:const u8[:],tool:const u8[:],target:const u8[:],dir:const u8[:],
         if status!=0 || (listener>0 && seen!=15) { success=false; }
     }
     let _=write_file(str(output,"/checks.log"),log);
-    let _=cmd([tool,"close-app","--window-id",win,"--app","KworkReview"],dir,true);
+    let _=proc_kill(app_pid,15);
+    let _=proc_wait(app_pid);
+    proc_close(app_pid);
+    for _ in 0..25 {
+        var rem:u8[>..]=[];
+        if probe_review_window(tool,dir,rem).len==0 { break; }
+        sleep_ms(60);
+    }
     if !success { write_stdout(log); abort(str("Desktop scenario failed: ",mode,", offline request mask ",seen)); }
     var checks=0;
     for c in log { if c=='\n' { checks++; } }

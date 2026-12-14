@@ -7,14 +7,12 @@ import std;
 // Positive payloads move tabs. Negative payloads detach one shell by key.
 let TAB_DRAG_KIND: i64 = 1;
 let PANE_NODE: i64 = 70000000;
-let NEW_TAB_NODE: i64 = 70000100;
 let TAB_NODE: i64 = 60000000;
 let ACT_TAB_NEXT: i64 = 510;
 let ACT_TAB_PREVIOUS: i64 = 511;
 let ACT_TAB_KIND_NEXT: i64 = 512;
 let ACT_TAB_KIND_PREVIOUS: i64 = 513;
 let ACT_TAB_RECENT: i64 = 514;
-let ACT_EMPTY_CHAT: i64 = 2300;
 
 struct PaneMemory {
     saved: bool = false,
@@ -141,14 +139,6 @@ struct TabDrop {
     insert: bool = false,
 }
 
-fn element_rect(tree: kgpui::Tree&, id: i64) -> kgpui::Rect {
-    let found = tree.ids.get(id);
-    guard found else { return kgpui::Rect { .. }; }
-    let node = tree.nodes[found];
-    if !node.active || node.hidden { return kgpui::Rect { .. }; }
-    kgpui::intersection(node.mask,node.bounds)
-}
-
 fn drop_position(app: AppState&, tree: kgpui::Tree&, pos: kgpui::Point) -> TabDrop {
     let eff = compute_effective_layout(app);
     for g in 0..PANE_LIMIT {
@@ -182,7 +172,6 @@ fn drop_position(app: AppState&, tree: kgpui::Tree&, pos: kgpui::Point) -> TabDr
             var panes=current_tree(app);
             if append_cut(panes,g,down,0.5) && tree_fits(app,panes) {
                 let mode=if panes.count==1 { if down { SplitLayout.SplitVertical } else { SplitLayout.SplitHorizontal } }
-                    else if panes.count==2 && down && g==1 && !panes.cuts[1].down { SplitLayout.TripleOrca }
                     else { SplitLayout.Nested };
                 var plan=PanePlan { .. };
                 plan_panes(panes,eff.center_w-(if eff.left_w>0 { 1 } else { 0 }),center_height(app),plan);
@@ -209,7 +198,7 @@ fn tab_pointer(app: AppState&, tree: kgpui::Tree&, e: gfx::Event, now: i64) -> b
     let prior = app.tab_drag.phase;
     if prior == kgpui::DragPhase.Idle && !pressed { return false; }
     if app.top_view != TopView.Workspace || app.palette_open || app.create_modal_open ||
-        app.create_tab_menu_open || app.permission_menu_open || app.model_menu_open || app.floating_terminal_open {
+        app.permission_menu_open || app.model_menu_open || app.floating_terminal_open {
         cancel_tab_drag(app);
         return false;
     }

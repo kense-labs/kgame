@@ -63,8 +63,8 @@ fn attachment_count(app:AppState&,sid:i64,message:i64= -1) -> i64 {
 }
 fn attachment_owner(app:AppState&) -> i64 {
     if app.file_view.open || talk.call || talk_input_locked() || talk_listening() || ed_composer.composing ||
-       app.remove_target>=0 || app.permission_menu_open || app.model_menu_open || app.context_tab>=0 ||
-       composer_menu.open || app.create_tab_menu_open || mention_menu.open || app.review.options>=0 { return -1; }
+       app.remove_target>=0 || app.permission_menu_open || app.model_menu_open ||
+       composer_menu.open || mention_menu.open || app.review.options>=0 { return -1; }
     let sid=model_owner(app);
     let si=find_session_idx(app,sid);
     if si<0 || sid!=app.composer_session || app.sessions[si].worktree_id!=app.active_worktree_id ||
@@ -463,7 +463,12 @@ fn attachment_events(app:AppState&,tree:kgpui::Tree&,events:const gfx::Event[:],
             app.file_view.dy=e.y-app.file_view.oy;
             dirty=true;
         }
-        if e.kind==gfx::EVENT_MOUSE_WHEEL { dirty=true; }
+        if e.kind==gfx::EVENT_MOUSE_WHEEL {
+            let ci=attachment_current(app);
+            if ci>=0 && app.attachments[ci].image && !app.file_view.menu && e.y!=0 {
+                if attachment_view_action(app,if e.y>0 { ACT_FILE_ZOOM } else { ACT_FILE_MINUS },now) { dirty=true; }
+            } else { dirty=true; }
+        }
         if e.kind!=gfx::EVENT_KEY || !e.down { continue; }
         let sc=e.scancode;
         let mod=(e.mods & (gfx::MOD_GUI | gfx::MOD_CTRL))!=0;

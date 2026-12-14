@@ -19,31 +19,34 @@ fn check_layout(app:kwrok::AppState&,book:kwrok::FontBook&,width:f32) {
     app.viewport_w=width;
     app.viewport_h=940;
     app.top_view=kwrok::TopView.Settings;
-    app.settings_section=kwrok::SettingsSection.Chat;
     app.reduced_motion=true;
-    let _=kwrok::step_motion(app.motion,kwrok::build_motion_targets(app,200),200);
     let bounds=kgpui::Rect {0,0,width,app.viewport_h};
-    var tree=kgpui::Tree { .. };
-    var elements=kgpui::Elements { .. };
-    var state=kgpui::State { .. };
-    check(elements.render_elements(tree,state,bounds) { u =>
-        kwrok::build_root_ui(u,app);
-        let _=u.measure_fonts(book.ui_faces,14,1);
-    },"chat preferences did not render");
-    var ax=kgpui::Semantics { .. };
-    check(elements.describe_elements(tree,state,ax),"chat settings accessibility");
     var found=0;
-    for node in ax.nodes {
-        let act=elements.element_action(tree,node.id);
-        if (act>=kwrok::ACT_MOD_SUBMIT && act<=kwrok::ACT_VOICE_SPEED+3) || act==kwrok::ACT_VOICE_PICKER {
-            if node.role!=kgpui::Role.Button && node.role!=kgpui::Role.Switch && node.role!=kgpui::Role.RadioButton { continue; }
-            let b=node.bounds;
-            check(b.x>=0 && b.x+b.w<=width+0.1 && b.h>=19 && b.w>=31,"chat control clipped");
-            let target=tree.hit_target(kgpui::Point {b.x+b.w/2,b.y+b.h/2});
-            check(elements.element_action(tree,target)==act,"chat control obscured");
-            found++;
+    for sec in [kwrok::SettingsSection.Chat, kwrok::SettingsSection.Voice] {
+        app.settings_section=sec;
+        let _=kwrok::step_motion(app.motion,kwrok::build_motion_targets(app,200),200);
+        var tree=kgpui::Tree { .. };
+        var elements=kgpui::Elements { .. };
+        var state=kgpui::State { .. };
+        check(elements.render_elements(tree,state,bounds) { u =>
+            kwrok::build_root_ui(u,app);
+            let _=u.measure_fonts(book.ui_faces,14,1);
+        },"chat preferences did not render");
+        var ax=kgpui::Semantics { .. };
+        check(elements.describe_elements(tree,state,ax),"chat settings accessibility");
+        for node in ax.nodes {
+            let act=elements.element_action(tree,node.id);
+            if (act>=kwrok::ACT_MOD_SUBMIT && act<=kwrok::ACT_VOICE_SPEED+3) || act==kwrok::ACT_VOICE_PICKER {
+                if node.role!=kgpui::Role.Button && node.role!=kgpui::Role.Switch && node.role!=kgpui::Role.RadioButton { continue; }
+                let b=node.bounds;
+                check(b.x>=0 && b.x+b.w<=width+0.1 && b.h>=19 && b.w>=31,"chat control clipped");
+                let target=tree.hit_target(kgpui::Point {b.x+b.w/2,b.y+b.h/2});
+                check(elements.element_action(tree,target)==act,"chat control obscured");
+                found++;
+            }
         }
     }
+    app.settings_section=kwrok::SettingsSection.Chat;
     let expected=if kwrok::voice_names(kwrok::voice_uses_zh(app))>0 { 9 } else { 8 };
     check(found==expected,"missing chat controls");
 }

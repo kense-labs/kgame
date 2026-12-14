@@ -152,7 +152,7 @@ fn jump_row(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32,i:i6
     let age=jump_age(app,r.action);
     let _=ui.container(parent,kgpui::div(jump_node(r.action)).flex_row().items_center().gap(9).w_full().min_w(0)
         .h(JUMP_STEP-2).mx(0).px(10).rounded(8).flex_shrink_0().overflow_hidden()
-        .bg(if selected { th.bg_active } else { rgba(0,0,0,0) }).hover(th.bg_hover).pressed(th.pill_pressed)
+        .bg(if selected { th.bg_active } else { rgba(0,0,0,0) }).hover(if selected { th.bg_active_hover } else { th.bg_hover }).pressed(th.pill_pressed)
         .accessible(kgpui::Role.MenuItem).aria_selected(if jump.filter { checked } else { selected })
         .aria_size_of_set(app.pick_rows.len).aria_position_in_set(i+1).on_click(jump_click(i-first)),name) { u,row =>
         let _=u.aria_description(row,str(detail," ",jump_status_name(badge,app.zh_locale)," ",age,
@@ -210,16 +210,17 @@ fn build_jump_palette(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,p:f3
     let width=min(632.0,app.viewport_w-(if app.viewport_w<500 { 20.0 } else { 40.0 }));
     let first=jump_start(app);
     let end=min(first+jump_capacity(app),app.pick_rows.len);
-    let _=ui.container(parent,kgpui::div(uid()).absolute().top(0).left(0).size_full().flex_col().items_center()
-        .pt(jump_top(app)-6.0*(1-p)).opacity(p).bg(th.scrim)) { u,scrim =>
+    var scrim_el=kgpui::div(uid()).absolute().top(0).left(0).size_full().flex_col().items_center()
+        .pt(jump_top(app)-6.0*(1-p)).opacity(p).bg(th.scrim);
+    scrim_el.paint_only=!app.palette_open;
+    let _=ui.container(parent,scrim_el) { u,scrim =>
         var dismiss=kgpui::div(JUMP_BACKDROP).absolute().top(0).left(0).size_full()
             .accessible(kgpui::Role.Region).on_click(ACT_JUMP_DISMISS,false);
         dismiss.cursor=kgpui::CursorStyle.Arrow;
         let _=u.child(scrim,dismiss,"","Dismiss Command Palette");
-        var panel=kgpui::div(JUMP_PANEL).relative().flex_col().w(width).min_w(0).rounded(14).overflow_hidden()
-            .bg(th.dialog_surface).border_1().border_color(th.border_strong).track_pointer()
+        let panel=el_safe_shadow(kgpui::div(JUMP_PANEL).relative().flex_col().w(width).min_w(0).rounded(14).overflow_hidden()
+            .bg(th.dialog_surface).border_1().border_color(th.border_strong), width, min(580.0, app.viewport_h), 18.0, 32.0, -8.0, 0.28).track_pointer()
             .centered_scale(if app.reduced_motion { 1.0 } else { 0.98+0.02*p }).accessible(kgpui::Role.Dialog);
-        if p>=0.92 { panel=panel.shadow_2xl(); }
         let _=u.container(scrim,panel,"Command Palette Dialog") { v,card =>
             jump_header(v,card,app,th,width);
             let _=v.container(card,kgpui::div(uid()).flex_col().w_full().min_w(0).p(7).gap(2).flex_shrink_0()) { a,list =>

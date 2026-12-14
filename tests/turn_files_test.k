@@ -75,7 +75,7 @@ fn test_http(dir:const u8[:],files:const kwrok::TurnFile[:],data:const u8[:]) {
         check(count(payload,"private-text")==0 && count(payload,encoded)==0,"wrong turn");
         kwrok::build_chat_payload(app,b,10,"model",dir,payload);
         check_json(payload);
-        check(count(payload,"private-text")==0 && count(payload,encoded)==0 && count(payload,"current")==1,"subsequent request repeated a file");
+        check(count(payload,"private-text")==0 && count(payload,encoded)==0 && count(payload,"\"current\"")==1,"subsequent request repeated a file");
     }
     kwrok::out_line("PASS six offline HTTP bodies, mixed text and images, history, wrong turn and session isolation");
 }

@@ -163,7 +163,7 @@ fn main() {
     app.final_newline = false;
     check(kwrok::ed_code.insert_text("BLUR"),"blur edit");
     kwrok::code_changed(app);
-    let _ = kwrok::select_tab(app,app.active_tab_g0,151);
+    let _ = kwrok::open_document(app,"a.k",1,1,151);
     check(kwrok::autosave_documents(app,151,false) && !app.documents[di].dirty && kwrok::str_eq(kwrok::ed_code.text,"parked"),"blur after switching panes");
     check_bytes.clear();
     check(read_file(b,check_bytes) && kwrok::str_eq(check_bytes,"vBLURv2\r\nline\r\n"),"blur saved wrong tab");
@@ -183,7 +183,7 @@ fn main() {
     check(app.files.len==6 && kwrok::str_eq(kwrok::tree_text(app,app.files[0].name),"2.k") && kwrok::str_eq(kwrok::tree_text(app,app.files[3].name),"100.k"),"live natural order");
     for name in ["100.k","2.k","10.k","9.k"] { let _ = delete_file(str(root,"/",name)); }
     kwrok::out_line("PASS autosave on idle and blur, conflict actions, CRLF, deleted file, natural ordering");
-    let _ = kwrok::select_tab(app,app.active_tab_g1,222);
+    let _ = kwrok::open_document(app,"b.k",1,1,222);
     let utf = "猫 Abc é abc 👩‍💻 abc";
     kwrok::editor_set(kwrok::ED_CODE,utf);
     kwrok::code_changed(app);

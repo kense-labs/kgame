@@ -5,9 +5,9 @@ import kgpui;
 import src.settings;
 import src.jump_palette;
 
-// A palette row points at a stable domain action. Never use its rank as a
-// command ID. File paths belong to a separate, disposable worktree index.
-enum Picker { All, Files, Jump, Settings, Mention, Pane, NewTab, ReviewRecipient }
+// Pure Grok Build Command Palette & Quick Open navigation.
+// A palette row points at a stable domain action; never use display rank as an ID.
+enum Picker { All, Files, Jump, Settings, Mention, ReviewRecipient }
 struct PickRow { action: i64, score: i64, icon: i64, label: Span, detail: Span }
 let ACT_QUICK_OPEN: i64 = 380;
 let ACT_JUMP: i64 = 381;
@@ -15,15 +15,6 @@ let ACT_MENTION: i64 = 382;
 let ACT_PICK_PREV: i64 = 383;
 let ACT_PICK_NEXT: i64 = 384;
 let ACT_PICK_ROW: i64 = 400;
-let ACT_TAB_CLEAR:i64=649;
-let ACT_TAB_TARGET:i64=650;
-let ACT_TAB_HISTORY:i64=660; // +0..127 (one per history slot)
-let ACT_TAB_CUSTOMIZE:i64=790;
-let ACT_TAB_SHOW:i64=791;
-let ACT_TAB_RAISE:i64=796;
-let ACT_TAB_LOWER:i64=801;
-let ACT_TAB_KEY:i64=806;
-let ACT_TAB_DEFAULTS:i64=811;
 let ACT_PANE_AGENT: i64 = 610;
 let ACT_INDEX_FILE: i64 = 20000000;
 
@@ -51,8 +42,7 @@ fn index_dir_ok(name: const u8[:]) -> bool {
         !str_eq(name,"__pycache__") && !str_eq(name,".cache")
 }
 
-// Visit a few directories at a time, off the input path. No .git internals,
-// symlink traversal, generated dependency trees or personal documents.
+// Visit a few directories at a time, off the input path.
 fn index_step(app: AppState&) -> bool {
     if app.index_owner != app.active_worktree_id || app.index_next >= app.index_dirs.len { return false; }
     let deadline = clock_ns() + 3000000;
@@ -121,8 +111,6 @@ fn offer_pick(app: AppState&, q: const u8[:], name: const u8[:], detail: const u
     app.pick_rows.push(PickRow { action, score, icon, pick_store(app,name), pick_store(app,detail) });
 }
 
-// Normalize separators in settings searches only. Preserve UTF-8 names, ⌘
-// shortcuts and file picker semantics (notably / and :line:column).
 fn settings_query(text:const u8[:]) -> u8[>..] {
     var q:u8[>..]=[];
     var gap=false;
@@ -149,8 +137,6 @@ fn settings_alnum(b:u8) -> bool {
     (b>='0' && b<='9') || (b>='A' && b<='Z') || (b>='a' && b<='z')
 }
 
-// ASCII tokens need boundaries so "id" does not hit inside "providers".
-// CJK keeps substring matching because aliases are packed without spaces.
 fn settings_has_word(hay:const u8[:], word:const u8[:]) -> bool {
     if word.len==0 || word.len>hay.len { return false; }
     if !settings_ascii_token(word) { return str_contains_ci(hay,word); }
@@ -181,8 +167,6 @@ fn settings_score(q:const u8[:], cn:const u8[:], en:const u8[:], aliases:const u
         return 76;
     }
     if str_contains_ci(aliases,q) { return 82; }
-    // All words must match. A category name alone should not list every
-    // control inside it. E.g. "chat" vs. "chat voice language".
     var hit=false;
     var descriptive=false;
     var start=0;
@@ -213,8 +197,6 @@ fn settings_offer(app:AppState&, q:const u8[:], page:SettingsPage, id:i64, cn:co
     let hint=if narrow { "" } else if section {
         if app.picker==Picker.Settings { settings_group(zh,page.group) } else { tr(zh,"设置","Settings") }
     } else { detail };
-    // Only boost the category row when the page title itself matched. Word-only
-    // hits must not outrank a specific control aliased to the same query.
     let priority=if q.len==0 || !section || score<76 { 0 } else { 9 };
     offer_pick(app,"",breadcrumb,hint,page.icon,id,score+priority);
 }
@@ -223,7 +205,6 @@ fn settings_results(app:AppState&, query:const u8[:]) {
     let q=settings_query(query);
     if query.len>0 && q.len==0 { return; }
     let zh=app.zh_locale;
-    // Don't let shortcut documentation outrank the actual workbench command.
     let shortcuts=app.picker==Picker.Settings || str_contains_ci(q,"shortcut") || str_contains_ci(q,"keybind") ||
         str_contains_ci(q,"keyboard") || str_contains_ci(q,"快捷键");
     for page in settings_pages {
@@ -233,9 +214,14 @@ fn settings_results(app:AppState&, query:const u8[:]) {
         for row in settings_rows {
             if settings_target_page(row.id)!=page.id { continue; }
             let desc=str(setting_description(row,true,app.submit_with_mod)," ",setting_description(row,false,app.submit_with_mod));
-            let state=if row.id>SET_CHAT+1 && row.id<SET_MODELS { "" }
+            let state=if page.id==SET_VOICE { "" }
                 else if setting_enabled(app,row.action) { tr(zh,"开","On") } else { tr(zh,"关","Off") };
             settings_offer(app,q,page,row.id,row.cn,row.en,str(row.aliases," ",row.ax),desc,state);
+        }
+        if page.id==SET_GENERAL {
+            settings_offer(app,q,page,SET_GENERAL+1,"账号与本地环境","Account & Environment","profile local mac 账号");
+            settings_offer(app,q,page,SET_GENERAL+2,"本地会话目录","Local Session Storage","folder path location 位置 路径");
+            settings_offer(app,q,page,SET_GENERAL+3,"已打开项目与工作树","Projects & Worktrees","repository repositories 仓库");
         }
         if page.id==SET_KEYS && shortcuts {
             for i in settings_keys.len {
@@ -245,17 +231,8 @@ fn settings_results(app:AppState&, query:const u8[:]) {
                 settings_offer(app,q,page,SET_KEYS+1+i,key.cn,key.en,chord,"",combo);
             }
         }
-        if page.id==SET_TERMINAL {
-            settings_offer(app,q,page,SET_TERMINAL+1,"新建终端","New Terminal","running shells 运行中");
-        }
-        if page.id==SET_STORE {
-            settings_offer(app,q,page,SET_STORE+1,"本地存储目录","Local Store Directory","folder path location 位置 路径");
-            settings_offer(app,q,page,SET_STORE+2,"已保存的对话","Persisted Chats","history count 历史 记录");
-            settings_offer(app,q,page,SET_STORE+3,"已加载的项目","Loaded Projects","repository repositories 仓库");
-            settings_offer(app,q,page,SET_STORE+4,"工作树","Worktrees","worktree count 本地工作树");
-        }
-        if page.id==SET_COMPANION {
-            settings_offer(app,q,page,SET_COMPANION+1,"管理服务","Manage Service","status server local endpoint 本机状态 服务");
+        if page.id==SET_EDITOR {
+            settings_offer(app,q,page,SET_EDITOR+3,"打开终端","Open Terminal","running shells zsh 运行中 终端");
         }
         if page.id==SET_MODELS {
             let b=app.provider_cfg.active_backend;
@@ -266,7 +243,6 @@ fn settings_results(app:AppState&, query:const u8[:]) {
             if settings_visible_field(b,SET_MODELS+3) {
                 settings_offer(app,q,page,SET_MODELS+3,"服务地址","Base URL","endpoint url 自定义 地址");
             }
-            // Index public names only, never endpoints, credentials or live editor values.
             for rt in app.runtimes {
                 let name=app.txt(rt.name);
                 settings_offer(app,q,page,SET_MODELS+10+rt.backend_id,name,name,backend_name(rt.backend_id));
@@ -285,8 +261,6 @@ fn settings_results(app:AppState&, query:const u8[:]) {
     }
 }
 
-// Scores are small integers. Stable counting sort preserves the original
-// ordering of ties without shifting thousands of rows per filename match.
 fn rank_picks(app: AppState&) {
     if app.pick_rows.len < 2 { return; }
     var counts: i64[128] = [0; 128];
@@ -338,108 +312,86 @@ fn picker_refresh(app: AppState&, keep: bool = false) {
         jump_results(app,q,old);
         return;
     }
-    if mode==Picker.All && str_starts_with(q,"kworkTabId:") {
-        let reference=trim_slice(q[11..]);
-        for t in app.tabs {
-            if t.reference.len>0 && str_eq(app.txt(t.reference),reference) {
-                offer_pick(app,"",app.txt(t.title),q,pane_kind_icon(t),ACT_SELECT_TAB_BASE+t.id,10);
-                break;
-            }
-        }
-        app.palette_selected=if app.pick_rows.len==0 { -1 } else { 0 };
-        return;
-    }
     if mode==Picker.ReviewRecipient {
         review_recipients(app,q);
         rank_picks(app);
         app.palette_selected=if app.pick_rows.len>0 { 0 } else { -1 };
         return;
     }
-    if mode==Picker.NewTab {
-        new_tab_results(app,q);
-        rank_picks(app);
-        app.palette_selected=if app.pick_rows.len>0 { 0 } else { -1 };
-        if old>=0 {
-            for j in app.pick_rows.len { if app.pick_rows[j].action==old { app.palette_selected=j; break; } }
-        }
-        return;
+    if mode==Picker.Settings || (mode==Picker.All && app.palette_tab==0) {
+        settings_results(app,q);
     }
-    if mode==Picker.Pane {
-        for b in 0..8 {
-            let ready=backend_is_ready(app,b);
-            let detail=if ready { tr(zh,"新建对话","New chat") } else { tr(zh,"新建对话 · 需配置","New chat · Setup needed") };
-            offer_pick(app,q,backend_name(b),detail,provider_icon(backend_to_provider(b)),ACT_PANE_AGENT+b,
-                if b==app.provider_cfg.active_backend { 12 } else if ready { 9 } else { 1 });
-        }
-        offer_pick(app,q,tr(zh,"新建终端","New terminal"),"zsh",ICON_TERMINAL,ACT_NEW_TERMINAL,8);
-        for session in app.sessions {
-            if session.worktree_id==app.active_worktree_id {
-                offer_pick(app,q,app.txt(session.title),provider_name(session.provider),provider_icon(session.provider),ACT_SELECT_SESS_BASE+session.id,5);
-            }
-        }
-    }
-    if mode==Picker.All || mode==Picker.Settings { settings_results(app,q); }
-    if mode==Picker.All {
-        let labels = [tr(zh,"打开文件夹","Open folder"),tr(zh,"新建工作树","New worktree"),tr(zh,"新建对话","New chat"),
-            tr(zh,"悬浮终端","Floating terminal"),tr(zh,"单栏","Single pane"),tr(zh,"左右分屏","Split horizontally"),
-            tr(zh,"上下分屏","Split vertically"),tr(zh,"三栏分屏","Triple split"),tr(zh,"切换深浅色","Toggle theme"),
-            tr(zh,"切换语言","Switch language"),tr(zh,"减少动态效果","Reduce motion"),tr(zh,"状态栏","Status bar"),
-            tr(zh,"任务","Tasks"),tr(zh,"自动化","Automations"),tr(zh,"工作树看板","Worktrees board"),
-            tr(zh,"快速打开文件","Quick open file"),tr(zh,"跳转工作区","Jump to workspace"),tr(zh,"设置","Settings")];
-        let keys = ["⌘O","⌘N","⌘⌥T","⌘⌥A","⌘1","⌘2","⌘3","⌘4","Dark / Light","中文 / English","Motion","View","", "", "", "⌘P","⌘J","⌘,"];
-        let acts = [ACT_OPEN_FOLDER,ACT_OPEN_CREATE_MODAL,ACT_NEW_KAR_SESSION,ACT_TOGGLE_FLOATING_TERM,
-            ACT_SPLIT_SINGLE,ACT_SPLIT_H,ACT_SPLIT_V,ACT_SPLIT_TRIPLE,ACT_TOGGLE_THEME,ACT_TOGGLE_LANG,
-            ACT_TOGGLE_REDUCED_MOTION,ACT_TOGGLE_STATUS_BAR,ACT_NAV_TASKS,ACT_NAV_AUTOMATIONS,ACT_NAV_WORKTREES,
-            ACT_QUICK_OPEN,ACT_JUMP,ACT_NAV_SETTINGS];
-        let icons = [ICON_FOLDER_PLUS,ICON_BRANCH,ICON_MSG_SQUARE,ICON_TERMINAL,ICON_SIDEBAR_LEFT,ICON_SPLIT_H,
-            ICON_SPLIT_V,ICON_KANBAN,ICON_SUN,ICON_GLOBE,ICON_SLIDERS,ICON_FLOATING_PANEL,ICON_TASKS,ICON_CALENDAR_CLOCK,
-            ICON_KANBAN,ICON_FILE,ICON_SEARCH,ICON_SETTINGS];
-        offer_pick(app,q,tr(zh,"新建终端","New terminal"),"⌘T",ICON_TERMINAL,ACT_NEW_TERMINAL,6);
-        if app.top_view==TopView.Workspace {
-            offer_pick(app,q,tr(zh,"新建浏览器标签","New browser tab"),"Browser",ICON_BROWSER,ACT_BROWSER,7);
-            offer_pick(app,q,tr(zh,"在右侧打开浏览器","Open browser on right"),"⌘⌥B",ICON_BROWSER,ACT_BROWSER_RIGHT,7);
-            offer_pick(app,q,tr(zh,"重新打开关闭的网页","Reopen closed browser tab"),"⇧⌘T",ICON_BROWSER,ACT_WEB_REOPEN,2);
-            if active_terminal_key(app)>0 {
-                offer_pick(app,q,tr(zh,"终端向右分屏","Split terminal right"),"⌘D",ICON_SPLIT_H,ACT_TERM_RIGHT,8);
-                offer_pick(app,q,tr(zh,"终端向下分屏","Split terminal down"),"⇧⌘D",ICON_SPLIT_V,ACT_TERM_DOWN,8);
-            }
-            offer_pick(app,q,tr(zh,"向右分屏","Split right"),"Pane",ICON_SPLIT_H,ACT_SPLIT_RIGHT,5);
-            offer_pick(app,q,tr(zh,"向下分屏","Split down"),"Pane",ICON_SPLIT_V,ACT_SPLIT_DOWN,5);
-            if app.pane_tree.count>0 && app.split_layout!=SplitLayout.Nested {
-                offer_pick(app,q,tr(zh,"恢复自定义分屏","Restore custom layout"),"⌘5",ICON_KANBAN,ACT_RESTORE_NESTED,7);
-            }
-            offer_pick(app,q,tr(zh,"关闭工作树内的文件标签","Close all file tabs in worktree"),"⌘⌥W",ICON_CLOSE,ACT_CLOSE_EDITORS,1);
-            if current_tree(app).count>0 { offer_pick(app,q,tr(zh,"合并到相邻面板","Merge into adjacent pane"),"Pane",ICON_KANBAN,ACT_JOIN_PANE,5); }
-        }
+    if mode==Picker.All && app.palette_tab==0 {
+        let labels = [
+            tr(zh,"新建聊天","New chat"),
+            tr(zh,"打开工作区文件夹","Open folder"),
+            tr(zh,"新建工作树","New worktree"),
+            tr(zh,"显示 / 隐藏应用面板","Show / Hide Apps"),
+            tr(zh,"打开变更 (Git Diff)","Open Changes"),
+            tr(zh,"打开文件浏览器","Open Files"),
+            tr(zh,"打开终端","Open Terminal"),
+            tr(zh,"打开内置浏览器","Open Browser"),
+            tr(zh,"悬浮终端","Floating terminal"),
+            tr(zh,"自动化","Automations"),
+            tr(zh,"自定义","Customize"),
+            tr(zh,"单栏","Single pane"),
+            tr(zh,"左右分屏","Split horizontally"),
+            tr(zh,"上下分屏","Split vertically"),
+            tr(zh,"切换深浅色","Toggle theme"),
+            tr(zh,"切换语言","Switch language"),
+            tr(zh,"减少动态效果","Reduce motion"),
+            tr(zh,"快速打开文件","Quick open file"),
+            tr(zh,"跳转工作区","Jump to workspace"),
+            tr(zh,"设置","Settings"),
+        ];
+        let keys = [
+            "⌘N","⌘O","⇧⌘N","⌘⌥B","Apps","Apps","Apps","Apps","⌘⌥A","","",
+            "⌘1","⌘2","⌘3","Dark / Light","中文 / English","Motion","⌘P","⌘J","⌘,",
+        ];
+        let acts = [
+            ACT_NEW_KAR_SESSION,ACT_OPEN_FOLDER,ACT_OPEN_CREATE_MODAL,ACT_APPS_TOGGLE,
+            ACT_APPS_SELECT_BASE+1,ACT_APPS_SELECT_BASE+2,ACT_APPS_SELECT_BASE+3,ACT_APPS_SELECT_BASE+4,
+            ACT_TOGGLE_FLOATING_TERM,ACT_NAV_AUTOMATIONS,ACT_NAV_CUSTOMIZE,
+            ACT_SPLIT_SINGLE,ACT_SPLIT_H,ACT_SPLIT_V,ACT_TOGGLE_THEME,ACT_TOGGLE_LANG,
+            ACT_TOGGLE_REDUCED_MOTION,ACT_QUICK_OPEN,ACT_JUMP,ACT_NAV_SETTINGS,
+        ];
+        let icons = [
+            ICON_NEW_CHAT,ICON_FOLDER_PLUS,ICON_BRANCH,ICON_SIDEBAR_RIGHT,
+            ICON_DIFF,ICON_FILE,ICON_TERMINAL,ICON_BROWSER,
+            ICON_TERMINAL,ICON_AGENT_TASK,ICON_CUSTOMIZE,
+            ICON_SIDEBAR_LEFT,ICON_SPLIT_H,ICON_SPLIT_V,ICON_SUN,ICON_GLOBE,
+            ICON_SLIDERS,ICON_FILE,ICON_SEARCH,ICON_SETTINGS,
+        ];
         for i in acts.len {
             offer_pick(app,q,labels[i],keys[i],icons[i],acts[i],6);
         }
+        if app.top_view==TopView.Workspace {
+            offer_pick(app,q,tr(zh,"向右分屏","Split right"),"Pane",ICON_SPLIT_H,ACT_SPLIT_RIGHT,5);
+            offer_pick(app,q,tr(zh,"向下分屏","Split down"),"Pane",ICON_SPLIT_V,ACT_SPLIT_DOWN,5);
+            if current_tree(app).count>0 { offer_pick(app,q,tr(zh,"合并到相邻面板","Merge into adjacent pane"),"Pane",ICON_KANBAN,ACT_JOIN_PANE,5); }
+        }
     }
-    if mode == Picker.All {
-        let eff = compute_effective_layout(app);
+    if mode==Picker.All && (app.palette_tab==0 || app.palette_tab==1) {
+        if app.palette_tab==1 {
+            offer_pick(app,q,tr(zh,"新建聊天","New chat"),"⌘N",ICON_NEW_CHAT,ACT_NEW_KAR_SESSION,14);
+        }
         for wt in app.worktrees {
             let pi = find_project_idx(app, wt.project_id);
             let repo = if pi >= 0 { app.txt(app.projects[pi].name) } else { "" };
             let detail = str(repo, " / ", app.txt(wt.branch));
             let local = wt.id == app.active_worktree_id;
-            offer_pick(app, q, app.txt(wt.name), detail, ICON_BRANCH, ACT_SELECT_WT_BASE+wt.id, if local { 4 } else { 2 });
-            for t in app.tabs {
-                if t.worktree_id != wt.id || t.kind == PaneKind.Chat { continue; }
-                if t.kind!=PaneKind.Browser && t.kind != PaneKind.Editor && !group_visible(eff,t.group) {
-                    if t.kind != PaneKind.Terminal || terminal_index(app,selected_shell(app,t.id)) < 0 { continue; }
-                }
-                let kind = if t.kind==PaneKind.Browser { "Browser" } else if t.kind == PaneKind.Terminal { "Terminal" } else if t.kind == PaneKind.Editor { "Editor" } else { "Diff" };
-                offer_pick(app, q, app.txt(t.title), str(kind,"  ·  ",detail), pane_kind_icon(t), ACT_SELECT_TAB_BASE+t.id, if local { 5 } else { 1 });
+            if app.palette_tab==0 {
+                offer_pick(app, q, app.txt(wt.name), detail, ICON_BRANCH, ACT_SELECT_WT_BASE+wt.id, if local { 4 } else { 2 });
             }
             for s in app.sessions {
-                if s.worktree_id == wt.id {
+                if s.worktree_id == wt.id && !s.archived {
                     offer_pick(app, q, app.txt(s.title), str(provider_name(s.provider),"  ·  ",detail), provider_icon(s.provider),
-                        ACT_SELECT_SESS_BASE+s.id, if s.unread || s.status == AgentStatus.NeedsYou { 12 } else if local { 5 } else { 1 });
+                        ACT_SELECT_SESS_BASE+s.id, if s.unread || s.status == AgentStatus.NeedsYou { 12 } else if local { 8 } else { 3 });
                 }
             }
         }
     }
-    if mode == Picker.Pane || mode == Picker.Files || mode == Picker.Mention || (mode == Picker.All && q.len > 0) {
+    if mode==Picker.Files || mode==Picker.Mention || (mode==Picker.All && (app.palette_tab==2 || (app.palette_tab==0 && q.len>0))) {
         let name, line, column = file_location(q);
         app.pick_line = line;
         app.pick_column = column;
@@ -469,10 +421,6 @@ fn picker_close(app: AppState&) {
     if !app.palette_open { return; }
     app.palette_open = false;
     if app.picker==Picker.Jump { jump_reset(app); }
-    if app.picker==Picker.NewTab {
-        app.create_tab_menu_open=false;
-        app.tab_customize=false;
-    }
     app.active_editor_id = app.pick_editor;
     app.pty_focused = app.pick_pty;
 }
@@ -488,6 +436,7 @@ fn picker_open(app: AppState&, mode: Picker) {
     app.create_modal_open = false;
     app.palette_open = true;
     app.picker = mode;
+    if mode == Picker.All { app.palette_tab = 0; }
     app.pick_replace_at = false;
     app.file_picker=false;
     app.file_pick_owner=if mode==Picker.Mention { app.composer_session } else { -1 };
@@ -495,16 +444,7 @@ fn picker_open(app: AppState&, mode: Picker) {
     app.active_editor_id = ED_SEARCH;
     editor_set(ED_SEARCH, "");
     if mode==Picker.Jump { jump_snapshot(app); }
-    if mode==Picker.NewTab {
-        app.create_tab_menu_open=true;
-        app.tab_customize=false;
-        // Keep destinations stable across background file-index refreshes.
-        app.pick_history.clear();
-        for link in app.web_history {
-            if link.owner==app.active_worktree_id { app.pick_history.push(link); }
-        }
-    }
-    if mode==Picker.NewTab || mode == Picker.Pane || mode == Picker.Files || mode == Picker.Mention || mode == Picker.All {
+    if mode == Picker.Files || mode == Picker.Mention || mode == Picker.All {
         index_reset(app);
         let _ = index_step(app);
     }
@@ -513,8 +453,7 @@ fn picker_open(app: AppState&, mode: Picker) {
 
 fn picker_capacity(app: AppState&) -> i64 {
     if app.picker==Picker.Jump { return jump_capacity(app); }
-    if app.picker==Picker.NewTab { return clamp(((app.viewport_h-192.0)/34.0) as! i64,1,6); }
-    clamp(((app.viewport_h - 200.0) / 36.0) as! i64, 4, 12)
+    clamp(((app.viewport_h - 216.0) / 36.0) as! i64, 4, 12)
 }
 fn picker_start(app: AppState&) -> i64 {
     if app.picker==Picker.Jump { return jump_start(app); }
@@ -537,16 +476,9 @@ fn open_document(app: AppState&, path: const u8[:], line: i64, column: i64, now_
     }
     app.top_view = TopView.Workspace;
     let doc=if image { picture_document(app,dir,rel) } else { app.editor_doc };
-    // Reuse an open document even if the original split is currently folded.
-    let split = compute_effective_layout(app);
-    for i in app.tabs.len {
-        let tab = app.tabs[i];
-        if tab.kind != PaneKind.Editor || tab.worktree_id != app.active_worktree_id || tab.file_idx != doc { continue; }
-        if group_visible(split,tab.group) { app.focused_group = tab.group; }
-        else { move_hidden_tab(app, i); }
-        break;
-    }
-    let _ = ensure_pane_tab(app, app.focused_group, PaneKind.Editor, path_basename(rel), ProviderKind.Anthropic, active_session_id(app), doc);
+    app.editor_doc = doc;
+    // Open file directly inside Grok Build's Right Apps Panel (`Files` tab), preserving the center chat!
+    apps_open_tab(app, AppsTab.Files, now_ms);
     if image {
         app.active_editor_id=ED_NONE;
         app.pty_focused=false;

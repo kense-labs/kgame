@@ -47,22 +47,27 @@ fn build_composer(ui:kgpui::Elements&,root:i64,app:AppState&,th:Theme,group:i64,
     let inline=!card && phase<=0.001;
     let reveal=if card { 1.0 } else { clamp(phase*1.45,0.0,1.0) };
     let focus=if focused { app.motion.cur_composer_focus } else { 0.0 };
-    let edge=if th.dark { lerp_rgba(c_rgb(0x393939),c_rgb(0x444444),focus) } else { lerp_rgba(th.border,th.border_strong,0.62*focus) };
+    let edge=if th.dark { lerp_rgba(c_rgb(0x393939),c_rgb(0x3e3e3e),focus) } else { lerp_rgba(th.border,th.border_strong,0.62*focus) };
     let ph=if recording && talk.phase==SPEECH_PENDING { tr(zh,"等待授权…","Waiting for permission…") }
         else if recording { tr(zh,"正在听…","Listening…") } else if multi { tr(zh,"协调任务，每行一项","Coordinate tasks, one per line") }
         else if plan { tr(zh,"规划更改","Plan changes") } else if !entry { tr(zh,"发送后续消息","Send a follow-up") }
         else if compact { tr(zh,"描述你的任务","Describe a task") }
-        else { tr(zh,"规划、构建，输入 / 使用命令，输入 @ 添加上下文","Plan, build, / for commands, @ for context") };
+        else { tr(zh,"规划、构建，输入 / 使用技能，输入 @ 添加上下文","Plan, build, / for skills, @ for context") };
     let _=ui.container(root,kgpui::div(uid()).flex_col().items_center().w_full().min_w(0).px(inset).pt(6)
-        .pb(if welcome { 0 } else { 16.0+settling }).flex_shrink_0()) { u,wrap =>
+        .pb(if welcome { 0 } else if !entry { 4.0+settling } else { 16.0+settling }).flex_shrink_0()) { u,wrap =>
         if call || (focused && talk_exit.owner==sid && talk_exit.owner>=0) { talk_panel(u,wrap,app,th,w,welcome); }
         if focused && talk.owner==sid && talk.error<0 { voice_notice(u,wrap,app,th,w); }
-        var box=kgpui::div(COMPOSER_BOX+group).flex_col().w_full().max_w(w).min_w(0).rounded(22).overflow_hidden()
+        var box=kgpui::div(COMPOSER_BOX+group).relative().flex_col().w_full().max_w(w).min_w(0).rounded(20).overflow_hidden()
             .bg(th.bg_composer).border_1().border_color(if focused && file_drag_sid()==sid && sid>=0 { c_rgb(0x71aeff) } else { edge })
-            .px(7).pt(7.0-reveal).pb(7).gap(if attached { 0.0 } else { 8.0*reveal });
+            .px(8).pt(7.0-reveal).pb(7).gap(if attached { 0.0 } else { 8.0*reveal });
         if !entry { box=box.shadow(kgpui::elevation(2,8,0,if th.dark { 0.14 } else { 0.08 })); }
         else if !th.dark { box=box.shadow(kgpui::elevation(1,4,0,0.05)); }
         let _=u.container(wrap,box) { v,inner =>
+            if running && !app.reduced_motion {
+                let sh_id = uid();
+                let _ = v.child(inner, kgpui::div(sh_id).absolute().top(0).left(14).w(max(24.0, available - 28.0)).h(2).rounded_full());
+                paint_reg_shimmer_bar(sh_id, th.codex_accent, th.ai_accent);
+            }
             if attached { build_attachment_grid(v,inner,app,th,group,sid,available); }
             if !inline {
                 if reveal>=1 { composer_field(v,inner,app,th,group,si,input_h,ph); }
@@ -76,10 +81,13 @@ fn build_composer(ui:kgpui::Elements&,root:i64,app:AppState&,th:Theme,group:i64,
             if recording { voice_recording(v,inner,app,th); return; }
             let _=v.container(inner,kgpui::div(uid()).flex_row().items_center().justify_between().w_full().min_w(0).gap(4).overflow_hidden()) { r,foot =>
                 let _=r.container(foot,kgpui::div(uid()).flex_row().items_center().gap(4).flex_shrink_0()) { u6,left =>
+                    let plus_open = focused && composer_menu.open;
                     let _=u6.container(left,kgpui::div(COMPOSER_PLUS+group).flex_row().items_center().justify_center()
-                        .w(28).h(28).rounded_full().flex_shrink_0().bg(th.pill_bg).hover(th.pill_hover).pressed(th.pill_pressed)
+                        .w(28).h(28).rounded_full().flex_shrink_0()
+                        .bg(if plus_open { th.pill_hover } else { th.pill_bg })
+                        .hover(th.pill_hover).pressed(th.pill_pressed).aria_expanded(plus_open)
                         .on_click(if focused { ACT_COMPOSER_MENU } else { ACT_COMPOSER_PANE+group }),"Composer actions") { u7,pb =>
-                        let _=el_icon(u7,pb,ICON_PLUS,16,th.ink_muted);
+                        let _=el_icon(u7,pb,ICON_PLUS,16,if plus_open { th.ink_primary } else { th.ink_muted });
                     };
                     if tag {
                         let color=if multi { purple } else { yellow };
@@ -89,20 +97,24 @@ fn build_composer(ui:kgpui::Elements&,root:i64,app:AppState&,th:Theme,group:i64,
                         let open=if multi { ACT_TASK_EXIT } else { ACT_REVIEW_PLAN_PERM };
                         let dismiss=if multi { ACT_TASK_EXIT } else if plan { ACT_PLAN_MODE } else { 0 };
                         let _=u6.container(left,kgpui::div(9621).flex_row().items_center().gap(if narrow_tag { 4 } else { 6 })
-                            .pl(if narrow_tag { 6 } else { 10 }).pr(4).h(28).rounded_full().bg(lerp_rgba(th.pill_bg,color,0.14*blend))
+                            .pl(if narrow_tag { 6 } else { 10 }).pr(if dismiss>0 { 4 } else { 8 }).h(28).rounded_full().bg(lerp_rgba(th.pill_bg,color,0.14*blend))
                             .hover(lerp_rgba(th.pill_hover,color,0.22)).pressed(th.pill_pressed)
                             .on_click(open),
-                            if multi { "Remove multitask mode" } else if plan { "Review plan permissions" } else { "Review plan permissions" }) { a,pill =>
+                            if multi { "Remove multitask mode" } else { "Review plan permissions" }) { a,pill =>
                             let _=el_icon(a,pill,if multi { ICON_TASKS } else if plan { ICON_PLAN } else { ICON_SHIELD },14,color);
                             if !narrow_tag {
                                 let title=if multi { tr(zh,"多任务","Multitask") } else if plan { tr(zh,"规划","Plan") } else { tr(zh,"仅规划","Plan only") };
                                 let _=el_nowrap(a,pill,title,14,color,500);
                             }
-                            let _=a.container(pill,el_maybe_click(kgpui::div(9622).w(16).h(16).flex_shrink_0().items_center().justify_center().rounded_full()
-                                .hover(lerp_rgba(th.pill_hover,color,0.28)).pressed(th.pill_pressed),dismiss),
-                                if dismiss==ACT_PLAN_MODE { "Remove plan mode" } else if dismiss==ACT_TASK_EXIT { "Remove multitask mode" } else { "" }) { b,close =>
-                                let _=el_icon(b,close,if multi || plan { ICON_CLOSE } else { ICON_CHEVRON_DOWN },12,color);
-                            };
+                            if dismiss > 0 {
+                                let _=a.container(pill,el_maybe_click(kgpui::div(9622).w(16).h(16).flex_shrink_0().items_center().justify_center().rounded_full()
+                                    .hover(lerp_rgba(th.pill_hover,color,0.28)).pressed(th.pill_pressed),dismiss),
+                                    if dismiss==ACT_PLAN_MODE { "Remove plan mode" } else { "Remove multitask mode" }) { b,close =>
+                                    let _=el_icon(b,close,ICON_CLOSE,12,color);
+                                };
+                            } else {
+                                let _=el_icon(a,pill,ICON_CHEVRON_DOWN,12,color);
+                            }
                         };
                     }
                 };
@@ -116,12 +128,15 @@ fn build_composer(ui:kgpui::Elements&,root:i64,app:AppState&,th:Theme,group:i64,
                     let chip_max=min(224.0,max(42.0,available-138.0-extra-(if inline { 104.0 } else { 0.0 })));
                     let backend=chat_backend(app,sid);
                     let label=menu_model(app,sid,backend);
-                    let _=a.container(right,kgpui::div(MODEL_BUTTON+group).flex_row().items_center().gap(5).h(28).px(4).max_w(chip_max)
-                        .rounded(6).flex_shrink_0().overflow_hidden().hover(th.pill_hover).pressed(th.pill_pressed)
+                    let model_open = focused && app.model_menu_open;
+                    let _=a.container(right,kgpui::div(MODEL_BUTTON+group).flex_row().items_center().gap(5).h(28).px(6).max_w(chip_max)
+                        .rounded(7).flex_shrink_0().overflow_hidden()
+                        .bg(if model_open { th.pill_hover } else { rgba(0,0,0,0) })
+                        .hover(th.pill_hover).pressed(th.pill_pressed).aria_expanded(model_open)
                         .on_click(ACT_PANE_MODELS+group),"Select Model") { b,mb =>
-                        let _=b.child(mb,kgpui::div(uid()).max_w(chip_max-26.0).text_color(th.ink_secondary)
-                            .text_size(14).line_height(20).font_weight(418).whitespace_nowrap().truncate(),label);
-                        let _=el_icon(b,mb,ICON_CHEVRON_DOWN,13,th.ink_muted);
+                        let _=b.child(mb,kgpui::div(uid()).max_w(chip_max-28.0).text_color(if model_open { th.ink_primary } else { th.ink_secondary })
+                            .text_size(14).line_height(20).font_weight(if model_open { 500 } else { 418 }).whitespace_nowrap().truncate(),label);
+                        let _=el_icon(b,mb,ICON_CHEVRON_DOWN,13,if model_open { th.ink_primary } else { th.ink_muted });
                     };
                     if !call {
                         let _=a.container(right,kgpui::div(COMPOSER_MIC+group).w(28).h(28).rounded_full().items_center().justify_center()
@@ -140,9 +155,10 @@ fn build_composer(ui:kgpui::Elements&,root:i64,app:AppState&,th:Theme,group:i64,
                         };
                     } else {
                         let color=if !typed { th.pill_bg } else if plan { yellow } else { lerp_rgba(th.accent_bg,purple,mix) };
-                        let action=if multi { ACT_TASK_REVIEW } else { ACT_SEND_CHAT };
+                        let action=if !typed { 0 } else if focused { if multi { ACT_TASK_REVIEW } else { ACT_SEND_CHAT } }
+                            else if multi { ACT_TASK_REVIEW_PANE+group } else { ACT_SEND_PANE+group };
                         let _=el_circle_btn(a,right,ICON_SEND,28,color,lerp_rgba(color,th.bg_composer,0.10),if typed { th.bg_composer } else { th.ink_faint },
-                            if focused && typed { action } else { 0 },if multi { "Review tasks" } else { "Send Message" });
+                            action,if multi { "Review tasks" } else { "Send Message" });
                     }
                 };
             };

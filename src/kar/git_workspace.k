@@ -596,6 +596,9 @@ fn load_kar_chats_for_worktree(app: AppState&, wt_id: i64, wt_path: const u8[:])
                 restore_model_choice(app,app.sessions.len-1,cdir);
                 restore_chat_preferences(app,app.sessions.len-1,cdir);
                 if listed { restore_chat_listing(app,app.sessions.len-1,cdir); }
+                load_session_usage(app, app.sessions.len - 1);
+                load_session_goal(app, app.sessions.len - 1);
+                load_session_compaction(app, app.sessions.len - 1);
             }
         }
     }
@@ -720,7 +723,6 @@ fn step_worktree_history(app:AppState&,forward:bool,now:i64) -> bool {
     switch_active_worktree(app,target,now,true,false);
     let pi=find_project_idx(app,app.active_project_id);
     if pi>=0 { app.projects[pi].collapsed=false; }
-    app.sidebar_reveal=target;
     true
 }
 
@@ -771,16 +773,12 @@ fn switch_active_worktree(app: AppState&, wt_id: i64, now_ms: i64, spawn_live_pt
         restore_groups(app,widx);
         return;
     }
-    // Provide starter tabs only on the first visit. A closed or moved tab
-    // stays closed or moved when this worktree is revisited.
+    // Pure Grok Build workspace: bind ONLY the primary Chat session cleanly (zero Orca starter zsh/Diff tabs).
     var chat_tab: i64 = -1;
-    var term_tab: i64 = -1;
-    var diff_tab: i64 = -1;
     for t in app.tabs {
-        if t.worktree_id == wt_id && t.group == 0 {
-            if t.kind == PaneKind.Chat && chat_tab < 0 { chat_tab = t.id; }
-            if t.kind == PaneKind.Terminal && term_tab < 0 { term_tab = t.id; }
-            if t.kind == PaneKind.Diff && diff_tab < 0 { diff_tab = t.id; }
+        if t.worktree_id == wt_id && t.group == 0 && t.kind == PaneKind.Chat {
+            chat_tab = t.id;
+            break;
         }
     }
     let sidx = find_session_idx(app, sid);
@@ -794,34 +792,13 @@ fn switch_active_worktree(app: AppState&, wt_id: i64, now_ms: i64, spawn_live_pt
             session_id: sid, file_idx: -1, pinned: false,
         });
     }
-    if term_tab < 0 {
-        term_tab = alloc_id(app);
-        app.tabs.push(TabItem {
-            id: term_tab, group: 0, worktree_id: wt_id, kind: PaneKind.Terminal,
-            provider: ProviderKind.Shell, status: AgentStatus.Ready,
-            title: app.put_txt(str("zsh · ", path_basename(dir))),
-            session_id: sid, file_idx: -1, pinned: false,
-        });
-    }
-    if diff_tab < 0 {
-        diff_tab = alloc_id(app);
-        app.tabs.push(TabItem {
-            id: diff_tab, group: 0, worktree_id: wt_id, kind: PaneKind.Diff,
-            provider: prov, status: AgentStatus.Ready, title: app.put_txt("Diff"),
-            session_id: sid, file_idx: 0, pinned: false,
-        });
-    }
     app.active_tab_g0 = chat_tab;
     app.focused_group = 0;
     bind_composer(app,active_session_id(app));
 
-    // Refresh real files, git status, active diff, and live PTY directory!
+    // Refresh real files and git status!
     scan_workspace_files(app, dir);
     git_refresh_changes(app, dir);
-
-    // Start the primary shell on desktop activation. Additional panes are
-    // started on demand. Merely changing worktrees never restarts a shell.
-    if spawn_live_pty && app.run_shells { let _ = start_terminal(app,term_tab,now_ms); }
 }
 
 fn hydrate_real_workspace(app: AppState&, now_ms: i64, spawn_live_pty: bool) {
@@ -880,10 +857,22 @@ fn hydrate_real_workspace(app: AppState&, now_ms: i64, spawn_live_pty: bool) {
         switch_active_worktree(app,target,now_ms,spawn_live_pty,false);
     }
     app.kar_total_chats = count_kar_store_chats(store);
+    let act_dir = str(active_worktree_dir(app));
+    discover_skills(app, act_dir);
+    load_mcp_configs(app, act_dir);
+    load_cli_adapters(app);
+    load_forge_config(app);
+    load_orchestrations(app);
+    load_event_rules(app);
     scan_listening_ports(app);
 }
 
-fn git_create_worktree_real(app: AppState&, proj_idx: i64, raw_name: const u8[:], prompt: const u8[:], backend_id: i64, now_ms: i64) -> i64 {
+fn git_create_worktree_core(app: AppState&, proj_idx: i64, raw_name: const u8[:], title_hint: const u8[:],
+                            backend_id: i64, source: CreateFromTab, now_ms: i64,
+                            out_sess_id: i64&, out_dir: u8[>..]&, out_branch: u8[>..]&) -> i64 {
+    out_sess_id = -1;
+    out_dir.clear();
+    out_branch.clear();
     if proj_idx < 0 || proj_idx >= app.projects.len { return -1; }
     let proj = app.projects[proj_idx];
     let proj_path = str(app.txt(proj.path));
@@ -893,13 +882,12 @@ fn git_create_worktree_real(app: AppState&, proj_idx: i64, raw_name: const u8[:]
         return -1;
     }
     let name = trim_slice(raw_name);
-    let source = app.create_from_tab;
     var slug: u8[>..] = [];
     var branch: u8[>..] = [];
     var base: u8[>..] = [];
     var out: u8[>..] = [];
     var err: u8[>..] = [];
-    tree_names(source,name,trim_slice(prompt),app.next_id,slug,branch);
+    tree_names(source,name,trim_slice(title_hint),app.next_id,slug,branch);
     let issue=tree_name_problem(app.zh_locale,source,branch);
     if issue.len>0 {
         show_toast(app,issue,true,now_ms);
@@ -939,6 +927,8 @@ fn git_create_worktree_real(app: AppState&, proj_idx: i64, raw_name: const u8[:]
     // from the first session so rehydrating the worktree cannot orphan a chat.
     var target_dir:u8[>..]=[];
     if !realpath(wt_dir,target_dir) { target_dir.clear(); target_dir.append(wt_dir); }
+    var setup_log: u8[>..] = [];
+    let _ = worktree_run_setup_hooks(proj_path, target_dir, setup_log);
     app.worktrees.push(WorktreeInfo {
         id: wt_id, project_id: proj.id,
         name: app.put_txt(branch), branch: app.put_txt(branch), path: app.put_txt(target_dir),
@@ -958,7 +948,7 @@ fn git_create_worktree_real(app: AppState&, proj_idx: i64, raw_name: const u8[:]
         id: sess_id, worktree_id: wt_id,
         kar_chat_id: app.put_txt(cid), kar_thread_id: arena_empty(), kar_turns: 0,
         provider: prov, model: app.put_txt(model_s),
-        title: app.put_txt(if trim_slice(prompt).len > 0 { trim_slice(prompt) } else { slug }),
+        title: app.put_txt(if trim_slice(title_hint).len > 0 { trim_slice(title_hint) } else { slug }),
         age: app.put_txt("now"), status: AgentStatus.Ready, permission: PermissionMode.FullAccess,
         worked_secs: 0, unread: false,
     });
@@ -967,7 +957,20 @@ fn git_create_worktree_real(app: AppState&, proj_idx: i64, raw_name: const u8[:]
     app.projects[proj_idx].collapsed=false;
     switch_active_worktree(app, wt_id, now_ms, true);
     app.top_view = TopView.Workspace;
+    out_sess_id = sess_id;
+    out_dir.append(target_dir);
+    out_branch.append(branch);
+    wt_id
+}
 
+fn git_create_worktree_real(app: AppState&, proj_idx: i64, raw_name: const u8[:], prompt: const u8[:], backend_id: i64, now_ms: i64) -> i64 {
+    var sess_id: i64 = -1;
+    var target_dir: u8[>..] = [];
+    var branch: u8[>..] = [];
+    let wt_id = git_create_worktree_core(app, proj_idx, raw_name, prompt, backend_id, app.create_from_tab, now_ms, sess_id, target_dir, branch);
+    if wt_id <= 0 { return wt_id; }
+
+    let prov = backend_to_provider(backend_id);
     if trim_slice(prompt).len > 0 {
         app.messages.push(ChatMsg {
             id: alloc_id(app), session_id: sess_id, kar_turn: 0, kind: MsgKind.UserPrompt,
@@ -986,7 +989,7 @@ fn git_create_worktree_real(app: AppState&, proj_idx: i64, raw_name: const u8[:]
     wt_id
 }
 
-fn git_remove_worktree_real(app: AppState&, wt_id: i64, now_ms: i64) -> bool {
+fn git_remove_worktree_real(app: AppState&, wt_id: i64, now_ms: i64, force: bool = false) -> bool {
     let widx = find_worktree_idx(app, wt_id);
     if widx < 0 || app.worktrees[widx].is_primary {
         show_toast(app, tr(app.zh_locale, "无法删除主工作树", "Cannot remove the primary worktree"), true, now_ms);
@@ -1009,9 +1012,15 @@ fn git_remove_worktree_real(app: AppState&, wt_id: i64, now_ms: i64) -> bool {
     }
     let pidx = find_project_idx(app, app.worktrees[widx].project_id);
     let proj_path = if pidx >= 0 { str(app.txt(app.projects[pidx].path)) } else { str(".") };
+    var td_log: u8[>..] = [];
+    let _ = worktree_run_teardown_hooks(proj_path, wt_path, td_log);
     var out: u8[>..] = [];
     var err: u8[>..] = [];
-    let code = run_cmd_sync(["/usr/bin/git", "worktree", "remove", wt_path], proj_path, out, err, 4000);
+    let code = if force {
+        run_cmd_sync(["/usr/bin/git", "worktree", "remove", "--force", wt_path], proj_path, out, err, 4000)
+    } else {
+        run_cmd_sync(["/usr/bin/git", "worktree", "remove", wt_path], proj_path, out, err, 4000)
+    };
     if code != 0 {
         show_toast(app, trim_slice(if err.len > 0 { err } else { "git worktree remove failed" }), true, now_ms);
         return false;
@@ -1243,16 +1252,19 @@ fn companion_toggle(app: AppState&, now_ms: i64) {
         if companion_listener > 0 { net::close(companion_listener); companion_listener = -1; }
         app.companion_running = false;
         app.companion_url = arena_empty();
+        app.companion_web_url = arena_empty();
         show_toast(app, tr(app.zh_locale, "已停止移动伴侣服务", "Stopped Mobile Companion server"), false, now_ms);
         return;
     }
-    let handle = net::listen_tcp("127.0.0.1", app.companion_port as! i32);
+    companion_ensure_token(app);
+    let bind_host = if app.companion_lan_mode { "0.0.0.0" } else { "127.0.0.1" };
+    let handle = net::listen_tcp(bind_host, app.companion_port as! i32);
     if handle > 0 {
         companion_listener = handle;
         let bound = net::local_port(handle);
         if bound > 0 { app.companion_port = bound; }
         app.companion_running = true;
-        app.companion_url = app.put_txt(str("http://127.0.0.1:",app.companion_port,"/status"));
+        companion_refresh_urls(app);
         show_toast(app, tr(app.zh_locale, "移动伴侣服务已启动", "Mobile Companion server listening"), false, now_ms);
     } else {
         show_toast(app, tr(app.zh_locale, "端口被占用，无法启动服务", "Could not bind companion port"), true, now_ms);
@@ -1264,26 +1276,8 @@ fn companion_poll_once(app: AppState&) {
     let client = net::accept(companion_listener, 0);
     if client <= 0 { return; }
     var req: u8[>..] = [];
-    let _ = net::read_some(client, req, 1024);
-    if !str_starts_with(req,"GET /status HTTP/") {
-        let _ = net::write_all(client,"HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
-        net::close(client);
-        return;
-    }
-    var body: u8[>..] = [];
-    body.append("{\"app\":\"Kwork\",\"version\":\"0.3.0\",\"engine\":\"kar-pure-k\",\"projects\":");
-    format(body, app.projects.len);
-    body.append(",\"worktrees\":"); format(body, app.worktrees.len);
-    body.append(",\"sessions\":"); format(body, app.sessions.len);
-    body.append(",\"kar_chats\":"); format(body, app.kar_total_chats);
-    body.append(",\"pty_running\":"); body.append(if live_terminal_count(app)>0 { "true" } else { "false" });
-    body.append(",\"terminals\":"); format(body,live_terminal_count(app));
-    body.append("}\n");
-    var resp: u8[>..] = [];
-    resp.append("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ");
-    format(resp, body.len);
-    resp.append("\r\nConnection: close\r\n\r\n");
-    resp.append(body);
-    let _ = net::write_all(client, resp);
+    let _ = net::poll_read(client, 150);
+    let _ = net::read_some(client, req, 32768);
+    companion_handle_http(app, client, req, app.motion.now_ms);
     net::close(client);
 }

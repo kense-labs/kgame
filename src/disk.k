@@ -92,6 +92,8 @@ fn add_watch(app: AppState&, path: const u8[:], token: i64) -> bool {
 }
 
 fn document_open(app: AppState&, di: i64) -> bool {
+    if di >= 0 && di < app.documents.len && app.documents[di].loaded &&
+       str_eq(app.txt(app.documents[di].dir), active_worktree_dir(app)) { return true; }
     for tab in app.tabs {
         if tab.kind == PaneKind.Editor && tab.file_idx == di && tab.worktree_id == app.active_worktree_id { return true; }
     }
@@ -248,7 +250,7 @@ fn poll_workspace(app: AppState&, now: i64) -> bool {
     if !check { return false; }
     if tree {
         scan_workspace_files(app,str(active_worktree_dir(app)));
-        if app.palette_open && (app.picker == Picker.Pane || app.picker == Picker.Files || app.picker == Picker.Mention || app.picker == Picker.All) {
+        if app.palette_open && (app.picker == Picker.Files || app.picker == Picker.Mention || app.picker == Picker.All) {
             index_reset(app);
             picker_refresh(app);
         }
@@ -393,7 +395,8 @@ fn save_document(app: AppState&, di: i64, now: i64, manual: bool, overwrite: boo
 
 fn save_active_code_file(app: AppState&, dir: const u8[:], now_ms: i64) -> bool {
     if app.editor_doc < 0 || !str_eq(dir,app.txt(app.editor_dir)) { return false; }
-    save_document(app,app.editor_doc,now_ms,true)
+    let overwrite = app.documents[app.editor_doc].state == DiskState.Conflict && app.documents[app.editor_doc].kept;
+    save_document(app,app.editor_doc,now_ms,true,overwrite)
 }
 
 fn autosave_documents(app: AppState&, now: i64, flush: bool) -> bool {

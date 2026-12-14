@@ -27,6 +27,7 @@ let ED_FLOW_FILTER: i64          = 21;
 let ED_ADDRESS: i64          = 15;
 let ED_REPLACE: i64          = 14;
 let ED_CODE: i64          = 12;
+let ED_CUSTOMIZE_RULES: i64  = 23;
 
 // Module-level root owners for all live KGPUI editors and their cached text layouts.
 var ed_composer: kgpui::Editor      = kgpui::Editor { .. };
@@ -50,6 +51,7 @@ var ed_flow_filter: kgpui::Editor          = kgpui::Editor { .. };
 var ed_address: kgpui::Editor          = kgpui::Editor { .. };
 var ed_replace: kgpui::Editor          = kgpui::Editor { .. };
 var ed_code: kgpui::Editor          = kgpui::Editor { .. };
+var ed_customize_rules: kgpui::Editor  = kgpui::Editor { .. };
 
 var tl_composer: kgpui::TextLayout      = kgpui::TextLayout { .. };
 var tl_terminal: kgpui::TextLayout      = kgpui::TextLayout { .. };
@@ -72,10 +74,11 @@ var tl_flow_filter: kgpui::TextLayout          = kgpui::TextLayout { .. };
 var tl_address: kgpui::TextLayout          = kgpui::TextLayout { .. };
 var tl_replace: kgpui::TextLayout          = kgpui::TextLayout { .. };
 var tl_code: kgpui::TextLayout          = kgpui::TextLayout { .. };
+var tl_customize_rules: kgpui::TextLayout  = kgpui::TextLayout { .. };
 
 // The same logical offset is used for glyphs, selection, IME and clicks.
 // Preserve the current view until the caret would leave the field.
-var field_offsets:f32[ED_TERM_FIND+1]=[0;ED_TERM_FIND+1];
+var field_offsets:f32[ED_CUSTOMIZE_RULES+1]=[0;ED_CUSTOMIZE_RULES+1];
 fn reveal_field(id:i64, width:f32, line:f32, x:f32, focused:bool) -> f32 {
     let span=max(1.0,width-3.0);
     let max_left=max(0.0,line-span);
@@ -90,7 +93,7 @@ fn reveal_field(id:i64, width:f32, line:f32, x:f32, focused:bool) -> f32 {
 fn init_editors() {
     inline_reset();
     reset_composer_scroll();
-    field_offsets=[0;ED_TERM_FIND+1];
+    field_offsets=[0;ED_CUSTOMIZE_RULES+1];
     let _ = ed_composer.load_text("");
     let _ = ed_terminal.load_text("");
     let _ = ed_search.load_text("");
@@ -113,6 +116,7 @@ fn init_editors() {
     let _ = ed_address.load_text("");
     let _ = ed_replace.load_text("");
     let _ = ed_code.load_text("");
+    let _ = ed_customize_rules.load_text("");
 }
 
 fn editor_set_one(ed: kgpui::Editor&, text: const u8[:]) {
@@ -144,6 +148,7 @@ fn editor_set(id: i64, text: const u8[:]) {
     else if id == ED_ADDRESS { editor_set_one(ed_address, text); }
     else if id == ED_REPLACE { editor_set_one(ed_replace, text); }
     else if id == ED_CODE { editor_set_one(ed_code, text); }
+    else if id == ED_CUSTOMIZE_RULES { editor_set_one(ed_customize_rules, text); }
 }
 
 fn editor_text_copy(id: i64, out: u8[>..]&) {
@@ -170,6 +175,7 @@ fn editor_text_copy(id: i64, out: u8[>..]&) {
     else if id == ED_ADDRESS { out.append(ed_address.text); }
     else if id == ED_REPLACE { out.append(ed_replace.text); }
     else if id == ED_CODE { out.append(ed_code.text); }
+    else if id == ED_CUSTOMIZE_RULES { out.append(ed_customize_rules.text); }
 }
 
 fn editor_len(id: i64) -> i64 {
@@ -195,6 +201,7 @@ fn editor_len(id: i64) -> i64 {
     if id == ED_ADDRESS { return ed_address.text.len; }
     if id == ED_REPLACE { return ed_replace.text.len; }
     if id == ED_CODE { return ed_code.text.len; }
+    if id == ED_CUSTOMIZE_RULES { return ed_customize_rules.text.len; }
     0
 }
 
@@ -226,6 +233,7 @@ fn editor_ax_name(id: i64) -> const u8[:] {
     if id == ED_ADDRESS { return "Web Address"; }
     if id == ED_REPLACE { return "Replace in File"; }
     if id == ED_CODE { return "Code Editor"; }
+    if id == ED_CUSTOMIZE_RULES { return "Workspace Rules"; }
     "Text Input"
 }
 
@@ -253,6 +261,7 @@ fn editor_edit_events(id: i64, events: const gfx::Event[:]) -> bool {
     if id == ED_ADDRESS { return desktop::edit_batch(ed_address, events, single); }
     if id == ED_REPLACE { return desktop::edit_batch(ed_replace, events, single); }
     if id == ED_CODE { return desktop::edit_batch(ed_code, events, single); }
+    if id == ED_CUSTOMIZE_RULES { return desktop::edit_batch(ed_customize_rules, events, single); }
     false
 }
 
@@ -283,6 +292,7 @@ fn editor_apply_mark(id: i64, mark: desktop::Mark, bytes: const u8[:]) -> bool {
     if id == ED_ADDRESS { return desktop::apply_mark(ed_address, mark, bytes); }
     if id == ED_REPLACE { return desktop::apply_mark(ed_replace, mark, bytes); }
     if id == ED_CODE { return desktop::apply_mark(ed_code, mark, bytes); }
+    if id == ED_CUSTOMIZE_RULES { return desktop::apply_mark(ed_customize_rules, mark, bytes); }
     false
 }
 
@@ -381,35 +391,26 @@ fn paint_editor_display(ed:kgpui::Editor&,tl:kgpui::TextLayout&,faces:const kgpu
         }
         return;
     }
-    if masked {
-        var shown: u8[>..] = [];
-        for _ in 0..min(24, max(0, ed.boundaries.len-1)) { shown.push('*'); }
-        scene.label(mask, kgpui::Rect { box.x, box.y, box.w, line_h }, ink, shown, font_size, true, true);
-        if focused && caret_on {
-            let cx = min(box.x + box.w - 4.0, box.x + shown.len * font_size * 0.54);
-            scene.draw(mask, kgpui::Rect { cx, box.y + 1.0, 1.5, line_h - 2.0 }, ink, kgpui::Paint.Fill { 0 });
-        }
-        return;
-    }
     if ed.boundaries.len == 0 { ed.reindex(); }
     var ok = tl.revision == ed.revision && tl.wrap == wrap && tl.height == line_h && tl.lines.len > 0;
     let rebuild = !ok;
     let references=field==ED_COMPOSER && marked.absent() && !ed_composer.composing && inline_runs.len>0;
     if !ok {
         var widths: f32[128] = [0; 128];
+        let mask_star_adv = if masked { cluster_advance(faces, "*", font_size, widths) } else { 0.0 };
         // Resolve kerning and ligatures for the whole single-line value so
         // clicks stay aligned with glyphs even at the end of a long URL.
         var advances:f32[>..<]=[];
         var shaped=kgpui::LabelLayout { .. };
-        let exact=single && shaped.layout_label(faces,ed.text,font_size,-1,kgpui::Direction.Ltr) &&
+        let exact=!masked && single && shaped.layout_label(faces,ed.text,font_size,-1,kgpui::Direction.Ltr) &&
             shaped.cluster_advances(ed.text,1,advances) && advances.len+1==ed.boundaries.len;
         var n=0;
         var ref_index=0;
-        let show_refs=references && inline_prepare(ed,faces,font_size,wrap);
+        let show_refs=!masked && references && inline_prepare(ed,faces,font_size,wrap);
         ok = tl.typeset(ed, wrap, line_h) { cluster =>
             if show_refs { while n+1<ed_composer.boundaries.len && ed_composer.hard_break(n) { n++; } }
             let token=if show_refs { inline_width(n,ref_index) } else { -1.0 };
-            let width=if token>=0 { token } else if exact && n<advances.len { advances[n] } else { cluster_advance(faces,cluster,font_size,widths) };
+            let width=if masked { mask_star_adv } else if token>=0 { token } else if exact && n<advances.len { advances[n] } else { cluster_advance(faces,cluster,font_size,widths) };
             n++;
             width
         };
@@ -451,7 +452,11 @@ fn paint_editor_display(ed:kgpui::Editor&,tl:kgpui::TextLayout&,faces:const kgpu
                     scene.commands[scene.commands.len - 1].opacity = 0.35;
                 }
             }
-            if ln.start<ln.end && references && inline_painted==ed.revision {
+            if ln.start<ln.end && masked {
+                var stars: u8[>..] = [];
+                for _ in ln.start..ln.end { stars.push('*'); }
+                scene.label(mask, kgpui::Rect { origin_x, y, max(box.w, ln.width + 4.0), line_h }, ink, stars, font_size, true, false);
+            } else if ln.start<ln.end && references && inline_painted==ed.revision {
                 inline_line(scene,tl,ln,mask,kgpui::Rect {origin_x,y,box.w,line_h},font_size,ink);
             } else if ln.start < ln.end && styles.len == ed.text.len && !tl.measured_cells && !tl.rtl[i] {
                 paint_token_runs(ed.text,ed.boundaries,tl.advances,ln,styles,scene,mask,kgpui::Rect {box.x,y,box.w,line_h},font_size,ink,dark);
@@ -468,6 +473,10 @@ fn paint_editor_display(ed:kgpui::Editor&,tl:kgpui::TextLayout&,faces:const kgpu
         if !marked.absent() {
             let _=tl.underline_marked_text(ed,marked,scene,kgpui::Point {origin_x,origin_y},mask,ink);
         }
+    } else if masked {
+        var shown: u8[>..] = [];
+        for _ in 0..min(24, max(0, ed.boundaries.len-1)) { shown.push('*'); }
+        scene.label(mask, kgpui::Rect { box.x, box.y, box.w, line_h }, ink, shown, font_size, true, true);
     } else {
         scene.label(mask, kgpui::Rect { box.x, box.y, box.w, line_h }, ink, ed.text, font_size, true, true);
     }
@@ -507,6 +516,7 @@ fn paint_editor_by_id(app: AppState&, id: i64, faces: const kgpui::TrueTypeFace[
     else if id == ED_FLOW_FILTER { paint_one_editor(ed_flow_filter, tl_flow_filter, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on, id); }
     else if id == ED_ADDRESS { paint_one_editor(ed_address, tl_address, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on, id); }
     else if id == ED_REPLACE { paint_one_editor(ed_replace, tl_replace, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on, id); }
+    else if id == ED_CUSTOMIZE_RULES { paint_one_editor(ed_customize_rules, tl_customize_rules, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on, id); }
     else if id == ED_CODE {
         prepare_tokens(active_tokens,ed_code,mode);
         paint_one_editor(ed_code, tl_code, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on, id, false, false, id, active_tokens.styles, app.dark_mode,app.matches,app.find_index);
@@ -665,13 +675,34 @@ fn text_pointer(app: AppState&, tree: kgpui::Tree&, id: i64, ed: kgpui::Editor&,
 
 fn point_in_editor(app: AppState&, tree: kgpui::Tree&, x: f32, y: f32, clicks: i64, extend: bool) -> bool {
     if app.palette_open || app.create_modal_open || app.permission_menu_open || app.model_menu_open ||
-       app.create_tab_menu_open || app.floating_terminal_open || app.top_view!=TopView.Workspace { return false; }
+       (app.top_view!=TopView.Workspace && app.top_view!=TopView.Settings && app.top_view!=TopView.Customize) { return false; }
+    if app.top_view == TopView.Customize {
+        if app.customize_tab == 4 && text_pointer(app,tree,ED_CUSTOMIZE_RULES,ed_customize_rules,tl_customize_rules,x,y,clicks,extend) {
+            let _=handle_action(app,ACT_FOCUS_CUSTOMIZE_RULES,app.motion.now_ms);
+            return true;
+        }
+        return false;
+    }
+    if app.top_view == TopView.Settings {
+        if text_pointer(app,tree,ED_API_KEY,ed_api_key,tl_api_key,x,y,clicks,extend) ||
+           text_pointer(app,tree,ED_MODEL,ed_model,tl_model,x,y,clicks,extend) ||
+           text_pointer(app,tree,ED_BASE_URL,ed_base_url,tl_base_url,x,y,clicks,extend) {
+            let _=handle_action(app,ACT_FOCUS_ED_BASE+app.text_drag.id,app.motion.now_ms);
+            return true;
+        }
+        return false;
+    }
+    if app.floating_terminal_open { return false; }
     if (app.review_doc<0 && text_pointer(app,tree,ED_CODE,ed_code,tl_code,x,y,clicks,extend)) ||
        text_pointer(app,tree,ED_COMPOSER,ed_composer,tl_composer,x,y,clicks,extend) ||
        text_pointer(app,tree,ED_FIND,ed_find,tl_find,x,y,clicks,extend) ||
        text_pointer(app,tree,ED_WEB_FIND,ed_web_find,tl_web_find,x,y,clicks,extend) ||
        text_pointer(app,tree,ED_ADDRESS,ed_address,tl_address,x,y,clicks,extend) ||
-       text_pointer(app,tree,ED_REPLACE,ed_replace,tl_replace,x,y,clicks,extend) {
+       text_pointer(app,tree,ED_REPLACE,ed_replace,tl_replace,x,y,clicks,extend) ||
+       text_pointer(app,tree,ED_TERMINAL,ed_terminal,tl_terminal,x,y,clicks,extend) ||
+       text_pointer(app,tree,ED_COMMIT,ed_commit,tl_commit,x,y,clicks,extend) ||
+       text_pointer(app,tree,ED_GREP,ed_grep,tl_grep,x,y,clicks,extend) ||
+       text_pointer(app,tree,ED_NOTE,ed_note,tl_note,x,y,clicks,extend) {
         let _=handle_action(app,ACT_FOCUS_ED_BASE+app.text_drag.id,app.motion.now_ms);
         return true;
     }
@@ -695,6 +726,14 @@ fn drag_text(app: AppState&, tree: kgpui::Tree&, x: f32, y: f32) -> bool {
     if id==ED_FLOW_FILTER { return text_pointer(app,tree,id,ed_flow_filter,tl_flow_filter,x,y,0,false); }
     if id==ED_ADDRESS { return text_pointer(app,tree,id,ed_address,tl_address,x,y,0,false); }
     if id==ED_REPLACE { return text_pointer(app,tree,id,ed_replace,tl_replace,x,y,0,false); }
+    if id==ED_TERMINAL { return text_pointer(app,tree,id,ed_terminal,tl_terminal,x,y,0,false); }
+    if id==ED_COMMIT { return text_pointer(app,tree,id,ed_commit,tl_commit,x,y,0,false); }
+    if id==ED_GREP { return text_pointer(app,tree,id,ed_grep,tl_grep,x,y,0,false); }
+    if id==ED_NOTE { return text_pointer(app,tree,id,ed_note,tl_note,x,y,0,false); }
+    if id==ED_API_KEY { return text_pointer(app,tree,id,ed_api_key,tl_api_key,x,y,0,false); }
+    if id==ED_MODEL { return text_pointer(app,tree,id,ed_model,tl_model,x,y,0,false); }
+    if id==ED_BASE_URL { return text_pointer(app,tree,id,ed_base_url,tl_base_url,x,y,0,false); }
+    if id==ED_CUSTOMIZE_RULES { return text_pointer(app,tree,id,ed_customize_rules,tl_customize_rules,x,y,0,false); }
     false
 }
 

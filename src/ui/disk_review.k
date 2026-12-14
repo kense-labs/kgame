@@ -113,9 +113,9 @@ fn build_disk_comparison(ui: kgpui::Elements&, parent: i64, app: AppState&, th: 
     let narrow = pane_w < 620;
     let buttons = kgpui::div(uid()).flex_row().items_center().justify_between().w_full().h(31).px(8).gap(4).flex_shrink_0();
     let _ = ui.container(parent,buttons) { u, header =>
-        let _ = el_icon_btn(u,header,ICON_ARROW_LEFT,th,if first>0 { ACT_DISK_PREV } else { 0 },false,22,12,"Previous lines");
+        let _ = el_icon_btn(u,header,ICON_ARROW_UP,th,if first>0 { ACT_DISK_PREV } else { 0 },false,22,12,"Previous lines");
         let _ = el_label_grow(u,header,str(first+1,"–",first+count," / ",n),FS_XS,th.ink_muted);
-        let _ = el_icon_btn(u,header,ICON_ARROW_RIGHT,th,if first+count<n { ACT_DISK_NEXT } else { 0 },false,22,12,"Next lines");
+        let _ = el_icon_btn(u,header,ICON_ARROW_DOWN,th,if first+count<n { ACT_DISK_NEXT } else { 0 },false,22,12,"Next lines");
         let _ = el_icon_btn(u,header,ICON_CLOSE,th,ACT_DISK_CANCEL,false,22,12,"Back to editor");
     };
     let sid = 9471;
@@ -158,7 +158,7 @@ fn build_disk_banner(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Them
     var note = tr(app.zh_locale,"磁盘文件已更改，保存已暂停","File changed on disk. Saving paused.");
     if doc.state == DiskState.Unavailable { note = tr(app.zh_locale,"原文件已移走或不可读","File missing or unreadable"); }
     else if doc.state == DiskState.WriteError { note = tr(app.zh_locale,"保存失败，请检查权限和文件大小","Save failed. Check permissions and size."); }
-    else if doc.kept { note = tr(app.zh_locale,"已保留编辑，保存仍暂停","Edits kept. Saving paused."); }
+    else if doc.kept { note = tr(app.zh_locale,"已保留本地编辑，可按 ⌘S 覆盖保存","Edits kept. Press ⌘S to overwrite."); }
     else if app.review_action == ACT_RELOAD_DISK { note = tr(app.zh_locale,"重新载入会丢弃本地编辑","Reloading will discard your edits."); }
     else if app.review_action == ACT_OVERWRITE_DISK { note = tr(app.zh_locale,"将用本地编辑替换磁盘版本","Your edits will replace the disk version."); }
     var strip = kgpui::div(9470).w_full().min_w(0).px(12).py(7).gap(7).bg(th.amber_bg).flex_shrink_0().overflow_hidden();
@@ -169,6 +169,7 @@ fn build_disk_banner(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Them
         let _ = u.container(bar,kgpui::div(uid()).flex_row().items_center().gap(6).flex_shrink_0()) { u2, row =>
             if doc.state == DiskState.Conflict { disk_choices(u2,row,app,th,narrow); }
             else if doc.state == DiskState.Unavailable { let _ = el_pill_btn(u2,row,tr(app.zh_locale,"重新检查","Check again"),0,th,ACT_DISK_RECHECK,false,false,24); }
+            else if doc.state == DiskState.WriteError { let _ = el_pill_btn(u2,row,tr(app.zh_locale,"重试保存","Retry"),ICON_REFRESH,th,if app.editor_file_dirty { ACT_SAVE_CODE_FILE } else { 0 },false,false,24); }
         };
     };
 }

@@ -63,7 +63,7 @@ fn load_ui_font(book:FontBook&) -> bool {
         // Use the text optical size for the controls. The first face is also
         // the unweighted editor face, so keep it at regular weight.
         if base.axis_count()>0 {
-            for weight in [400,500,600] {
+            for weight in [400,420,500,550,600,700] {
                 let face,valid=base.font_instance([kgpui::AxisSetting { "wght",weight },kgpui::AxisSetting { "opsz",17 }]);
                 if !valid { break; }
                 book.ui_faces.push(face);
@@ -156,7 +156,22 @@ fn load_system_fonts(book: FontBook&) {
         "/System/Library/Fonts/Courier.ttc",
     ], book.mono_bytes) {
         let face, ok = kgpui::truetype(book.mono_bytes, 0);
-        if ok { mono_ok = true; book.mono_faces.push(face); }
+        if ok {
+            mono_ok = true;
+            if face.axis_count() > 0 {
+                for weight in [400, 500, 600] {
+                    let inst, valid = face.font_instance([kgpui::AxisSetting { "wght", weight }]);
+                    if valid { book.mono_faces.push(inst); }
+                }
+            }
+            if book.mono_faces.len == 0 {
+                book.mono_faces.push(face);
+                for j in 1..kgpui::font_count(book.mono_bytes) {
+                    let extra, valid = kgpui::truetype(book.mono_bytes, j);
+                    if valid && !extra.italic && extra.weight >= 600 { book.mono_faces.push(extra); break; }
+                }
+            }
+        }
     }
     if !mono_ok && book.ui_faces.len > 0 { book.mono_faces.push(book.ui_faces[0]); }
     if cjk_ok { book.mono_faces.push(book.ui_faces[cjk_start]); }

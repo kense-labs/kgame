@@ -96,8 +96,7 @@ fn main() {
     app.viewport_h = 900;
     app.dark_mode = true;
     app.zh_locale = true;
-    app.show_status_bar = false;
-    app.right_sidebar_open = false;
+    app.apps_panel_open = false;
     app.sidebar_open = true;
     kwrok::init_motion(app.motion, true, 233.0, false, 296.0);
 

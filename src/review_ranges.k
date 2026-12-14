@@ -231,7 +231,9 @@ fn clear_review_selection(app:AppState&) {
     app.review.cursor= -1;
 }
 fn review_group_current(app:AppState&,g:i64) -> bool {
-    if app.top_view!=TopView.Workspace || !group_visible(compute_effective_layout(app),g) { return false; }
+    if app.top_view!=TopView.Workspace { return false; }
+    if g==0 && app.apps_panel_open && app.apps_tab==AppsTab.Changes { return true; }
+    if !group_visible(compute_effective_layout(app),g) { return false; }
     let ti=find_tab_idx(app,active_tab_id_for_group(app,g));
     ti>=0 && app.tabs[ti].kind==PaneKind.Diff && app.tabs[ti].worktree_id==app.active_worktree_id && app.tabs[ti].group==g
 }

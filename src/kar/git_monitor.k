@@ -65,6 +65,7 @@ fn start_git_stage(app: AppState&, stage: i64, now: i64) -> bool {
 
 fn visible_diff(app: AppState&) -> bool {
     if app.top_view!=TopView.Workspace { return false; }
+    if app.apps_panel_open && app.apps_tab==AppsTab.Changes { return true; }
     let split=compute_effective_layout(app);
     for g in 0..PANE_LIMIT {
         if !group_visible(split,g) { continue; }

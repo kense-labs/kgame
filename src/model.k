@@ -8,16 +8,16 @@ struct Span { start: i64, len: i64 }
 
 fn arena_empty() -> Span { Span { 0, 0 } }
 
-enum TopView { Workspace, Tasks, Automations, Worktrees, Mobile, Settings }
-enum RightTab { Changes, Files, Search, Ports }
+enum TopView { Workspace, Automations, Settings, Customize }
+enum AppsTab { Empty, Changes, Files, Terminal, Browser }
 enum PaneKind { Chat, Terminal, Diff, Editor, Browser }
-enum SplitLayout { Single, SplitHorizontal, SplitVertical, TripleOrca, Nested }
+enum SplitLayout { Single, SplitHorizontal, SplitVertical, Nested }
 enum ProviderKind { Anthropic, OpenAI, OpenRouter, DeepSeek, Gemini, Ollama, ClaudeCli, CodexCli, Shell }
 enum PermissionMode { FullAccess, AskBeforeEdits, PlanOnly }
 enum AgentStatus { Idle, Working, NeedsYou, Ready, Error }
 enum CreateFromTab { Smart, GitHub, Branch, Name }
 enum DiffLineKind { Context, Added, Removed, Image, HunkHeader }
-enum SettingsSection { Providers, Appearance, Worktrees, Terminal, Shortcuts, Mobile, Chat }
+enum SettingsSection { General, Appearance, Chat, Providers, Voice, Source, Terminal, Shortcuts }
 enum MsgKind { UserPrompt, ReasoningFold, AssistantText, ToolRow, ToolApproval, SetupHint, SystemNote }
 enum DragTarget { None, LeftSidebar, RightSidebar, PaneCut, TerminalCut, Picture, ReviewTree }
 
@@ -69,6 +69,12 @@ struct SessionInfo {
     pinned: bool = false,
     archived: bool = false,
     listing_revision:i64=0,
+    tokens_in: i64 = 0,
+    tokens_out: i64 = 0,
+    cost_micro_usd: i64 = 0,
+    goal: ChatGoal = ChatGoal { .. },
+    compacted_through_turn: i64 = 0,
+    compact_summary: Span = Span { 0, 0 },
 }
 
 // The draft mode and the saved local command policy are independent.
@@ -191,29 +197,33 @@ root struct AppState {
     motion: MotionState = MotionState { .. },
     provider_cfg: ProviderConfig = ProviderConfig { .. },
 
-    // Core visual & shell preferences
+    // Core visual & shell preferences (pure Grok Build)
     dark_mode: bool = true,
-    zh_locale: bool = false,
+    zh_locale: bool = true,
     reduced_motion: bool = false,
-    show_status_bar: bool = true,
     window_focused: bool = true,
     submit_with_mod: bool = false,
     chat: ChatPrefs = ChatPrefs {..},
     sidebar_open: bool = true,
-    sidebar_width: f32 = 233.0,
+    sidebar_width: f32 = 248.0,
     sidebar_chat_filter: i64 = 0, // 0=All, 1=CurrentWorktree, 2=ActiveUnread, 3=Archived
     sidebar_show_projects: bool = true,
-    sidebar_hover_session:i64= -1,
-    right_sidebar_open: bool = true,
-    right_sidebar_width: f32 = 296.0,
+    sidebar_hover_session: i64 = -1,
+    apps_panel_open: bool = false,
+    apps_panel_width: f32 = 540.0,
+    apps_fullscreen: bool = false,
+    apps_tab: AppsTab = AppsTab.Empty,
+    apps_open_mask: i64 = 0, // bit 1=Changes, bit 2=Files, bit 3=Terminal, bit 4=Browser
+    apps_files_tree_open: bool = true,
+    apps_changes_list_open: bool = true,
+    palette_tab: i64 = 0, // 0=All, 1=Chats, 2=Files
     split_ratio: f32 = 0.54,
     right_split_ratio: f32 = 0.50,
     native_titlebar_active: bool = false,
 
     // Active navigation & workspace context
     top_view: TopView = TopView.Workspace,
-    settings_section: SettingsSection = SettingsSection.Providers,
-    right_tab: RightTab = RightTab.Changes,
+    settings_section: SettingsSection = SettingsSection.General,
     split_layout: SplitLayout = SplitLayout.Single,
     active_project_id: i64 = -1,
     active_worktree_id: i64 = -1,
@@ -343,13 +353,6 @@ root struct AppState {
     editor_original: u8[>..],
     editor_reveal: bool = false,
     editor_visual_lines: i64 = 0,
-    create_tab_menu_open: bool = false,
-    create_tab_group: i64 = 0,
-    tab_customize: bool = false,
-    tab_order: i64[5] = [0,1,2,3,4],
-    tab_keys: i64[5] = [0,0,0,0,0],
-    tab_hidden: i64 = 0,
-    pick_history: WebLink[>..<],
     floating_terminal_open: bool = false,
     model_menu: ModelMenu = ModelMenu { .. },
     permission_index: i64 = 0,
@@ -357,15 +360,16 @@ root struct AppState {
     permission_from_plan:bool=false,
     permission_menu_open: bool = false,
     model_menu_open: bool = false,
-    context_tab: i64 = -1,
-    context_point: kgpui::Point = kgpui::Point { .. },
-    tab_hint: TabHint = TabHint { .. },
+    last_pop_kind: i64 = 0,
+    last_removing: bool = false,
+    chat_off_bottom_mask: i64 = 0,
+    chat_scroll_to_end_mask: i64 = 0,
+    speaking_msg_id: i64 = -1,
     tab_drag: kgpui::DragSession = kgpui::DragSession { .. },
     tab_drop: TabDrop = TabDrop { .. },
     visit_order: i64 = 0,
     permission_anchor: kgpui::Rect = kgpui::Rect { .. },
     model_anchor: kgpui::Rect = kgpui::Rect { .. },
-    tab_menu_anchor: kgpui::Rect = kgpui::Rect { .. },
     text_drag: TextDrag = TextDrag { .. },
     drag_target: DragTarget = DragTarget.None,
     drag_start_x: f32 = 0.0,
@@ -383,10 +387,16 @@ root struct AppState {
     toast_is_warning: bool = false,
     toast_until_ms: i64 = 0,
 
-    // Companion / Mobile server state
+    // Companion / Local server state (CLI headless only, zero UI chrome)
     companion_running: bool = false,
     companion_port: i64 = 18420,
-    task_section: i64 = 1,
+    customize_tab: i64 = 0, // 0=Plugins, 1=MCPs, 2=Skills, 3=Subagents, 4=Rules, 5=Commands, 6=Hooks
+    customize_plugins: i64 = 0x1f,
+    customize_mcps: i64 = 0x07,
+    customize_hooks: i64 = 0x03,
+    customize_rules_always: bool = true,
+    customize_rules_worktree: i64 = -1,
+    customize_rules_dirty: bool = false,
     flow:FlowState=FlowState {..},
     flow_filter:i64=0,
     flow_reveal:i64=0,
@@ -394,6 +404,24 @@ root struct AppState {
     flow_runs:FlowRun[>..<],
     flow_jobs:FlowJob[>..<],
     companion_url: Span = Span { 0, 0 },
+    companion_web_url: Span = Span { 0, 0 },
+    companion_token: Span = Span { 0, 0 },
+    companion_lan_mode: bool = false,
+    agent_tools_enabled: bool = true,
+    notifications_enabled: bool = true,
+    last_event_poll_ms: i64 = 0,
+    skills: SkillEntry[>..<],
+    mcp_servers: McpServerCfg[>..<],
+    mcp_tools: McpToolInfo[>..<],
+    agent_loops: LiveAgentLoop[>..<],
+    agent_loop_calls: AgentToolCall[>..<],
+    agent_loop_steps: AgentStepExchange[>..<],
+    orch_runs: OrchRun[>..<],
+    orch_workers: OrchWorker[>..<],
+    forge_cfg: ForgeConfig = ForgeConfig { .. },
+    forge_items: ForgeItem[>..<],
+    cli_adapters: CliAdapter[>..<],
+    event_rules: EventRule[>..<],
 
     // Next unique IDs
     next_id: i64 = 100,
@@ -403,7 +431,6 @@ root struct AppState {
 
     // Scroll handles for smooth independent scrolling per pane
     sidebar_scroll: kgpui::ScrollHandle = kgpui::scroll_handle(9001),
-    sidebar_reveal: i64 = -1,
     chat0_scroll: kgpui::ScrollHandle = kgpui::scroll_handle(9002),
     chat1_scroll: kgpui::ScrollHandle = kgpui::scroll_handle(9003),
     chat2_scroll: kgpui::ScrollHandle = kgpui::scroll_handle(9004),

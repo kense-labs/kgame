@@ -133,6 +133,11 @@ fn web_design_edit(app:AppState&,i:i64,n:i64,area:kgpui::Rect,now:i64) {
         return;
     }
     let note=if n>=0 { d.notes[n] } else { DesignNote {frame:d.latest,area:area,selected:true,..} };
+    if n<0 && app.web_tabs[i].view!=0 && d.latest>=0 {
+        let nx = area.x + area.w * 0.5;
+        let ny = area.y + area.h * 0.5;
+        let _ = web_eval_js(app.web_tabs[i], WEB_PROBE_DOM, web_probe_inspect_point_js(nx, ny));
+    }
     app.web_tabs[i].design.queue=false;
     app.web_tabs[i].design.edit_index=n;
     app.web_tabs[i].design.draft=note;
@@ -209,13 +214,19 @@ fn web_design_delete(app:AppState&,i:i64,n:i64) {
 fn web_design_action(app:AppState&,action:i64,now:i64) -> bool {
     let g=(action-ACT_WEB_DESIGN)/100;
     let cmd=(action-ACT_WEB_DESIGN)%100;
-    if app.top_view!=TopView.Workspace || app.floating_terminal_open || !group_visible(compute_effective_layout(app),g) { return false; }
-    let tid=active_tab_id_for_group(app,g);
-    let i=web_index(app,tid);
+    if app.top_view!=TopView.Workspace || app.floating_terminal_open { return false; }
+    var tid=active_tab_id_for_group(app,g);
+    var i=web_index(app,tid);
+    var in_apps=false;
+    if app.apps_panel_open && app.apps_tab==AppsTab.Browser {
+        let cur=current_web(app);
+        if cur>=0 { i=cur; tid=app.web_tabs[i].tab; in_apps=true; }
+    }
+    if !in_apps && (i<0 || !group_visible(compute_effective_layout(app),g)) { return false; }
     if i<0 || app.web_tabs[i].owner!=app.active_worktree_id { return false; }
     let d=app.web_tabs[i].design;
     if !d.active || d.drag.mode!=0 { return false; }
-    if app.focused_group!=g && !select_tab(app,tid,now) { return false; }
+    if !in_apps && app.focused_group!=g && !select_tab(app,tid,now) { return false; }
     if cmd==DESIGN_EXIT { let _=web_design_leave(app,i,now); return true; }
     if d.editing {
         if cmd==DESIGN_SAVE { return web_design_save(app,i,now); }
@@ -349,6 +360,14 @@ fn web_design_attach(app:AppState&,i:i64,now:i64) -> bool {
         text.append(str("\n\n#",n.number," · ",design_location(app,f)," · ",design_name(n,f),
             "\nx=",c.x,", y=",c.y,", ",c.w,"×",c.h," / ",f.w,"×",f.h," px · ",
             f.viewport_w,"×",f.viewport_h," pt · ",f.zoom,"%\n",app.txt(n.text)));
+    }
+    if page.probe.selector.len > 0 || page.probe.error_count > 0 || page.probe.net_fail_count > 0 {
+        var pctx: u8[>..] = [];
+        web_probe_format_context(app, i, true, true, pctx);
+        if pctx.len > 0 {
+            text.append("\n\n");
+            text.append(pctx);
+        }
     }
     var chat:i64= -1;
     for t in app.tabs {

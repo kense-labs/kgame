@@ -61,18 +61,19 @@ fn attachment_tile(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,f:Attac
             };
         }
         if draft && active {
-            // Keep the remove target keyboard- and AX-reachable at rest.
+            // Keep the remove target keyboard- and AX-reachable AND subtly visible at rest like Grok Build.
+            let pill_bg_col = if th.dark { c_rgb(0x3d3d3d) } else { c_rgb(0x4a4a4a) };
             let badge=kgpui::div(ATTACHMENT_BADGE+f.token).absolute().right(-5).top(-5).w(20).h(20)
-                .flex_row().items_center().justify_center().rounded_full().on_click(ATTACHMENT_REMOVE+f.token);
+                .flex_row().items_center().justify_center().rounded_full().opacity(if hover { 1.0 } else { 0.78 })
+                .on_click(ATTACHMENT_REMOVE+f.token);
             let _=u.container(box,badge,str("Remove attachment: ",name)) { a,b =>
-                if hover {
-                    let _=a.container(b,kgpui::div(uid()).absolute().left(-2).top(-2).w(24).h(24).rounded_full().bg(th.bg_composer)
-                        .flex_row().items_center().justify_center()) { v,ring =>
-                        let _=v.container(ring,kgpui::div(uid()).w(20).h(20).rounded_full().bg(c_rgb(0x3d3d3d)).items_center().justify_center()) { z,inner =>
-                            let _=el_icon(z,inner,ICON_CLOSE,10,c_rgb(0xffffff));
-                        };
+                let _=a.container(b,kgpui::div(uid()).absolute().left(-2).top(-2).w(24).h(24).rounded_full().bg(th.bg_composer)
+                    .flex_row().items_center().justify_center()) { v,ring =>
+                    let _=v.container(ring,kgpui::div(uid()).w(20).h(20).rounded_full()
+                        .bg(if hover { th.danger_bg } else { pill_bg_col }).items_center().justify_center()) { z,inner =>
+                        let _=el_icon(z,inner,ICON_CLOSE,10,c_rgb(0xffffff));
                     };
-                }
+                };
             };
         }
     };
@@ -93,7 +94,7 @@ fn build_attachment_grid(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,g
 fn sent_attachments(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,group:i64,sid:i64,message:i64) {
     let n=attachment_count(app,sid,message);
     if n<=0 { return; }
-    let _=ui.container(parent,kgpui::div(uid()).flex_row().min_w(0).pt(4).h(36).gap(8).overflow_hidden().flex_shrink_0()) { u,row =>
+    let _=ui.container(parent,kgpui::div(uid()).flex_row().flex_wrap().min_w(0).pt(4).pb(2).gap(8).overflow_hidden().flex_shrink_0()) { u,row =>
         for f in app.attachments {
             if f.sid==sid && f.message==message { attachment_tile(u,row,app,th,f,group,32); }
         }
@@ -150,9 +151,10 @@ fn build_file_view(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
             };
             return;
         }
-        var panel=kgpui::div(uid()).flex_col().w(w).h(h).min_h(0).rounded(18).bg(th.dialog_surface)
-            .border_1().border_color(th.border_subtle).overflow_hidden().track_pointer().accessible(kgpui::Role.Dialog);
-        if p>0.92 { panel=panel.shadow(kgpui::elevation(8,14,-3,0.24)); }
+        let panel=el_safe_shadow(kgpui::div(uid()).flex_col().w(w).h(h).min_h(0).rounded(18).bg(th.dialog_surface)
+            .border_1().border_color(th.border_subtle), w, h, 8.0, 14.0, -3.0, 0.24)
+            .centered_scale(if app.reduced_motion { 1.0 } else { 0.98 + 0.02 * p })
+            .overflow_hidden().track_pointer().accessible(kgpui::Role.Dialog);
         let _=u.container(layer,panel,"Attachment preview") { v,card =>
             let _=v.container(card,kgpui::div(uid()).flex_row().w_full().h(52).px(14).gap(8).flex_shrink_0().items_center()
                 .border_b_1().border_color(th.border_subtle)) { a,head =>
@@ -165,7 +167,11 @@ fn build_file_view(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
                 let _=el_icon_btn(a,head,ICON_CLOSE,th,ACT_FILE_CLOSE,false,28,14,"Close attachment preview");
             };
             if f.image {
-                let _=v.child(card,kgpui::div(FILE_PREVIEW).w_full().flex_1().min_h(0).track_pointer().overflow_hidden().bg(th.bg_canvas));
+                var img_canvas=kgpui::div(FILE_PREVIEW).w_full().flex_1().min_h(0).track_pointer().overflow_hidden().bg(th.bg_canvas);
+                if view.zoom>0 {
+                    img_canvas.cursor=if view.dragging { kgpui::CursorStyle.ClosedHand } else { kgpui::CursorStyle.OpenHand };
+                }
+                let _=v.child(card,img_canvas);
             } else {
                 let _=v.container(card,kgpui::div(FILE_SCROLL).track_scroll(kgpui::scroll_handle(FILE_SCROLL))
                     .flex_col().flex_1().w_full().min_w(0).min_h(0).overflow_hidden().bg(th.bg_canvas)) { a,sc =>

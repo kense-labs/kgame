@@ -15,7 +15,6 @@ let ACT_SPLIT_DOWN: i64 = 601;
 let ACT_JOIN_PANE: i64 = 602;
 let ACT_RESTORE_NESTED: i64 = 603;
 let ACT_CLOSE_EDITORS: i64 = 604;
-let ACT_SEARCH_PANE: i64 = 2400;
 
 struct PaneCut {
     target: i64 = 0,
@@ -51,9 +50,8 @@ fn current_tree(app: AppState&, animated: bool = false) -> PaneTree {
     let x=if animated { app.motion.cur_split_ratio } else { app.split_ratio };
     let y=if animated { app.motion.cur_right_split_ratio } else { app.right_split_ratio };
     if app.split_layout==SplitLayout.SplitVertical { let _=append_cut(panes,0,true,y); }
-    if app.split_layout==SplitLayout.SplitHorizontal || app.split_layout==SplitLayout.TripleOrca {
+    if app.split_layout==SplitLayout.SplitHorizontal {
         let _=append_cut(panes,0,false,x);
-        if app.split_layout==SplitLayout.TripleOrca { let _=append_cut(panes,1,true,y); }
     }
     panes
 }
@@ -62,14 +60,11 @@ fn store_tree(app: AppState&, panes: PaneTree) {
     if app.split_layout==SplitLayout.Nested { app.pane_tree=PaneTree { .. }; }
     if panes.count==0 { app.split_layout=SplitLayout.Single; return; }
     let first=panes.cuts[1];
-    let second=panes.cuts[2];
-    let triple=panes.count==2 && !first.down && second.down && second.target==1 && second.ratio>=0.25 && second.ratio<=0.75;
     let eff=compute_effective_layout(app);
-    let compact=(!first.down && eff.center_w<720) || (first.down && app.viewport_h<520) || (triple && (eff.center_w<920 || app.viewport_h<520));
-    if !compact && (panes.count==1 || triple) && first.ratio>=0.28 && first.ratio<=0.72 {
+    let compact=(!first.down && eff.center_w<720) || (first.down && app.viewport_h<520);
+    if !compact && panes.count==1 && first.ratio>=0.28 && first.ratio<=0.72 {
         if first.down { app.right_split_ratio=first.ratio; app.split_layout=SplitLayout.SplitVertical; }
         else { app.split_ratio=first.ratio; app.split_layout=SplitLayout.SplitHorizontal; }
-        if triple { app.right_split_ratio=second.ratio; app.split_layout=SplitLayout.TripleOrca; }
     } else { app.pane_tree=panes; app.split_layout=SplitLayout.Nested; }
 }
 
@@ -126,7 +121,7 @@ fn plan_panes(panes: PaneTree&, width: f32, height: f32, plan: PanePlan&, min_wi
 }
 
 fn center_height(app: AppState&) -> f32 {
-    max(1.0,app.viewport_h-(if app.show_status_bar { STATUSBAR_H+1 } else { 0.0 }))
+    max(1.0,app.viewport_h)
 }
 
 fn tree_fits(app: AppState&, panes: PaneTree&) -> bool {
@@ -148,7 +143,7 @@ fn split_leaf(app: AppState&, group: i64, down: bool, now: i64) -> i64 {
 
 fn start_cut_resize(app: AppState&, tree: kgpui::Tree&, x: f32, y: f32, clicks: i64) -> bool {
     if app.top_view!=TopView.Workspace || app.create_modal_open || app.model_menu_open ||
-       app.permission_menu_open || app.create_tab_menu_open || app.floating_terminal_open { return false; }
+       app.permission_menu_open || app.floating_terminal_open { return false; }
     var i=app.plan.count;
     while i>0 {
         let down=app.plan.down[i];

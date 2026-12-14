@@ -243,6 +243,8 @@ fn test_review(repo:const u8[:],store:const u8[:]) {
     assert_true(app.review.pid<0 && app.review.owner<0,"abort stale git read");
     assert_true(kwrok::run_cmd_sync(["/usr/bin/git","restore","--staged","--worktree","--","hello.k"],repo,out,err)==0,"restore test fixture");
     let _=delete_file(str(repo,"/临时 page.html"));
+    app.diff_notes.clear();
+    let _=kwrok::persist_review_notes(app);
     kwrok::out_line("PASS mixed index + worktree, untracked HTML preview, next/previous change, side-specific notes, editing, options, cancellation");
 }
 
@@ -433,7 +435,6 @@ fn main() {
     existing.clear();
     assert_true(stacked>0 && read_file(str(kwrok::active_worktree_dir(app),"/hello.k"),existing) &&
         kwrok::str_contains_ci(existing,"alpha") && kwrok::str_eq(app.txt(app.worktrees[1].branch),"feat/stacked-changes"),"wrong local branch base");
-    app.top_view=kwrok::TopView.Worktrees;
     assert_true(kwrok::handle_action(app,kwrok::ACT_REMOVE_WT_BASE+stacked,1) && app.remove_target==stacked && app.worktrees.len==2,"removal without confirmation");
     assert_true(kwrok::handle_action(app,kwrok::TREE_CANCEL_REMOVE,2) && app.remove_target<0 && app.worktrees.len==2,"cancel removal");
     kwrok::editor_set(kwrok::ED_COMPOSER,"draft");
@@ -570,15 +571,11 @@ fn main() {
     assert_true(verified == 2,"expected both tracked and untracked files");
 
     kwrok::scan_workspace_files(app,repo);
-    app.right_tab = kwrok::RightTab.Files;
     for _ in 0..4 { let _ = kwrok::handle_action(app,kwrok::ACT_INSPECT_NEXT,0); }
     assert_true(app.files.len == 123 && app.tree_page == 2,"file tree pagination");
     assert_true(write_file(str(repo,"/中文:test.k"),long_text),"colon file");
     kwrok::workspace_grep(app,repo,"line ");
     assert_true(!app.grep_failed && app.search_hits.len == 1440,"workspace grep pagination");
-    app.right_tab = kwrok::RightTab.Search;
-    for _ in 0..40 { let _ = kwrok::handle_action(app,kwrok::ACT_INSPECT_NEXT,0); }
-    assert_true(app.search_page == 29,"last search page");
     kwrok::workspace_grep(app,repo,"++ literal");
     assert_true(app.search_page == 0 && app.search_hits.len == 3,"literal result");
     var matched = false;

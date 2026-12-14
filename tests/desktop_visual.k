@@ -16,11 +16,19 @@ import desktop_suite;
 fn run(cmd:const u8[:][:]) -> u8[>..] {
     var output:u8[>..]=[];
     var err:u8[>..]=[];
-    if kwrok::run_cmd_sync(cmd,".",output,err,15000)!=0 || !kwrok::str_contains_ci(output,"\"ok\":true") {
-        write_stdout(str(output[..min(output.len,350)],err,"\n"));
-        abort("agent-desktop failed");
+    for _ in 0..3 {
+        output.clear();
+        err.clear();
+        if kwrok::run_cmd_sync(cmd,".",output,err,15000)==0 && kwrok::str_contains_ci(output,"\"ok\":true") {
+            return output;
+        }
+        if !kwrok::str_contains_ci(output,"POLICY_DENIED") && !kwrok::str_contains_ci(output,"global_window_inventory_unstable") {
+            break;
+        }
+        sleep_ms(200);
     }
-    output
+    write_stdout(str(output[..min(output.len,350)],err,"\n"));
+    abort("agent-desktop failed");
 }
 fn allows(node:json::Node?,action:const u8[:]) -> bool {
     let actions=json::member(node,"available_actions");
@@ -368,6 +376,7 @@ fn automation_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:],restart:
         flow_step(tool,win,dir,46,"Confirm deletion","New automation");
         flow_step(tool,win,dir,47,"New automation","Automation name");
         flow_step(tool,win,dir,48,"Cancel automation","Run details 2");
+        let _=run([tool,"move-window","--window-id",win,"--app","KworkReview","--x","40","--y","40"]);
         let _=run([tool,"resize-window","--window-id",win,"--app","KworkReview","--width","1806","--height","1188"]);
         sleep_ms(800);
         flow_step(tool,win,dir,61,"","Template: Git status");
@@ -962,8 +971,8 @@ fn main() {
             // Re-read while notifications or window changes invalidate AX references.
             var ref:u8[>..]=[];
             for attempt in 0..15 {
-                if attempt>0 || i==50 {
-                    sleep_ms(140);
+                if attempt>0 || i>0 {
+                    if attempt>0 || i==50 { sleep_ms(140); }
                     let fresh=run([tool,"snapshot","--window-id",win,"--app","KworkReview"]);
                     raw.clear(); raw.append(fresh);
                 }

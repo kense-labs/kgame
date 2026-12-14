@@ -46,7 +46,6 @@ fn layout_name(mode: SplitLayout) -> const u8[:] {
         Single => "single",
         SplitHorizontal => "horizontal",
         SplitVertical => "vertical",
-        TripleOrca => "triple",
         Nested => "nested",
     }
 }
@@ -216,8 +215,8 @@ fn read_layout(app: AppState&, node: json::Node?) {
     }
     let layout = if has_tree { SplitLayout.Nested }
         else if str_eq(mode,"vertical") { SplitLayout.SplitVertical }
-        else if str_eq(mode,"horizontal") { SplitLayout.SplitHorizontal }
-        else if str_eq(mode,"triple") { SplitLayout.TripleOrca } else { SplitLayout.Single };
+        else if str_eq(mode,"horizontal") || str_eq(mode,"triple") { SplitLayout.SplitHorizontal }
+        else { SplitLayout.Single };
     let start = app.saved_tabs.len;
     var child = tabs.first;
     while child {
@@ -345,21 +344,15 @@ fn serialize_state_json(app: AppState&) -> u8[>..] {
     out.append("  \"voice_speed\": "); json::format_int(out,app.chat.speed); out.append(",\n");
     out.append("  \"voice_id\": "); json::format_string(out,chat_voice_identifier(app)); out.append(",\n");
     out.append("  \"reduced_motion\": "); json::format_bool(out, app.reduced_motion); out.append(",\n");
-    out.append("  \"show_status_bar\": "); json::format_bool(out, app.show_status_bar); out.append(",\n");
     out.append("  \"sidebar_open\": "); json::format_bool(out, app.sidebar_open); out.append(",\n");
     out.append("  \"sidebar_width\": "); json::format_int(out, app.sidebar_width as! i64); out.append(",\n");
     out.append("  \"sidebar_show_projects\": "); json::format_bool(out,app.sidebar_show_projects); out.append(",\n");
     out.append("  \"sidebar_chat_filter\": "); json::format_int(out,app.sidebar_chat_filter); out.append(",\n");
-    out.append("  \"right_sidebar_open\": "); json::format_bool(out, app.right_sidebar_open); out.append(",\n");
-    out.append("  \"right_sidebar_width\": "); json::format_int(out, app.right_sidebar_width as! i64); out.append(",\n");
+    out.append("  \"apps_panel_open\": "); json::format_bool(out, app.apps_panel_open); out.append(",\n");
+    out.append("  \"apps_panel_width\": "); json::format_int(out, app.apps_panel_width as! i64); out.append(",\n");
     out.append("  \"split_ratio_pct\": "); json::format_int(out, (app.split_ratio * 100.0) as! i64); out.append(",\n");
     out.append("  \"auto_save\": "); json::format_bool(out,app.auto_save); out.append(",\n");
     out.append("  \"final_newline\": "); json::format_bool(out,app.final_newline); out.append(",\n");
-    out.append("  \"new_tab_order\": \"");
-    for kind in app.tab_order { json::format_int(out,kind); }
-    out.append("\",\n  \"new_tab_keys\": \"");
-    for key in app.tab_keys { json::format_int(out,key); }
-    out.append("\",\n  \"new_tab_hidden\": "); json::format_int(out,app.tab_hidden); out.append(",\n");
     out.append("  \"diff_tree\": "); json::format_bool(out,app.review.tree); out.append(",\n");
     out.append("  \"diff_wrap\": "); json::format_bool(out,app.review.wrap); out.append(",\n");
     out.append("  \"diff_numbers\": "); json::format_bool(out,app.review.numbers); out.append(",\n");
@@ -390,20 +383,18 @@ fn apply_state_json(app: AppState&, raw: const u8[:]) -> bool {
     restore_chat_voice(app,kar_json_field(root,"voice_id"));
     let rm, ok_rm = json::as_bool(json::member(root, "reduced_motion"));
     if ok_rm { app.reduced_motion = rm; }
-    let sb, ok_sb = json::as_bool(json::member(root, "show_status_bar"));
-    if ok_sb { app.show_status_bar = sb; }
     let lo, ok_lo = json::as_bool(json::member(root, "sidebar_open"));
     if ok_lo { app.sidebar_open = lo; }
     let lw, ok_lw = json::as_i64(json::member(root, "sidebar_width"));
-    if ok_lw && lw >= 190 && lw <= 420 { app.sidebar_width = lw; }
+    if ok_lw && lw >= 210 && lw <= 400 { app.sidebar_width = lw; }
     let projects,has_projects=json::as_bool(json::member(root,"sidebar_show_projects"));
     if has_projects { app.sidebar_show_projects=projects; }
     let filter,has_filter=json::as_i64(json::member(root,"sidebar_chat_filter"));
     if has_filter && filter>=0 && filter<=3 { app.sidebar_chat_filter=filter; }
-    let ro, ok_ro = json::as_bool(json::member(root, "right_sidebar_open"));
-    if ok_ro { app.right_sidebar_open = ro; }
-    let rw, ok_rw = json::as_i64(json::member(root, "right_sidebar_width"));
-    if ok_rw && rw >= 220 && rw <= 460 { app.right_sidebar_width = rw; }
+    let ro, ok_ro = json::as_bool(json::member(root, "apps_panel_open"));
+    if ok_ro { app.apps_panel_open = ro; }
+    let rw, ok_rw = json::as_i64(json::member(root, "apps_panel_width"));
+    if ok_rw && rw >= 320 && rw <= 1600 { app.apps_panel_width = rw; }
     let sp, ok_sp = json::as_i64(json::member(root, "split_ratio_pct"));
     if ok_sp && sp >= 28 && sp <= 72 { app.split_ratio = sp / 100.0; }
     let rtree,ok_tree=json::as_bool(json::member(root,"diff_tree"));
@@ -424,26 +415,6 @@ fn apply_state_json(app: AppState&, raw: const u8[:]) -> bool {
     let newline, has_newline = json::as_bool(json::member(root,"final_newline"));
     if has_auto { app.auto_save = auto; }
     if has_newline { app.final_newline = newline; }
-    let hidden,has_hidden=json::as_i64(json::member(root,"new_tab_hidden"));
-    if has_hidden && hidden>=0 && hidden<32 { app.tab_hidden=hidden; }
-    for k in 0..2 {
-        let raw=kar_json_field(root,if k==0 { "new_tab_order" } else { "new_tab_keys" });
-        if raw.len!=5 { continue; }
-        var values:i64[5]=[0;5];
-        var mask=0;
-        var valid=true;
-        for j in 0..5 {
-            if raw[j]<'0' || raw[j]>'5' { valid=false; break; }
-            let n=(raw[j] as i64)-48;
-            if k==0 && n>=5 { valid=false; break; }
-            if (k==0 || n>0) && (mask & (1 << n))!=0 { valid=false; break; }
-            mask|=1 << n;
-            values[j]=n;
-        }
-        if valid {
-            if k==0 { app.tab_order=values; } else { app.tab_keys=values; }
-        }
-    }
     app.saved_layouts.clear();
     app.saved_tabs.clear();
     app.saved_shells.clear();

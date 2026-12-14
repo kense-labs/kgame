@@ -62,7 +62,7 @@ fn composer_menu_valid(app:AppState&) -> bool {
 fn composer_menu_hide(app:AppState&,now:i64) {
     if !composer_menu.open { return; }
     composer_menu.open=false;
-    let _=menu_step(composer_menu.motion,false,now,false);
+    let _=menu_step(composer_menu.motion,false,now,app.reduced_motion);
     if app.text_drag.id==ED_SEARCH { app.text_drag.id=ED_NONE; }
     if app.active_editor_id==ED_SEARCH && !app.palette_open && !tree_choice_open(app) {
         if app.composer_session==composer_menu.owner && app.top_view==TopView.Workspace {
@@ -82,7 +82,7 @@ fn composer_menu_tick(app:AppState&,now:i64) -> bool {
         else if composer_menu.revision!=ed_search.revision { composer_menu_filter(); changed=true; }
     }
     let old=composer_menu.motion.value;
-    let moving=menu_step(composer_menu.motion,composer_menu.open,now,false);
+    let moving=menu_step(composer_menu.motion,composer_menu.open,now,app.reduced_motion);
     changed || moving || old!=composer_menu.motion.value
 }
 fn composer_menu_move(delta:i64) {
@@ -112,7 +112,7 @@ fn composer_menu_dispatch(app:AppState&,act:i64,now:i64) -> i64 {
         editor_set(ED_SEARCH,"");
         composer_menu.revision= -1;
         composer_menu_filter();
-        let _=menu_step(composer_menu.motion,true,now,false);
+        let _=menu_step(composer_menu.motion,true,now,app.reduced_motion);
         return 0;
     }
     if !composer_menu.open { return -1; }
@@ -272,8 +272,8 @@ fn build_composer_menu(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
                 let _=el_icon_btn(v,bar,ICON_CLOSE,th,ACT_COMPOSER_CLEAR,false,22,12,"Clear composer search",9753);
             }
             if place.end-place.first<m.count {
-                let _=el_icon_btn(v,bar,ICON_ARROW_LEFT,th,ACT_COMPOSER_UP,false,22,12,"Previous composer action",9754);
-                let _=el_icon_btn(v,bar,ICON_ARROW_RIGHT,th,ACT_COMPOSER_DOWN,false,22,12,"Next composer action",9755);
+                let _=el_icon_btn(v,bar,ICON_ARROW_UP,th,ACT_COMPOSER_UP,false,22,12,"Previous composer action",9754);
+                let _=el_icon_btn(v,bar,ICON_ARROW_DOWN,th,ACT_COMPOSER_DOWN,false,22,12,"Next composer action",9755);
             }
         };
         let _=u.child(box,kgpui::div(uid()).h(6));

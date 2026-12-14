@@ -57,6 +57,13 @@ fn focus_shell(app: AppState&, tid: i64, leaf: i64, now: i64) -> bool {
     let i=terminal_layout_index(app,tid);
     if leaf<0 || leaf>(if i<0 { 0 } else { app.terminal_layouts[i].tree.count }) { return false; }
     if i>=0 { app.terminal_layouts[i].focus=leaf; }
+    if app.apps_panel_open && app.apps_tab==AppsTab.Terminal && tid!=active_tab_id_for_group(app,app.focused_group) {
+        let key=selected_shell(app,tid);
+        bind_terminal_input(app,key);
+        app.pty_focused=true;
+        app.floating_terminal_open=false;
+        return true;
+    }
     select_tab(app,tid,now)
 }
 
@@ -71,10 +78,16 @@ fn select_shell(app: AppState&, key: i64, now: i64) -> bool {
 }
 
 fn plan_shells(app: AppState&, g: i64, layout: TerminalLayout, plan: PanePlan&) {
-    let frame=app.plan.frames[g];
+    var w = app.plan.frames[g].w;
+    var h = max(1.0, app.plan.frames[g].h - TABBAR_H);
+    if app.apps_panel_open && app.apps_tab == AppsTab.Terminal {
+        let eff = compute_effective_layout(app);
+        let rw = if app.apps_fullscreen { max(320.0, app.viewport_w - eff.left_w - (if eff.left_w >= 4.0 { 1.0 } else { 0.0 })) } else { eff.right_w };
+        if rw >= 264.0 { w = rw; h = max(1.0, app.viewport_h - HEADER_H); }
+    }
     var tree=layout.tree;
     if layout.zoom { tree.count=0; }
-    plan_panes(tree,frame.w,max(1.0,frame.h-TABBAR_H),plan,264,180);
+    plan_panes(tree,w,h,plan,264,180);
 }
 
 // If a resize hides the selected shell, show it in the last available
@@ -87,7 +100,8 @@ fn visible_shell(layout: TerminalLayout, count: i64, slot: i64) -> i64 {
 fn split_shell(app: AppState&, down: bool, now: i64) -> bool {
     let key=active_terminal_key(app);
     if key<=0 { return false; }
-    let tid=active_tab_id_for_group(app,app.focused_group);
+    let tid=shell_tab(app,key);
+    let in_apps=tid!=active_tab_id_for_group(app,app.focused_group);
     let li=terminal_layout_index(app,tid);
     var layout=terminal_layout(app,tid);
     layout.zoom=false;
@@ -113,6 +127,11 @@ fn split_shell(app: AppState&, down: bool, now: i64) -> bool {
             let _=start_terminal(app,next,now,false,dir);
         }
     }
+    if in_apps {
+        bind_terminal_input(app,next);
+        app.pty_focused=true;
+        return true;
+    }
     select_tab(app,tid,now)
 }
 
@@ -130,21 +149,34 @@ fn close_terminal_tab(app: AppState&, tid: i64) {
 }
 
 fn shell_command(app: AppState&, act: i64, now: i64) -> bool {
-    if app.top_view!=TopView.Workspace || app.create_modal_open || app.floating_terminal_open ||
-        !group_visible(compute_effective_layout(app),app.focused_group) || active_terminal_key(app)<=0 { return false; }
+    let key=active_terminal_key(app);
+    if app.top_view!=TopView.Workspace || app.create_modal_open || app.floating_terminal_open || key<=0 { return false; }
     close_popovers(app);
     if act==ACT_TERM_RIGHT || act==ACT_TERM_DOWN { return split_shell(app,act==ACT_TERM_DOWN,now); }
-    let tid=active_tab_id_for_group(app,app.focused_group);
+    let tid=shell_tab(app,key);
+    let in_apps=tid!=active_tab_id_for_group(app,app.focused_group);
     let layout=terminal_layout(app,tid);
     if layout.tree.count==0 {
         if act!=ACT_TERM_CLOSE { return false; }
         return close_tab(app,tid,now);
     }
     let li=terminal_layout_index(app,tid);
-    if act==ACT_TERM_NEXT { return focus_shell(app,tid,(layout.focus+1)%(layout.tree.count+1),now); }
+    if act==ACT_TERM_NEXT {
+        let next_leaf=(layout.focus+1)%(layout.tree.count+1);
+        if in_apps {
+            app.terminal_layouts[li].focus=next_leaf;
+            bind_terminal_input(app,app.terminal_layouts[li].keys[next_leaf]);
+            return true;
+        }
+        return focus_shell(app,tid,next_leaf,now);
+    }
     if act==ACT_TERM_ZOOM { app.terminal_layouts[li].zoom=!layout.zoom; return true; }
     if act!=ACT_TERM_CLOSE || !unlink_shell(app,li,layout.focus) { return false; }
     close_terminal(app,layout.keys[layout.focus]);
+    if in_apps {
+        bind_terminal_input(app,selected_shell(app,tid));
+        return true;
+    }
     select_tab(app,tid,now)
 }
 
@@ -191,7 +223,7 @@ fn detach_shell(app: AppState&, key: i64, dst: TabDrop, now: i64) -> bool {
 
 fn start_shell_resize(app: AppState&, tree: kgpui::Tree&, x: f32, y: f32, clicks: i64) -> bool {
     if app.top_view!=TopView.Workspace || app.create_modal_open || app.model_menu_open || app.palette_open ||
-       app.permission_menu_open || app.create_tab_menu_open || app.floating_terminal_open { return false; }
+       app.permission_menu_open || app.floating_terminal_open { return false; }
     for g in 0..app.plan.count+1 {
         let tid=active_tab_id_for_group(app,g);
         let li=terminal_layout_index(app,tid);

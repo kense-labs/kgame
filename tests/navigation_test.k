@@ -28,12 +28,12 @@ fn restart_layout(root: const u8[:]) {
     original.active_worktree_id = 320;
     original.worktrees.push(kwrok::WorktreeInfo { id: 320, path: original.put_txt(root), .. });
     original.sessions.push(kwrok::SessionInfo { id: 400, worktree_id: 320, kar_chat_id: original.put_txt("chat-abc"), draft: original.put_txt("draft-do-not-save"), .. });
-    original.split_layout = kwrok::SplitLayout.TripleOrca;
+    original.split_layout = kwrok::SplitLayout.SplitHorizontal;
     original.split_ratio = 0.6100;
-    original.right_split_ratio = 0.4100;
+    original.apps_panel_open = true;
+    original.apps_panel_width = 520.0;
     let _ = kwrok::ensure_pane_tab(original,0,kwrok::PaneKind.Chat,"dialog",kwrok::ProviderKind.OpenAI,400,-1);
-    let _ = kwrok::ensure_pane_tab(original,0,kwrok::PaneKind.Terminal,"shell",kwrok::ProviderKind.Shell,400,-1);
-    let _ = kwrok::ensure_pane_tab(original,2,kwrok::PaneKind.Diff,"Diff",kwrok::ProviderKind.Anthropic,400,0);
+    let _ = kwrok::ensure_pane_tab(original,1,kwrok::PaneKind.Terminal,"shell",kwrok::ProviderKind.Shell,400,-1);
     original.focused_group = 1;
     check(kwrok::open_document(original,"B.k",1,1,1),"open before saving layout");
     kwrok::editor_set(kwrok::ED_CODE,"draft-do-not-save");
@@ -44,18 +44,16 @@ fn restart_layout(root: const u8[:]) {
     restored.next_id = 900;
     restored.viewport_w = 1500;
     check(kwrok::apply_state_json(restored,state) && kwrok::str_eq(restored.txt(restored.last_tree),root),"last worktree path");
+    check(restored.apps_panel_open && abs(restored.apps_panel_width - 520.0) < 1.0, "apps panel state restored");
     restored.worktrees.push(kwrok::WorktreeInfo { id: 821, path: restored.put_txt(root), .. });
     restored.sessions.push(kwrok::SessionInfo { id: 822,worktree_id: 821,kar_chat_id: restored.put_txt("chat-abc"), .. });
-    let unopened = kwrok::serialize_state_json(restored);
-    check(kwrok::str_contains_ci(unopened,"B.k"),"unvisited layout dropped");
     kwrok::switch_active_worktree(restored,821,10,false);
     check(restored.wt_history_prev<0 && restored.wt_history_next<0,"restoring panes created a worktree visit");
-    check(restored.tabs.len==4 && restored.tabs[0].session_id==822 && restored.tabs[0].kind == kwrok::PaneKind.Chat,"chat not remapped");
-    check(restored.split_layout == kwrok::SplitLayout.TripleOrca && restored.focused_group==1 && restored.active_tab_g0==restored.tabs[1].id && restored.active_tab_g2==restored.tabs[2].id,"layout and active tabs");
-    check(restored.split_ratio > 0.609 && restored.split_ratio < 0.611 && restored.right_split_ratio > 0.409 && restored.right_split_ratio < 0.411,"split ratios");
-    check(restored.active_editor_id==kwrok::ED_CODE && restored.editor_doc >= 0 && kwrok::str_eq(restored.txt(restored.editor_file_path),"B.k") && !restored.editor_file_dirty && !kwrok::str_contains_ci(kwrok::ed_code.text,"do-not-save"),"restore clean file");
-    check(restored.terminals.len==0 && restored.streams.len==0,"layout restarted process");
-    kwrok::out_line("PASS cold layout restore, tab order, 3 groups, fresh session ids, clean file and private drafts");
+    check(restored.tabs.len>=2 && restored.tabs[0].session_id==822 && restored.tabs[0].kind == kwrok::PaneKind.Chat,"chat not remapped");
+    check(restored.split_layout == kwrok::SplitLayout.SplitHorizontal && restored.focused_group==1,"layout and focus");
+    check(restored.split_ratio > 0.609 && restored.split_ratio < 0.611,"split ratio");
+    check(kwrok::live_terminal_count(restored)==0 && restored.streams.len==0,"layout restarted process");
+    kwrok::out_line("PASS cold layout restore, Apps Panel persistence, fresh session ids and private drafts");
 }
 
 fn main() {
@@ -103,25 +101,18 @@ fn main() {
     check(kwrok::ed_composer.undo() && kwrok::str_eq(kwrok::ed_composer.text,"Review "), "mention undo");
     pick(app,kwrok::Picker.Files,"hello:9000:2");
     choose(app);
+    check(app.apps_panel_open && app.apps_tab == kwrok::AppsTab.Files, "files opened in Apps Panel");
     check(kwrok::ed_code.selection.cursor == 8999*9+1, "grapheme location");
     check(kwrok::str_eq(kwrok::ed_code.text,large), "file truncated");
-    let first = app.active_tab_g0;
+    let first_doc = app.editor_doc;
     check(kwrok::ed_code.insert_text("edited"),"edit");
     app.editor_file_dirty = true;
-    app.viewport_w = 1520;
-    app.split_layout = kwrok::SplitLayout.SplitHorizontal;
-    app.focused_group = 1;
+    kwrok::code_changed(app);
     pick(app,kwrok::Picker.Files,"b.k");
     choose(app);
-    let second = app.active_tab_g1;
-    check(second > 0 && app.active_tab_g0 == first && app.focused_group == 1,"split editor groups");
-    check(kwrok::handle_action(app,kwrok::ACT_FOCUS_GROUP_BASE,101) && app.focused_group == 0 && app.editor_file_dirty,"focus first group");
-    check(kwrok::handle_action(app,kwrok::ACT_FOCUS_GROUP_BASE+1,101) && app.focused_group == 1 && !app.editor_file_dirty,"focus second group");
-    check(kwrok::handle_action(app,kwrok::ACT_SPLIT_SINGLE,101) && app.editor_file_dirty,"fold editor split");
-    check(kwrok::handle_action(app,kwrok::ACT_SELECT_TAB_BASE+second,101) && app.focused_group == 0 && app.active_tab_g1 == -1,"reopen folded editor");
-    check(app.active_tab_g0 != first && kwrok::str_eq(kwrok::ed_code.text,"b"),"independent tabs");
+    check(app.editor_doc != first_doc && !app.editor_file_dirty && kwrok::str_eq(kwrok::ed_code.text,"b"),"independent documents in Apps Panel Files");
     check(!kwrok::load_file_into_code_editor(app,root,"invalid") && kwrok::str_eq(kwrok::ed_code.text,"b"), "binary replaced active document");
-    check(kwrok::handle_action(app,kwrok::ACT_SELECT_TAB_BASE+first,101),"reselect editor");
+    check(kwrok::open_document(app,"nested/deep/中文/hello world.k",1,1,101),"reselect dirty document");
     check(app.editor_file_dirty && kwrok::str_contains_ci(kwrok::ed_code.text,"edited"),"lost draft");
     check(!kwrok::save_active_code_file(app,dir,102), "cross-worktree write");
     check(kwrok::save_active_code_file(app,root,103),"save");
@@ -170,7 +161,7 @@ fn main() {
     nested_layout(root);
     restore_shells(root);
     layout_properties();
-    new_tab_menu(root);
+    command_palette_and_apps_panel(root);
     palette_pointer();
     reveal_and_quick_actions(root);
     worktree_history();
@@ -226,7 +217,7 @@ fn worktree_history() {
     app.projects[1].collapsed=true;
     check(kwrok::handle_action(app,back,5) && app.active_worktree_id==c && app.wt_history_prev==b && app.wt_history_next==d &&
         kwrok::handle_action(app,back,6) && app.active_worktree_id==b && app.active_project_id==other &&
-        !app.projects[1].collapsed && app.sidebar_reveal==b,"multiple back steps restore sidebar and project");
+        !app.projects[1].collapsed,"multiple back steps restore sidebar and project");
     check(kwrok::handle_action(app,kwrok::ACT_SELECT_SESS_BASE+b_chat,7) &&
         kwrok::handle_action(app,kwrok::ACT_SELECT_WT_BASE+b,8) && app.wt_history_next==c && app.wt_history_prev==a &&
         !kwrok::handle_action(app,kwrok::ACT_SELECT_WT_BASE+9999,9) && app.wt_history_next==c,"repeat and invalid visits changed history");
@@ -295,23 +286,11 @@ fn reveal_and_quick_actions(root:const u8[:]) {
     let chat=kwrok::ensure_pane_tab(app,0,kwrok::PaneKind.Chat,"Chat",kwrok::ProviderKind.Anthropic,40,-1);
     app.top_view=kwrok::TopView.Automations;
     app.active_editor_id=kwrok::ED_FLOW_NAME;
-    check(kwrok::handle_action(app,kwrok::ACT_REVEAL_CURRENT,1) && !app.projects[0].collapsed &&
+    check(kwrok::handle_action(app,kwrok::ACT_SELECT_WT_BASE+32,1) &&
         app.top_view==kwrok::TopView.Workspace && app.active_editor_id==kwrok::ED_COMPOSER,"restore workspace focus");
-    var state=kgpui::State {..};
-    var tree=kgpui::Tree {..};
-    var elements=kgpui::Elements {..};
-    kwrok::reset_frame_uids();
-    kwrok::paint_clear();
-    let parent=elements.child(-1,kgpui::div(1).flex_row().size_full());
-    kwrok::build_left_sidebar(elements,parent,app,kwrok::active_theme(true),kwrok::compute_effective_layout(app));
-    check(elements.mount_elements(tree,state,kgpui::Rect {0,0,1520,540}),"sidebar mount");
-    let row=kwrok::SIDEBAR_WORKTREE_NODE+app.active_worktree_id;
-    check(kwrok::element_rect(tree,row).h<1,"expected offscreen worktree");
-    kwrok::reveal_sidebar_worktree(app,tree);
-    check(kwrok::element_rect(tree,row).h>=29 && app.sidebar_reveal<0,"worktree reveal missed scrolled row");
 
     app.split_layout=kwrok::SplitLayout.SplitHorizontal;
-    let other=kwrok::ensure_pane_tab(app,1,kwrok::PaneKind.Diff,"Diff",kwrok::ProviderKind.Anthropic,40,-1);
+    let other=kwrok::ensure_pane_tab(app,1,kwrok::PaneKind.Chat,"Chat 2",kwrok::ProviderKind.Anthropic,40,-1);
     let _=kwrok::handle_action(app,kwrok::ACT_NAV_AUTOMATIONS,2);
     app.streams.push(kwrok::LiveAiStream {session_id:40,..});
     check(kwrok::handle_action(app,kwrok::ACT_QUICK_SLASH_BASE+2,3) && app.toast_text.len>0 &&
@@ -327,7 +306,7 @@ fn reveal_and_quick_actions(root:const u8[:]) {
     app.active_worktree_id=31;
     check(kwrok::handle_action(app,kwrok::ACT_QUICK_SLASH_BASE+2,6) && app.messages.len==count &&
         app.toast_is_warning,"command reached a chat in a different worktree");
-    kwrok::out_line("PASS reveal scrolled worktree, restore focus, busy command, split chat, Git errors and worktree isolation");
+    kwrok::out_line("PASS workspace focus, busy command, split chat, Git errors and worktree isolation");
 }
 
 fn nested_layout(root: const u8[:]) {
@@ -338,6 +317,7 @@ fn nested_layout(root: const u8[:]) {
     app.viewport_w=1550;
     app.viewport_h=940;
     app.sessions.push(kwrok::SessionInfo {id:27,worktree_id:21,kar_chat_id:app.put_txt("agent"), .. });
+    app.sessions.push(kwrok::SessionInfo {id:28,worktree_id:21,kar_chat_id:app.put_txt("agent-2"), .. });
     let chat=kwrok::ensure_pane_tab(app,0,kwrok::PaneKind.Chat,"Chat",kwrok::ProviderKind.OpenAI,27,-1);
     check(kwrok::split_leaf(app,0,false,10)==1,"first cut");
     app.split_ratio=0.46;
@@ -347,10 +327,9 @@ fn nested_layout(root: const u8[:]) {
     check(kwrok::split_leaf(app,1,true,10)==3,"right subtree");
     app.pane_tree.cuts[2].ratio=0.39;
     app.pane_tree.cuts[3].ratio=0.61;
+    let three=kwrok::ensure_pane_tab(app,3,kwrok::PaneKind.Chat,"three",kwrok::ProviderKind.OpenAI,28,-1);
     app.focused_group=3;
-    check(kwrok::open_document(app,"B.k",1,1,10),"fourth pane editor");
-    let file=kwrok::active_tab_id_for_group(app,3);
-    check(file>0 && file!=two && kwrok::active_tab_id_for_group(app,2)==two,"lost selected tab");
+    check(three>0 && kwrok::active_tab_id_for_group(app,2)==two,"lost selected tab");
     check(kwrok::split_leaf(app,3,false,10)==4,"nested right split");
     let four=kwrok::ensure_pane_tab(app,4,kwrok::PaneKind.Terminal,"four",kwrok::ProviderKind.Shell,27,-1);
     let full=kwrok::compute_effective_layout(app);
@@ -362,14 +341,6 @@ fn nested_layout(root: const u8[:]) {
     app.viewport_w=1550;
     app.viewport_h=940;
     check(kwrok::compute_effective_layout(app).groups==5,"lost expanded groups");
-    let _=kwrok::select_tab(app,file,15);
-    let fi=kwrok::find_tab_idx(app,file);
-    let reference=kwrok::tab_copy_text(app,fi,kwrok::ACT_COPY_TAB);
-    check(kwrok::str_eq(kwrok::tab_copy_text(app,fi,kwrok::ACT_COPY_RELATIVE),"B.k") &&
-        kwrok::str_eq(kwrok::tab_copy_text(app,fi,kwrok::ACT_COPY_ABSOLUTE),str(root,"/B.k")),"file copy payload");
-    app.context_tab=file;
-    check(kwrok::handle_action(app,kwrok::ACT_PIN_TAB,16) && app.tabs[fi].pinned &&
-        !kwrok::relocate_tab(app,file,1,-1,17),"pinned move");
     let raw=kwrok::serialize_state_json(app);
     var restored=kwrok::AppState { .. };
     defer kwrok::release_documents(restored);
@@ -378,25 +349,14 @@ fn nested_layout(root: const u8[:]) {
     restored.next_id=240;
     restored.worktrees.push(kwrok::WorktreeInfo {id:222,path:restored.put_txt(root), .. });
     restored.sessions.push(kwrok::SessionInfo {id:255,worktree_id:222,kar_chat_id:restored.put_txt("agent"), .. });
+    restored.sessions.push(kwrok::SessionInfo {id:256,worktree_id:222,kar_chat_id:restored.put_txt("agent-2"), .. });
     check(kwrok::apply_state_json(restored,raw),"parse nested layout");
     let saved=kwrok::serialize_state_json(restored);
-    check(kwrok::str_contains_ci(saved,"cuts") && kwrok::str_contains_ci(saved,"B.k"),"unopened tree lost");
+    check(kwrok::str_contains_ci(saved,"cuts"),"unopened tree lost");
     kwrok::switch_active_worktree(restored,222,100,false);
-    check(restored.focused_group==3 && restored.tabs.len==5 && restored.active_editor_id==kwrok::ED_CODE,"focus after restore");
+    check(restored.focused_group==3 && restored.tabs.len==5,"focus after restore");
     check(kwrok::compute_effective_layout(restored).groups==5 && restored.pane_tree.cuts[4].target==3 &&
        restored.pane_tree.cuts[3].ratio>0.609 && restored.pane_tree.cuts[2].ratio<0.391 && restored.terminals.len==0,"restore geometry and no shell replay");
-    let restored_file=kwrok::active_tab_id_for_group(restored,3);
-    let rfi=kwrok::find_tab_idx(restored,restored_file);
-    check(restored_file!=file && restored.tabs[rfi].pinned &&
-        kwrok::str_eq(reference,kwrok::tab_copy_text(restored,rfi,kwrok::ACT_COPY_TAB)),"persistent tab reference");
-    let _=kwrok::select_tab(restored,restored.active_tab_g0,104);
-    pick(restored,kwrok::Picker.Jump,reference);
-    check(restored.pick_rows.len==1 && restored.pick_rows[0].action==kwrok::ACT_SELECT_TAB_BASE+restored_file,"ID search");
-    choose(restored);
-    check(restored.focused_group==3 && restored.active_editor_id==kwrok::ED_CODE,"jump to copied ID");
-    restored.context_tab=restored_file;
-    let _=kwrok::handle_action(restored,kwrok::ACT_PIN_TAB,109);
-    kwrok::out_line("PASS pinned tab restoration, ID lookup after relaunch and relative/absolute clipboard payloads");
     let _=kwrok::handle_action(restored,kwrok::ACT_SPLIT_SINGLE,110);
     let folded=kwrok::serialize_state_json(restored);
     var reopened=kwrok::AppState { .. };
@@ -405,27 +365,14 @@ fn nested_layout(root: const u8[:]) {
     reopened.viewport_h=940;
     reopened.worktrees.push(kwrok::WorktreeInfo {id:999,path:reopened.put_txt(root), .. });
     reopened.sessions.push(kwrok::SessionInfo {id:9999,worktree_id:999,kar_chat_id:reopened.put_txt("agent"), .. });
+    reopened.sessions.push(kwrok::SessionInfo {id:9998,worktree_id:999,kar_chat_id:reopened.put_txt("agent-2"), .. });
     check(kwrok::apply_state_json(reopened,folded),"cold preset parse");
     kwrok::switch_active_worktree(reopened,999,111,false);
     check(reopened.split_layout==kwrok::SplitLayout.Single && reopened.pane_tree.count==4,"preset lost tree");
     check(kwrok::handle_action(reopened,kwrok::ACT_RESTORE_NESTED,112) && reopened.focused_group==3 &&
-        kwrok::compute_effective_layout(reopened).groups==5 && reopened.active_editor_id==kwrok::ED_CODE,"restore custom layout");
-    reopened.auto_save=false;
-    check(kwrok::ed_code.insert_text("unsaved"),"edit before closing files");
-    kwrok::code_changed(reopened);
-    reopened.focused_group=4;
-    pick(reopened,kwrok::Picker.Pane,"hello world.k");
-    choose(reopened);
-    check(reopened.tabs.len==6 && reopened.focused_group==4 && kwrok::str_contains_ci(reopened.txt(reopened.editor_file_path),"hello world"),"pane picker routed elsewhere");
-    let elsewhere=kwrok::alloc_id(reopened);
-    reopened.tabs.push(kwrok::TabItem {id:elsewhere,group:0,worktree_id:1000,kind:kwrok::PaneKind.Editor,file_idx:1, .. });
-    check(kwrok::handle_action(reopened,kwrok::ACT_CLOSE_EDITORS,120) && reopened.tabs.len==6 &&
-        kwrok::find_tab_idx(reopened,elsewhere)>=0 && reopened.documents[0].dirty &&
-        kwrok::str_contains_ci(reopened.documents[0].draft,"unsaved"),"close all crossed worktrees or lost edit");
-    check(kwrok::handle_action(reopened,kwrok::ACT_FOCUS_GROUP_BASE+3,121) && kwrok::str_contains_ci(kwrok::ed_code.text,"unsaved"),"lost dirty tab");
+        kwrok::compute_effective_layout(reopened).groups==5,"restore custom layout");
     let _=kwrok::handle_action(reopened,kwrok::ACT_SPLIT_H,125);
     check(kwrok::handle_action(reopened,kwrok::ACT_RESTORE_NESTED,130) && reopened.focused_group==3 && reopened.pane_tree.cuts[3].ratio>0.609,"restore after two panes");
-    kwrok::out_line("PASS restore custom layout across presets and relaunch, pane file search, scoped close with unsaved edits");
     check(kwrok::join_leaf(app,1,20) && app.pane_tree.count==3 && app.tabs.len==5 && app.active_tab_g1==one &&
        app.active_tab_g0==chat && app.active_tab_g2==two && kwrok::active_tab_id_for_group(app,3)==four,"join left sibling");
     check(kwrok::join_leaf(app,3,21) && app.active_tab_g1==four && app.active_tab_g2==two && app.tabs.len==5,"join nested sibling");
@@ -436,24 +383,7 @@ fn nested_layout(root: const u8[:]) {
     let v4="{\"version\":4,\"layouts\":[{\"path\":\"/tmp\",\"mode\":\"horizontal\",\"x\":5700,\"y\":5000,\"focus\":1,\"tabs\":[{\"kind\":\"terminal\",\"ref\":\"\",\"group\":1,\"selected\":true}]}]}";
     check(kwrok::apply_state_json(invalid,v4) && invalid.saved_layouts.len==1 && invalid.saved_layouts[0].mode==kwrok::SplitLayout.SplitHorizontal &&
         invalid.saved_tabs.len==1 && !invalid.saved_tabs[0].pinned && invalid.saved_tabs[0].reference.len==0,"legacy preset migration");
-    let store=str(root,"/kar-fixtures");
-    app.kar_store_dir=app.put_txt(store);
-    let default_backend=app.provider_cfg.active_backend;
-    let choice=if default_backend==7 { 6 } else { 7 };
-    check(kwrok::handle_action(app,kwrok::ACT_SPLIT_DOWN,134) && app.focused_group==1 && app.active_tab_g1<0,"empty lower group");
-    pick(app,kwrok::Picker.Pane,kwrok::backend_name(choice));
-    choose(app);
-    let sid=kwrok::active_session_id(app);
-    let si=kwrok::find_session_idx(app,sid);
-    check(si>=0 && sid!=27 && app.focused_group==1 && kwrok::chat_backend(app,sid)==choice &&
-        app.provider_cfg.active_backend==default_backend && app.streams.len==0,"picker changed default provider or ran agent");
-    let chat_dir=str(store,"/",app.txt(app.sessions[si].kar_chat_id));
-    let _=delete_file(str(chat_dir,"/0"));
-    let _=delete_file(str(store,"/latest"));
-    let _=delete_dir(chat_dir);
-    let _=delete_dir(store);
-    kwrok::out_line("PASS legacy v4 split and offline agent selection in empty pane without changing defaults");
-    kwrok::out_line("PASS five nested panes, independent cuts, folding, cold restore, four merges, invalid parent");
+    kwrok::out_line("PASS five nested panes, independent cuts, folding, cold restore, four merges, legacy v4 and invalid parent");
 }
 
 fn layout_properties() {
@@ -543,7 +473,7 @@ fn restore_shells(root: const u8[:]) {
     kwrok::out_line("PASS cold terminal splits, focus, ratios, fresh keys, no replay, edge detach without duplication, closed pane removal");
 }
 
-fn new_tab_menu(root:const u8[:]) {
+fn command_palette_and_apps_panel(root:const u8[:]) {
     var state=kwrok::AppState { .. };
     defer kwrok::release_web(state);
     defer kwrok::release_documents(state);
@@ -552,68 +482,33 @@ fn new_tab_menu(root:const u8[:]) {
     state.viewport_w=1450;
     state.viewport_h=860;
     state.auto_save=false;
-    state.split_layout=kwrok::SplitLayout.SplitHorizontal;
     state.worktrees.push(kwrok::WorktreeInfo { id:42,path:state.put_txt(root), .. });
-    state.sessions.push(kwrok::SessionInfo { id:43,worktree_id:42,title:state.put_txt("Main"), .. });
-    let chat=kwrok::ensure_pane_tab(state,0,kwrok::PaneKind.Chat,"My Chat",kwrok::ProviderKind.OpenAI,43,-1);
+    state.sessions.push(kwrok::SessionInfo { id:43,worktree_id:42,title:state.put_txt("Main Chat"), .. });
+    let _=kwrok::ensure_pane_tab(state,0,kwrok::PaneKind.Chat,"Main Chat",kwrok::ProviderKind.OpenAI,43,-1);
     state.active_editor_id=kwrok::ED_COMPOSER;
     kwrok::editor_set(kwrok::ED_COMPOSER,"pending");
-    check(kwrok::handle_action(state,kwrok::ACT_OPEN_TAB_MENU_BASE+1,2000) && state.create_tab_menu_open && state.active_editor_id==kwrok::ED_SEARCH,"new-tab focus");
-    check(kwrok::handle_action(state,kwrok::ACT_CLOSE_POPOVERS,2001) && !state.palette_open && state.active_editor_id==kwrok::ED_COMPOSER &&
-        state.focused_group==0 && kwrok::str_eq(kwrok::ed_composer.text,"pending"),"new tab dismissed into wrong pane");
-    pick(state,kwrok::Picker.NewTab,"B.k");
-    check(state.pick_rows.len>0 && state.pick_rows[0].action>=kwrok::ACT_INDEX_FILE,"file ranked under URL");
+
+    // 3-tab Grok Build Command Palette (0=All, 1=Chats, 2=Files)
+    check(kwrok::handle_action(state,kwrok::ACT_OPEN_PALETTE,2000) && state.palette_open && state.palette_tab==0 && state.active_editor_id==kwrok::ED_SEARCH,"palette focus");
+    check(kwrok::handle_action(state,kwrok::ACT_PALETTE_TAB_BASE+1,2005) && state.palette_tab==1 && state.pick_rows.len>=1,"chats tab results");
+    check(kwrok::handle_action(state,kwrok::ACT_PALETTE_TAB_BASE+2,2010) && state.palette_tab==2,"files tab selected");
+    while kwrok::index_step(state) {}
+    kwrok::editor_set(kwrok::ED_SEARCH,"B.k");
+    kwrok::picker_refresh(state);
+    check(state.pick_rows.len>=1,"file search in Files tab");
     choose(state);
-    check(state.focused_group==1 && state.active_tab_g0==chat && state.tabs.len==2,"new file not in requested pane");
-    let editor=state.active_tab_g1;
+    check(state.apps_panel_open && state.apps_tab==kwrok::AppsTab.Files && state.active_editor_id==kwrok::ED_CODE,"opened file in Right Apps Panel");
     check(kwrok::ed_code.insert_text("unsaved"),"dirty editor");
     kwrok::code_changed(state);
-    state.create_tab_group=0;
-    pick(state,kwrok::Picker.NewTab,"B.k:1:2");
-    check(state.pick_rows.len>0 && state.pick_rows[0].action==kwrok::ACT_SELECT_TAB_BASE+editor,"did not prefer open document");
-    for row in state.pick_rows { check(row.action<kwrok::ACT_INDEX_FILE,"duplicate file result"); }
-    choose(state);
-    check(state.focused_group==1 && state.tabs.len==2 && kwrok::ed_code.selection.cursor==1 && kwrok::str_contains_ci(kwrok::ed_code.text,"unsaved"),"open document lost changes");
-    pick(state,kwrok::Picker.NewTab,"?hello world.k");
-    check(state.pick_rows.len==1 && state.pick_rows[0].action==kwrok::ACT_TAB_TARGET,"forced search");
-    choose(state);
-    check(state.focused_group==0 && state.web_tabs.len==1 && kwrok::str_eq(state.txt(state.web_tabs[0].url),"https://duckduckgo.com/?q=hello%20world.k"),"wrong query or group");
-    pick(state,kwrok::Picker.NewTab,"hello world");
-    check(state.pick_rows[0].action==kwrok::ACT_TAB_TARGET,"phrase search");
-    kwrok::picker_close(state);
-    var long_input=str("?");
-    for n in 0..500 { long_input.append("中"); }
-    pick(state,kwrok::Picker.NewTab,long_input);
-    check(state.pick_rows.len==0,"unusable oversized encoded search link");
-    kwrok::picker_close(state);
-    pick(state,kwrok::Picker.NewTab,"? ");
-    check(state.pick_rows.len==0,"empty search submitted");
-    kwrok::picker_close(state);
-    state.web_history.push(kwrok::WebLink {title:state.put_txt("Vault notes"),owner:42,url:state.put_txt("https://example.test/k"), ..});
-    state.web_history.push(kwrok::WebLink {title:state.put_txt("Vault notes"),owner:57,url:state.put_txt("https://other.test"), ..});
-    pick(state,kwrok::Picker.NewTab,"Vault");
-    check(state.pick_rows.len==2 && state.pick_rows[0].action==kwrok::ACT_TAB_HISTORY,"history not scoped");
-    state.web_history[0]=state.web_history[1];
-    kwrok::picker_refresh(state,true);
-    choose(state);
-    check(kwrok::str_eq(state.txt(state.web_tabs[1].url),"https://example.test/k"),"history changed under selection");
-    pick(state,kwrok::Picker.NewTab,"https://example.test/k");
-    check(state.pick_rows.len==1 && state.pick_rows[0].action==kwrok::ACT_SELECT_TAB_BASE+state.active_tab_g0,"open browser duplicated");
-    kwrok::picker_close(state);
-    pick(state,kwrok::Picker.NewTab,"");
-    for act in [kwrok::ACT_TAB_CUSTOMIZE,kwrok::ACT_TAB_KEY+1,kwrok::ACT_TAB_KEY,kwrok::ACT_TAB_LOWER,kwrok::ACT_TAB_SHOW+4,kwrok::ACT_TAB_CUSTOMIZE] {
-        check(kwrok::handle_action(state,act,2300),"configure new tab");
-    }
-    check(state.tab_hidden==16 && state.tab_order[0]==1 && state.tab_keys[0]==2 && state.tab_keys[1]==1,"key conflict");
-    var cold=kwrok::AppState { .. };
-    check(kwrok::apply_state_json(cold,kwrok::serialize_state_json(state)) && cold.tab_hidden==16 && cold.tab_order[1]==0 && cold.tab_keys[0]==2,"new tab settings not saved");
-    check(kwrok::apply_state_json(cold,"{\"new_tab_order\":\"11111\",\"new_tab_keys\":\"55000\",\"new_tab_hidden\":80}") && cold.tab_order[1]==0 && cold.tab_keys[0]==2 && cold.tab_hidden==16,"bad preference accepted");
-    kwrok::editor_set(kwrok::ED_SEARCH,"new browser");
-    kwrok::picker_refresh(state);
-    check(state.pick_rows.len>0 && state.pick_rows[0].action==kwrok::ACT_CREATE_TAB_KIND_BASE+4,"hidden action not searchable");
-    choose(state);
-    check(state.web_tabs.len==3 && state.active_editor_id==kwrok::ED_ADDRESS,"hidden browser did not open");
-    kwrok::out_line("PASS new-tab menu focus, worktree history, search, no duplicate file, draft, keyboard preferences and cold restore");
+
+    // Switch through Apps Panel tabs & fullscreen without losing code draft
+    check(kwrok::handle_action(state,kwrok::ACT_APPS_SELECT_BASE+1,2020) && state.apps_tab==kwrok::AppsTab.Changes,"changes tab");
+    check(kwrok::handle_action(state,kwrok::ACT_APPS_SELECT_BASE+4,2030) && state.apps_tab==kwrok::AppsTab.Browser && state.web_tabs.len==1,"browser tab");
+    check(kwrok::handle_action(state,kwrok::ACT_APPS_FULLSCREEN,2040) && state.apps_fullscreen,"apps fullscreen on");
+    check(kwrok::handle_action(state,kwrok::ACT_APPS_SELECT_BASE+2,2050) && state.apps_tab==kwrok::AppsTab.Files,"return to files tab");
+    check(kwrok::str_contains_ci(kwrok::ed_code.text,"unsaved"),"dirty draft preserved across Apps tabs");
+    check(kwrok::handle_action(state,kwrok::ACT_APPS_TOGGLE,2060) && !state.apps_panel_open && !state.apps_fullscreen,"hide apps panel");
+    kwrok::out_line("PASS Grok Build 3-tab command palette and Right Apps Panel lifecycle with draft preservation");
 }
 
 

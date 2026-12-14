@@ -50,7 +50,7 @@ fn flow_form(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
         let _=el_text(ui,parent,str(app.txt(a.name),tr(zh," 的计划将被删除，已有运行记录会保留。"," will be removed. Existing runs will remain available.")),14,th.ink_secondary,400,false);
         let _=ui.container(parent,kgpui::div(uid()).flex_row().w_full().justify_end().gap(8)) { u,row =>
             let _=el_pill_btn(u,row,tr(zh,"取消","Cancel"),0,th,FLOW_CANCEL,false,false,30,"Cancel deletion",9518);
-            let _=el_pill_btn(u,row,tr(zh,"确认删除","Delete"),ICON_TRASH,th,FLOW_CONFIRM,true,false,30,"Confirm deletion",9517);
+            let _=el_pill_btn(u,row,tr(zh,"确认删除","Delete"),ICON_TRASH,th,FLOW_CONFIRM,true,false,30,"Confirm deletion",9517,true);
         };
         return;
     }
@@ -73,15 +73,17 @@ fn flow_form(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
         let _=el_label_grow(u,row,if a.cadence==0 { tr(zh,"每小时按分钟运行","Minutes past each hour") } else { tr(zh,"本地时间","Local time") },13,th.ink_secondary);
         if a.cadence==3 { let _=el_pill_btn(u,row,flow_day(zh,a.weekday),ICON_CHEVRON_DOWN,th,FLOW_DAY,false,false,30,"Schedule day",9512); }
         let _=u.container(row,kgpui::div(uid()).w(76).flex_shrink_0()) { v,box =>
-            let _=el_editor_box(v,box,ED_FLOW_TIME,app,th,"09:00",32,14,th.bg_composer,true);
+            let _=el_editor_box(v,box,ED_FLOW_TIME,app,th,if a.cadence==0 { ":00" } else { "09:00" },32,14,th.bg_composer,true);
         };
         let _=el_nowrap(u,row,tr(zh,"启用","Enable"),13,th.ink_secondary);
         let _=el_switch(u,row,a.enabled,th,FLOW_ENABLE,"Enable schedule",app.motion.flow_enabled,9513);
     };
-    let hint=if a.kind==FLOW_AGENT { tr(zh,"运行时会向所选模型发送任务，并新建对话。定时运行需要保持 Kwork 打开。","Runs send this prompt to the selected model in a new chat. Leave Kwork open for schedules.") }
-        else { tr(zh,"在本机只读检查 Git。定时运行需要保持 Kwork 打开。","Read-only local Git check. Leave Kwork open for schedules.") };
+    let hint=if a.kind==FLOW_AGENT { tr(zh,"运行时会向所选模型发送任务，并新建对话。定时运行需要保持应用打开。","Runs send this prompt to the selected model in a new chat. Leave the app open for schedules.") }
+        else { tr(zh,"在本机只读检查 Git。定时运行需要保持应用打开。","Read-only local Git check. Leave the app open for schedules.") };
     if app.flow.invalid==ED_FLOW_TIME {
-        let _=el_nowrap(ui,parent,tr(zh,"请输入 00:00 至 23:59 之间的时间","Use a time from 00:00 to 23:59"),13,th.danger);
+        let time_err=if a.cadence==0 { tr(zh,"请输入 0–59 分钟（如 :15）或 00:00–23:59","Use minute 0–59 (e.g. :15) or 00:00–23:59") }
+            else { tr(zh,"请输入 00:00 至 23:59 之间的时间","Use a time from 00:00 to 23:59") };
+        let _=el_nowrap(ui,parent,time_err,13,th.danger);
     } else if app.flow.invalid==ED_FLOW_PROMPT {
         let _=el_text(ui,parent,tr(zh,"请输入任务描述，不能以 / 开头","Enter a prompt without a leading slash"),13,th.danger,400,false);
     } else { let _=el_text(ui,parent,hint,13,th.ink_muted,400,false); }
@@ -155,16 +157,20 @@ fn flow_toolbar(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32)
     let _=ui.container(parent,kgpui::div(uid()).flex_row().w_full().min_w(0).items_center().gap(12).px(8).min_h(28)) { u,bar =>
         let items=[tr(zh,"全部","All"),tr(zh,"已启用","Active"),tr(zh,"已暂停","Paused")];
         let ids=["All automations","Enabled automations","Paused automations"];
-        let _=u.container(bar,kgpui::div(uid()).flex_row().items_center().gap(1).flex_1().min_w(0)) { v,tabs =>
-            for i in 0..3 {
-                let selected=app.flow_filter==i;
-                let _=v.container(tabs,kgpui::div(9550+i).h(28).px(if small { 5 } else { 10 }).rounded(8)
-                    .items_center().justify_center().bg(if selected { th.bg_active } else { rgba(0,0,0,0) })
-                    .hover(th.bg_hover).pressed(th.bg_active).accessible(kgpui::Role.Tab).aria_selected(selected)
-                    .on_click(FLOW_FILTER+i),ids[i]) { w,tab =>
-                    let _=el_nowrap(w,tab,items[i],14,if selected { th.ink_primary } else { th.ink_muted },500);
-                };
-            }
+        let _=u.container(bar,kgpui::div(uid()).flex_row().items_center().flex_1().min_w(0)) { u2,slot =>
+            let _=u2.container(slot,kgpui::div(9549).flex_row().items_center().w(if small { 186 } else { 228 }).h(30).p(2).rounded(9)
+                .bg(th.bg_surface).border_1().border_color(th.border_subtle)) { v,tabs =>
+                paint_reg_segment_pill(9549,3,app.motion.cur_flow_filter_pos,7.0,th.bg_tab_active,th.border_subtle);
+                for i in 0..3 {
+                    let selected=app.flow_filter==i;
+                    let _=v.container(tabs,kgpui::div(9550+i).flex_row().flex_1().min_w(0).h_full().px(if small { 4 } else { 8 }).rounded(7)
+                        .items_center().justify_center()
+                        .hover(if selected { rgba(0,0,0,0) } else { th.bg_hover }).accessible(kgpui::Role.Tab).aria_selected(selected)
+                        .on_click(FLOW_FILTER+i),ids[i]) { w,tab =>
+                        let _=el_nowrap(w,tab,items[i],13,if selected { th.ink_primary } else { th.ink_muted },if selected { 550 } else { 420 });
+                    };
+                }
+            };
         };
         if !small {
             let _=u.container(bar,kgpui::div(uid()).flex_row().items_center().min_w(0).w(if width<610 { 120 } else { 160 })
@@ -225,14 +231,20 @@ fn flow_rows(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32) {
                     flow_text(v,row,runs,if a.enabled || busy { th.ink_primary } else { th.ink_muted },run_w);
                 }
                 let _=v.container(row,kgpui::div(uid()).flex_row().items_center().w(96).gap(8).flex_shrink_0()) { w,ops =>
-                    let _=el_icon_btn(w,ops,ICON_PLAY,th,if busy || read_only { 0 } else { FLOW_RUN+i },false,24,14,str("Run: ",label),70801000+i);
+                    if busy {
+                        let _=w.container(ops,kgpui::div(70801000+i).flex_row().items_center().justify_center().w(24).h(24).rounded(6).accessible(kgpui::Role.Button),str("Run: ",label)) { x,sp =>
+                            let _=el_spinner(x,sp,14,th.codex_accent);
+                        };
+                    } else {
+                        let _=el_icon_btn(w,ops,ICON_PLAY,th,if read_only { 0 } else { FLOW_RUN+i },false,24,14,str("Run: ",label),70801000+i);
+                    }
                     let _=el_icon_btn(w,ops,ICON_EDIT,th,if read_only { 0 } else { FLOW_EDIT+i },false,24,14,str("Edit: ",label),70802000+i);
                     let _=el_switch(w,ops,a.enabled,th,if read_only { 0 } else { FLOW_TOGGLE+i },str(if a.enabled { "Pause: " } else { "Resume: " },label),app.motion.flow_switch[i],70900000+i);
                 };
             };
         }
         if count==0 {
-            let _=u.container(list,kgpui::div(uid()).w_full().items_center().justify_center().min_h(120).gap(10)) { v,empty =>
+            let _=u.container(list,kgpui::div(uid()).flex_col().w_full().items_center().justify_center().min_h(120).gap(10)) { v,empty =>
                 let _=el_nowrap(v,empty,tr(zh,"没有匹配的自动化","No matching automations"),13,th.ink_muted);
                 let _=el_pill_btn(v,empty,tr(zh,"清除筛选","Reset filters"),0,th,FLOW_CLEAR,false,false,24,"Reset automation filters");
             };
@@ -387,8 +399,8 @@ fn flow_menu(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
         if count>cap {
             let _=u.container(box,kgpui::div(uid()).flex_row().items_center().w_full().h(34).gap(6).px(6)) { v,row =>
                 let _=el_label_grow(v,row,str(start/cap+1," / ",(count+cap-1)/cap),13,th.ink_muted);
-                let _=el_icon_btn(v,row,ICON_ARROW_LEFT,th,if start>0 { FLOW_PREV } else { 0 },false,25,14,"Previous choices");
-                let _=el_icon_btn(v,row,ICON_ARROW_RIGHT,th,if end<count { FLOW_NEXT } else { 0 },false,25,14,"Next choices");
+                let _=el_icon_btn(v,row,ICON_ARROW_UP,th,if start>0 { FLOW_PREV } else { 0 },false,25,14,"Previous choices");
+                let _=el_icon_btn(v,row,ICON_ARROW_DOWN,th,if end<count { FLOW_NEXT } else { 0 },false,25,14,"Next choices");
             };
         }
     };

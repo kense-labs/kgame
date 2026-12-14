@@ -121,7 +121,6 @@ fn jump_choose(app:AppState&,i:i64,now:i64) -> bool {
             picker_close(app);
             app.sidebar_open=true;
             app.projects[pi].collapsed=false;
-            app.sidebar_reveal=wt.id;
             return handle_action(app,ACT_SELECT_WT_BASE+wt.id,now);
         }
         return false;
@@ -168,7 +167,7 @@ fn jump_action(app:AppState&,act:i64,now:i64) -> bool {
         return handle_action(app,act,now);
     }
     if app.pick_revision!=ed_search.revision { return false; }
-    if act>=ACT_SPLIT_SINGLE && act<=ACT_SPLIT_TRIPLE { return jump_digit(app,act-ACT_SPLIT_SINGLE+1,now); }
+    if act>=ACT_SPLIT_SINGLE && act<=ACT_SPLIT_V { return jump_digit(app,act-ACT_SPLIT_SINGLE+1,now); }
     if act==ACT_RESTORE_NESTED { return jump_digit(app,5,now); }
     if act==ACT_JUMP_FILTER { jump_toggle_filter(app); return true; }
     if act==ACT_JUMP_CLEAR {

@@ -17,10 +17,20 @@ fn menu_y(anchor: kgpui::Rect, height: f32, viewport: f32, progress: f32) -> f32
     return clamp(anchor.y+anchor.h+gap,8.0,max(8.0,viewport-height-8.0));
 }
 
+let POPOVER_BACKDROP: i64 = 9789;
+
+fn shared_search_busy(app: AppState&) -> bool {
+    app.palette_open || tree_choice_open(app) || composer_menu.open ||
+        (grok_pop_open() && workspace_field(grok_pop.kind))
+}
+
 fn build_popovers(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme) {
-    let any_open = app.review.options>=0 || app.context_tab>0 || app.create_tab_menu_open || app.permission_menu_open || app.model_menu_open;
+    let any_open = app.review.options >= 0 || app.permission_menu_open || app.model_menu_open;
+    if app.review.options >= 0 { app.last_pop_kind = 3; }
+    else if app.motion.cur_review_pop <= 0.03 { app.last_pop_kind = 0; }
+
     if any_open {
-        var backdrop = kgpui::div(uid())
+        var backdrop = kgpui::div(POPOVER_BACKDROP)
             .absolute().top(0).left(0).size_full()
             .accessible(kgpui::Role.Button)
             .on_click(ACT_CLOSE_POPOVERS);
@@ -28,16 +38,12 @@ fn build_popovers(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme) 
         let _ = ui.child(parent, backdrop, "", "Dismiss Popover");
     }
 
-    if app.review.options>=0 { review_options(ui,parent,app,th); return; }
-    if app.context_tab>0 { build_tab_context(ui,parent,app,th); return; }
-    if app.create_tab_menu_open && app.motion.cur_create_tab_pop>0.03 {
-        build_new_tab_menu(ui,parent,app,th);
-    }
+    if app.review.options >= 0 { review_options(ui, parent, app, th); return; }
 
-    let owner=model_owner(app);
-    let fading=!any_open && owner>=0;
-    if (app.permission_menu_open || fading) && app.motion.cur_perm_pop>0.001 { permission_popup(ui,parent,app,th); }
-    if (app.model_menu_open || (fading && owner==app.model_menu.owner)) && app.motion.cur_model_pop>0.001 { model_popup(ui,parent,app,th); }
+    let owner = model_owner(app);
+    let fading = !any_open && owner >= 0;
+    if (app.permission_menu_open || fading) && app.motion.cur_perm_pop > 0.001 { permission_popup(ui, parent, app, th); }
+    if (app.model_menu_open || (fading && owner == app.model_menu.owner)) && app.motion.cur_model_pop > 0.001 { model_popup(ui, parent, app, th); }
 }
 
 fn build_floating_terminal_drawer(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme) {
@@ -56,12 +62,12 @@ fn build_floating_terminal_drawer(ui: kgpui::Elements&, parent: i64, app: AppSta
     let drawer_w = min(748.0, max(340.0, cw - 32.0));
     let left_off = clamp(lw + (cw - drawer_w) / 2.0, 16.0, max(16.0, app.viewport_w - drawer_w - 16.0));
 
-    var drw_el = kgpui::div(uid())
+    var drw_el = el_safe_shadow(kgpui::div(uid())
         .absolute().bottom(bottom_off).left(left_off).w(drawer_w).h(h)
         .flex_col().rounded(R_XL).overflow_hidden().opacity(p)
-        .bg(th.editor_surface).border_1().border_color(th.border_strong).track_pointer()
+        .bg(th.editor_surface).border_1().border_color(th.border_strong), drawer_w, h, 18.0, 32.0, -8.0, 0.28).track_pointer()
         .accessible(kgpui::Role.Region);
-    if p >= 0.92 { drw_el = drw_el.shadow_2xl(); }
+    drw_el.paint_only = !app.floating_terminal_open;
 
     let _ = ui.container(parent, drw_el, "Floating Terminal Drawer") { u, box =>
         let _ = u.container(box, kgpui::div(uid())
@@ -73,6 +79,13 @@ fn build_floating_terminal_drawer(ui: kgpui::Elements&, parent: i64, app: AppSta
                 let _ = el_label_grow(u3, l, str("zsh · ",path_basename(app.terminals[i].cwd_bytes)), FS_SMALL, th.ink_primary, 600);
             };
             let _ = u2.container(hdr, kgpui::div(uid()).flex_row().items_center().gap(5).flex_shrink_0()) { u3, r =>
+                let fi = terminal_find_index(key);
+                if fi >= 0 {
+                    let find_act = term_finds[fi].base + TERM_FIND;
+                    let copy_act = term_finds[fi].base + TERM_COPY;
+                    let _ = el_icon_btn(u3, r, ICON_SEARCH, th, find_act, term_finds[fi].open, 22, 12, "Find in floating terminal", terminal_tool_node(find_act));
+                    let _ = el_icon_btn(u3, r, ICON_COPY, th, copy_act, false, 22, 12, "Copy floating terminal output", terminal_tool_node(copy_act));
+                }
                 let _ = el_pill_btn(u3, r, "^C", 0, th, terminal_action(PANE_LIMIT,ACT_PTY_CTRL_C), false, false, 22, "Floating Ctrl+C");
                 let _ = el_pill_btn(u3, r, tr(app.zh_locale,"清屏","Clear"), 0, th, terminal_action(PANE_LIMIT,ACT_CLEAR_TERM), false, false, 22, "Floating Clear");
                 if !running { let _ = el_icon_btn(u3,r,ICON_REFRESH,th,terminal_action(PANE_LIMIT,ACT_RESTART_PTY),false,22,12,"Restart drawer"); }
@@ -94,33 +107,37 @@ fn build_floating_terminal_drawer(ui: kgpui::Elements&, parent: i64, app: AppSta
 
 fn build_command_palette(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme) {
     let p = app.motion.cur_palette_modal;
-    if p < 0.03 || app.picker==Picker.NewTab { return; }
+    if p < 0.03 { return; }
+    let closing_busy = !app.palette_open && (tree_choice_open(app) || composer_menu.open ||
+        (grok_pop_open() && workspace_field(grok_pop.kind)));
+    if closing_busy { return; }
     if app.picker==Picker.Jump {
-        if app.palette_open { build_jump_palette(ui,parent,app,th,p); }
+        build_jump_palette(ui,parent,app,th,p);
         return;
     }
     let zh = app.zh_locale;
     let title = match app.picker {
-        NewTab => "",
         ReviewRecipient => tr(zh,"选择接收批注的会话或新智能体","Send notes to a chat or a new agent"),
-        Pane => tr(zh,"在此面板打开智能体、终端或文件","Open an agent, terminal or file in this pane"),
-        All => tr(zh, "搜索命令、对话、文件或工作树", "Search commands, chats, files and worktrees"),
+        All => if app.palette_tab == 1 { tr(zh, "搜索聊天…", "Search chats...") }
+               else if app.palette_tab == 2 { tr(zh, "搜索文件…", "Search files...") }
+               else { tr(zh, "搜索聊天、文件与操作…", "Search chats, files, and actions...") },
         Jump => "",
-        Files => tr(zh, "按文件名或路径查找，可添加 :行:列", "Find a file by name or path, optionally :line:column"),
+        Files => tr(zh, "搜索文件（支持 :行:列）", "Search files (optionally :line:column)"),
         Mention => if app.file_picker { tr(zh,"搜索要附加的文件","Search files to attach") } else { tr(zh, "在对话中引用文件", "Mention a file in this chat") },
         Settings => tr(zh, "搜索设置", "Search settings"),
     };
     let width = min(590.0, app.viewport_w - 40.0);
     let top = min(108.0, app.viewport_h * 0.115) - 10.0 * (1.0-p);
-    let _ = ui.container(parent, kgpui::div(uid()).absolute().top(0).left(0).size_full()
-        .flex_col().items_center().pt(top).opacity(p).bg(th.scrim)) { u, scrim =>
+    var scrim_el = kgpui::div(uid()).absolute().top(0).left(0).size_full()
+        .flex_col().items_center().pt(top).opacity(p).bg(th.scrim);
+    scrim_el.paint_only = !app.palette_open;
+    let _ = ui.container(parent, scrim_el) { u, scrim =>
         var dismiss = kgpui::div(uid()).absolute().top(0).left(0).size_full().accessible(kgpui::Role.Region).on_click(ACT_CLOSE_MODALS);
         dismiss.cursor = kgpui::CursorStyle.Arrow;
         let _ = u.child(scrim,dismiss,"","Dismiss Command Palette");
-        var panel = kgpui::div(9320).relative().flex_col().w(width).rounded(14).overflow_hidden()
-            .bg(th.dialog_surface).border_1().border_color(th.border_strong).track_pointer()
+        let panel = el_safe_shadow(kgpui::div(9320).relative().flex_col().w(width).rounded(14).overflow_hidden()
+            .bg(th.dialog_surface).border_1().border_color(th.border_strong), width, min(560.0, app.viewport_h), 18.0, 32.0, -8.0, 0.28).track_pointer()
             .centered_scale(if app.reduced_motion { 1.0 } else { 0.98 + 0.02 * p }).accessible(kgpui::Role.Dialog);
-        if p >= 0.92 { panel = panel.shadow_2xl(); }
         let _ = u.container(scrim,panel,"Command Palette Dialog") { u2, card =>
             let _ = u2.container(card,kgpui::div(uid()).flex_row().items_center().w_full().h(52).px(16).gap(10)
                 .border_b_1().border_color(th.border_subtle)) { u3, hdr =>
@@ -136,6 +153,25 @@ fn build_command_palette(ui: kgpui::Elements&, parent: i64, app: AppState&, th: 
                     let _ = el_nowrap(u4, esc, "Esc", FS_XS, th.ink_muted, 500);
                 };
             };
+            if app.picker == Picker.All {
+                let _ = u2.container(card, kgpui::div(uid()).flex_row().items_center().w_full().h(38).px(12).gap(4)
+                    .border_b_1().border_color(th.border_subtle).flex_shrink_0()) { u3, tabs =>
+                    let t_labels = [tr(zh, "全部", "All"), tr(zh, "聊天", "Chats"), tr(zh, "文件", "Files")];
+                    let t_ax = ["Palette Tab All", "Palette Tab Chats", "Palette Tab Files"];
+                    for ti in 0..3 {
+                        let sel = app.palette_tab == ti;
+                        let _ = u3.container(tabs, kgpui::div(uid()).flex_row().items_center().justify_center().h(26).px(10).rounded(7)
+                            .bg(if sel { th.bg_active } else { rgba(0, 0, 0, 0) })
+                            .hover(if sel { th.bg_active_hover } else { th.bg_hover }).pressed(th.bg_active)
+                            .accessible(kgpui::Role.Tab).aria_selected(sel).on_click(ACT_PALETTE_TAB_BASE + ti), t_ax[ti]) { a, tab =>
+                            let _ = el_nowrap(a, tab, t_labels[ti], 12, if sel { th.ink_primary } else { th.ink_muted }, if sel { 500 } else { 400 });
+                        };
+                    }
+                    let _ = u3.child(tabs, kgpui::div(uid()).flex_1().min_w(0));
+                    let _ = el_kbd(u3, tabs, "←", th);
+                    let _ = el_kbd(u3, tabs, "→", th);
+                };
+            }
             let start = picker_start(app);
             let end = min(start + picker_capacity(app), app.pick_rows.len);
             let _ = u2.container(card,kgpui::div(uid()).flex_col().w_full().p(7).gap(2)) { u3, results =>
@@ -147,7 +183,7 @@ fn build_command_palette(ui: kgpui::Elements&, parent: i64, app: AppState&, th: 
                     let _ = u3.container(results,kgpui::div(9330+i-start)
                         .flex_row().items_center().gap(10).w_full().min_w(0).h(34).px(11).rounded(R_MD).overflow_hidden()
                         .bg(if sel { th.bg_active } else { rgba(0,0,0,0) })
-                        .hover(th.pill_hover).pressed(th.pill_pressed).accessible(kgpui::Role.MenuItem).aria_selected(sel)
+                        .hover(if sel { th.bg_active_hover } else { th.bg_hover }).pressed(th.pill_pressed).accessible(kgpui::Role.MenuItem).aria_selected(sel)
                         .on_click(ACT_PICK_ROW+i-start),str(name,"  ",detail)) { u4, row =>
                         let _ = el_icon(u4,row,r.icon,15,if sel { th.ink_primary } else { th.ink_muted });
                         let _ = el_label_grow(u4,row,name,FS_BODY,if sel { th.ink_primary } else { th.ink_secondary },if sel { 550 } else { 400 });
@@ -165,8 +201,8 @@ fn build_command_palette(ui: kgpui::Elements&, parent: i64, app: AppState&, th: 
             };
             let _ = u2.container(card,kgpui::div(uid()).flex_row().items_center().gap(7).w_full().h(38).px(14)
                 .border_t_1().border_color(th.border_subtle)) { u3, ft =>
-                let _ = el_icon_btn(u3,ft,ICON_ARROW_LEFT,th,ACT_PICK_PREV,false,22,12,"Previous result");
-                let _ = el_icon_btn(u3,ft,ICON_ARROW_RIGHT,th,ACT_PICK_NEXT,false,22,12,"Next result");
+                let _ = el_icon_btn(u3,ft,ICON_ARROW_UP,th,ACT_PICK_PREV,false,22,12,"Previous result");
+                let _ = el_icon_btn(u3,ft,ICON_ARROW_DOWN,th,ACT_PICK_NEXT,false,22,12,"Next result");
                 let _ = el_label_grow(u3,ft,str(app.palette_selected+1," / ",app.pick_rows.len),FS_XS,th.ink_muted);
                 if app.file_picker && app.picker==Picker.Mention {
                     let _=el_nowrap(u3,ft,tr(zh,"附加文件内容，发送前可预览","Attach contents · Preview before sending"),FS_SMALL,th.ink_primary,500);
@@ -184,12 +220,11 @@ fn build_toast(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme) {
     if p < 0.03 || app.toast_text.len == 0 { return; }
     // Leave the docked chat controls free while transient messages are visible.
     let clearance=if model_owner(app)>=0 { min(app.viewport_h*0.47,app.motion.cur_composer_height+104.0) } else { 32.0 };
-    var toast_el = kgpui::div(uid())
+    let toast_el = kgpui::div(uid())
         .absolute().bottom(clearance + p * 8.0).right(18)
         .flex_row().items_center().gap(8).max_w(420).px(14).py(8).rounded_full().opacity(p)
         .bg(th.popover).border_1().border_color(if app.toast_is_warning { th.needs_you } else { th.border_strong })
-        .accessible(kgpui::Role.Status);
-    if p >= 0.92 { toast_el = toast_el.shadow_lg(); }
+        .shadow_lg().accessible(kgpui::Role.Status);
     let _ = ui.container(parent, toast_el, "Toast Notification") { u, box =>
         let _ = el_status_dot(u, box, if app.toast_is_warning { AgentStatus.NeedsYou } else { AgentStatus.Ready }, th);
         let _ = u.child(box, kgpui::div(uid()).max_w(376).text_color(th.ink_primary).text_size(FS_SMALL).font_weight(500).whitespace_nowrap().truncate(), app.txt(app.toast_text));

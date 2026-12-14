@@ -112,22 +112,22 @@ fn layout_sweep(app:kwrok::AppState&) {
             let panel=kwrok::element_rect(tree,kwrok::SETTINGS_FRAME);
             let sw=target(app,"Dark Theme");
             check(sw.role==kgpui::Role.Switch && sw.checked==(if zh { 1 } else { 0 }) && sw.bounds.w>=244,"switch state/width");
-            check(col.w<=680.1 && col.w>=256 && search.bounds.h==32 && panel.w<=1200.1,"settings scale");
+            check(col.w<=680.1 && col.w>=256 && search.bounds.h==32 && panel.w==width,"settings scale");
             if width<636 {
-                check(back.bounds.x>=80 && node("Settings: Chat").id==0,"compact title bar");
+                check(back.bounds.x>=76 && node("Settings: Agents").id==0,"compact title bar");
                 click(app,"Settings categories");
                 check(target(app,"Settings: Appearance").aria.selected==1,"compact selected section");
                 for page in kwrok::settings_pages { let _=target(app,page.ax); }
                 click(app,"Settings: Appearance");
             } else {
                 let nav=target(app,"Settings: Appearance");
-                check(nav.aria.selected==1 && nav.bounds.h==30 && nav.bounds.w>=160,"sidebar selection and density");
+                check(nav.aria.selected==1 && nav.bounds.h==32 && nav.bounds.w>=200,"sidebar selection and density");
                 for page in kwrok::settings_pages { let _=target(app,page.ax); }
             }
-            if width==1280 { check(panel.w==960 && panel.h==752,"desktop panel dimensions"); }
+            if width==1280 { check(panel.w==1280 && panel.h==940,"full-page settings dimensions"); }
         }
     }
-    kwrok::out_line("PASS settings frames: 20 bilingual layouts, 320–1600px, 636px breakpoint, 960×752 panel, 680px content cap");
+    kwrok::out_line("PASS settings frames: 20 bilingual full-page layouts, 320–1600px, 636px breakpoint, 680px content cap");
 }
 
 fn settings_search(app:kwrok::AppState&) {
@@ -137,15 +137,15 @@ fn settings_search(app:kwrok::AppState&) {
     click(app,"Back to App");
     key(app,"K",true);
     check(app.picker==kwrok::Picker.All,"workbench ⌘K");
-    search(app,"settings chat",kwrok::SET_CHAT);
+    search(app,"settings agents",kwrok::SET_CHAT);
     key(app,"Return");
     check(app.top_view==kwrok::TopView.Settings && app.settings_section==kwrok::SettingsSection.Chat &&
-        !app.palette_open && !app.pty_focused && app.active_editor_id==kwrok::ED_NONE,"global chat link");
+        !app.palette_open && !app.pty_focused && app.active_editor_id==kwrok::ED_NONE,"global agents link");
     click(app,"Search Settings");
     check(app.picker==kwrok::Picker.Settings,"scoped search");
     search(app,"no-such-setting-000",-1);
     check(!kwrok::ui_action(app,kwrok::ACT_PICK_ROW,now),"empty results executed");
-    search(app,"聊天  speech-rate",kwrok::SET_CHAT+3);
+    search(app,"voice  speech-rate",kwrok::SET_VOICE+2);
     let speed=app.chat.speed;
     choose_first(app);
     check(app.chat.speed==speed && node("Speech rate 1.5×").id>0,"search changed speed instead of revealing");
@@ -220,8 +220,8 @@ fn models_and_projects(app:kwrok::AppState&,repo:const u8[:]) {
     check(app.provider_cfg.active_backend==0 && kwrok::ed_api_key.text=="never-index-this-fixture","search selected a provider or erased edits");
     click(app,"Select Provider: Anthropic");
     check(kwrok::ed_api_key.text=="never-index-this-fixture","active provider click erased draft");
-    click(app,"Settings: Terminal");
-    check(app.active_editor_id==kwrok::ED_NONE && target(app,"New terminal").id>0,"hidden editor retained focus");
+    click(app,"Settings: Editor & Terminal");
+    check(app.active_editor_id==kwrok::ED_NONE && target(app,"Open Terminal").id>0,"hidden editor retained focus");
     click(app,"Settings: AI Providers");
     check(kwrok::ed_api_key.text=="never-index-this-fixture","provider form lost on tab switch");
     key(app,"K",true);
@@ -229,8 +229,6 @@ fn models_and_projects(app:kwrok::AppState&,repo:const u8[:]) {
     key(app,"Return");
     click(app,"Discard changes");
     check(kwrok::ed_api_key.text.len==0 && !node("Test Live Stream").enabled,"test enabled without configuration");
-    click(app,"Settings: Mobile");
-    let _=target(app,"Open Mobile Companion");
     let original=app.active_worktree_id;
     click(app,"Settings Project: Other");
     check(app.active_worktree_id==original && node(str("Open worktree: ",repo)).id==0,"project row opened global board");
@@ -241,99 +239,6 @@ fn models_and_projects(app:kwrok::AppState&,repo:const u8[:]) {
     check(app.top_view==kwrok::TopView.Workspace && app.active_worktree_id==original,"project worktree click");
     check(app.streams.len==0 && app.terminals.len==0,"settings launched a process");
     kwrok::out_line("PASS provider form isolation, hidden editor focus, named project routing and inactive controls");
-}
-
-fn tasks(app:kwrok::AppState&,repo:const u8[:]) {
-    app.viewport_w=320;
-    app.viewport_h=530;
-    check(kwrok::handle_action(app,kwrok::ACT_NAV_TASKS,now),"open task view");
-    mount(app);
-    check(node("Partially staged").id>0 && node("Untracked").id>0,"git status labels");
-    let item=target(app,"Task diff: notes.txt");
-    check(write_file(str(repo,"/aaa.txt"),"local change\n"),"extra file");
-    click(app,"Refresh Changes");
-    let until=clock_ns()+5000000000;
-    while app.monitor.process>=0 && clock_ns()<until {
-        let _=proc_poll(app.monitor.process,10);
-        let _=kwrok::poll_git_refresh(app,now);
-    }
-    mount(app);
-    check(app.monitor.process<0 && app.diff_files.len==3 && node("Task diff: notes.txt").id==item.id,"real local status refresh / stable identity");
-    click(app,"Task diff: notes.txt");
-    check(app.top_view==kwrok::TopView.Workspace && app.diff_lines.len>0 &&
-        app.txt(app.diff_files[app.active_diff_file].path)=="notes.txt","wrong diff after refresh");
-    check(kwrok::handle_action(app,kwrok::ACT_NAV_TASKS,now),"reopen task page");
-    let wi=app.active_worktree_id;
-    app.diff_files[0].worktree_id= -1;
-    mount(app);
-    check(node("Worktree changed").id>0 && node("Task diff: notes.txt").id==0,"mixed worktrees exposed");
-    app.diff_files[0].worktree_id=wi;
-    app.projects[0].is_git=false;
-    mount(app);
-    check(node("Not a Git repository").id>0 && node("Refresh Changes").id==0,"non-Git reported clean");
-    app.projects[0].is_git=true;
-    click(app,"Worktrees");
-    let _=target(app,"Task worktree: Fixture");
-    app.sessions.push(kwrok::SessionInfo {id:88888,worktree_id:99999,title:app.put_txt("orphan"),..});
-    click(app,"Chats");
-    check(kwrok::task_page_scope(app).chats==app.sessions.len-1 && node("Task chat: orphan").id==0,"orphan session count");
-    let _=app.sessions.pop();
-    let _=target(app,"New Chat");
-    click(app,"Runs");
-    check(node("No Tasks Yet").id>0 && kwrok::task_page_scope(app).runs==0,"ordinary chats are not parallel runs");
-    let before=app.sessions.len;
-    click(app,"New Parallel Task");
-    check(app.sessions.len==before+1 && app.top_view==kwrok::TopView.Workspace &&
-        app.sessions[before].multitask && app.streams.len==0 && app.checkouts.len==0 &&
-        kwrok::kar_last_turn(str(app.txt(app.kar_store_dir),"/",app.txt(app.sessions[before].kar_chat_id)))==0,
-        "task button did not prepare an empty Kar draft");
-    kwrok::out_line("PASS real staged/unstaged/untracked Git changes, refresh, diff, detached chat filtering and Kar task draft");
-}
-
-fn run_rows(app:kwrok::AppState&,repo:const u8[:]) {
-    let worktree=app.active_worktree_id;
-    let parent=app.composer_session;
-    let group=kwrok::alloc_id(app);
-    let checkout=kwrok::alloc_id(app);
-    // The queued fixture is never polled, so no checkout or provider can start.
-    app.checkouts.push(kwrok::Checkout {id:checkout,group:group,parent:parent,source:worktree,
-        project:app.active_project_id,branch:app.put_txt("local/queued"),prompt:app.put_txt("queued"),..});
-    check(kwrok::handle_action(app,kwrok::ACT_NAV_TASKS,now),"return to tasks");
-    mount(app);
-    click(app,"Runs");
-    click(app,"Cancel checkout: queued");
-    check(app.checkouts[0].phase==kwrok::CheckoutPhase.Cancelled && node("Cancel checkout: queued").id==0,
-        "queued checkout still cancellable");
-    click(app,"Open task parent: queued");
-    check(app.composer_session==parent && app.top_view==kwrok::TopView.Workspace,"checkout parent route");
-
-    // Reserve an actual Kar first turn and use an in-memory job with no
-    // process attached. Stop goes through the normal completion path.
-    check(kwrok::new_chat(app,now),"create local task chat");
-    let i=kwrok::find_session_idx(app,app.composer_session);
-    check(i>=0 && app.sessions[i].id!=parent,"child chat");
-    app.sessions[i].task_group=group;
-    app.sessions[i].title=app.put_txt("local child");
-    let child=app.sessions[i];
-    let store=app.txt(app.kar_store_dir);
-    let cid=app.txt(child.kar_chat_id);
-    let turn=kwrok::kar_reserve_turn(store,cid,"local child","fixture","",repo,"fixture","");
-    check(turn==1,"local pending turn");
-    app.streams.push(kwrok::LiveAiStream {session_id:child.id,kar_turn:turn,chat_id:child.kar_chat_id,..});
-    check(kwrok::handle_action(app,kwrok::ACT_NAV_TASKS,now),"open task statuses");
-    mount(app);
-    click(app,"Runs");
-    check(kwrok::task_page_scope(app).runs==2 && node("Running").id>0,"live child not shown");
-    click(app,"Stop task: local child");
-    check(app.streams.len==0 && app.sessions[i].task_finished && app.sessions[i].task_status==kwrok::AgentStatus.Idle &&
-        node("Stopped").id>0,"task cancellation result");
-    app.streams.push(kwrok::LiveAiStream {session_id:child.id,kar_turn:2,..});
-    mount(app);
-    check(node("Stopped").id>0 && node("Stop task: local child").id==0,"follow-up mistaken for first turn");
-    let _=app.streams.pop();
-    click(app,"Open task: local child");
-    check(app.top_view==kwrok::TopView.Workspace && app.composer_session==child.id,"child route");
-    kwrok::out_line("PASS checkout cancellation, task stop, first-turn result isolation and parent/child routing");
 }
 
 fn main() {
@@ -350,7 +255,6 @@ fn main() {
     let repo=str(root,"/Fixture");
     let other=str(root,"/Other");
     let file=str(repo,"/notes.txt");
-    // Empty template avoids hook copies; local identity keeps add/status offline.
     check(make_dir(repo) && make_dir(other) &&
         kwrok::run_cmd_sync(["/usr/bin/git","init","-q","-b","main","--template="],repo,out,err)==0 &&
         kwrok::run_cmd_sync(["/usr/bin/git","config","user.name","Settings Fixture"],repo,out,err)==0 &&
@@ -367,14 +271,12 @@ fn main() {
     app.kar_store_dir=app.put_txt(str(root,"/kar"));
     app.reduced_motion=true;
     app.sidebar_open=false;
-    app.right_sidebar_open=false;
+    app.apps_panel_open=false;
     check(kwrok::add_or_activate_project(app,repo,now,false,false)>0 && app.sessions.len>0 && app.worktrees.len==1,"load real project");
     app.projects.push(kwrok::ProjectInfo {id:7771,name:app.put_txt("Other"),path:app.put_txt(other),..});
     app.worktrees.push(kwrok::WorktreeInfo {id:7772,project_id:7771,name:app.put_txt("Other"),path:app.put_txt(other),..});
     layout_sweep(app);
     settings_search(app);
     models_and_projects(app,repo);
-    tasks(app,repo);
-    run_rows(app,repo);
     kwrok::out_line(str("PASS ",clicks," real KGPUI pointer press/release actions, no live network or desktop control"));
 }

@@ -19,7 +19,7 @@ fn setup(app:kwrok::AppState&,dir:const u8[:]="") {
         model:app.put_txt("fixture"),title:app.put_txt("Offline Review"),..});
     app.sessions.push(kwrok::SessionInfo {id:52,worktree_id:21,title:app.put_txt("Other worktree"),..});
     app.sidebar_open=false;
-    app.right_sidebar_open=false;
+    app.apps_panel_open=false;
     app.viewport_w=940;
     app.viewport_h=900;
     app.review.tree=false;

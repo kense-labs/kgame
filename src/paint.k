@@ -21,8 +21,10 @@ let PAINT_AVATAR: i64       = 6;
 let PAINT_DIVIDER_GRIP: i64 = 8;
 let PAINT_SWITCH: i64       = 9;
 let PAINT_SEGMENT_PILL: i64 = 10;
+let PAINT_Hero_UNUSED: i64  = 11;
 let PAINT_HERO_EMBLEM: i64  = 11;
 let PAINT_SHIMMER_BAR: i64  = 12;
+let PAINT_TEXT_SHIMMER: i64 = 15;
 
 struct PaintSlot {
     node_id: i64,
@@ -151,7 +153,16 @@ fn paint_reg_hero_emblem(node_id: i64, accent: kgpui::Rgba, surface: kgpui::Rgba
     let _ = paint_index.insert(node_id, idx);
 }
 
-// Luminous 2px Codex streaming shimmer bar along top edge of Composer while AI is working
+// Grok Build 1000ms sweeping luminous TextShimmer for live "Thinking..." & active tool calls
+fn paint_reg_text_shimmer(node_id: i64, label: const u8[:], font_size: f32, base_col: kgpui::Rgba, peak_col: kgpui::Rgba) {
+    let ts, tl = paint_push_str(label);
+    let idx = paint_slots.len;
+    paint_slots.push(PaintSlot {
+        node_id: node_id, kind: PAINT_TEXT_SHIMMER, a: 0, b: 0,
+        val: font_size, val2: 0, color: base_col, color2: peak_col, text_start: ts, text_len: tl,
+    });
+    let _ = paint_index.insert(node_id, idx);
+}
 fn paint_reg_shimmer_bar(node_id: i64, accent: kgpui::Rgba, accent2: kgpui::Rgba) {
     let idx = paint_slots.len;
     paint_slots.push(PaintSlot {
@@ -186,6 +197,7 @@ fn paint_custom_node(app: AppState&, book: FontBook&, th: Theme, scene: kgpui::S
         return true;
     }
     if slot.kind==PAINT_REVIEW { paint_review_text(app,book,scene,mask,box,slot); return true; }
+    if slot.kind==PAINT_CHAT_CODE { paint_chat_code(scene,th,mask,box,slot); return true; }
     if slot.kind==PAINT_WEB {
         scene.draw(mask,box,kgpui::gray(255),kgpui::Paint.Asset {key:node.id,version:slot.a});
         return true;
@@ -351,6 +363,24 @@ fn paint_custom_node(app: AppState&, book: FontBook&, th: Theme, scene: kgpui::S
         let isz = core * 0.44;
         let ir = kgpui::Rect { cx - isz / 2.0, cy - isz / 2.0, isz, isz };
         paint_icon(scene, node.mask, ir, slot.a, th.ink_primary);
+        return true;
+    }
+
+    if slot.kind == PAINT_TEXT_SHIMMER {
+        if !app.reduced_motion && app.window_focused {
+            let label = paint_strings[slot.text_start..slot.text_start + slot.text_len];
+            if label.len == 0 { return true; }
+            let fsz = max(11.0, slot.val);
+            let ph_ms: f32 = app.motion.now_ms % 1050;
+            let ph = ph_ms / 1050.0;
+            let band_w = max(28.0, box.w * 0.42);
+            let sx = box.x - band_w + (box.w + band_w * 1.4) * ph;
+            let band = kgpui::intersection(mask, kgpui::Rect { sx, box.y, band_w, box.h });
+            if band.w > 1.0 && band.h > 1.0 {
+                scene.label(band, box, slot.color2.ink, label, fsz, false, false, false, 500);
+                scene.commands[scene.commands.len - 1].opacity = 0.95;
+            }
+        }
         return true;
     }
 

@@ -106,7 +106,8 @@ fn next_from_cursor(app: AppState&, reverse: bool) -> i64 {
 fn find_action(app: AppState&, act: i64, now: i64) -> bool {
     let ti = find_tab_idx(app,active_tab_id_for_group(app,app.focused_group));
     if app.top_view!=TopView.Workspace || app.create_modal_open || app.palette_open || app.floating_terminal_open { return false; }
-    if ti<0 || app.tabs[ti].kind!=PaneKind.Editor || app.tabs[ti].file_idx!=app.editor_doc {
+    let apps_code = app.apps_panel_open && app.apps_tab == AppsTab.Files && app.editor_doc >= 0 && app.editor_doc < app.documents.len && !is_photo(app, app.editor_doc);
+    if !apps_code && (ti<0 || app.tabs[ti].kind!=PaneKind.Editor || app.tabs[ti].file_idx!=app.editor_doc) {
         if act==ACT_FIND { picker_open(app,Picker.Files); return true; }
         return false;
     }
@@ -168,6 +169,7 @@ fn find_action(app: AppState&, act: i64, now: i64) -> bool {
         if !ed_code.replace_range(0,ed_code.boundaries.len-1,changed) { return false; }
         let caret = min(start_at,ed_code.boundaries.len-1);
         let _ = ed_code.select_range(caret,caret);
+        show_toast(app,str(tr(app.zh_locale,"已替换 ","Replaced "),count,tr(app.zh_locale," 处匹配"," matches")),false,now);
     } else {
         let selected=app.matches[app.find_index];
         if !ed_code.replace_range(selected.start,selected.start+selected.len,ed_replace.text) { return false; }
@@ -192,9 +194,12 @@ fn build_find_bar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, 
                 .bg(if app.find_exact { th.bg_active } else { th.bg_surface }).hover(th.bg_hover).pressed(th.bg_active).on_click(ACT_FIND_CASE),"Match Case") { u3, aa =>
                 let _ = el_nowrap(u3,aa,"Aa",FS_SMALL,if app.find_exact { th.codex_accent } else { th.ink_muted },500);
             };
-            let _ = el_nowrap(u2,row,str(app.find_index+1,"/",app.matches.len),FS_XS,if !has && ed_find.text.len>0 { th.danger } else { th.ink_muted });
-            let _ = el_icon_btn(u2,row,ICON_ARROW_LEFT,th,if has { ACT_FIND_PREV } else { 0 },false,22,12,"Previous Match");
-            let _ = el_icon_btn(u2,row,ICON_ARROW_RIGHT,th,if has { ACT_FIND_NEXT } else { 0 },false,22,12,"Next Match");
+            if ed_find.text.len > 0 {
+                let count_txt = if has { str(if app.find_index >= 0 { app.find_index + 1 } else { 0 }, "/", app.matches.len) } else { str(tr(app.zh_locale, "无结果", "No match")) };
+                let _ = el_nowrap(u2,row,count_txt,FS_XS,if !has { th.danger } else { th.ink_muted });
+            }
+            let _ = el_icon_btn(u2,row,ICON_ARROW_UP,th,if has { ACT_FIND_PREV } else { 0 },false,22,12,"Previous Match");
+            let _ = el_icon_btn(u2,row,ICON_ARROW_DOWN,th,if has { ACT_FIND_NEXT } else { 0 },false,22,12,"Next Match");
             let _ = el_icon_btn(u2,row,ICON_CLOSE,th,ACT_FIND_CLOSE,false,22,12,"Close Find");
         };
         if app.show_replace {

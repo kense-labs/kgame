@@ -52,7 +52,7 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
             (if talk.error<0 { 48.0 } else { 0.0 }) };
     let file_width=min(if empty_thread { 608.0 } else { 764.0 },pane_w-composer_inset(pane_w)*2);
     let file_space=attachment_height(app,session_id,file_width,group);
-    let room=app.plan.frames[group].h-TABBAR_H-editor_h-voice_space-file_space;
+    let room=app.plan.frames[group].h-HEADER_H-editor_h-voice_space-file_space;
     let welcome=empty_thread && !short_pane && room>=306;
     // The first frame of the dock animation shares the entry layout's
     // insets, toolbar and minimum height. Both shrink with the same spring.
@@ -88,7 +88,7 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                         let title=if wi>=0 && app.worktrees[wi].name.len>0 { app.txt(app.worktrees[wi].name) } else { tr(zh,"打开项目","Open project") };
                         let proj_open = grok_pop.kind == GROK_POP_PROJECT && grok_pop.group == group;
                         let env_open = grok_pop.kind == GROK_POP_ENV && grok_pop.group == group;
-                        let _=v.container(wrap,kgpui::div(uid()).flex_row().items_center().w_full().max_w(608).h(26).px(6).gap(2)) { a,row =>
+                        let _=v.container(wrap,kgpui::div(uid()).flex_row().items_center().w_full().max_w(608).h(28).px(4).gap(2)) { a,row =>
                             let _=a.container(row,kgpui::div(COMPOSER_PROJECT_BTN+group).flex_row().items_center().h(26).gap(4).px(6).rounded(6)
                                 .bg(if proj_open { th.bg_hover } else { rgba(0,0,0,0) })
                                 .hover(th.bg_hover).pressed(th.bg_active).aria_expanded(proj_open)
@@ -112,13 +112,20 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
             let inset=if pane_w<320 { pad_x } else { 16.0 };
             let transcript_w=max(40.0,min(764.0,pane_w-inset*2));
             chat_begin(group);
-            let _ = u.container(root, kgpui::div(sc_id).track_scroll(sc_handle)
+            var order:i64[>..<]=[];
+            chat_message_order(app,session_id,order);
+            var last_assistant_pos:i64= -1;
+            for p_idx in order.len {
+                let candidate=app.messages[order[p_idx]];
+                let local_out=candidate.kar_turn==0 && p_idx>0 && app.messages[order[p_idx-1]].kind==MsgKind.ToolRow;
+                if candidate.kind==MsgKind.AssistantText && !local_out { last_assistant_pos=p_idx; }
+            }
+            let _ = u.container(root, kgpui::div(uid()).relative().flex_col().flex_1().w_full().min_w(0).min_h(0).overflow_hidden()) { u_rel, rel_box =>
+            let _ = u_rel.container(rel_box, kgpui::div(sc_id).track_scroll(sc_handle)
                 .flex_col().items_center().flex_1().w_full().min_w(0).min_h(0).px(inset).py(16).overflow_hidden()
                 .accessible(kgpui::Role.Region).on_click(ACT_FOCUS_GROUP_BASE + group), "Chat Transcript") { u2, sc_wrap =>
                 let _ = u2.container(sc_wrap, kgpui::div(uid())
-                    .flex_col().w_full().max_w(764).min_w(0).gap(14).flex_shrink_0()) { u3, feed =>
-                    var order:i64[>..<]=[];
-                    chat_message_order(app,session_id,order);
+                    .flex_col().w_full().max_w(764).min_w(0).gap(16).flex_shrink_0()) { u3, feed =>
                     for pos in order.len {
                         let m=app.messages[order[pos]];
                         let owner=chat_owner(app,group,m,ji);
@@ -147,7 +154,7 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                                         };
                                         let _=u5.child(hdr,kgpui::div(uid()).max_w(105).text_size(FS_SM).text_color(th.ink_muted).truncate(),m_meta);
                                     };
-                                    let _ = u4.container(card, kgpui::div(uid()).flex_col().w_full().min_w(0).px(12).py(9).rounded(8).bg(th.code_bg).border_1().border_color(th.border_subtle)) { u5, cb =>
+                                    let _ = u4.container(card, kgpui::div(uid()).flex_col().w_full().min_w(0).px(12).py(9).rounded(8).bg(th.editor_surface).border_1().border_color(th.border_subtle)) { u5, cb =>
                                         chat_literal(u5,cb,th,owner,m_body,transcript_w-56,13,th.ink_primary);
                                     };
                                     if pending {
@@ -157,8 +164,21 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                                         let _ = u4.container(card, kgpui::div(uid()).w_full().flex_row().flex_wrap().items_center().gap(8)) { u5, btns =>
                                             let in_range=m.id>0 && m.id<1000000;
                                             let _=u5.child(btns,kgpui::div(uid()).flex_1().min_w(0),"");
-                                            let _ = el_pill_btn(u5, btns, tr(app.zh_locale, "拒绝", "Reject"), 0, th, if in_range { ACT_REJECT_MSG_BASE+m.id } else { 0 }, false, false, 28, "Reject");
-                                            let _ = el_pill_btn(u5, btns, tr(app.zh_locale, "允许执行", "Approve & Run"), ICON_CHECK, th, if blocked || !in_range { 0 } else { ACT_APPROVE_MSG_BASE+m.id }, true, false, 28, "Approve & Run");
+                                            let _ = el_pill_btn(u5, btns, tr(app.zh_locale, "跳过", "Skip"), 0, th, if in_range { ACT_REJECT_MSG_BASE+m.id } else { 0 }, false, false, 28, "Skip");
+                                            if !blocked && in_range && transcript_w>=380 {
+                                                let _ = el_pill_btn(u5, btns, tr(app.zh_locale, "始终允许", "Always Run"), ICON_SHIELD_CHECK, th, ACT_APPROVE_ALWAYS_BASE+m.id, false, false, 28, "Always Run");
+                                            }
+                                            let approve_act = if blocked || !in_range { 0 } else { ACT_APPROVE_MSG_BASE+m.id };
+                                            var approve_el = kgpui::div(uid()).flex_row().items_center().justify_center().gap(6).h(28).px(12).rounded_full()
+                                                .bg(if approve_act>0 { th.cta_blue } else { th.pill_bg })
+                                                .focus_visible(th.focus_ring).flex_shrink_0();
+                                            if approve_act>0 {
+                                                approve_el = approve_el.hover(th.cta_blue_hover).pressed(th.cta_blue_pressed).on_click(approve_act);
+                                            }
+                                            let _ = u5.container(btns, approve_el, "Approve & Run") { u6, ab =>
+                                                let fg = if approve_act>0 { c_rgb(0xffffff) } else { th.ink_faint };
+                                                let _ = el_nowrap(u6, ab, tr(app.zh_locale, "运行 ⏎", "Run ⏎"), FS_SMALL, fg, 600);
+                                            };
                                         };
                                     } else {
                                         let st_s = if m.approval_state == 1 { tr(app.zh_locale, "已批准执行", "Approved & executed") } else { tr(app.zh_locale, "已拒绝执行", "Rejected") };
@@ -205,11 +225,51 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                             AssistantText => {
                                 if is_streaming && owner.live && m_body.len==0 && app.streams[ji].think_id>0 { continue; }
                                 let local_output=!owner.live && m.kar_turn==0 && pos>0 && app.messages[order[pos-1]].kind==MsgKind.ToolRow;
-                                chat_answer(u3,feed,app,th,owner,m_body,app.txt(m.timestamp),transcript_w,local_output || fixed.len>0);
+                                let retry_ok=!is_streaming && !local_output && pos==last_assistant_pos && is_focused_group;
+                                chat_answer(u3,feed,app,th,owner,m_body,app.txt(m.timestamp),transcript_w,local_output || fixed.len>0,retry_ok);
                             },
                         }
                     }
+                    if !is_streaming && is_focused_group && last_assistant_pos>=0 && app.diff_files.len>0 && transcript_w>=340 {
+                        var wt_files:i64=0;
+                        var wt_add:i64=0;
+                        var wt_del:i64=0;
+                        for df in app.diff_files {
+                            if df.worktree_id==app.active_worktree_id {
+                                wt_files++;
+                                wt_add+=df.additions;
+                                wt_del+=df.deletions;
+                            }
+                        }
+                        if wt_files>0 {
+                            let _=u3.container(feed,kgpui::div(uid()).flex_row().items_center().justify_between().w_full().min_w(0)
+                                .h(38).px(12).gap(8).rounded(12).bg(th.bg_surface).border_1().border_color(th.border_subtle)
+                                .hover(th.bg_hover).pressed(th.bg_active).on_click(ACT_APPS_SELECT_BASE + 1),"Review changed files") { u4,diff_bar =>
+                                let _=u4.container(diff_bar,kgpui::div(uid()).flex_row().items_center().gap(7).flex_1().min_w(0)) { u5,l =>
+                                    let _=el_icon(u5,l,ICON_DIFF,14,th.ink_secondary);
+                                    let summary=if zh { str(wt_files," 个文件有更改") } else { str(wt_files,if wt_files==1 { " changed file" } else { " changed files" }) };
+                                    let _=el_label_grow(u5,l,summary,13,th.ink_primary,500);
+                                    if wt_add>0 { let _=el_nowrap(u5,l,str("+",wt_add),12,th.git_added,500); }
+                                    if wt_del>0 { let _=el_nowrap(u5,l,str("-",wt_del),12,th.git_deleted,500); }
+                                };
+                                let _=u4.container(diff_bar,kgpui::div(uid()).flex_row().items_center().gap(4).flex_shrink_0()) { u5,r =>
+                                    let _=el_nowrap(u5,r,tr(zh,"查看审查","Review"),12,th.codex_accent,500);
+                                    let _=el_icon(u5,r,ICON_CHEVRON_RIGHT,12,th.codex_accent);
+                                };
+                            };
+                        }
+                    }
                 };
+            };
+            if (app.chat_off_bottom_mask & (1 << group)) != 0 {
+                let _=u_rel.container(rel_box,kgpui::div(uid()).absolute().bottom(12).left(0).w_full().flex_row().items_center().justify_center()) { u4,float_row =>
+                    let _=u4.container(float_row,kgpui::div(uid()).flex_row().items_center().justify_center().w(32).h(32).rounded_full()
+                        .bg(th.popover).border_1().border_color(th.border_strong).shadow_md()
+                        .hover(th.pill_hover).pressed(th.pill_pressed).on_click(ACT_CHAT_SCROLL_END+group),"Scroll to bottom") { u5,pill =>
+                        let _=el_icon(u5,pill,ICON_ARROW_DOWN,14,th.ink_primary);
+                    };
+                };
+            }
             };
             chat_end(group);
         }
@@ -223,24 +283,36 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                     let _=u2.container(lower,kgpui::div(uid()).flex_row().pt(12).max_w(608).w_full().gap(8).min_w(0).overflow_hidden()) { v,row =>
                         let plan=sidx>=0 && active_plan(app.sessions[sidx]);
                         let label=if plan { tr(zh,"退出规划","Exit plan mode") } else { tr(zh,"规划新想法","Plan an idea") };
-                        let _=v.container(row,kgpui::div(uid()).flex_row().items_center().h(28).gap(3).pl(10).pr(6).rounded_full().border_1().border_color(th.border)
+                        let _=v.container(row,kgpui::div(uid()).flex_row().items_center().h(28).gap(4).pl(10).pr(8).rounded_full().border_1().border_color(th.border)
                             .bg(if plan { th.bg_active } else { rgba(0,0,0,0) }).hover(th.bg_hover).pressed(th.bg_active).aria_selected(plan).on_click(ACT_PLAN_MODE),label) { a,chip =>
-                            let _=el_nowrap(a,chip,label,14,th.ink_secondary,418);
-                            if !compact { let _=el_nowrap(a,chip,"⇧Tab",14,th.ink_muted); }
+                            let _=el_nowrap(a,chip,label,13,th.ink_secondary,418);
+                            if !compact { let _=el_nowrap(a,chip,"⇧Tab",13,th.ink_muted); }
                         };
-                        let _=v.container(row,kgpui::div(9620).flex_row().items_center().h(28).px(9).rounded_full().border_1()
+                        let _=v.container(row,kgpui::div(9620).flex_row().items_center().h(28).px(10).rounded_full().border_1()
                             .border_color(lerp_rgba(th.border,purple,mix*0.55)).bg(lerp_rgba(th.bg_canvas,purple,mix*0.12))
                             .hover(th.bg_hover).pressed(th.bg_active).aria_selected(multi).on_click(if multi { ACT_TASK_EXIT } else { ACT_MULTITASK }),
                             if multi { "Exit multitask" } else { "Multitask" }) { a,chip =>
-                            let _=el_nowrap(a,chip,tr(zh,"多任务","Multitask"),14,lerp_rgba(th.ink_secondary,purple,mix),418);
+                            let _=el_nowrap(a,chip,tr(zh,"多任务","Multitask"),13,lerp_rgba(th.ink_secondary,purple,mix),418);
                         };
-                        if !ready && pane_w>478 { let _=el_icon_btn(v,row,ICON_SETTINGS,th,ACT_NAV_SETTINGS,false,27,14,"Set up a provider"); }
                     };
                 }
             };
-        } else if empty_thread && !ready && room>=146 {
-            let _=u.container(root,kgpui::div(uid()).w_full().items_center().justify_center().pb(8)) { u2,foot =>
-                let _=el_pill_btn(u2,foot,tr(zh,"配置模型","Set up a provider"),ICON_SETTINGS,th,ACT_NAV_SETTINGS);
+        } else if !empty_thread {
+            // Inline 24px Grok Build `glass-chat-status-bar` directly under active conversation composer (NEVER on Home!)
+            let wi = find_worktree_idx(app, app.active_worktree_id);
+            let branch = if wi >= 0 && app.worktrees[wi].branch.len > 0 { app.txt(app.worktrees[wi].branch) } else { tr(zh, "本地", "local") };
+            let _ = u.container(root, kgpui::div(uid()).flex_row().items_center().justify_center().w_full().px(comp_px).pb(8).flex_shrink_0()) { u2, wrap =>
+                let _ = u2.container(wrap, kgpui::div(uid()).flex_row().items_center().justify_between().w_full().max_w(764).h(24).px(6).gap(8)) { v, bar =>
+                    let _ = v.container(bar, kgpui::div(COMPOSER_ENV_BTN+group).flex_row().items_center().gap(5).h(22).px(6).rounded(6)
+                        .hover(th.bg_hover).pressed(th.bg_active).on_click(ACT_ENV_PANE+group), "Run environment") { a, env =>
+                        let _ = el_icon(a, env, ICON_LAPTOP, 12, th.ink_faint);
+                        let _ = el_nowrap(a, env, str(tr(zh, "这台 Mac", "This Mac"), " · ", branch), 12, th.ink_muted, 400);
+                        let _ = el_icon(a, env, ICON_CHEVRON_DOWN, 10, th.ink_faint);
+                    };
+                    let _ = v.container(bar, kgpui::div(uid()).flex_row().items_center().gap(8).flex_shrink_0()) { a, right =>
+                        let _ = el_nowrap(a, right, permission_label(perm, zh), 12, th.ink_faint, 400);
+                    };
+                };
             };
         }
     };
@@ -262,21 +334,23 @@ fn task_review_panel(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width
             };
             let _=el_text(v,box,str(backend_name(p.backend),"  ·  ",app.txt(p.model),"  ·  ",path_basename(active_worktree_dir(app))),13,th.ink_secondary,400,false);
             if p.project>=0 {
-                let _=v.container(box,kgpui::div(uid()).flex_row().items_center().w_full().h(32).p(2).gap(2)
-                    .bg(th.bg_hover).rounded(9).accessible(kgpui::Role.TabList),"Task worktree policy") { w,bar =>
+                let policy_seg = uid();
+                let _=v.container(box,kgpui::div(policy_seg).flex_row().items_center().w_full().h(32).p(2)
+                    .bg(th.bg_background).border_1().border_color(th.border_subtle).rounded(9).accessible(kgpui::Role.TabList),"Task worktree policy") { w,bar =>
                     for i in 0..2 {
                         let selected=p.isolated==(i==0);
                         let action=if i==0 { ACT_ISOLATE_TASKS } else { ACT_SHARE_TASKS };
                         let _=w.container(bar,kgpui::div(9625+i).flex_row().items_center().justify_center().min_w(0)
-                            .flex_1().h(28).gap(6).rounded(7).bg(if selected { th.bg_active } else { rgba(0,0,0,0) })
+                            .flex_1().h_full().gap(6).rounded(7)
                             .hover(th.bg_hover).pressed(th.pill_pressed).accessible(kgpui::Role.Tab).aria_selected(selected).on_click(action),
                             if i==0 { "Isolate each task" } else { "Share current worktree" }) { z,button =>
-                            if width>430 { let _=el_icon(z,button,if i==0 { ICON_BRANCH } else { ICON_FOLDER },14,th.ink_muted); }
+                            if width>430 { let _=el_icon(z,button,if i==0 { ICON_BRANCH } else { ICON_FOLDER },14,if selected { th.ink_primary } else { th.ink_muted }); }
                             let _=el_nowrap(z,button,if i==0 { tr(zh,"独立工作树","Isolated") } else { tr(zh,"共享当前目录","Shared") },
                                 14,if selected { th.ink_primary } else { th.ink_secondary },if selected { 500 } else { 418 });
                         };
                     }
                 };
+                paint_reg_segment_pill(policy_seg,2,app.motion.cur_task_policy_pos,7,th.bg_tab_active,th.border_subtle);
             }
             let _=v.container(box,kgpui::div(uid()).flex_col().w_full().min_w(0).gap(4)) { w,list =>
                 for i in p.count {

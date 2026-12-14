@@ -1,17 +1,30 @@
 namespace kwrok;
 import os;
+import json;
 import std;
 
-// Headless Pure-K Kar + Kwrok CLI:
-//   kwrok --cli status
-//   kwrok --cli providers
-//   kwrok --cli worktree list
-//   kwrok --cli worktree create <name> [prompt]
-//   kwrok --cli serve [port]
+// Full Headless Pure-K Kar + Kwork Control Plane CLI:
+//   kwrok --cli status [--json]
+//   kwrok --cli providers [--json]
+//   kwrok --cli adapters
+//   kwrok --cli skills list
+//   kwrok --cli mcp list|call <server> <tool> [json_args]
+//   kwrok --cli worktree list|create <name> [prompt]|merge <name> [--squash|--cherry-pick] [--cleanup]
+//   kwrok --cli chat list|search <query>|rollback <chat_id> <turn>|fork <chat_id> <turn>
+//   kwrok --cli orch create <objective>|spawn <run_id> <role> <prompt>|status [run_id]|collect <run_id>|cancel <run_id>
+//   kwrok --cli github issues|prs|pr-comments <pr_num>|pr-create <title> [base]
+//   kwrok --cli linear issues
+//   kwrok --cli automation list|tick|install-launchd [interval_s]|uninstall-launchd
+//   kwrok --cli pty list|daemon <id> [cwd]|attach <id>|send <id> <text>|kill <id>
+//   kwrok --cli serve [port] [--lan]
 
 fn out_line(s: const u8[:]) {
     write_stdout(s);
     write_stdout("\n");
+}
+
+fn cli_arg(argv: const u8[:][:], idx: i64) -> u8[>..] {
+    if idx >= 0 && idx < argv.len { str(argv[idx]) } else { str("") }
 }
 
 fn run_cli(start_idx: i64) -> i32 {
@@ -19,36 +32,103 @@ fn run_cli(start_idx: i64) -> i32 {
     if start_idx >= argv.len {
         out_line("Kwork v0.3.0 (Pure K Kar Engine + KGPUI v1.0.0)");
         out_line("Usage:");
-        out_line("  kwrok --cli status");
-        out_line("  kwrok --cli providers");
-        out_line("  kwrok --cli worktree list");
-        out_line("  kwrok --cli worktree create <name> [prompt]");
-        out_line("  kwrok --cli serve [port]");
+        out_line("  kwrok --cli status [--json]");
+        out_line("  kwrok --cli providers [--json]");
+        out_line("  kwrok --cli adapters");
+        out_line("  kwrok --cli skills list");
+        out_line("  kwrok --cli mcp list | call <server> <tool> [json_args]");
+        out_line("  kwrok --cli worktree list | create <name> [prompt] | merge <branch> [--squash|--cherry-pick] [--cleanup]");
+        out_line("  kwrok --cli chat list | search <query> | rollback <chat_id> <turn> | fork <chat_id> <turn>");
+        out_line("  kwrok --cli orch create <objective> | spawn <run_id> <role> <prompt> | status [run_id] | collect <run_id> | cancel <run_id>");
+        out_line("  kwrok --cli github issues | prs | pr-comments <num> | pr-create <title> [base]");
+        out_line("  kwrok --cli linear issues");
+        out_line("  kwrok --cli automation list | tick | install-launchd [secs] | uninstall-launchd");
+        out_line("  kwrok --cli pty list | daemon <id> [cwd] | attach <id> | send <id> <text> | kill <id>");
+        out_line("  kwrok --cli serve [port] [--lan]");
         out_line("  kwrok --smoke");
         out_line("  kwrok --screenshot <scene> <out.png> [width height]");
         return 0;
     }
 
-    let cmd = str(argv[start_idx]);
-    let arg1: u8[>..] = if start_idx + 1 < argv.len { str(argv[start_idx + 1]) } else { str("") };
-    let arg2: u8[>..] = if start_idx + 2 < argv.len { str(argv[start_idx + 2]) } else { str("") };
-    let arg3: u8[>..] = if start_idx + 3 < argv.len { str(argv[start_idx + 3]) } else { str("") };
+    let cmd = cli_arg(argv, start_idx);
+    let arg1 = cli_arg(argv, start_idx + 1);
+    let arg2 = cli_arg(argv, start_idx + 2);
+    let arg3 = cli_arg(argv, start_idx + 3);
+    let arg4 = cli_arg(argv, start_idx + 4);
+
+    // PTY daemon & control operate without full workspace hydration for instant response
+    if str_eq(cmd, "pty") {
+        let sub = if arg1.len > 0 { arg1[..] } else { "list" };
+        if str_eq(sub, "list") {
+            var list: u8[>..] = [];
+            let n = pty_daemon_list(list);
+            if n == 0 { out_line("No active background PTY sessions."); }
+            else { write_stdout(list); }
+            return 0;
+        }
+        if str_eq(sub, "daemon") && arg2.len > 0 {
+            let idle = if arg4.len > 0 { parse_i64_prefix(arg4) } else { 0 };
+            return pty_daemon_serve(arg2, arg3, idle);
+        }
+        if (str_eq(sub, "attach") || str_eq(sub, "read") || str_eq(sub, "kill")) && arg2.len > 0 {
+            var resp: u8[>..] = [];
+            if pty_daemon_request(arg2, sub, "", resp) { write_stdout(resp); return 0; }
+            out_line("PTY session unavailable.");
+            return 1;
+        }
+        if str_eq(sub, "send") && arg2.len > 0 {
+            var resp: u8[>..] = [];
+            if pty_daemon_request(arg2, "send", arg3, resp) { write_stdout(resp); return 0; }
+            out_line("PTY send failed.");
+            return 1;
+        }
+        out_line(str("Unknown pty subcommand: ", sub));
+        return 1;
+    }
+
     var app = AppState { .. };
     init_editors();
     hydrate_real_workspace(app, 0, false);
+    let now_ms = time_ns() / 1000000;
+    let act_dir = str(active_worktree_dir(app));
 
     if str_eq(cmd, "status") {
+        if str_eq(arg1, "--json") {
+            var js: u8[>..] = [];
+            companion_build_state_json(app, js);
+            write_stdout(js);
+            return 0;
+        }
         out_line("Kwork v0.3.0 — Pure K Kar Engine + KGPUI Native Metal");
         out_line(str("  Kar Store: ", app.txt(app.kar_store_dir), " (", app.kar_total_chats, " chats)"));
         out_line(str("  Projects:  ", app.projects.len));
         out_line(str("  Worktrees: ", app.worktrees.len));
         out_line(str("  Sessions:  ", app.sessions.len));
+        out_line(str("  Inbox:     ", attention_inbox_count(app)));
+        out_line(str("  Skills:    ", app.skills.len));
+        out_line(str("  MCP Srvs:  ", app.mcp_servers.len));
+        out_line(str("  Orch Runs: ", app.orch_runs.len));
         out_line(str("  Changes:   ", app.diff_files.len));
         out_line(str("  Ports:     ", app.ports.len));
         return 0;
     }
 
     if str_eq(cmd, "providers") || str_eq(cmd, "agents") {
+        if str_eq(arg1, "--json") {
+            var js: u8[>..] = [];
+            js.append("{\"providers\":[");
+            for i in app.runtimes.len {
+                if i > 0 { js.push(','); }
+                js.append("{\"id\":"); format(js, app.runtimes[i].backend_id);
+                js.append(",\"name\":"); json::format_string(js, app.txt(app.runtimes[i].name));
+                js.append(",\"available\":"); json::format_bool(js, app.runtimes[i].available);
+                js.append(",\"detail\":"); json::format_string(js, app.txt(app.runtimes[i].detail));
+                js.push('}');
+            }
+            js.append("]}");
+            out_line(js);
+            return 0;
+        }
         out_line("Detected Real AI Providers & Local CLIs:");
         for rt in app.runtimes {
             out_line(str("  [", if rt.available { "READY" } else { "  -  " }, "] ", app.txt(rt.name), " — ", app.txt(rt.detail)));
@@ -56,8 +136,43 @@ fn run_cli(start_idx: i64) -> i32 {
         return 0;
     }
 
+    if str_eq(cmd, "adapters") {
+        for ad in app.cli_adapters {
+            out_line(str("  [", if ad.available { "READY" } else { "  -  " }, "] ", app.txt(ad.id),
+                         " (", app.txt(ad.name), ", ", cli_protocol_name(ad.protocol), ") ", app.txt(ad.resolved_path)));
+        }
+        return 0;
+    }
+
+    if str_eq(cmd, "skills") {
+        for sk in app.skills {
+            out_line(str("  [", if sk.scope == 0 { "project" } else { "global" }, "] ", app.txt(sk.name), " — ", app.txt(sk.desc)));
+        }
+        return 0;
+    }
+
+    if str_eq(cmd, "mcp") {
+        let sub = if arg1.len > 0 { arg1[..] } else { "list" };
+        if str_eq(sub, "list") {
+            for i in app.mcp_servers.len {
+                let _ = mcp_refresh_server_tools(app, i, act_dir);
+                let s = app.mcp_servers[i];
+                out_line(str("  ", app.txt(s.name), " [", if s.transport == 1 { "http" } else { "stdio" }, "] connected=", s.connected, " tools=", s.tool_count));
+            }
+            return 0;
+        }
+        if str_eq(sub, "call") && arg2.len > 0 && arg3.len > 0 {
+            var res: u8[>..] = [];
+            let ok = mcp_call_tool(app, arg2, arg3, arg4, act_dir, res);
+            out_line(res);
+            return if ok { 0 } else { 1 };
+        }
+        out_line(str("Unknown mcp subcommand: ", sub));
+        return 1;
+    }
+
     if str_eq(cmd, "worktree") {
-        let sub = if arg1.len > 0 { arg1 } else { "list" };
+        let sub = if arg1.len > 0 { arg1[..] } else { "list" };
         if str_eq(sub, "list") {
             for w in app.worktrees {
                 out_line(str("  [", w.id, "] ", app.txt(w.name), " (", app.txt(w.branch), ") primary=", w.is_primary, " changed=", w.changed_files, " path=", app.txt(w.path)));
@@ -65,31 +180,201 @@ fn run_cli(start_idx: i64) -> i32 {
             return 0;
         }
         if str_eq(sub, "create") {
-            let name = if arg2.len > 0 { arg2 } else { "cli-task" };
-            let id = git_create_worktree_real(app, 0, name, arg3, app.provider_cfg.active_backend, 0);
+            let name = if arg2.len > 0 { arg2[..] } else { "cli-task" };
+            let id = git_create_worktree_real(app, 0, name, arg3, app.provider_cfg.active_backend, now_ms);
             out_line(str("Created worktree id=", id, " name=", name));
             return if id > 0 { 0 } else { 1 };
+        }
+        if str_eq(sub, "merge") && arg2.len > 0 {
+            var target_id: i64 = -1;
+            for w in app.worktrees {
+                if str_eq(app.txt(w.branch), arg2) || str_eq(app.txt(w.name), arg2) { target_id = w.id; break; }
+            }
+            let mode = if str_eq(arg3, "--squash") || str_eq(arg4, "--squash") { WT_MERGE_SQUASH }
+                else if str_eq(arg3, "--cherry-pick") || str_eq(arg4, "--cherry-pick") { WT_MERGE_CHERRYPICK }
+                else { WT_MERGE_STANDARD };
+            let cleanup = str_eq(arg3, "--cleanup") || str_eq(arg4, "--cleanup");
+            var rep: u8[>..] = [];
+            let ok = worktree_merge_into_primary(app, target_id, mode, cleanup, now_ms, rep);
+            out_line(rep);
+            return if ok { 0 } else { 1 };
         }
         out_line(str("Unknown worktree subcommand: ", sub));
         return 1;
     }
 
+    if str_eq(cmd, "chat") {
+        let sub = if arg1.len > 0 { arg1[..] } else { "list" };
+        if str_eq(sub, "list") {
+            for s in app.sessions {
+                out_line(str("  [", s.id, "] ", app.txt(s.kar_chat_id), " turns=", s.kar_turns,
+                             " tokens=", s.tokens_in + s.tokens_out, " model=", app.txt(s.model), " title=", app.txt(s.title)));
+            }
+            return 0;
+        }
+        if str_eq(sub, "search") && arg2.len > 0 {
+            var hits: TranscriptHit[>..<] = [];
+            let n = search_kar_transcripts(app, app.txt(app.kar_store_dir), arg2, 30, hits);
+            out_line(str("Matched ", n, " Kar turn(s):"));
+            for h in hits {
+                out_line(str("  ", app.txt(h.chat_id), " #", h.turn, " [", app.txt(h.model), "] ", app.txt(h.snippet)));
+            }
+            return 0;
+        }
+        if str_eq(sub, "rollback") && arg2.len > 0 && arg3.len > 0 {
+            let turn = parse_i64_prefix(arg3);
+            var sha: u8[>..] = [];
+            let ok = kar_rollback_dual_track(app.txt(app.kar_store_dir), arg2, act_dir, turn, true, sha);
+            if ok {
+                let sha_note: u8[>..] = if sha.len > 0 { str(" (files -> ", sha[..min(7, sha.len)], ")") } else { str("") };
+                out_line(str("Rolled back ", arg2, " to turn ", turn, sha_note));
+            } else {
+                out_line("Rollback failed");
+            }
+            return if ok { 0 } else { 1 };
+        }
+        if str_eq(sub, "fork") && arg2.len > 0 {
+            let turn = if arg3.len > 0 { parse_i64_prefix(arg3) } else { 0 };
+            var new_cid: u8[>..] = [];
+            let ok = kar_clone_chat_history(app.txt(app.kar_store_dir), arg2, turn, act_dir,
+                backend_name(app.provider_cfg.active_backend), "", app.txt(app.provider_cfg.active_model), new_cid);
+            if ok { out_line(str("Forked ", arg2, "@", turn, " -> ", new_cid)); }
+            else { out_line("Fork failed"); }
+            return if ok { 0 } else { 1 };
+        }
+        out_line(str("Unknown chat subcommand: ", sub));
+        return 1;
+    }
+
+    if str_eq(cmd, "orch") {
+        let sub = if arg1.len > 0 { arg1[..] } else { "status" };
+        if str_eq(sub, "create") && arg2.len > 0 {
+            let rid = orch_create_run(app, app.active_project_id, app.active_worktree_id, -1, arg2, now_ms);
+            out_line(str("{\"run_id\":", rid, "}"));
+            return if rid > 0 { 0 } else { 1 };
+        }
+        if str_eq(sub, "spawn") && arg2.len > 0 && arg4.len > 0 {
+            let rid = parse_i64_prefix(arg2);
+            var wid: i64 = -1;
+            let ok = orch_spawn_worker(app, rid, arg3, arg4, app.provider_cfg.active_backend, app.txt(app.provider_cfg.active_model), now_ms, wid);
+            out_line(str("{\"ok\":", if ok { "true" } else { "false" }, ",\"worker_id\":", wid, "}"));
+            return if ok { 0 } else { 1 };
+        }
+        if str_eq(sub, "status") {
+            let rid = if arg2.len > 0 { parse_i64_prefix(arg2) } else { -1 };
+            var js: u8[>..] = [];
+            orch_format_json(app, rid, js);
+            write_stdout(js);
+            return 0;
+        }
+        if str_eq(sub, "collect") && arg2.len > 0 {
+            var rep: u8[>..] = [];
+            orch_collect_report(app, parse_i64_prefix(arg2), rep);
+            write_stdout(rep);
+            return 0;
+        }
+        if str_eq(sub, "cancel") && arg2.len > 0 {
+            let ok = orch_cancel_run(app, parse_i64_prefix(arg2), now_ms);
+            out_line(if ok { "{\"ok\":true}" } else { "{\"ok\":false}" });
+            return if ok { 0 } else { 1 };
+        }
+        out_line(str("Unknown orch subcommand: ", sub));
+        return 1;
+    }
+
+    if str_eq(cmd, "github") {
+        let sub = if arg1.len > 0 { arg1[..] } else { "issues" };
+        var ferr: u8[>..] = [];
+        if str_eq(sub, "issues") || str_eq(sub, "prs") {
+            app.forge_items.clear();
+            let n = forge_fetch_github(app, act_dir, str_eq(sub, "prs"), ferr);
+            if n < 0 { out_line(ferr); return 1; }
+            for it in app.forge_items {
+                out_line(str("  ", app.txt(it.key), " [", app.txt(it.state), "] ", app.txt(it.title), " (branch=", app.txt(it.branch), ")"));
+            }
+            return 0;
+        }
+        if str_eq(sub, "pr-comments") && arg2.len > 0 {
+            let n = forge_fetch_pr_comments(app, act_dir, parse_i64_prefix(arg2), ferr);
+            if n < 0 { out_line(ferr); return 1; }
+            out_line(str("Imported ", n, " PR review comment(s) into local review notes."));
+            return 0;
+        }
+        if str_eq(sub, "pr-create") && arg2.len > 0 {
+            var url: u8[>..] = [];
+            if forge_create_pr(app, act_dir, arg2, "", arg3, url, ferr) { out_line(url); return 0; }
+            out_line(ferr);
+            return 1;
+        }
+        out_line(str("Unknown github subcommand: ", sub));
+        return 1;
+    }
+
+    if str_eq(cmd, "linear") {
+        var ferr: u8[>..] = [];
+        app.forge_items.clear();
+        let n = forge_fetch_linear(app, ferr);
+        if n < 0 { out_line(ferr); return 1; }
+        for it in app.forge_items {
+            out_line(str("  ", app.txt(it.key), " [", app.txt(it.state), "] ", app.txt(it.title), " (branch=", app.txt(it.branch), ")"));
+        }
+        return 0;
+    }
+
+    if str_eq(cmd, "automation") {
+        let sub = if arg1.len > 0 { arg1[..] } else { "list" };
+        let _ = load_automations(app, kwrok_projects_path_sibling("automations.json"));
+        if str_eq(sub, "list") {
+            out_line(str("Scheduled automations: ", app.flows.len, " · Event rules: ", app.event_rules.len));
+            for f in app.flows {
+                out_line(str("  [sched] ", app.txt(f.name), " enabled=", f.enabled, " dir=", app.txt(f.dir)));
+            }
+            for r in app.event_rules {
+                out_line(str("  [event:", event_trigger_name(r.trigger), "] ", app.txt(r.name), " enabled=", r.enabled, " fires=", r.fire_count));
+            }
+            return 0;
+        }
+        if str_eq(sub, "tick") {
+            let _ = poll_automations(app, now_ms, time_ns() / 1000000000);
+            let fired = poll_event_rules(app, now_ms);
+            out_line(str("Automation tick complete. Event rules fired: ", fired));
+            return 0;
+        }
+        if str_eq(sub, "install-launchd") {
+            let iv = if arg2.len > 0 { parse_i64_prefix(arg2) } else { 60 };
+            var plist: u8[>..] = [];
+            let ok = install_launchd_agent(argv[0], iv, false, plist);
+            if ok { out_line(str("Installed LaunchAgent plist: ", plist)); }
+            else { out_line("Failed to install LaunchAgent"); }
+            return if ok { 0 } else { 1 };
+        }
+        if str_eq(sub, "uninstall-launchd") {
+            let ok = uninstall_launchd_agent(false);
+            out_line(if ok { "Removed LaunchAgent plist." } else { "Failed to remove LaunchAgent." });
+            return if ok { 0 } else { 1 };
+        }
+        out_line(str("Unknown automation subcommand: ", sub));
+        return 1;
+    }
+
     if str_eq(cmd, "serve") {
-        if arg1.len > 0 {
+        if arg1.len > 0 && !str_eq(arg1, "--lan") {
             let port = parse_i64_prefix(arg1);
             if port > 0 && port < 65536 { app.companion_port = port; }
         }
-        companion_toggle(app, 0);
+        if str_eq(arg1, "--lan") || str_eq(arg2, "--lan") { app.companion_lan_mode = true; }
+        companion_toggle(app, now_ms);
         if !app.companion_running {
             out_line(str("Failed to start companion server on port ", app.companion_port));
             return 1;
         }
-        out_line(str("Kwork Mobile Companion listening on ", app.txt(app.companion_url)));
+        out_line(str("Kwork Mobile Companion listening: ", app.txt(app.companion_web_url)));
+        out_line(str("Status endpoint: ", app.txt(app.companion_url)));
         for _ in 0..200 {
             companion_poll_once(app);
             sleep_ms(25);
         }
-        companion_toggle(app, 0);
+        companion_toggle(app, now_ms);
         return 0;
     }
 

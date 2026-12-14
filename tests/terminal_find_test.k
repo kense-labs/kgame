@@ -38,13 +38,13 @@ fn mount() {
         // center group so terminal shell splits get the full viewport width.
         app.split_layout=kwrok::SplitLayout.Single;
         let g=app.focused_group;
-        let content_h=app.viewport_h-kwrok::TABBAR_H-kwrok::STATUS_BAR_H;
+        let content_h=app.viewport_h-kwrok::HEADER_H;
         kwrok::prepare_terminals(app,tree);
         app.plan.count=0;
         app.plan.frames[g]=kgpui::Rect {0,0,app.viewport_w,content_h+kwrok::TABBAR_H};
         kwrok::reset_frame_uids();
         kwrok::paint_clear();
-        let idx=kwrok::find_tab_idx(app,app.active_tab_g0);
+        let idx=kwrok::apps_find_tab_of_kind(app,kwrok::PaneKind.Terminal);
         let vp=kgpui::Rect {0,0,app.viewport_w,content_h};
         check(els.render_elements(tree,host.state,vp) { u =>
             let root=u.child(-1,kgpui::div(1).size_full().relative().flex_col());
@@ -233,7 +233,7 @@ fn main() {
     app.viewport_w=1060;
     app.viewport_h=510;
     app.sidebar_open=false;
-    app.right_sidebar_open=false;
+    app.apps_panel_open=false;
     app.run_shells=false;
     app.split_layout=kwrok::SplitLayout.Single;
     app.worktrees.push(kwrok::WorktreeInfo {id:7,project_id:1,..});

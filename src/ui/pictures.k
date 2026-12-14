@@ -15,7 +15,7 @@ fn scrub_picture(app:AppState&,x:f32) {
 }
 fn start_picture_drag(app:AppState&,tree:kgpui::Tree&,x:f32,y:f32,clicks:i64) -> bool {
     if app.review.picture_mode==0 || app.create_modal_open || app.floating_terminal_open || app.review.options>=0 ||
-       app.top_view!=TopView.Workspace || app.context_tab>=0 { return false; }
+       app.top_view!=TopView.Workspace { return false; }
     for g in 0..PANE_LIMIT {
         for n in app.parts.len {
             let id=picture_node(g,n);

@@ -9,22 +9,17 @@ import std;
 
 let ACT_MENU_NOOP: i64             = 99;
 let ACT_NAV_WORKSPACE: i64         = 100;
-let ACT_NAV_WORKTREES: i64         = 101;
-let ACT_NAV_TASKS: i64             = 102;
 let ACT_NAV_AUTOMATIONS: i64       = 103;
-let ACT_NAV_MOBILE: i64            = 104;
 let ACT_NAV_SETTINGS: i64          = 105;
 let ACT_NAV_HELP: i64              = 106;
 let ACT_WT_BACK: i64               = 107;
 let ACT_WT_FORWARD: i64            = 108;
-let ACT_REVEAL_CURRENT: i64        = 109;
 
 let ACT_TOGGLE_SIDEBAR: i64        = 110;
 let ACT_TOGGLE_RIGHT: i64          = 111;
 let ACT_TOGGLE_THEME: i64          = 113;
 let ACT_TOGGLE_LANG: i64           = 114;
 let ACT_TOGGLE_REDUCED_MOTION: i64 = 115;
-let ACT_TOGGLE_STATUS_BAR: i64     = 116;
 
 let ACT_OPEN_FOLDER: i64           = 118;
 let ACT_OPEN_CREATE_MODAL: i64     = 120;
@@ -37,7 +32,6 @@ let ACT_CLOSE_POPOVERS: i64        = 125;
 let ACT_SPLIT_SINGLE: i64          = 130;
 let ACT_SPLIT_H: i64               = 131;
 let ACT_SPLIT_V: i64               = 132;
-let ACT_SPLIT_TRIPLE: i64          = 133;
 
 let ACT_FOCUS_ED_BASE: i64         = 200; // + ED_*
 
@@ -72,7 +66,6 @@ let ACT_QUICK_SLASH_BASE: i64      = 260; // + 0..2
 
 let DIFF_PAGE_SIZE: i64 = 160;
 let ACT_COPY_STATUS_URL: i64 = 393;
-let ACT_TASK_SECTION: i64 = 394;
 let ACT_INSPECT_PREV: i64 = 390;
 let ACT_INSPECT_NEXT: i64 = 391;
 let ACT_FILES_REFRESH: i64 = 392;
@@ -98,10 +91,7 @@ let ACT_CREATE_TOGGLE_ADV: i64     = 297;
 let ACT_CREATE_TOGGLE_MORE: i64    = 298;
 let ACT_CREATE_CYCLE_AGENT: i64    = 299;
 
-let ACT_RIGHT_TAB_BASE: i64        = 300; // + 0..3
-let ACT_SETTINGS_SEC_BASE: i64     = 320; // + 0..5
-let ACT_OPEN_TAB_MENU_BASE: i64    = 2100;
-let ACT_CREATE_TAB_KIND_BASE: i64  = 350; // + 0..4
+let ACT_SETTINGS_SEC_BASE: i64     = 320; // + 0..7
 let ACT_FOCUS_GROUP_BASE: i64      = 2200;
 
 // Domain IDs are shared and monotonic. Reserve disjoint ranges even after long chats.
@@ -124,6 +114,8 @@ let ACT_SEARCH_HIT_BASE: i64 = 16000000;
 let ACT_PALETTE_EXEC_BASE: i64 = 17000000;
 let ACT_STOP_SESSION_BASE: i64 = 21000000;
 let ACT_STOP_TASK_BASE:i64=22000000;
+let ACT_APPROVE_ALWAYS_BASE:i64=18000000;
+let ACT_CHAT_SCROLL_END:i64=4280; // + group
 
 fn active_worktree_dir(app: AppState&) -> const u8[:] {
     let widx = find_worktree_idx(app, app.active_worktree_id);
@@ -192,16 +184,14 @@ fn close_popovers(app: AppState&) {
     if term_menu.key!=0 { close_terminal_menu(); }
     if grok_pop_open() { grok_pop_hide(app,app.motion.now_ms); }
     if mention_menu.open { mention_close(app,app.motion.now_ms); }
+    if slash_menu.open { slash_close(app,app.motion.now_ms); }
     if composer_menu.open { composer_menu_close(app); }
     app.flow.menu=0;
     if app.model_menu_open {
         if app.active_editor_id==ED_MODEL_FILTER { app.active_editor_id=app.model_menu.previous; }
         if app.text_drag.id==ED_MODEL_FILTER { app.text_drag.id=ED_NONE; }
     }
-    if app.create_tab_menu_open && app.palette_open && app.picker==Picker.NewTab { picker_close(app); }
     app.review.options= -1;
-    app.context_tab=-1;
-    app.create_tab_menu_open = false;
     app.permission_menu_open = false;
     app.permission_from_plan=false;
     app.model_menu_open = false;
@@ -246,7 +236,6 @@ fn new_chat(app: AppState&, now_ms: i64, backend: i64 = -1) -> bool {
     app.top_view = TopView.Workspace;
     app.active_editor_id = ED_COMPOSER;
     app.pty_focused = false;
-    show_toast(app, tr(app.zh_locale, "已新建 Kar 持久化会话", "Created new persisted Kar chat"), false, now_ms);
     return true;
 }
 
@@ -374,8 +363,14 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         act = next;
     }
     if act>=1940 && act<1970 { return mention_action(app,act,now_ms); }
+    if act>=ACT_SLASH_ITEM && act<ACT_SLASH_ITEM+SLASH_TOTAL {
+        let next=slash_dispatch(app,act,now_ms);
+        if next<=0 { return next==0; }
+        act=next;
+    }
     if app.file_view.open { return attachment_view_action(app,act,now_ms); }
     if mention_menu.open && act!=ACT_FOCUS_ED_BASE+ED_COMPOSER { mention_close(app,now_ms); }
+    if slash_menu.open && act!=ACT_FOCUS_ED_BASE+ED_COMPOSER { slash_close(app,now_ms); }
     if talk.settings {
         return talk_menu_action(app,act,now_ms);
     }
@@ -424,7 +419,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         return true;
     }
     if act>=ACT_MOD_SUBMIT && act<1900 {
-        if app.top_view!=TopView.Settings || app.settings_section!=SettingsSection.Chat { return false; }
+        if app.top_view!=TopView.Settings || (app.settings_section!=SettingsSection.Chat && app.settings_section!=SettingsSection.Voice) { return false; }
         return chat_preference_action(app,act,now_ms);
     }
     if act>=MODEL_ROW && act<=MODEL_CONFIG { return model_action(app,act,now_ms); }
@@ -433,22 +428,8 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         close_popovers(app);
         return true;
     }
-    let menu=app.palette_open && app.picker==Picker.NewTab;
-    if menu {
-        if act==ACT_CLOSE_POPOVERS || act==ACT_CLOSE_MODALS { picker_close(app); return true; }
-        if act==ACT_FOCUS_ED_BASE+ED_SEARCH { return true; }
-        if act==ACT_TAB_CLEAR { editor_set(ED_SEARCH,""); picker_refresh(app); return true; }
-        if act>=ACT_TAB_CUSTOMIZE && act<=ACT_TAB_DEFAULTS { return change_tab_choice(app,act); }
-        if act>=ACT_SPLIT_RIGHT && act<=ACT_JOIN_PANE {
-            picker_close(app);
-            return pane_command(app,app.create_tab_group,act,now_ms);
-        }
-        if act>=ACT_CREATE_TAB_KIND_BASE && act<ACT_CREATE_TAB_KIND_BASE+5 { picker_close(app); }
-        if act>=ACT_OPEN_TAB_MENU_BASE && act<ACT_OPEN_TAB_MENU_BASE+PANE_LIMIT {
-            picker_close(app);
-            if act-ACT_OPEN_TAB_MENU_BASE==app.create_tab_group { return true; }
-        }
-        if app.tab_customize && act>=ACT_PICK_ROW && act<ACT_PICK_ROW+20 { return false; }
+    if app.palette_open && act >= ACT_PALETTE_TAB_BASE && act < ACT_PALETTE_TAB_BASE + 3 {
+        return apps_panel_dispatch(app, act, now_ms);
     }
     if act >= ACT_PICK_ROW && act < ACT_PICK_ROW + 20 {
         let idx = picker_start(app) + act - ACT_PICK_ROW;
@@ -456,36 +437,13 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         act = app.pick_rows[idx].action;
         picker_close(app);
         if app.picker==Picker.ReviewRecipient { return deliver_review(app,act,now_ms); }
-        if menu {
-            if app.active_worktree_id!=app.index_owner { return true; }
-            let group=app.create_tab_group;
-            if !group_visible(compute_effective_layout(app),group) { return true; }
-            if act==ACT_TAB_TARGET { return web_new(app,group,ed_search.text,now_ms); }
-            if act>=ACT_TAB_HISTORY && act<ACT_TAB_HISTORY+app.pick_history.len {
-                let link=app.pick_history[act-ACT_TAB_HISTORY];
-                if link.owner!=app.active_worktree_id { return true; }
-                return web_new(app,group,app.txt(link.url),now_ms);
-            }
-            if act>=ACT_SELECT_TAB_BASE && act<ACT_CLOSE_TAB_BASE {
-                let index=find_tab_idx(app,act-ACT_SELECT_TAB_BASE);
-                if index<0 || app.tabs[index].worktree_id!=app.active_worktree_id { return true; }
-                let tab=app.tabs[index];
-                if tab.kind==PaneKind.Editor && app.pick_line>0 && tab.file_idx>=0 && tab.file_idx<app.documents.len {
-                    return open_document(app,app.txt(app.documents[tab.file_idx].path),app.pick_line,app.pick_column,now_ms);
-                }
-            }
-            if (act>=ACT_INDEX_FILE && act<ACT_STOP_SESSION_BASE) || (act>=ACT_PANE_AGENT && act<ACT_PANE_AGENT+8) {
-                app.focused_group=group;
-                restore_workspace_focus(app,now_ms);
-            }
-        }
         if act == ACT_OPEN_CREATE_MODAL && app.picker == Picker.Jump { initial_name.append(trim_slice(ed_search.text)); }
-        if act >= ACT_SETTINGS_SEC_BASE && act < ACT_SETTINGS_SEC_BASE + 6 {
+        if act >= ACT_SETTINGS_SEC_BASE && act < ACT_SETTINGS_SEC_BASE + 8 {
             app.top_view = TopView.Settings;
             app.active_editor_id = ED_NONE;
             app.pty_focused = false;
         }
-        if act >= ACT_SPLIT_SINGLE && act <= ACT_SPLIT_TRIPLE { app.top_view = TopView.Workspace; }
+        if act >= ACT_SPLIT_SINGLE && act <= ACT_SPLIT_V { app.top_view = TopView.Workspace; }
         if act>=ACT_INDEX_FILE && act<ACT_STOP_SESSION_BASE {
             let fi = act - ACT_INDEX_FILE;
             if fi >= app.index_files.len || app.index_owner != app.active_worktree_id { return true; }
@@ -535,8 +493,133 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
     if act == ACT_CLOSE_MODALS && app.palette_open { picker_close(app); return true; }
     if app.palette_open && act != ACT_FOCUS_ED_BASE + ED_SEARCH && act != ACT_MENU_NOOP { return false; }
     if act <= 0 || act == ACT_MENU_NOOP { return false; }
-    if act>=SET_APPEARANCE && act<SET_LIMIT { return settings_action(app,act,now_ms); }
-    if act>=CHAT_CONTENT_BASE && act<CHAT_CONTENT_END { return chat_content_action(app,act,now_ms); }
+    if act >= ACT_APPS_TOGGLE && act < ACT_APPS_END {
+        if act == ACT_FORK_CHAT {
+            let src_sid = active_session_id(app);
+            let src_idx = find_session_idx(app, src_sid);
+            if src_idx < 0 { return false; }
+            if app.sessions[src_idx].kar_chat_id.len > 0 && app.sessions[src_idx].kar_turns > 0 {
+                var new_sid: i64 = -1;
+                if kar_fork_chat_to_worktree(app, src_sid, app.sessions[src_idx].kar_turns, chat_backend(app, src_sid), "", now_ms, new_sid) {
+                    return true;
+                }
+            }
+            let src_title = str(app.txt(app.sessions[src_idx].title));
+            let b = chat_backend(app, src_sid);
+            let before = app.sessions.len;
+            let _ = new_chat(app, now_ms, b);
+            if app.sessions.len > before {
+                let dst_idx = app.sessions.len - 1;
+                let dst_sid = app.sessions[dst_idx].id;
+                let fork_title = str(src_title, tr(app.zh_locale, " (分支)", " (Fork)"));
+                let sp = app.put_txt(fork_title);
+                app.sessions[dst_idx].title = sp;
+                app.sessions[dst_idx].custom_title = true;
+                for ti in app.tabs.len {
+                    if app.tabs[ti].kind == PaneKind.Chat && app.tabs[ti].session_id == dst_sid {
+                        app.tabs[ti].title = sp;
+                    }
+                }
+                let orig_n = app.messages.len;
+                for mi in 0..orig_n {
+                    let m = app.messages[mi];
+                    if m.session_id == src_sid {
+                        var copy = m;
+                        copy.id = alloc_id(app);
+                        copy.session_id = dst_sid;
+                        copy.kar_turn = 0;
+                        app.messages.push(copy);
+                    }
+                }
+                show_toast(app, tr(app.zh_locale, "已创建分支对话", "Forked chat"), false, now_ms);
+            }
+            return true;
+        }
+        return apps_panel_dispatch(app, act, now_ms);
+    }
+    if act >= ACT_FOCUS_CUSTOMIZE_RULES && act < ACT_CUSTOMIZE_END {
+        let next = customize_dispatch(app, act, now_ms);
+        if next <= 0 { return next == 0; }
+        act = next;
+    }
+    if act >= ACT_COMPANION_LAN && act < ACT_KAR_ACTIONS_END {
+        if act == ACT_COMPANION_LAN {
+            app.companion_lan_mode = !app.companion_lan_mode;
+            if app.companion_running {
+                companion_toggle(app, now_ms);
+                companion_toggle(app, now_ms);
+            }
+            return true;
+        }
+        if act == ACT_COMPANION_ROTATE {
+            companion_rotate_token(app, now_ms);
+            return true;
+        }
+        if act == ACT_COPY_WEB_COMPANION_URL && app.companion_running {
+            var url = str(app.txt(app.companion_web_url));
+            let ok = desktop::exchange_clipboard(true, url);
+            show_toast(app, if ok { tr(app.zh_locale, "已复制移动端伴侣链接", "Mobile companion URL copied") }
+                       else { tr(app.zh_locale, "复制失败", "Could not copy URL") }, !ok, now_ms);
+            return true;
+        }
+        if act == ACT_INBOX_JUMP_TOP {
+            var items: InboxItem[>..<] = [];
+            collect_attention_inbox(app, items);
+            if items.len > 0 {
+                if items[0].kind == InboxKind.AutomationFail {
+                    app.top_view = TopView.Automations;
+                    return true;
+                }
+                return inbox_jump_to(app, items[0].session_id, now_ms);
+            }
+            return false;
+        }
+        if act == ACT_KAR_REFRESH {
+            let dir = str(active_worktree_dir(app));
+            discover_skills(app, dir);
+            load_mcp_configs(app, dir);
+            for mi in app.mcp_servers.len { let _ = mcp_refresh_server_tools(app, mi, dir); }
+            load_cli_adapters(app);
+            load_event_rules(app);
+            show_toast(app, tr(app.zh_locale, "已刷新技能、MCP 与适配器", "Refreshed skills, MCP servers, and adapters"), false, now_ms);
+            return true;
+        }
+        if act >= ACT_CUSTOMIZE_TRY_EXTRA_BASE && act < ACT_CUSTOMIZE_TRY_EXTRA_BASE + 16 {
+            let slot = 11 + (act - ACT_CUSTOMIZE_TRY_EXTRA_BASE);
+            if slot < SLASH_TOTAL {
+                app.top_view = TopView.Workspace;
+                let cmd = slash_cmd_name(slot);
+                let fill = if slash_needs_arg(slot) { str(cmd, " ") } else { str(cmd) };
+                editor_set(ED_COMPOSER, fill);
+                app.active_editor_id = ED_COMPOSER;
+                app.pty_focused = false;
+                return true;
+            }
+        }
+        if act >= ACT_KAR_LOAD_SKILL_BASE && act < ACT_KAR_LOAD_SKILL_BASE + 32 {
+            let si = act - ACT_KAR_LOAD_SKILL_BASE;
+            if si >= 0 && si < app.skills.len {
+                let sname = str(app.txt(app.skills[si].name));
+                app.top_view = TopView.Workspace;
+                editor_set(ED_COMPOSER, str("/skill ", sname));
+                app.active_editor_id = ED_COMPOSER;
+                app.pty_focused = false;
+                return true;
+            }
+        }
+        return false;
+    }
+    if act>=SET_GENERAL && act<SET_LIMIT { return settings_action(app,act,now_ms); }
+    if act>=CHAT_CONTENT_BASE && act<CHAT_CONTENT_END {
+        chat_retry_pending_send=false;
+        let ok=chat_content_action(app,act,now_ms);
+        if ok && chat_retry_pending_send {
+            chat_retry_pending_send=false;
+            act=ACT_SEND_CHAT;
+        } else {
+            return ok;
+        }
+    }
     if terminal_tool_handles(app,act) { return terminal_tool_action(app,act,now_ms); }
     if act>=FLOW_NEW && act<FLOW_DETAIL+FLOW_LIMIT { return flow_action(app,act,now_ms); }
 
@@ -546,44 +629,40 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
     }
     if act==ACT_WEB_NEW_TAB && current_web(app)<0 { act=ACT_NEW_TERMINAL; }
     if act==ACT_WEB_RELOAD && current_web(app)<0 { act=ACT_GIT_REFRESH; }
-    if (act>=ACT_WEB_DESIGN && act<ACT_WEB_DESIGN+PANE_LIMIT*100) ||
-       (act>=ACT_BROWSER && act<=ACT_WEB_REFRESH_PORTS) || (act>=ACT_WEB_CONTROLS && act<ACT_WEB_CONTROLS+160*PANE_LIMIT) ||
-       (act>=ACT_WEB_PORT && act<ACT_WEB_PORT+65536) { return web_action(app,act,now_ms); }
-    if act==ACT_CONTEXT_CLOSE {
-        let idx=find_tab_idx(app,app.context_tab);
-        close_popovers(app);
-        if idx<0 || app.tabs[idx].worktree_id!=app.active_worktree_id { return true; }
-        act=ACT_CLOSE_TAB_BASE+app.tabs[idx].id;
+    if act==ACT_BROWSER || act==ACT_BROWSER_RIGHT {
+        app.top_view = TopView.Workspace;
+        apps_open_tab(app, AppsTab.Browser, now_ms);
+        return true;
     }
-    if act>=ACT_PIN_TAB && act<ACT_CONTEXT_CLOSE { return tab_context_action(app,act,now_ms); }
+    if (act>=ACT_WEB_DESIGN && act<ACT_WEB_DESIGN+PANE_LIMIT*100) ||
+       (act>=ACT_BROWSER && act<=ACT_WEB_REFRESH_PORTS) || (act>=ACT_WEB_CONTROLS && act<ACT_WEB_CONTROLS+176*PANE_LIMIT) ||
+       (act>=ACT_WEB_PORT && act<ACT_WEB_PORT+65536) { return web_action(app,act,now_ms); }
     if act==ACT_CLOSE_EDITORS { return close_worktree_editors(app,now_ms); }
     if act==ACT_RESTORE_NESTED { return restore_nested(app,now_ms); }
     if act>=ACT_PANE_AGENT && act<ACT_PANE_AGENT+8 { return new_chat(app,now_ms,act-ACT_PANE_AGENT); }
     if (act>=REVIEW_ALL && act<=REVIEW_LAST) || (act>=REVIEW_ACTION && act<REVIEW_ACTION+REVIEW_GROUP*PANE_LIMIT) {
-        return handle_review(app,act,now_ms);
+        let ok = handle_review(app,act,now_ms);
+        if ok && act == REVIEW_ALL { apps_open_tab(app, AppsTab.Changes, now_ms); }
+        return ok;
     }
     if act>=ACT_SPLIT_RIGHT && act<=ACT_JOIN_PANE {
-        return pane_command(app,if app.create_tab_menu_open { app.create_tab_group } else { app.focused_group },act,now_ms);
-    }
-    if act>=ACT_SEARCH_PANE && act<ACT_SEARCH_PANE+PANE_LIMIT {
-        app.focused_group=act-ACT_SEARCH_PANE;
-        restore_workspace_focus(app,now_ms);
-        picker_open(app,Picker.Pane);
-        return true;
+        return pane_command(app, app.focused_group, act, now_ms);
     }
     if act >= ACT_FIND && act<=ACT_FIND_EXPAND { return find_action(app,act,now_ms); }
     if act >= ACT_AUTO_SAVE && act <= ACT_DISK_RECHECK { return disk_action(app,act,now_ms); }
     if act >= ACT_TAB_NEXT && act <= ACT_TAB_RECENT { return cycle_tab(app,act,now_ms); }
-    if act >= ACT_EMPTY_CHAT && act < ACT_EMPTY_CHAT+PANE_LIMIT {
-        app.focused_group = act-ACT_EMPTY_CHAT;
-        return new_chat(app,now_ms);
-    }
     if act>=ACT_SELECT_SHELL && act<ACT_SELECT_SHELL+1000000 { return select_shell(app,act-ACT_SELECT_SHELL,now_ms); }
     if act==ACT_CLOSE_CURRENT_TAB {
         if app.top_view!=TopView.Workspace || app.create_modal_open || app.floating_terminal_open { return false; }
-        let tid=active_tab_id_for_group(app,app.focused_group);
-        if tid<1 { return false; }
-        act=ACT_CLOSE_TAB_BASE+tid;
+        if app.apps_panel_open && app.apps_tab == AppsTab.Browser {
+            let wi = current_web(app);
+            if wi >= 0 { act = ACT_CLOSE_TAB_BASE + app.web_tabs[wi].tab; }
+        }
+        if act == ACT_CLOSE_CURRENT_TAB {
+            let tid=active_tab_id_for_group(app,app.focused_group);
+            if tid<1 { return false; }
+            act=ACT_CLOSE_TAB_BASE+tid;
+        }
     }
     if is_shell_action(act) {
         let g = ((act-ACT_TERM_PANE)/16)%(PANE_LIMIT+1);
@@ -594,31 +673,25 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         if g == PANE_LIMIT {
             if !app.floating_terminal_open { return false; }
         } else {
-            let tid = active_tab_id_for_group(app,g);
-            let idx = find_tab_idx(app,tid);
-            if idx < 0 || app.tabs[idx].kind != PaneKind.Terminal || !group_visible(compute_effective_layout(app),g) { return false; }
+            let ti = apps_find_tab_of_kind(app, PaneKind.Terminal);
+            if ti < 0 { return false; }
+            let tid = app.tabs[ti].id;
             let layout=terminal_layout(app,tid);
             if leaf>layout.tree.count { return false; }
-            if g!=app.focused_group || app.floating_terminal_open || app.terminal_editor_key!=layout.keys[leaf] || leaf!=layout.focus {
+            if app.floating_terminal_open || app.terminal_editor_key!=layout.keys[leaf] || leaf!=layout.focus {
                 if !focus_shell(app,tid,leaf,now_ms) { return false; }
             }
         }
         act = command;
     }
     if act>=ACT_TERM_RIGHT && act<=ACT_TERM_ZOOM {
-        if (act==ACT_TERM_RIGHT || act==ACT_TERM_DOWN) && app.context_tab>0 {
-            let tid=app.context_tab;
-            let ti=find_tab_idx(app,tid);
-            close_popovers(app);
-            if ti<0 || app.tabs[ti].kind!=PaneKind.Terminal || !select_tab(app,tid,now_ms) { return false; }
-        }
         return shell_command(app,act,now_ms);
     }
     if act == ACT_NEW_TERMINAL {
         if app.create_modal_open { return false; }
         app.top_view = TopView.Workspace;
-        let g = if group_visible(compute_effective_layout(app),app.focused_group) { app.focused_group } else { 0 };
-        return new_terminal(app,g,now_ms);
+        apps_open_tab(app, AppsTab.Terminal, now_ms);
+        return true;
     }
 
     // Top-level navigation
@@ -633,26 +706,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         let _ = select_tab(app,active_tab_id_for_group(app,app.focused_group),now_ms);
         return true;
     }
-    if act == ACT_NAV_TASKS || (act >= ACT_TASK_SECTION && act < ACT_TASK_SECTION+3) {
-        app.active_editor_id=ED_NONE;
-        app.pty_focused=false;
-        app.floating_terminal_open=false;
-        app.top_view = TopView.Tasks;
-        app.task_section = if act == ACT_NAV_TASKS { 1 } else { act-ACT_TASK_SECTION };
-        app.reset_changes_scroll = true;
-        close_popovers(app);
-        return true;
-    }
     if act == ACT_NAV_AUTOMATIONS { app.top_view = TopView.Automations; flow_reset(app); flow_clear_filter(app); close_popovers(app); return true; }
-    if act == ACT_NAV_WORKTREES {
-        close_popovers(app);
-        app.top_view=TopView.Worktrees;
-        app.reset_changes_scroll=true;
-        app.active_editor_id=ED_NONE;
-        app.pty_focused=false;
-        return true;
-    }
-    if act == ACT_NAV_MOBILE { app.top_view = TopView.Mobile; close_popovers(app); return true; }
     if act == ACT_NAV_SETTINGS {
         app.top_view = TopView.Settings;
         sync_provider_editors(app);
@@ -668,27 +722,10 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
     if act == ACT_WT_BACK || act == ACT_WT_FORWARD {
         return step_worktree_history(app,act==ACT_WT_FORWARD,now_ms);
     }
-    if act == ACT_REVEAL_CURRENT {
-        let wi=find_worktree_idx(app,app.active_worktree_id);
-        if wi<0 { return false; }
-        let pi=find_project_idx(app,app.worktrees[wi].project_id);
-        if pi<0 { return false; }
-        close_popovers(app);
-        app.top_view = TopView.Workspace;
-        app.projects[pi].collapsed=false;
-        app.sidebar_open=true;
-        if !app.sidebar_show_projects {
-            app.sidebar_show_projects=true;
-            let _=save_default_state(app);
-        }
-        app.sidebar_reveal=app.active_worktree_id;
-        restore_workspace_focus(app,now_ms);
-        return true;
-    }
 
     // Shell toggles
     if act == ACT_TOGGLE_SIDEBAR { app.sidebar_open = !app.sidebar_open; let _ = save_default_state(app); return true; }
-    if act == ACT_TOGGLE_RIGHT { app.right_sidebar_open = !app.right_sidebar_open; let _ = save_default_state(app); return true; }
+    if act == ACT_TOGGLE_RIGHT { return apps_panel_dispatch(app, ACT_APPS_TOGGLE, now_ms); }
     if act == ACT_TOGGLE_THEME {
         app.dark_mode = !app.dark_mode;
         macos_sync_appearance(app.dark_mode);
@@ -704,7 +741,6 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         return true;
     }
     if act == ACT_TOGGLE_REDUCED_MOTION { app.reduced_motion = !app.reduced_motion; let _ = save_default_state(app); return true; }
-    if act == ACT_TOGGLE_STATUS_BAR { app.show_status_bar = !app.show_status_bar; let _ = save_default_state(app); return true; }
 
     // Native macOS NSOpenPanel (`⌘O`)
     if act == ACT_OPEN_FOLDER {
@@ -726,7 +762,30 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         return true;
     }
 
-    if act == ACT_NEW_KAR_SESSION { return new_chat(app, now_ms); }
+    if act == ACT_NEW_KAR_SESSION {
+        if app.top_view == TopView.Workspace {
+            let tid = active_tab_id_for_group(app, app.focused_group);
+            let ti = find_tab_idx(app, tid);
+            if ti >= 0 && app.tabs[ti].kind == PaneKind.Chat {
+                let sid = app.tabs[ti].session_id;
+                let si = find_session_idx(app, sid);
+                if si >= 0 {
+                    let s = app.sessions[si];
+                    var has_msgs = false;
+                    for m in app.messages { if m.session_id == sid { has_msgs = true; break; } }
+                    let draft_len = if sid == app.composer_session { ed_composer.text.len } else { s.draft.len };
+                    if !has_msgs && draft_len == 0 && attachment_count(app, sid) == 0 && !s.planning && !s.multitask {
+                        close_popovers(app);
+                        bind_composer(app, sid);
+                        app.active_editor_id = ED_COMPOSER;
+                        app.pty_focused = false;
+                        return true;
+                    }
+                }
+            }
+        }
+        return new_chat(app, now_ms);
+    }
 
     // Overlays & modals
     if act == ACT_OPEN_CREATE_MODAL {
@@ -752,14 +811,14 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         return true;
     }
     if act == ACT_CLOSE_POPOVERS {
-        let had = app.review.options>=0 || app.context_tab>0 || app.create_tab_menu_open || app.permission_menu_open || app.model_menu_open;
+        let had = app.review.options>=0 || app.permission_menu_open || app.model_menu_open;
         close_popovers(app);
         return had;
     }
     if act == ACT_CLOSE_MODALS {
         if app.review.options>=0 { close_popovers(app); return true; }
         let overlay = app.create_modal_open || app.diff_annotating_line >= 0;
-        let had = overlay || app.context_tab>0 || app.create_tab_menu_open || app.permission_menu_open || app.model_menu_open;
+        let had = overlay || app.permission_menu_open || app.model_menu_open;
         if !had && app.floating_terminal_open {
             app.floating_terminal_open = false;
             restore_workspace_focus(app,now_ms);
@@ -796,8 +855,8 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         return true;
     }
 
-    // Keep the custom split tree while trying one of the four presets.
-    if act>=ACT_SPLIT_SINGLE && act<=ACT_SPLIT_TRIPLE && app.split_layout==SplitLayout.Nested {
+    // Keep the custom split tree while trying one of the presets.
+    if act>=ACT_SPLIT_SINGLE && act<=ACT_SPLIT_V && app.split_layout==SplitLayout.Nested {
         app.nested_focus=app.focused_group;
     }
     if act == ACT_SPLIT_SINGLE {
@@ -811,29 +870,15 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
     if act == ACT_SPLIT_H || act == ACT_SPLIT_V {
         app.split_layout = if act == ACT_SPLIT_H { SplitLayout.SplitHorizontal } else { SplitLayout.SplitVertical };
         if find_tab_idx(app, active_tab_id_for_group(app, 1)) < 0 {
-            let dir = str(active_worktree_dir(app));
             let sid = active_session_id(app);
-            let _ = ensure_pane_tab(app, 1, PaneKind.Terminal, str("zsh · ", path_basename(dir)), ProviderKind.Shell, sid, -1);
+            let si = find_session_idx(app, sid);
+            let prov = if si >= 0 { app.sessions[si].provider } else { ProviderKind.Anthropic };
+            let title = if si >= 0 { str(app.txt(app.sessions[si].title)) } else { str("Chat") };
+            let _ = ensure_pane_tab(app, 1, PaneKind.Chat, title, prov, sid, -1);
             app.focused_group = 0;
         }
         if app.focused_group>1 { app.focused_group=0; }
         restore_workspace_focus(app,now_ms);
-        return true;
-    }
-    if act == ACT_SPLIT_TRIPLE {
-        app.split_layout = SplitLayout.TripleOrca;
-        let dir = str(active_worktree_dir(app));
-        let sid = active_session_id(app);
-        if find_tab_idx(app, active_tab_id_for_group(app, 1)) < 0 {
-            let _ = ensure_pane_tab(app, 1, PaneKind.Terminal, str("zsh · ", path_basename(dir)), ProviderKind.Shell, sid, -1);
-        }
-        if find_tab_idx(app, active_tab_id_for_group(app, 2)) < 0 {
-            if !app.review.all && app.diff_files.len > 0 && app.parts.len == 0 {
-                let _ = git_load_diff_for_file(app, dir, app.active_diff_file);
-            }
-            let _ = ensure_pane_tab(app, 2, PaneKind.Diff, "Diff", ProviderKind.Anthropic, sid, app.active_diff_file);
-        }
-        let _ = select_tab(app,app.active_tab_g0,now_ms);
         return true;
     }
 
@@ -1031,9 +1076,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
     if act == ACT_DIFF_SAVE_NOTE { return save_review_note(app,now_ms); }
     if act==ACT_DIFF_SEND_ALL_NOTES { return choose_review_recipient(app,-1,now_ms); }
     if act == ACT_SAVE_CODE_FILE {
-        let idx = find_tab_idx(app,active_tab_id_for_group(app,app.focused_group));
-        if app.top_view != TopView.Workspace || idx < 0 || app.tabs[idx].kind != PaneKind.Editor ||
-            app.tabs[idx].file_idx != app.editor_doc || !app.editor_file_dirty { return false; }
+        if app.top_view != TopView.Workspace || app.editor_doc < 0 || !app.editor_file_dirty { return false; }
         let dir = str(active_worktree_dir(app));
         return save_active_code_file(app, dir, now_ms);
     }
@@ -1092,11 +1135,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
     }
     if act == ACT_INSPECT_PREV || act == ACT_INSPECT_NEXT {
         let step = if act == ACT_INSPECT_PREV { -1 } else { 1 };
-        if app.right_tab == RightTab.Files {
-            app.tree_page = clamp(app.tree_page+step,0,max(0,app.files.len-1)/CHANGE_PAGE_SIZE);
-        } else {
-            app.search_page = clamp(app.search_page+step,0,max(0,app.search_hits.len-1)/CHANGE_PAGE_SIZE);
-        }
+        app.tree_page = clamp(app.tree_page+step,0,max(0,app.files.len-1)/CHANGE_PAGE_SIZE);
         app.reset_changes_scroll = true;
         return true;
     }
@@ -1175,7 +1214,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         if app.sessions.len <= before { return true; }
         let sid = active_session_id(app);
         if sid > 0 {
-            let prompt = "Reply with exactly one concise line confirming the model name and that Kwork streaming works.";
+            let prompt = "Reply with exactly one concise line confirming the model name and that streaming works.";
             app.messages.push(ChatMsg {
                 id: alloc_id(app), session_id: sid, kar_turn: 0, kind: MsgKind.UserPrompt,
                 provider: backend_to_provider(b), title: app.put_txt("You (Connection Test)"),
@@ -1250,61 +1289,17 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         return true;
     }
 
-    // Right inspector tabs & Settings sections
-    if act >= ACT_RIGHT_TAB_BASE && act < ACT_RIGHT_TAB_BASE + 4 {
-        let idx = act - ACT_RIGHT_TAB_BASE;
-        app.reset_changes_scroll = true;
-        if app.active_editor_id == ED_GREP || app.active_editor_id == ED_COMMIT { app.active_editor_id = ED_NONE; }
-        if idx == 0 { app.right_tab = RightTab.Changes; }
-        else if idx == 1 { app.right_tab = RightTab.Files; }
-        else if idx == 2 { app.right_tab = RightTab.Search; app.active_editor_id = ED_GREP; app.pty_focused = false; }
-        else { app.right_tab = RightTab.Ports; scan_listening_ports(app); }
-        return true;
-    }
-    if act >= ACT_SETTINGS_SEC_BASE && act < ACT_SETTINGS_SEC_BASE + 6 {
+    // Settings sections
+    if act >= ACT_SETTINGS_SEC_BASE && act < ACT_SETTINGS_SEC_BASE + 8 {
         let idx = act - ACT_SETTINGS_SEC_BASE;
-        if idx == 0 { app.settings_section = SettingsSection.Providers; sync_provider_editors(app); }
+        if idx == 0 { app.settings_section = SettingsSection.General; }
         else if idx == 1 { app.settings_section = SettingsSection.Appearance; }
-        else if idx == 2 { app.settings_section = SettingsSection.Worktrees; }
-        else if idx == 3 { app.settings_section = SettingsSection.Terminal; }
-        else if idx == 4 { app.settings_section = SettingsSection.Shortcuts; }
-        else { app.settings_section = SettingsSection.Mobile; }
-        return true;
-    }
-
-    // Tab group `+` popover & pane tab creation
-    if act >= ACT_OPEN_TAB_MENU_BASE && act < ACT_OPEN_TAB_MENU_BASE + PANE_LIMIT {
-        let g = act - ACT_OPEN_TAB_MENU_BASE;
-        if !group_visible(compute_effective_layout(app),g) || app.create_modal_open || app.top_view!=TopView.Workspace { return false; }
-        app.create_tab_group=g;
-        picker_open(app,Picker.NewTab);
-        return true;
-    }
-    if act >= ACT_CREATE_TAB_KIND_BASE && act < ACT_CREATE_TAB_KIND_BASE + 5 {
-        let k = act - ACT_CREATE_TAB_KIND_BASE;
-        let g = app.create_tab_group;
-        if !group_visible(compute_effective_layout(app),g) { return false; }
-        let sid = active_session_id(app);
-        let dir = str(active_worktree_dir(app));
-        close_popovers(app);
-        app.top_view = TopView.Workspace;
-        if k == 0 {
-            app.focused_group = g;
-            return new_chat(app, now_ms);
-        } else if k == 4 {
-            return web_new(app,g,"",now_ms);
-        } else if k == 1 {
-            return new_terminal(app,g,now_ms);
-        } else if k == 2 {
-            git_refresh_changes(app, dir);
-            let _ = ensure_pane_tab(app, g, PaneKind.Diff, "Diff", ProviderKind.Anthropic, sid, app.active_diff_file);
-            app.active_editor_id = ED_NONE;
-            app.pty_focused = false;
-        } else {
-            let _ = select_tab(app,active_tab_id_for_group(app,g),now_ms);
-            app.focused_group = g;
-            picker_open(app, Picker.Files);
-        }
+        else if idx == 2 { app.settings_section = SettingsSection.Chat; }
+        else if idx == 3 { app.settings_section = SettingsSection.Providers; sync_provider_editors(app); }
+        else if idx == 4 { app.settings_section = SettingsSection.Voice; }
+        else if idx == 5 { app.settings_section = SettingsSection.Source; }
+        else if idx == 6 { app.settings_section = SettingsSection.Terminal; }
+        else { app.settings_section = SettingsSection.Shortcuts; }
         return true;
     }
     if act >= ACT_FOCUS_GROUP_BASE && act < ACT_FOCUS_GROUP_BASE + PANE_LIMIT {
@@ -1329,7 +1324,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
     if act >= ACT_REMOVE_WT_BASE && act < ACT_TOGGLE_PROJ_BASE {
         let wt_id = act - ACT_REMOVE_WT_BASE;
         let idx=find_worktree_idx(app,wt_id);
-        if idx<0 || app.worktrees[idx].is_primary || app.top_view!=TopView.Worktrees { return false; }
+        if idx<0 || app.worktrees[idx].is_primary { return false; }
         app.remove_target=wt_id;
         app.active_editor_id=ED_NONE;
         app.pty_focused=false;
@@ -1384,8 +1379,38 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         }
         return false;
     }
+    if act >= ACT_CHAT_SCROLL_END && act < ACT_CHAT_SCROLL_END + PANE_LIMIT {
+        let g = act - ACT_CHAT_SCROLL_END;
+        app.chat_scroll_to_end_mask |= 1 << g;
+        app.chat_off_bottom_mask &= ~(1 << g);
+        return true;
+    }
+    if act >= ACT_APPROVE_ALWAYS_BASE && act < ACT_APPROVE_ALWAYS_BASE + 1000000 {
+        let mid = act - ACT_APPROVE_ALWAYS_BASE;
+        if agent_loop_handle_approval(app, mid, true, true, now_ms) { return true; }
+        for i in app.messages.len {
+            if app.messages[i].id == mid && app.messages[i].kind == MsgKind.ToolApproval && app.messages[i].approval_state == 0 {
+                let si = find_session_idx(app, app.messages[i].session_id);
+                if si < 0 || app.sessions[si].worktree_id != app.active_worktree_id { return false; }
+                if local_permission(app.sessions[si]) == PermissionMode.PlanOnly {
+                    show_toast(app, tr(app.zh_locale, "仅规划模式下无法执行命令", "Cannot run commands in plan mode"), false, now_ms);
+                    return true;
+                }
+                app.sessions[si].permission = PermissionMode.FullAccess;
+                let _ = save_chat_preferences(app, si);
+                app.messages[i].approval_state = 1;
+                let cmd = str(app.txt(app.messages[i].approval_cmd));
+                let sid = app.messages[i].session_id;
+                let prov = app.messages[i].provider;
+                execute_shell_tool_now(app, sid, prov, cmd, str(active_worktree_dir(app)), now_ms);
+                return true;
+            }
+        }
+        return false;
+    }
     if act >= ACT_APPROVE_MSG_BASE && act < ACT_REJECT_MSG_BASE {
         let mid = act - ACT_APPROVE_MSG_BASE;
+        if agent_loop_handle_approval(app, mid, true, false, now_ms) { return true; }
         for i in app.messages.len {
             if app.messages[i].id == mid && app.messages[i].kind==MsgKind.ToolApproval && app.messages[i].approval_state == 0 {
                 let si=find_session_idx(app,app.messages[i].session_id);
@@ -1406,6 +1431,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
     }
     if act >= ACT_REJECT_MSG_BASE && act < ACT_DIFF_FILE_BASE {
         let mid = act - ACT_REJECT_MSG_BASE;
+        if agent_loop_handle_approval(app, mid, false, false, now_ms) { return true; }
         for i in app.messages.len {
             if app.messages[i].id == mid && app.messages[i].kind==MsgKind.ToolApproval && app.messages[i].approval_state == 0 {
                 app.messages[i].approval_state = 2;
@@ -1417,7 +1443,11 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         }
         return false;
     }
-    if act >= ACT_DIFF_FILE_BASE && act < ACT_DIFF_STAGE_BASE { return open_diff_file(app,act-ACT_DIFF_FILE_BASE); }
+    if act >= ACT_DIFF_FILE_BASE && act < ACT_DIFF_STAGE_BASE {
+        let ok = open_diff_file(app,act-ACT_DIFF_FILE_BASE);
+        if ok { apps_open_tab(app, AppsTab.Changes, now_ms); }
+        return ok;
+    }
     if act >= ACT_DIFF_STAGE_BASE && act < ACT_DIFF_NOTE_SEND_BASE {
         let idx = act - ACT_DIFF_STAGE_BASE;
         git_stage_toggle_file(app, str(active_worktree_dir(app)), idx, now_ms);
@@ -1430,6 +1460,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
     if act >= ACT_DIFF_NOTE_DEL_BASE && act < ACT_FILE_OPEN_BASE {
         let idx = act - ACT_DIFF_NOTE_DEL_BASE;
         remove_note_at(app.diff_notes, idx);
+        let _ = persist_review_notes(app);
         return true;
     }
     if act >= ACT_FILE_OPEN_BASE && act < ACT_SEARCH_HIT_BASE {

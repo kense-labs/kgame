@@ -73,25 +73,22 @@ fn menu_step(m:MenuMotion&,open:bool,now:i64,reduce:bool) -> bool {
 }
 
 struct MotionState {
-    project_tools: ButtonMotion=ButtonMotion {..},
     sidebar_w: kgpui::AnimatedValue = kgpui::AnimatedValue { .. },
     right_w: kgpui::AnimatedValue = kgpui::AnimatedValue { .. },
     split_ratio: kgpui::AnimatedValue = kgpui::AnimatedValue { .. },
     right_split_ratio: kgpui::AnimatedValue = kgpui::AnimatedValue { .. },
 
-    // Codex micro-interaction springs
-    dock_header:f32=36,
+    // Grok Build micro-interaction springs
+    dock_header:f32=44,
     dock_session: i64 = -1,
     dock: kgpui::AnimatedValue = kgpui::AnimatedValue { .. },
     cur_dock: f32 = 0,
     composer_height: kgpui::AnimatedValue = kgpui::AnimatedValue { .. },
-    cur_composer_height: f32 = 46.0,
+    cur_composer_height: f32 = 64.0,
     composer_focus: kgpui::AnimatedValue = kgpui::AnimatedValue { .. },
     composer_ready: kgpui::AnimatedValue = kgpui::AnimatedValue { .. },
     picture_mode: kgpui::AnimatedValue = kgpui::AnimatedValue { .. },
     cur_picture_mode:f32=0,
-    task_pos: kgpui::AnimatedValue = kgpui::AnimatedValue { .. },
-    cur_task_pos: f32 = 1.0,
     flow_pop:MenuMotion=MenuMotion {..}, cur_flow_pop:f32=0,
     cur_flow_kind:f32=0, cur_flow_cadence:f32=1,
     flow_kind:kgpui::AnimatedValue=kgpui::AnimatedValue {..},
@@ -100,13 +97,23 @@ struct MotionState {
     // A stable schedule ID keeps a deleted row from animating its successor.
     flow_switch_id:i64[64]=[0;64],
     flow_switch:ToggleMotion[64]=[ToggleMotion {..};64],
-    right_tab_pos: kgpui::AnimatedValue = kgpui::AnimatedValue { .. },
     create_from_pos: kgpui::AnimatedValue = kgpui::AnimatedValue { .. },
-    preferences:ToggleMotion[7]=[ToggleMotion {..};7],
-    tab_switches:ToggleMotion[5]=[ToggleMotion {..};5],
+    customize_tab_pos: kgpui::AnimatedValue = kgpui::AnimatedValue { .. },
+    cur_customize_tab_pos: f32 = 0.0,
+    flow_filter_pos: kgpui::AnimatedValue = kgpui::AnimatedValue { .. },
+    cur_flow_filter_pos: f32 = 0.0,
+    preferences:ToggleMotion[16]=[ToggleMotion {..};16],
+    customize_switches:ToggleMotion[24]=[ToggleMotion {..};24],
+    task_policy_pos: kgpui::AnimatedValue = kgpui::AnimatedValue { .. },
+    cur_task_policy_pos: f32 = 0.0,
     sw_create_more:ToggleMotion,
     view_fade: kgpui::AnimatedValue = kgpui::AnimatedValue { .. },
     last_view_key: i64 = -1,
+    press_id: i64 = 0,
+    press_at: i64 = -60,
+    press_start: f32 = 0.0,
+    press_val: f32 = 0.0,
+    press_down: bool = false,
 
     tree_picker:kgpui::Transition=kgpui::Transition { .. },
     tree_prompt:kgpui::Transition=kgpui::Transition { .. },
@@ -114,7 +121,7 @@ struct MotionState {
     cur_tree_prompt:f32=0,
     create_modal: kgpui::Transition = kgpui::Transition { .. },
     palette_modal: kgpui::Transition = kgpui::Transition { .. },
-    create_tab_pop: kgpui::Transition = kgpui::Transition { .. },
+    review_pop: kgpui::Transition = kgpui::Transition { .. },
     perm_pop: MenuMotion = MenuMotion { .. },
     model_detail: kgpui::Transition = kgpui::Transition { .. },
     cur_model_detail:f32 = 0,
@@ -122,19 +129,18 @@ struct MotionState {
     floating_drawer: kgpui::Transition = kgpui::Transition { .. },
     toast_vis: kgpui::Transition = kgpui::Transition { .. },
 
-    cur_sidebar_w: f32 = 233.0,
-    cur_right_w: f32 = 296.0,
-    cur_split_ratio: f32 = 0.54,
+    cur_sidebar_w: f32 = 248.0,
+    cur_right_w: f32 = 0.0,
+    cur_split_ratio: f32 = 0.50,
     cur_right_split_ratio: f32 = 0.50,
     cur_composer_focus: f32 = 1.0,
     cur_composer_ready: f32 = 0.0,
-    cur_right_tab_pos: f32 = 2.0,
     cur_create_from_pos: f32 = 0.0,
     cur_view_fade: f32 = 1.0,
 
     cur_create_modal: f32 = 0.0,
     cur_palette_modal: f32 = 0.0,
-    cur_create_tab_pop: f32 = 0.0,
+    cur_review_pop: f32 = 0.0,
     cur_perm_pop: f32 = 0.0,
     cur_model_pop: f32 = 0.0,
     cur_floating_drawer: f32 = 0.0,
@@ -149,14 +155,15 @@ fn init_motion(m: MotionState&, sidebar_open: bool, sidebar_target: f32, right_o
     let rw = if right_open { right_target } else { 0.0 };
     let _ = m.sidebar_w.follow(sw, 0.0, 0, true);
     let _ = m.right_w.follow(rw, 0.0, 0, true);
-    let _ = m.split_ratio.follow(0.54, 0.0, 0, true);
+    let _ = m.split_ratio.follow(0.50, 0.0, 0, true);
     let _ = m.right_split_ratio.follow(0.50, 0.0, 0, true);
     let _ = m.composer_focus.follow(1.0, 0.0, 0, true);
     let _ = m.composer_ready.follow(0.0, 0.0, 0, true);
-    let _ = m.task_pos.follow(1.0,0.0,0,true);
-    let _ = m.right_tab_pos.follow(2.0, 0.0, 0, true);
     let _ = m.create_from_pos.follow(0.0, 0.0, 0, true);
-    let initial=[true,false,false,true,true,false,false];
+    let _ = m.customize_tab_pos.follow(0.0, 0.0, 0, true);
+    let _ = m.flow_filter_pos.follow(0.0, 0.0, 0, true);
+    let _ = m.task_policy_pos.follow(0.0, 0.0, 0, true);
+    let initial=[true,true,false,true,false,false,false,true,false,false,true,false];
     for i in initial.len { let _=toggle_step(m.preferences[i],initial[i],0,true); }
     let _=toggle_step(m.sw_create_more,false,0,true);
     let _ = m.view_fade.follow(1.0, 0.0, 0, true);
@@ -164,19 +171,19 @@ fn init_motion(m: MotionState&, sidebar_open: bool, sidebar_target: f32, right_o
 
     m.create_modal.retarget(false, OMEGA_PANEL, 0, true);
     m.palette_modal.retarget(false, OMEGA_SNAPPY, 0, true);
-    m.create_tab_pop.retarget(false, OMEGA_SNAPPY, 0, true);
+    m.review_pop.retarget(false, OMEGA_SNAPPY, 0, true);
     m.perm_pop=MenuMotion {..};
     m.model_pop=MenuMotion {..};
     m.floating_drawer.retarget(false, OMEGA_PANEL, 0, true);
     m.toast_vis.retarget(false, OMEGA_GENTLE, 0, true);
     m.cur_sidebar_w = sw;
     m.cur_right_w = rw;
-    m.cur_right_tab_pos = 2.0;
     m.cur_view_fade = 1.0;
 }
 
 struct MotionTargets {
     resizing:bool=false,
+    task_policy_index:f32=0,
     picture_mode:f32=0,
     sidebar_open: bool,
     sidebar_target: f32,
@@ -192,30 +199,37 @@ struct MotionTargets {
     tree_picker:bool=false,
     tree_prompt:bool=false,
     palette_open: bool,
-    create_tab_open: bool,
+    review_pop_open: bool = false,
     perm_open: bool,
     model_open: bool,
     model_editing: bool = false,
     floating_open: bool,
     toast_open: bool,
     reduced_motion: bool,
-    // Codex micro-interaction targets (with defaults for backward compatibility)
-    composer_height: f32 = 46.0,
+    composer_height: f32 = 64.0,
     composer_focused: bool = true,
     composer_has_text: bool = false,
-    task_index: f32 = 1.0,
     flow_rows:i64=0, flow_ids:i64[64]=[0;64], flow_on:bool[64]=[false;64],
     flow_open:bool=false, flow_kind:f32=0, flow_cadence:f32=1, flow_enabled:bool=false,
-    right_tab_index: f32 = 2.0,
     create_from_index: f32 = 0.0,
     dark_mode: bool = true,
-    zh_locale: bool = false,
-    show_status_bar: bool = true,
-    tab_hidden: i64 = 0,
+    zh_locale: bool = true,
     create_more: bool = false,
     auto_save: bool = true,
     final_newline: bool = false,
     diff_wrap:bool=false,
+    diff_side_by_side: bool = false,
+    diff_numbers: bool = true,
+    diff_spaces: bool = false,
+    diff_collapse: bool = false,
+    diff_tree: bool = true,
+    submit_with_mod: bool = false,
+    flow_filter_index: f32 = 0.0,
+    customize_tab_index: f32 = 0.0,
+    customize_switches_mask: i64 = 0x1f,
+    customize_mcps_mask: i64 = 0x07,
+    customize_hooks_mask: i64 = 0x03,
+    customize_rules_always: bool = true,
     view_key: i64 = 0,
 }
 
@@ -227,7 +241,7 @@ fn dock_composer(app: AppState&, sid: i64, now: i64) {
     if h<480 || h-TABBAR_H-app.motion.cur_composer_height<306 { return; }
     for message in app.messages { if message.session_id==sid { return; } }
     let eff=compute_effective_layout(app);
-    app.motion.dock_header=if blank_home(app,eff) { HEADER_H } else { TABBAR_H };
+    app.motion.dock_header=HEADER_H;
     app.motion.dock_session=sid;
     app.motion.cur_dock=1.0;
     let _=app.motion.dock.follow(1.0,0,now,true);
@@ -245,7 +259,7 @@ fn step_motion(m: MotionState&, t: MotionTargets, now_ms: i64) -> bool {
 
     let rw_target = if t.right_open { t.right_target } else { 0.0 };
     let rw = m.right_w.follow(rw_target, 0.24, now_ms, red || t.right_dragging);
-    m.cur_right_w = clamp(rw.value, 0.0, 480.0);
+    m.cur_right_w = clamp(rw.value, 0.0, 2400.0);
     if rw.active { active = true; }
 
     let sp = m.split_ratio.follow(t.split_target, 0.22, now_ms, red || t.split_dragging);
@@ -289,24 +303,39 @@ fn step_motion(m: MotionState&, t: MotionTargets, now_ms: i64) -> bool {
     m.cur_flow_kind=kind.value;
     m.cur_flow_cadence=cadence.value;
     if kind.active || cadence.active { active=true; }
-    let task = m.task_pos.follow(t.task_index,0.18,now_ms,red);
-    m.cur_task_pos = clamp(task.value,0.0,2.0);
-    if task.active { active = true; }
-    let rtp = m.right_tab_pos.follow(t.right_tab_index, 0.19, now_ms, red);
-    m.cur_right_tab_pos = clamp(rtp.value, 0.0, 3.0);
-    if rtp.active { active = true; }
-
     let cfp = m.create_from_pos.follow(t.create_from_index, 0.18, now_ms, red);
     m.cur_create_from_pos = clamp(cfp.value, 0.0, 3.0);
     if cfp.active { active = true; }
 
-    let prefs=[t.dark_mode,t.zh_locale,t.reduced_motion,t.show_status_bar,t.auto_save,t.final_newline,t.diff_wrap];
+    let ctp = m.customize_tab_pos.follow(t.customize_tab_index, 0.18, now_ms, red);
+    m.cur_customize_tab_pos = clamp(ctp.value, 0.0, 6.0);
+    if ctp.active { active = true; }
+
+    let ffp = m.flow_filter_pos.follow(t.flow_filter_index, 0.18, now_ms, red);
+    m.cur_flow_filter_pos = clamp(ffp.value, 0.0, 2.0);
+    if ffp.active { active = true; }
+
+    let tpp = m.task_policy_pos.follow(t.task_policy_index, 0.18, now_ms, red);
+    m.cur_task_policy_pos = clamp(tpp.value, 0.0, 1.0);
+    if tpp.active { active = true; }
+
+    let prefs=[t.dark_mode,t.zh_locale,t.reduced_motion,t.auto_save,t.final_newline,t.diff_wrap,
+        t.diff_side_by_side,t.diff_numbers,t.diff_spaces,t.diff_collapse,t.diff_tree,t.submit_with_mod];
     for i in prefs.len {
         if toggle_step(m.preferences[i],prefs[i],now_ms,red) { active=true; }
     }
     for i in 0..5 {
-        let visible=(t.tab_hidden & (1 << i))==0;
-        if toggle_step(m.tab_switches[i],visible,now_ms,red || !t.create_tab_open) { active=true; }
+        let plugin_on = (t.customize_switches_mask & (1 << i)) != 0;
+        if toggle_step(m.customize_switches[i], plugin_on, now_ms, red) { active = true; }
+    }
+    if toggle_step(m.customize_switches[5], t.customize_rules_always, now_ms, red) { active = true; }
+    for i in 0..4 {
+        let mcp_on = (t.customize_mcps_mask & (1 << i)) != 0;
+        if toggle_step(m.customize_switches[6 + i], mcp_on, now_ms, red) { active = true; }
+    }
+    for i in 0..4 {
+        let hook_on = (t.customize_hooks_mask & (1 << i)) != 0;
+        if toggle_step(m.customize_switches[10 + i], hook_on, now_ms, red) { active = true; }
     }
     if toggle_step(m.sw_create_more,t.create_more,now_ms,red || !t.create_modal_open) { active=true; }
 
@@ -341,9 +370,9 @@ fn step_motion(m: MotionState&, t: MotionTargets, now_ms: i64) -> bool {
     m.cur_palette_modal = clamp(pm.value, 0.0, 1.0);
     if pm.active { active = true; }
 
-    m.create_tab_pop.retarget(t.create_tab_open, OMEGA_SNAPPY, now_ms, red);
-    let cp = m.create_tab_pop.transition_sample(OMEGA_SNAPPY, now_ms, red);
-    m.cur_create_tab_pop = clamp(cp.value, 0.0, 1.0);
+    m.review_pop.retarget(t.review_pop_open, OMEGA_SNAPPY, now_ms, red);
+    let cp = m.review_pop.transition_sample(OMEGA_SNAPPY, now_ms, red);
+    m.cur_review_pop = clamp(cp.value, 0.0, 1.0);
     if cp.active { active = true; }
 
     if menu_step(m.perm_pop,t.perm_open,now_ms,red) { active=true; }
@@ -420,6 +449,58 @@ fn update_button_feedback(app: AppState&, tree: kgpui::Tree&, ui: kgpui::Element
         }
     }
     var active = false;
+    // Grok Build tactile --ui-press-scale: 0.98 over 50ms --ease-sharp on active pointer capture
+    var captured_id: i64 = 0;
+    if state.capture > 0 && tree.contains_target(state.capture, state.hover) {
+        let cap_found = tree.ids.get(state.capture);
+        if cap_found {
+            let cidx: i64 = cap_found;
+            let ce = ui.records[cidx].element;
+            if ce.action > 0 && !ce.disabled && !ce.busy {
+                captured_id = ce.id;
+            }
+        }
+    }
+    let want_down = captured_id > 0;
+    if want_down && app.motion.press_id != captured_id {
+        if app.motion.press_id > 0 {
+            let old_p = tree.ids.get(app.motion.press_id);
+            if old_p { let oidx: i64 = old_p; ui.records[oidx].element.visual_scale = 1.0; }
+        }
+        app.motion.press_id = captured_id;
+        app.motion.press_start = 0.0;
+        app.motion.press_val = 0.0;
+        app.motion.press_at = now;
+        app.motion.press_down = true;
+    } else if app.motion.press_down != want_down {
+        app.motion.press_start = app.motion.press_val;
+        app.motion.press_at = now;
+        app.motion.press_down = want_down;
+    }
+    if app.motion.press_id > 0 {
+        let pdt: f32 = now - app.motion.press_at;
+        let pt = cubic_progress(pdt / 50.0, 0.165, 0.84, 0.44, 1.0);
+        let ptarget = if app.motion.press_down { 1.0 } else { 0.0 };
+        app.motion.press_val = app.motion.press_start + (ptarget - app.motion.press_start) * pt;
+        let pfound = tree.ids.get(app.motion.press_id);
+        if pdt < 50.0 || app.motion.press_down {
+            if pdt < 50.0 { active = true; }
+            if pfound {
+                let pidx: i64 = pfound;
+                let pe = ui.records[pidx].element;
+                if pe.action > 0 && !pe.disabled {
+                    let bw = tree.nodes[pidx].bounds.w;
+                    let shrink: f32 = if bw > 0 && bw <= 42.0 { 0.03 } else if bw <= 260.0 { 0.02 } else { 0.01 };
+                    ui.records[pidx].element.visual_scale = clamp(1.0 - shrink * app.motion.press_val, 0.95, 1.0);
+                }
+            }
+        } else {
+            if pfound { let pidx: i64 = pfound; ui.records[pidx].element.visual_scale = 1.0; }
+            app.motion.press_id = 0;
+            app.motion.press_val = 0.0;
+        }
+    }
+
     var i = app.hover_tracks.len;
     while i > 0 {
         i--;
@@ -438,7 +519,7 @@ fn update_button_feedback(app: AppState&, tree: kgpui::Tree&, ui: kgpui::Element
                 let highlight = app.hover_tracks[i].highlight;
                 ui.records[idx].element.background.first = base;
                 ui.records[idx].element.hover_fill = highlight;
-                let over = state.hover == e.id;
+                let over = state.hover == e.id || tree.contains_target(e.id, state.hover);
                 let running = button_sample(app.hover_tracks[i],over,now,false);
                 keep = running || over;
                 if running {

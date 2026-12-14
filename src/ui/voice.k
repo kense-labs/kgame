@@ -68,7 +68,7 @@ fn voice_recording(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
 fn voice_notice(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,max_width:f32) {
     let zh=app.zh_locale;
     let _=ui.container(parent,kgpui::div(VOICE_ERROR).flex_row().items_center().w_full().max_w(max_width).min_w(0)
-        .px(10).py(6).gap(8).rounded(12).bg(th.bg_composer).mb(6)) { u,row =>
+        .px(10).py(6).gap(8).rounded(12).bg(th.bg_composer).border_1().border_color(th.amber_border).mb(6)) { u,row =>
         let _=u.container(row,kgpui::div(uid()).flex_col().flex_1().min_w(0)) { v,wrap =>
             let _=el_text(v,wrap,talk_error_text(zh,talk.error),13,th.amber,400,false);
         };
@@ -226,8 +226,8 @@ fn voice_options_menu(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
             let end=min(start+VOICE_PAGE_SIZE,n);
             let _=u.container(box,kgpui::div(uid()).flex_row().items_center().w_full().h(32).gap(6).px(8)) { v,row =>
                 let _=el_label_grow(v,row,str(start+1,"–",end," / ",n),13,th.ink_muted);
-                let _=el_icon_btn(v,row,ICON_ARROW_LEFT,th,if start>0 { ACT_VOICE_PAGE_BACK } else { 0 },false,26,14,"Previous voices");
-                let _=el_icon_btn(v,row,ICON_ARROW_RIGHT,th,if end<n { ACT_VOICE_PAGE_NEXT } else { 0 },false,26,14,"Next voices");
+                let _=el_icon_btn(v,row,ICON_ARROW_UP,th,if start>0 { ACT_VOICE_PAGE_BACK } else { 0 },false,26,14,"Previous voices");
+                let _=el_icon_btn(v,row,ICON_ARROW_DOWN,th,if end<n { ACT_VOICE_PAGE_NEXT } else { 0 },false,26,14,"Next voices");
             };
         }
     };

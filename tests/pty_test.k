@@ -71,14 +71,14 @@ fn main() {
     app.worktrees.push(kwrok::WorktreeInfo { id: 2, project_id: 1, path: app.put_txt("/private/var"), .. });
     app.sessions.push(kwrok::SessionInfo {id: 81,worktree_id: 1, ..});
     app.sessions.push(kwrok::SessionInfo {id: 82,worktree_id: 2, ..});
-    action(app,kwrok::ACT_NEW_TERMINAL);
+    check(kwrok::new_terminal(app,0,100),"new terminal A");
     let a = app.active_tab_g0;
     let pa = pid(app,a);
     check(pa>0,"missing interactive zsh");
     check(kwrok::send_terminal(app,"export SIDE=left; cd /; echo \"$SIDE-$$-$PWD\"\r"),"send A");
     action(app,kwrok::terminal_action(0,kwrok::ACT_TERM_INPUT));
     kwrok::editor_set(kwrok::ED_TERMINAL,"echo 左侧");
-    action(app,kwrok::ACT_CREATE_TAB_KIND_BASE+1);
+    check(kwrok::new_terminal(app,0,101),"new terminal B");
     let b = app.active_tab_g0;
     let pb = pid(app,b);
     check(a != b && pa != pb && pb>0 && kwrok::ed_terminal.text.len == 0,"new tab reused shell or command");
@@ -116,8 +116,7 @@ fn main() {
     kwrok::out_line("PASS PTY isolated command fields, environment, directories, output, kernel resize and foreground interrupt");
 
     action(app,kwrok::ACT_SPLIT_H);
-    app.create_tab_group = 1;
-    action(app,kwrok::ACT_CREATE_TAB_KIND_BASE+1);
+    let _ = kwrok::new_terminal(app, 1, 100);
     let c = app.active_tab_g1;
     let pc = pid(app,c);
     check(pc>0 && pc != pa && pc != pb,"split shell missing");

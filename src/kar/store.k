@@ -1,0 +1,407 @@
+namespace kwrok;
+import os;
+import json;
+import std;
+
+// Real Pure-K Kar Persistence Engine (ported directly from kense-labs/kar/kar.k):
+// - Compatible `~/.kar-k/k-v1/chat-<id>/0,1,2...` atomic numbered turn log
+// - POSIX non-blocking `flock` exclusive write locks per chat
+// - Exponential + binary search `kar_last_turn(dir)`
+// - Crash-safe turn reservation (`pending` -> `completed` / `acknowledged`)
+// - Turn checkpoint rollback (`kar_rollback_to_turn`)
+// - Real provider API key & workspace project list persistence (`~/.kwrok/providers.json`, `~/.kwrok/workspace.json`)
+
+extern fn kar_c_open(path: u8&, flags: i32) -> i32 = "open";
+extern fn kar_c_flock(fd: i32, mode: i32) -> i32 = "flock";
+extern fn kar_c_close(fd: i32) -> i32 = "close";
+
+// Kar turn records are read directly into caller buffers via `kar_read_turn`.
+
+fn kar_json_quote(s: const u8[:]) -> u8[>..] {
+    var out: u8[>..] = [];
+    json::format_string(out, s);
+    out
+}
+
+fn kar_json_field(n: json::Node?, key: const u8[:]) -> u8[>..] {
+    let v, ok = json::as_string(json::member(n, key));
+    if ok { str(v) } else { str("") }
+}
+
+fn kar_valid_id(s: const u8[:]) -> bool {
+    if s.len == 0 || s.len > 128 || s[0] == '-' { return false; }
+    for c in s {
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-' || c == '_') {
+            return false;
+        }
+    }
+    true
+}
+
+fn kar_lock_dir(path: const u8[:]) -> i32 {
+    var name = str(path);
+    name.push(0);
+    // macOS O_CLOEXEC = 0x1000000; LOCK_EX | LOCK_NB = 6
+    let fd = kar_c_open(name[0], 0x1000000);
+    if fd < 0 { return -1; }
+    if kar_c_flock(fd, 6) != 0 {
+        let _ = kar_c_close(fd);
+        return -1;
+    }
+    fd
+}
+
+fn kar_unlock_fd(fd: i32) {
+    if fd >= 0 { let _ = kar_c_close(fd); }
+}
+
+fn kar_store_root() -> u8[>..] {
+    var env_dir: u8[>..] = [];
+    if env("KAR_CHAT_DIR", env_dir) && env_dir.len > 0 {
+        let _ = make_dir(env_dir);
+        let base = str(env_dir, "/k-v1");
+        let _ = make_dir(base);
+        return base;
+    }
+    var home: u8[>..] = [];
+    if env("HOME", home) && home.len > 0 {
+        let top = str(home, "/.kar-k");
+        let _ = make_dir(top);
+        let base = str(top, "/k-v1");
+        let _ = make_dir(base);
+        return base;
+    }
+    let fallback = str(".kar-k");
+    let _ = make_dir(fallback);
+    let base = str(fallback, "/k-v1");
+    let _ = make_dir(base);
+    base
+}
+
+// Exponential + binary search for the final turn number in a chat directory (exact kar.k algorithm).
+fn kar_last_turn(dir: const u8[:]) -> i64 {
+    if !file_exists(str(dir, "/0")) { return -1; }
+    var lo: i64 = 0;
+    var hi: i64 = 1;
+    while file_exists(str(dir, "/", hi)) {
+        lo = hi;
+        hi *= 2;
+    }
+    while hi - lo > 1 {
+        let mid = lo + (hi - lo) / 2;
+        if file_exists(str(dir, "/", mid)) { lo = mid; }
+        else { hi = mid; }
+    }
+    lo
+}
+
+fn kar_create_chat(store_base: const u8[:], runtime: const u8[:], bin: const u8[:],
+                   cwd_path: const u8[:], model: const u8[:], out_id: u8[>..]&) -> bool {
+    let _ = make_dir(store_base);
+    out_id.clear();
+    format(out_id, "chat-", time_ns(), "-", getpid());
+    let chat_dir = str(store_base, "/", out_id);
+    if is_dir(chat_dir) || !make_dir(chat_dir) { return false; }
+    let meta = str(
+        "{\"chat\":", kar_json_quote(out_id),
+        ",\"runtime\":", kar_json_quote(runtime),
+        ",\"bin\":", kar_json_quote(bin),
+        ",\"cwd\":", kar_json_quote(cwd_path),
+        ",\"model\":", kar_json_quote(model),
+        ",\"thread\":\"\",\"turn\":0,\"status\":\"ready\"}\n"
+    );
+    if !write_file_atomic(str(chat_dir, "/0"), meta) { return false; }
+    let _ = write_file_atomic(str(store_base, "/latest"), out_id);
+    true
+}
+
+// Reserve turn n+1 atomically as `pending` before launching any AI provider or CLI.
+// Returns the reserved turn number (>0), or -1 if locked / previous turn is unresolved pending.
+fn kar_reserve_turn(store_base: const u8[:], chat_id: const u8[:], prompt: const u8[:],
+                    runtime: const u8[:], bin: const u8[:], cwd_path: const u8[:],
+                    model: const u8[:], thread: const u8[:]) -> i64 {
+    let chat_dir = str(store_base, "/", chat_id);
+    let fd = kar_lock_dir(chat_dir);
+    if fd < 0 { return -1; }
+    defer kar_unlock_fd(fd);
+
+    let n = kar_last_turn(chat_dir);
+    if n < 0 { return -1; }
+    var prev_data: u8[>..] = [];
+    if !read_file(str(chat_dir, "/", n), prev_data) { return -1; }
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root, err = json::parse(prev_data, nodes, decoded);
+    if err.len > 0 { return -1; }
+    let st = kar_json_field(root, "status");
+    if st == "pending" { return -1; }
+
+    let next_n = n + 1;
+    let rec = str(
+        "{\"chat\":", kar_json_quote(chat_id),
+        ",\"runtime\":", kar_json_quote(runtime),
+        ",\"bin\":", kar_json_quote(bin),
+        ",\"cwd\":", kar_json_quote(cwd_path),
+        ",\"model\":", kar_json_quote(model),
+        ",\"turn\":", next_n,
+        ",\"prompt\":", kar_json_quote(prompt),
+        ",\"thread\":", kar_json_quote(thread),
+        ",\"status\":\"pending\"}\n"
+    );
+    if !write_file_atomic(str(chat_dir, "/", next_n), rec) { return -1; }
+    next_n
+}
+
+fn kar_complete_turn(store_base: const u8[:], chat_id: const u8[:], turn_num: i64,
+                     runtime: const u8[:], bin: const u8[:], cwd_path: const u8[:],
+                     model: const u8[:], thread: const u8[:], prompt: const u8[:],
+                     answer: const u8[:], tools_summary: const u8[:]) -> bool {
+    let chat_dir = str(store_base, "/", chat_id);
+    let fd = kar_lock_dir(chat_dir);
+    if fd < 0 { return false; }
+    defer kar_unlock_fd(fd);
+
+    if turn_num <= 0 || kar_last_turn(chat_dir) != turn_num { return false; }
+    var data: u8[>..] = [];
+    if !read_file(str(chat_dir,"/",turn_num),data) { return false; }
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root, err = json::parse(data,nodes,decoded);
+    if err.len > 0 || kar_json_field(root,"status") != "pending" ||
+        !str_eq(kar_json_field(root,"prompt"),prompt) || !str_eq(kar_json_field(root,"runtime"),runtime) { return false; }
+
+    let rec = str(
+        "{\"chat\":", kar_json_quote(chat_id),
+        ",\"runtime\":", kar_json_quote(runtime),
+        ",\"bin\":", kar_json_quote(bin),
+        ",\"cwd\":", kar_json_quote(cwd_path),
+        ",\"model\":", kar_json_quote(model),
+        ",\"turn\":", turn_num,
+        ",\"prompt\":", kar_json_quote(prompt),
+        ",\"thread\":", kar_json_quote(thread),
+        ",\"status\":\"completed\"",
+        ",\"tools\":", kar_json_quote(tools_summary),
+        ",\"answer\":", kar_json_quote(answer), "}\n"
+    );
+    let ok = write_file_atomic(str(chat_dir, "/", turn_num), rec);
+    if ok { let _ = write_file_atomic(str(store_base, "/latest"), chat_id); }
+    ok
+}
+
+fn kar_acknowledge_uncertain(store_base: const u8[:], chat_id: const u8[:], turn_num: i64) -> bool {
+    let chat_dir = str(store_base, "/", chat_id);
+    let fd = kar_lock_dir(chat_dir);
+    if fd < 0 { return false; }
+    defer kar_unlock_fd(fd);
+
+    let n = kar_last_turn(chat_dir);
+    if n <= 0 || n != turn_num { return false; }
+    var data: u8[>..] = [];
+    if !read_file(str(chat_dir, "/", n), data) { return false; }
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root, err = json::parse(data, nodes, decoded);
+    if err.len > 0 { return false; }
+    if kar_json_field(root, "status") != "pending" { return false; }
+
+    let rec = str(
+        "{\"chat\":", kar_json_quote(kar_json_field(root, "chat")),
+        ",\"runtime\":", kar_json_quote(kar_json_field(root, "runtime")),
+        ",\"bin\":", kar_json_quote(kar_json_field(root, "bin")),
+        ",\"cwd\":", kar_json_quote(kar_json_field(root, "cwd")),
+        ",\"model\":", kar_json_quote(kar_json_field(root, "model")),
+        ",\"turn\":", n,
+        ",\"prompt\":", kar_json_quote(kar_json_field(root, "prompt")),
+        ",\"thread\":", kar_json_quote(kar_json_field(root, "thread")),
+        ",\"status\":\"acknowledged\"}\n"
+    );
+    write_file_atomic(str(chat_dir, "/", n), rec)
+}
+
+// Checkpoint Rollback: delete turns strictly after `keep_turn` (preserving contiguous 0..keep_turn).
+fn kar_rollback_to_turn(store_base: const u8[:], chat_id: const u8[:], keep_turn: i64) -> bool {
+    if keep_turn < 0 { return false; }
+    let chat_dir = str(store_base, "/", chat_id);
+    let fd = kar_lock_dir(chat_dir);
+    if fd < 0 { return false; }
+    defer kar_unlock_fd(fd);
+
+    let n = kar_last_turn(chat_dir);
+    if n < 0 || keep_turn >= n { return false; }
+    var data: u8[>..] = [];
+    if !read_file(str(chat_dir,"/",n),data) { return false; }
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root, err = json::parse(data,nodes,decoded);
+    if err.len > 0 || kar_json_field(root,"status") == "pending" { return false; }
+    var k = n;
+    while k > keep_turn {
+        if !delete_file(str(chat_dir, "/", k)) { return false; }
+        k--;
+    }
+    true
+}
+
+fn kar_read_turn(chat_dir: const u8[:], turn_num: i64, out_prompt: u8[>..]&, out_answer: u8[>..]&,
+                 out_status: u8[>..]&, out_thread: u8[>..]&, out_model: u8[>..]&,
+                 out_runtime: u8[>..]&, out_cwd: u8[>..]&, out_tools: u8[>..]&) -> bool {
+    var data: u8[>..] = [];
+    if !read_file(str(chat_dir, "/", turn_num), data) { return false; }
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root, err = json::parse(data, nodes, decoded);
+    if err.len > 0 { return false; }
+    out_prompt.clear(); out_prompt.append(kar_json_field(root, "prompt"));
+    out_answer.clear(); out_answer.append(kar_json_field(root, "answer"));
+    out_status.clear(); out_status.append(kar_json_field(root, "status"));
+    out_thread.clear(); out_thread.append(kar_json_field(root, "thread"));
+    out_model.clear(); out_model.append(kar_json_field(root, "model"));
+    out_runtime.clear(); out_runtime.append(kar_json_field(root, "runtime"));
+    out_cwd.clear(); out_cwd.append(kar_json_field(root, "cwd"));
+    out_tools.clear(); out_tools.append(kar_json_field(root, "tools"));
+    true
+}
+
+// --- Real Provider Keys & Workspace Projects Config (`~/.kwrok/`) ---
+
+fn kwrok_providers_path() -> u8[>..] {
+    let dir = config_dir_path();
+    let _ = make_dir(dir);
+    str(dir, "/providers.json")
+}
+
+fn kwrok_projects_path() -> u8[>..] {
+    let dir = config_dir_path();
+    let _ = make_dir(dir);
+    str(dir, "/projects.json")
+}
+
+// Persistent API provider credentials (written with owner-readable JSON in ~/.kwrok/providers.json).
+struct ProviderConfig {
+    active_backend: i64 = 0, // 0=Anthropic, 1=OpenAI, 2=OpenRouter, 3=DeepSeek, 4=Gemini, 5=Ollama, 6=Claude CLI, 7=Codex CLI
+    anthropic_key: Span = Span { 0, 0 },
+    openai_key: Span = Span { 0, 0 },
+    openrouter_key: Span = Span { 0, 0 },
+    deepseek_key: Span = Span { 0, 0 },
+    gemini_key: Span = Span { 0, 0 },
+    endpoints: Span[8] = [Span { 0,0 };8],
+    models: Span[8] = [Span { 0,0 };8],
+    chosen: bool = false,
+    ollama_url: Span = Span { 0, 0 },
+    active_model: Span = Span { 0, 0 },
+    ollama_online: bool = false,
+}
+
+fn save_provider_config(app: AppState&, cfg: ProviderConfig) -> bool {
+    var out: u8[>..] = [];
+    out.append("{\n");
+    out.append("  \"active_backend\": "); json::format_int(out, cfg.active_backend); out.append(",\n");
+    out.append("  \"anthropic_key\": "); json::format_string(out, app.txt(cfg.anthropic_key)); out.append(",\n");
+    out.append("  \"openai_key\": "); json::format_string(out, app.txt(cfg.openai_key)); out.append(",\n");
+    out.append("  \"openrouter_key\": "); json::format_string(out, app.txt(cfg.openrouter_key)); out.append(",\n");
+    out.append("  \"deepseek_key\": "); json::format_string(out, app.txt(cfg.deepseek_key)); out.append(",\n");
+    out.append("  \"gemini_key\": "); json::format_string(out, app.txt(cfg.gemini_key)); out.append(",\n");
+    for i in 0..8 {
+        out.append("  "); json::format_string(out,str("endpoint_",i)); out.append(": ");
+        json::format_string(out,app.txt(cfg.endpoints[i])); out.append(",\n");
+        out.append("  "); json::format_string(out,str("model_",i)); out.append(": ");
+        json::format_string(out,app.txt(cfg.models[i])); out.append(",\n");
+    }
+    out.append("  \"ollama_url\": "); json::format_string(out, app.txt(cfg.ollama_url)); out.append(",\n");
+    out.append("  \"active_model\": "); json::format_string(out, app.txt(cfg.active_model)); out.append("\n");
+    out.append("}\n");
+    let path = kwrok_projects_path_sibling("providers.json");
+    write_file_atomic(path,out) && chmod(path,384)
+}
+
+fn kwrok_projects_path_sibling(name: const u8[:]) -> u8[>..] {
+    let dir = config_dir_path();
+    let _ = make_dir(dir);
+    str(dir, "/", name)
+}
+
+fn load_provider_config(app: AppState&, cfg: ProviderConfig&) {
+    // Default URLs and environment variable auto-import first
+    cfg.ollama_url = app.put_txt("http://127.0.0.1:11434");
+    cfg.active_model = app.put_txt("claude-sonnet-4-5");
+    var tmp: u8[>..] = [];
+    if env("ANTHROPIC_API_KEY", tmp) && tmp.len > 0 { cfg.anthropic_key = app.put_txt(tmp); cfg.active_backend = 0; }
+    tmp.clear();
+    if env("OPENAI_API_KEY", tmp) && tmp.len > 0 { cfg.openai_key = app.put_txt(tmp); if cfg.anthropic_key.len == 0 { cfg.active_backend = 1; cfg.active_model = app.put_txt("gpt-4.1"); } }
+    tmp.clear();
+    if env("OPENROUTER_API_KEY", tmp) && tmp.len > 0 { cfg.openrouter_key = app.put_txt(tmp); }
+    tmp.clear();
+    if env("DEEPSEEK_API_KEY", tmp) && tmp.len > 0 { cfg.deepseek_key = app.put_txt(tmp); }
+    tmp.clear();
+    if env("GEMINI_API_KEY", tmp) && tmp.len > 0 { cfg.gemini_key = app.put_txt(tmp); }
+
+    var raw: u8[>..] = [];
+    if !read_file(kwrok_providers_path(), raw) { return; }
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root, err = json::parse(raw, nodes, decoded);
+    if err.len > 0 { return; }
+
+    let ab, ok_ab = json::as_i64(json::member(root, "active_backend"));
+    if ok_ab && ab >= 0 && ab <= 7 { cfg.active_backend = ab; cfg.chosen = true; }
+    let ak = kar_json_field(root, "anthropic_key");
+    if ak.len > 0 { cfg.anthropic_key = app.put_txt(ak); }
+    let ok = kar_json_field(root, "openai_key");
+    if ok.len > 0 { cfg.openai_key = app.put_txt(ok); }
+    let ork = kar_json_field(root, "openrouter_key");
+    if ork.len > 0 { cfg.openrouter_key = app.put_txt(ork); }
+    let dk = kar_json_field(root, "deepseek_key");
+    if dk.len > 0 { cfg.deepseek_key = app.put_txt(dk); }
+    let gk = kar_json_field(root, "gemini_key");
+    if gk.len > 0 { cfg.gemini_key = app.put_txt(gk); }
+    let cu = kar_json_field(root, "custom_base_url");
+    // Older files stored one override. Never share it with another provider.
+    if cu.len > 0 && cfg.active_backend < 4 { cfg.endpoints[cfg.active_backend] = app.put_txt(cu); }
+    for i in 0..8 {
+        let endpoint = kar_json_field(root,str("endpoint_",i));
+        let model = kar_json_field(root,str("model_",i));
+        if endpoint.len > 0 { cfg.endpoints[i] = app.put_txt(endpoint); }
+        cfg.models[i] = app.put_txt(model);
+    }
+    let ou = kar_json_field(root, "ollama_url");
+    if ou.len > 0 { cfg.ollama_url = app.put_txt(ou); }
+    let am = kar_json_field(root, "active_model");
+    cfg.active_model = if am.len > 0 { app.put_txt(am) } else { app.put_txt(backend_default_model(cfg.active_backend)) };
+    cfg.models[cfg.active_backend] = cfg.active_model;
+}
+
+fn save_project_paths(app: AppState&) -> bool {
+    var out: u8[>..] = [];
+    out.append("[\n");
+    for i in app.projects.len {
+        out.append("  ");
+        json::format_string(out, app.txt(app.projects[i].path));
+        if i + 1 < app.projects.len { out.push(','); }
+        out.push('\n');
+    }
+    out.append("]\n");
+    write_file_atomic(kwrok_projects_path(), out)
+}
+
+fn load_saved_project_paths(out_paths: u8[>..]& ) -> bool {
+    out_paths.clear();
+    var raw: u8[>..] = [];
+    if !read_file(kwrok_projects_path(), raw) { return false; }
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root, err = json::parse(raw, nodes, decoded);
+    if err.len > 0 { return false; }
+    guard root else { return false; }
+    var c = root.first;
+    var count = 0;
+    while c {
+        let s, ok = json::as_string(c);
+        if ok && s.len > 0 && is_dir(s) {
+            out_paths.append(s);
+            out_paths.push('\n');
+            count++;
+        }
+        c .= c.next;
+    }
+    count > 0
+}

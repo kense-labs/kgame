@@ -1,0 +1,19 @@
+package {
+    name = "kwrok"
+    version = "0.2.0"
+    license = "MIT"
+}
+
+dependencies {
+    kgpui = { path = "vendor/kgpui" }
+    ui = { path = "vendor/ui" }
+}
+
+build {
+    entry = "main.k"
+    output = "target/kwrok"
+}
+
+test {
+    directory = "tests"
+}

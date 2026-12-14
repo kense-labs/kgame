@@ -1,0 +1,381 @@
+namespace kwrok;
+import kgpui;
+import kgpui.desktop;
+import dictionary;
+import math;
+import std;
+
+// Custom Pure-GPU painter registry populated during build_ui() and executed inside
+// `elements.paint_elements_with(...)` with exact laid-out bounds and scissor masks.
+// Every dynamic Codex micro-animation (spring switch, gliding segmented pill,
+// streaming shimmer bar, sculpted hero emblem, luminous spinner) runs 100% on fast GPU primitives!
+
+let PAINT_WEB:i64=13;
+let PAINT_ICON: i64         = 1;
+let PAINT_EDITOR: i64       = 2;
+let PAINT_SPINNER: i64      = 3;
+let PAINT_HALO: i64         = 4;
+let PAINT_BAR: i64          = 5;
+let PAINT_TERMINAL: i64 = 7;
+let PAINT_AVATAR: i64       = 6;
+let PAINT_DIVIDER_GRIP: i64 = 8;
+let PAINT_SWITCH: i64       = 9;
+let PAINT_SEGMENT_PILL: i64 = 10;
+let PAINT_HERO_EMBLEM: i64  = 11;
+let PAINT_SHIMMER_BAR: i64  = 12;
+
+struct PaintSlot {
+    node_id: i64,
+    kind: i64,
+    a: i64,      // icon_id, editor_id, segment count, or flag
+    b: i64,      // secondary flag (e.g. focused, animate)
+    val: f32,    // progress 0..1, font_size, segment pos
+    val2: f32,   // line_h or corner radius
+    color: kgpui::Rgba,
+    color2: kgpui::Rgba,
+    text_start: i64,
+    text_len: i64,
+}
+
+var paint_slots: PaintSlot[>..<] = [];
+var paint_index: dictionary<i64, i64> = dictionary<i64, i64> { .. };
+var paint_strings: u8[>..<] = [];
+
+fn paint_clear() {
+    paint_slots.clear();
+    paint_index.clear();
+    paint_strings.clear();
+}
+
+fn paint_push_str(s: const u8[:]) -> i64, i64 {
+    let start = paint_strings.len;
+    paint_strings.append(s);
+    return start, s.len;
+}
+
+fn paint_reg_icon(node_id: i64, icon_id: i64, ink: kgpui::Rgba) {
+    let idx = paint_slots.len;
+    paint_slots.push(PaintSlot {
+        node_id: node_id, kind: PAINT_ICON, a: icon_id, b: 0, val: 0, val2: 0,
+        color: ink, color2: rgba(0, 0, 0, 0), text_start: 0, text_len: 0,
+    });
+    let _ = paint_index.insert(node_id, idx);
+}
+
+fn paint_reg_editor(node_id: i64, ed_id: i64, font_size: f32, line_h: f32,
+                    ink: kgpui::Rgba, placeholder_ink: kgpui::Rgba,
+                    placeholder: const u8[:], focused: bool) {
+    let ts, tl = paint_push_str(placeholder);
+    let idx = paint_slots.len;
+    paint_slots.push(PaintSlot {
+        node_id: node_id, kind: PAINT_EDITOR, a: ed_id, b: if focused { 1 } else { 0 },
+        val: font_size, val2: line_h, color: ink, color2: placeholder_ink,
+        text_start: ts, text_len: tl,
+    });
+    let _ = paint_index.insert(node_id, idx);
+}
+
+fn paint_reg_spinner(node_id: i64, ink: kgpui::Rgba, stroke_w: f32 = 1.6) {
+    let idx = paint_slots.len;
+    paint_slots.push(PaintSlot {
+        node_id: node_id, kind: PAINT_SPINNER, a: 0, b: 0, val: stroke_w, val2: 0,
+        color: ink, color2: rgba(0, 0, 0, 0), text_start: 0, text_len: 0,
+    });
+    let _ = paint_index.insert(node_id, idx);
+}
+
+fn paint_reg_halo(node_id: i64, ink: kgpui::Rgba, pulsing: bool) {
+    let idx = paint_slots.len;
+    paint_slots.push(PaintSlot {
+        node_id: node_id, kind: PAINT_HALO, a: if pulsing { 1 } else { 0 }, b: 0,
+        val: 0, val2: 0, color: ink, color2: rgba(0, 0, 0, 0), text_start: 0, text_len: 0,
+    });
+    let _ = paint_index.insert(node_id, idx);
+}
+
+fn paint_reg_bar(node_id: i64, pct: f32, fill: kgpui::Rgba, track: kgpui::Rgba) {
+    let idx = paint_slots.len;
+    paint_slots.push(PaintSlot {
+        node_id: node_id, kind: PAINT_BAR, a: 0, b: 0, val: clamp(pct, 0.0, 1.0), val2: 0,
+        color: fill, color2: track, text_start: 0, text_len: 0,
+    });
+    let _ = paint_index.insert(node_id, idx);
+}
+
+fn paint_reg_avatar(node_id: i64, bg_col: kgpui::Rgba, ink: kgpui::Rgba, initials: const u8[:]) {
+    let ts, tl = paint_push_str(initials);
+    let idx = paint_slots.len;
+    paint_slots.push(PaintSlot {
+        node_id: node_id, kind: PAINT_AVATAR, a: 0, b: 0, val: 0, val2: 0,
+        color: bg_col, color2: ink, text_start: ts, text_len: tl,
+    });
+    let _ = paint_index.insert(node_id, idx);
+}
+
+fn paint_reg_divider(node_id: i64, grip_col: kgpui::Rgba, active: bool) {
+    let idx = paint_slots.len;
+    paint_slots.push(PaintSlot {
+        node_id: node_id, kind: PAINT_DIVIDER_GRIP, a: if active { 1 } else { 0 }, b: 0,
+        val: 0, val2: 0, color: grip_col, color2: rgba(0, 0, 0, 0), text_start: 0, text_len: 0,
+    });
+    let _ = paint_index.insert(node_id, idx);
+}
+
+// The slider position and track color are independently timed.
+fn paint_reg_switch(node_id: i64, t: f32, track:f32, on_col: kgpui::Rgba, off_col: kgpui::Rgba) {
+    let idx = paint_slots.len;
+    paint_slots.push(PaintSlot {
+        node_id: node_id, kind: PAINT_SWITCH, a: 0, b: 0, val: clamp(t, 0.0, 1.0), val2: track,
+        color: on_col, color2: off_col, text_start: 0, text_len: 0,
+    });
+    let _ = paint_index.insert(node_id, idx);
+}
+
+// Codex spring-gliding segmented indicator pill (a = slot count, val = animated index, val2 = radius)
+fn paint_reg_segment_pill(node_id: i64, count: i64, pos: f32, radius: f32, fill: kgpui::Rgba, border: kgpui::Rgba) {
+    let idx = paint_slots.len;
+    paint_slots.push(PaintSlot {
+        node_id: node_id, kind: PAINT_SEGMENT_PILL, a: max(1, count), b: 0,
+        val: pos, val2: radius, color: fill, color2: border, text_start: 0, text_len: 0,
+    });
+    let _ = paint_index.insert(node_id, idx);
+}
+
+// Sculpted Codex empty-state centerpiece emblem (subtle ambient halo + obsidian/porcelain squircle)
+fn paint_reg_hero_emblem(node_id: i64, accent: kgpui::Rgba, surface: kgpui::Rgba, icon_id: i64) {
+    let idx = paint_slots.len;
+    paint_slots.push(PaintSlot {
+        node_id: node_id, kind: PAINT_HERO_EMBLEM, a: icon_id, b: 0,
+        val: 0, val2: 0, color: accent, color2: surface, text_start: 0, text_len: 0,
+    });
+    let _ = paint_index.insert(node_id, idx);
+}
+
+// Luminous 2px Codex streaming shimmer bar along top edge of Composer while AI is working
+fn paint_reg_shimmer_bar(node_id: i64, accent: kgpui::Rgba, accent2: kgpui::Rgba) {
+    let idx = paint_slots.len;
+    paint_slots.push(PaintSlot {
+        node_id: node_id, kind: PAINT_SHIMMER_BAR, a: 0, b: 0,
+        val: 0, val2: 0, color: accent, color2: accent2, text_start: 0, text_len: 0,
+    });
+    let _ = paint_index.insert(node_id, idx);
+}
+
+fn paint_custom_node(app: AppState&, book: FontBook&, th: Theme, scene: kgpui::Scene&, node: kgpui::Node) -> bool {
+    if node.id==FILE_PREVIEW || (node.id>=ATTACHMENT_CANVAS && node.id<ATTACHMENT_CANVAS+PANE_LIMIT*1000000) {
+        paint_attachment(app,scene,node);
+        return true;
+    }
+    if node.id==VOICE_WAVEFORM { paint_voice_meter(scene,node,th,app.motion.now_ms,app.reduced_motion); return true; }
+    let found = paint_index.get(node.id);
+    guard found else { return true; }
+    let idx: i64 = found;
+    if idx < 0 || idx >= paint_slots.len { return true; }
+    let slot = paint_slots[idx];
+    let box = node.bounds;
+    let mask = kgpui::intersection(node.mask, box);
+    if mask.w <= 0 || mask.h <= 0 { return true; }
+
+    if slot.kind==PAINT_PICTURE { paint_picture(app,th,scene,mask,box,slot); return true; }
+    if slot.kind==PAINT_GUTTER {
+        if app.review.hover_action==slot.a || app.review.hover_action==slot.b {
+            scene.draw(mask,kgpui::Rect {box.x,box.y+1.5,18,18},slot.color2.ink,kgpui::Paint.Fill {5});
+            scene.draw(mask,kgpui::Rect {box.x+4,box.y+9.75,10,1.5},th.editor_surface.ink,kgpui::Paint.Fill {0.75});
+            scene.draw(mask,kgpui::Rect {box.x+8.25,box.y+5.5,1.5,10},th.editor_surface.ink,kgpui::Paint.Fill {0.75});
+        } else if slot.val!=0 { scene.label(mask,box,slot.color.ink,if slot.val>0 { "+" } else { "−" },12); }
+        return true;
+    }
+    if slot.kind==PAINT_REVIEW { paint_review_text(app,book,scene,mask,box,slot); return true; }
+    if slot.kind==PAINT_WEB {
+        scene.draw(mask,box,kgpui::gray(255),kgpui::Paint.Asset {key:node.id,version:slot.a});
+        return true;
+    }
+    if slot.kind == PAINT_ICON {
+        let side = min(box.w, box.h);
+        let r = kgpui::Rect { box.x + (box.w - side) / 2.0, box.y + (box.h - side) / 2.0, side, side };
+        paint_icon(scene, node.mask, r, slot.a, slot.color);
+        return true;
+    }
+
+    if slot.kind == PAINT_TERMINAL {
+        let i = terminal_index(app,slot.a);
+        if i >= 0 { paint_terminal(app.terminals[i],scene,mask,box,th,app.pty_focused &&
+            slot.a == active_terminal_key(app) && caret_visible(app.motion.now_ms,app.reduced_motion)); }
+        return true;
+    }
+
+    if slot.kind == PAINT_EDITOR {
+        let placeholder = paint_strings[slot.text_start..slot.text_start + slot.text_len];
+        let focused = slot.b == 1;
+        let caret = app.window_focused && caret_visible(app.motion.now_ms, app.reduced_motion);
+        let inner = editor_inset(slot.a, box, slot.val2);
+        let is_code = slot.a == ED_CODE || (slot.a >= 30 && slot.a < 30+PANE_LIMIT);
+        let clip = if is_code { box } else { inner };
+        let first = scene.commands.len;
+        let mono = is_code || slot.a == ED_TERMINAL;
+        let faces = if mono { book.mono_faces[..] } else { book.ui_faces[..] };
+        paint_editor_by_id(
+            app, slot.a, faces, scene, kgpui::intersection(mask,clip), inner,
+            slot.val, slot.val2, slot.color.ink, slot.color2.ink,
+            th.codex_accent.ink, placeholder, focused, caret
+        );
+        if slot.a==ED_COMPOSER {
+            if ed_composer.text.len==0 && !ed_composer.composing { reset_composer_scroll(); }
+            paint_composer_scroll(scene,box,mask,th,app.motion.now_ms);
+        }
+        if mono { for i in first..scene.commands.len { scene.commands[i].monospace = true; } }
+        return true;
+    }
+
+    if slot.kind == PAINT_SPINNER {
+        // Codex smooth luminous spinner: faint background track + rotating crisp arc
+        let r = max(2.2, min(box.w, box.h) / 2.0 - 1.5);
+        let cx = box.x + box.w / 2.0;
+        let cy = box.y + box.h / 2.0;
+        scene.draw(node.mask, kgpui::Rect { cx - r, cy - r, r * 2.0, r * 2.0 }, slot.color.ink, kgpui::Paint.Stroke { r, max(1.0, slot.val - 0.3) });
+        scene.commands[scene.commands.len - 1].opacity = 0.20;
+        var pts: kgpui::Point[>..] = [];
+        for i in 0..12 {
+            let ang = (i / 11.0) * 3.8;
+            pts.push(kgpui::Point { (cos(ang) * r) as f32, (sin(ang) * r) as f32 });
+        }
+        let period: f32 = if app.reduced_motion { 0.0 } else { 0.85 };
+        scene.path(node.mask, box, slot.color.ink, pts, slot.val, period);
+        return true;
+    }
+
+    if slot.kind == PAINT_HALO {
+        let cx = box.x + box.w / 2.0;
+        let cy = box.y + box.h / 2.0;
+        let base_r = min(box.w, box.h) * 0.28;
+        if slot.a == 1 && !app.reduced_motion {
+            let w = pulse_wave(app.motion.now_ms, app.reduced_motion);
+            let hr = base_r + 1.4 + w * 2.6;
+            scene.draw(node.mask, kgpui::Rect { cx - hr, cy - hr, hr * 2.0, hr * 2.0 }, slot.color.ink, kgpui::Paint.Ellipse);
+            scene.commands[scene.commands.len - 1].opacity = 0.32 - w * 0.20;
+        }
+        scene.draw(node.mask, kgpui::Rect { cx - base_r, cy - base_r, base_r * 2.0, base_r * 2.0 }, slot.color.ink, kgpui::Paint.Ellipse);
+        return true;
+    }
+
+    if slot.kind == PAINT_BAR {
+        let r = box.h / 2.0;
+        scene.draw(mask, box, slot.color2.ink, kgpui::Paint.Fill { r });
+        scene.commands[scene.commands.len - 1].opacity = slot.color2.alpha;
+        let fw = max(0.0, box.w * slot.val);
+        if fw > 0.5 {
+            scene.draw(mask, kgpui::Rect { box.x, box.y, fw, box.h }, slot.color.ink, kgpui::Paint.Fill { r });
+            scene.commands[scene.commands.len - 1].opacity = slot.color.alpha;
+        }
+        return true;
+    }
+
+    if slot.kind == PAINT_SWITCH {
+        let t = clamp(slot.val, 0.0, 1.0);
+        let track_col = lerp_rgba(slot.color2, slot.color, slot.val2);
+        let tr = box.h / 2.0;
+        scene.draw(node.mask, box, track_col.ink, kgpui::Paint.Fill { tr });
+        scene.commands[scene.commands.len - 1].opacity = track_col.alpha;
+        // Smoothly sliding circular thumb with soft drop-shadow rim
+        let inset: f32 = 2.0;
+        let d = max(8.0, box.h - inset * 2.0);
+        let travel = max(0.0, box.w - inset * 2.0 - d);
+        let tx = box.x + inset + travel * t;
+        let ty = box.y + inset;
+        scene.draw(node.mask, kgpui::Rect { tx, ty + 0.8, d, d }, kgpui::rgb(0x000000).ink, kgpui::Paint.Ellipse);
+        scene.commands[scene.commands.len - 1].opacity = if th.dark { 0.34 } else { 0.18 };
+        scene.draw(node.mask, kgpui::Rect { tx, ty, d, d }, kgpui::rgb(0xffffff).ink, kgpui::Paint.Ellipse);
+        return true;
+    }
+
+    if slot.kind == PAINT_SEGMENT_PILL {
+        // Spring-gliding elevated pill inside segmented bar
+        let inset: f32 = 2.0;
+        let inner_w = max(4.0, box.w - inset * 2.0);
+        let inner_h = max(4.0, box.h - inset * 2.0);
+        let slot_w = inner_w / slot.a;
+        let max_slot: f32 = slot.a - 1;
+        let px = box.x + inset + clamp(slot.val, 0.0, max_slot) * slot_w;
+        let py = box.y + inset;
+        let pill_r = min(slot.val2, inner_h / 2.0);
+        let pr = kgpui::Rect { px, py, slot_w, inner_h };
+        // Soft elevation shadow underneath gliding pill
+        scene.draw(mask, kgpui::Rect { px, py + 1.0, slot_w, inner_h }, kgpui::rgb(0x000000).ink, kgpui::Paint.Fill { pill_r });
+        scene.commands[scene.commands.len - 1].opacity = if th.dark { 0.28 } else { 0.08 };
+        // Pill fill
+        scene.draw(mask, pr, slot.color.ink, kgpui::Paint.Fill { pill_r });
+        scene.commands[scene.commands.len - 1].opacity = slot.color.alpha;
+        // Crisp specular hairline border
+        if slot.color2.alpha > 0.01 {
+            scene.draw(mask, pr, slot.color2.ink, kgpui::Paint.Stroke { pill_r, 1.0 });
+            scene.commands[scene.commands.len - 1].opacity = slot.color2.alpha;
+        }
+        return true;
+    }
+
+    if slot.kind == PAINT_HERO_EMBLEM {
+        // Sculpted Codex centerpiece emblem (soft ambient halo + rounded-16 squircle + subtle top sheen + icon)
+        let cx = box.x + box.w / 2.0;
+        let cy = box.y + box.h / 2.0;
+        let core = min(box.w, box.h) * 0.64;
+        let cr = core * 0.29;
+        // Soft ambient halo glow (subtle breathing when motion allowed)
+        let pulse = pulse_wave(app.motion.now_ms, app.reduced_motion);
+        let halo1 = core * (1.36 + pulse * 0.06);
+        scene.draw(node.mask, kgpui::Rect { cx - halo1 / 2.0, cy - halo1 / 2.0, halo1, halo1 }, slot.color.ink, kgpui::Paint.Ellipse);
+        scene.commands[scene.commands.len - 1].opacity = if th.dark { 0.09 + pulse * 0.03 } else { 0.06 + pulse * 0.02 };
+        // Sculpted squircle shadow
+        let sr = kgpui::Rect { cx - core / 2.0, cy - core / 2.0, core, core };
+        scene.draw(node.mask, kgpui::Rect { sr.x, sr.y + 3.0, sr.w, sr.h }, kgpui::rgb(0x000000).ink, kgpui::Paint.Fill { cr });
+        scene.commands[scene.commands.len - 1].opacity = if th.dark { 0.36 } else { 0.09 };
+        // Squircle body
+        scene.draw(node.mask, sr, slot.color2.ink, kgpui::Paint.Fill { cr });
+        scene.commands[scene.commands.len - 1].opacity = slot.color2.alpha;
+        // Crisp specular outline
+        let rim = if th.dark { c_rgba(0xffffff, 0.14) } else { c_rgba(0x0f172a, 0.11) };
+        scene.draw(node.mask, sr, rim.ink, kgpui::Paint.Stroke { cr, 1.0 });
+        scene.commands[scene.commands.len - 1].opacity = rim.alpha;
+        // Crisp center icon
+        let isz = core * 0.44;
+        let ir = kgpui::Rect { cx - isz / 2.0, cy - isz / 2.0, isz, isz };
+        paint_icon(scene, node.mask, ir, slot.a, th.ink_primary);
+        return true;
+    }
+
+    if slot.kind == PAINT_SHIMMER_BAR {
+        // Codex luminous sweeping bar along top edge of active streaming Composer
+        let ph_ms: f32 = app.motion.now_ms % 1350;
+        let ph: f32 = if app.reduced_motion { 0.35 } else { ph_ms / 1350.0 };
+        let seg_w = box.w * 0.36;
+        let sx = box.x - seg_w + (box.w + seg_w) * ph;
+        scene.draw(mask, box, slot.color.ink, kgpui::Paint.Fill { 1.0 });
+        scene.commands[scene.commands.len - 1].opacity = 0.14;
+        scene.draw(mask, kgpui::Rect { sx, box.y, seg_w, box.h }, slot.color.ink, kgpui::Paint.Fill { 1.0 });
+        scene.commands[scene.commands.len - 1].opacity = 0.85;
+        scene.draw(mask, kgpui::Rect { sx + seg_w * 0.25, box.y, seg_w * 0.50, box.h }, slot.color2.ink, kgpui::Paint.Fill { 1.0 });
+        scene.commands[scene.commands.len - 1].opacity = 0.90;
+        return true;
+    }
+
+    if slot.kind == PAINT_AVATAR {
+        let side = min(box.w, box.h);
+        let r = kgpui::Rect { box.x + (box.w - side) / 2.0, box.y + (box.h - side) / 2.0, side, side };
+        scene.draw(node.mask, r, slot.color.ink, kgpui::Paint.Ellipse);
+        let label = paint_strings[slot.text_start..slot.text_start + slot.text_len];
+        if label.len > 0 {
+            let fsz: f32 = max(9.0, side * 0.42);
+            scene.label(node.mask, r, slot.color2.ink, label, fsz, false, false, false, 600);
+        }
+        return true;
+    }
+
+    if slot.kind == PAINT_DIVIDER_GRIP {
+        let cx = box.x + box.w / 2.0;
+        let line_w: f32 = if slot.a == 1 { 2.0 } else { 1.0 };
+        scene.draw(mask, kgpui::Rect { cx - line_w / 2.0, box.y, line_w, box.h }, slot.color.ink, kgpui::Paint.Fill { 0 });
+        scene.commands[scene.commands.len - 1].opacity = if slot.a == 1 { 0.90 } else { slot.color.alpha };
+        return true;
+    }
+
+    true
+}

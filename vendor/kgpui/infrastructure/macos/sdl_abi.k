@@ -1,0 +1,15 @@
+namespace sdl;
+extern ptr fn main_thread(fp: u64) -> u8;
+extern ptr fn windows_list(fp: u64, count: u64) -> u64;
+extern ptr fn free_list(fp: u64, list: u64);
+extern ptr fn properties(fp: u64, window: u64) -> u32;
+extern ptr fn property(fp: u64, id: u32, name: u64, fallback: u64) -> u64;
+extern ptr fn window_flags(fp: u64, w: u64) -> u64;
+extern ptr fn window_pair(fp: u64, w: u64, x: u64, y: u64) -> u8;
+extern ptr fn configure_pair(fp: u64, w: u64, x: i32, y: i32) -> u8;
+extern ptr fn configure_flag(fp: u64, w: u64, on: u8) -> u8;
+extern ptr fn window_action(fp: u64, w: u64) -> u8;
+extern ptr fn window_display(fp: u64, w: u64) -> u32;
+extern ptr fn primary_display(fp: u64) -> u32;
+extern ptr fn display_bounds(fp: u64, id: u32, rect: u64) -> u8;
+extern ptr fn display_scale(fp: u64, id: u32) -> f32;

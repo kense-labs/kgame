@@ -1,0 +1,234 @@
+namespace kwrok;
+import kgpui;
+import math;
+import std;
+
+fn talk_clock(now:i64,from:i64) -> u8[>..] {
+    let secs=if from<0 { 0 } else { max(0,(now-from)/1000) };
+    str(digits2(secs/60),":",digits2(secs%60))
+}
+
+fn voice_meter(ui:kgpui::Elements&,parent:i64) {
+    let _=ui.child(parent,kgpui::div(VOICE_WAVEFORM).flex_1().min_w(0).h(20),"","Microphone level");
+}
+fn paint_voice_meter(scene:kgpui::Scene&,node:kgpui::Node,th:Theme,now:i64,reduced:bool) {
+    let box=node.bounds;
+    let mask=kgpui::intersection(node.mask,box);
+    if mask.w<=0 || mask.h<=0 { return; }
+    let drift:f32=if reduced || !talk_listening() { 0 } else { clamp((now-talk.wave_at) as f32/42.0,0.0,1.0)*5.0 };
+    let n=min(160,(box.w/5) as! i64+1);
+    for i in 0..n {
+        let x=box.w-i*5-drift;
+        let level=if talk_listening() { talk.wave[(talk.head+159-i)%160] } else { 0 };
+        let h=2.0+18.0*sqrt(level);
+        let edge=clamp(min(x,box.w-x)/min(32.0,max(1.0,box.w/3)),0.0,1.0);
+        if edge<=0 || x<mask.x-box.x-1 || x>mask.x+mask.w-box.x+1 { continue; }
+        let before=scene.commands.len;
+        scene.draw(mask,kgpui::Rect {box.x+x-1,box.y+(20-h)/2,2,h},th.ink_primary.ink,kgpui::Paint.Fill {1});
+        if scene.commands.len<=before { continue; }
+        scene.commands[scene.commands.len-1].opacity=edge*(if level>0 { 0.80 } else { 0.36 });
+    }
+}
+fn voice_round(ui:kgpui::Elements&,parent:i64,th:Theme,id:i64,action:i64,icon:i64,label:const u8[:],
+               danger:bool=false,selected:bool=false,size:f32=32) {
+    let bg=if danger { c_rgb(0xe54a4a) } else if selected { th.bg_active } else { th.pill_bg };
+    let ink=if danger { c_rgb(0xffffff) } else if selected { th.ink_primary } else { th.ink_secondary };
+    let e=kgpui::div(id).flex_row().items_center().justify_center().w(size).h(size).rounded_full().flex_shrink_0()
+        .bg(bg).hover(if danger { c_rgb(0xef5959) } else { th.pill_hover }).pressed(th.pill_pressed);
+    let _=ui.container(parent,el_maybe_click(e,action),label) { u,b =>
+        let _=el_icon(u,b,icon,if size==32 { 17 } else { 16 },ink);
+    };
+}
+fn voice_recording(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
+    let now=app.motion.now_ms;
+    let _=ui.container(parent,kgpui::div(uid()).flex_row().items_center().w_full().min_w(0).gap(8).h(28)) { u,row =>
+        if talk.phase==SPEECH_PENDING {
+            let _=el_label_grow(u,row,tr(app.zh_locale,"请在系统对话框中确认","Check the system dialog"),13,th.ink_muted);
+            if now-talk.pending>=300 { let _=el_spinner(u,row,16,th.ink_muted); }
+            else { let _=el_icon(u,row,ICON_MIC,16,th.ink_muted); }
+            voice_round(u,row,th,9830,DICTATE_DISCARD,ICON_CLOSE,"Cancel dictation",false,false,28);
+            return;
+        }
+        if talk.call { let _=u.child(row,kgpui::div(uid()).flex_1().min_w(0)); }
+        else {
+            voice_meter(u,row);
+            let _=el_nowrap(u,row,talk_clock(now,talk.recording),13,th.ink_secondary,500);
+        }
+        if talk.phase==SPEECH_FINISHING {
+            let _=u.container(row,kgpui::div(uid()).items_center().justify_center().w(28).h(28),"Transcribing") { v,b =>
+                let _=el_spinner(v,b,16,th.ink_muted);
+            };
+        } else {
+            voice_round(u,row,th,9830,DICTATE_DISCARD,ICON_CLOSE,"Cancel dictation",false,false,28);
+            voice_round(u,row,th,9831,DICTATE_KEEP,ICON_STOP,"Keep dictation",false,false,28);
+            let _=el_circle_btn(u,row,ICON_SEND,28,th.ink_primary,th.accent_hover,th.accent_fg,DICTATE_SEND,"Send dictation");
+        }
+    };
+}
+fn voice_notice(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,max_width:f32) {
+    let zh=app.zh_locale;
+    let _=ui.container(parent,kgpui::div(VOICE_ERROR).flex_row().items_center().w_full().max_w(max_width).min_w(0)
+        .px(10).py(6).gap(8).rounded(12).bg(th.bg_composer).mb(6)) { u,row =>
+        let _=u.container(row,kgpui::div(uid()).flex_col().flex_1().min_w(0)) { v,wrap =>
+            let _=el_text(v,wrap,talk_error_text(zh,talk.error),13,th.amber,400,false);
+        };
+        if talk.error==SPEECH_DENIED || talk.error==SPEECH_MIC_DENIED {
+            let _=el_pill_btn(u,row,tr(zh,"打开设置","Open Settings"),0,th,VOICE_PRIVACY,false,false,24,"Open privacy settings");
+        }
+        let _=el_icon_btn(u,row,ICON_CLOSE,th,VOICE_DISMISS,false,24,13,"Dismiss voice error");
+    };
+}
+fn voice_transcript(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
+    let zh=app.zh_locale;
+    let _=ui.container(parent,kgpui::div(uid()).flex_row().items_center().gap(8).w_full()) { u,header =>
+        let _=el_label_grow(u,header,tr(zh,"文字记录","Transcript"),14,th.ink_primary,500);
+        let _=el_icon_btn(u,header,ICON_CLOSE,th,VOICE_TRANSCRIPT,false,24,14,"Close Voice Transcript");
+    };
+    let h=clamp(app.viewport_h*0.16,108.0,160.0);
+    let _=ui.container(parent,kgpui::div(VOICE_TRANSCRIPT_LIST).track_scroll(kgpui::scroll_handle(VOICE_TRANSCRIPT_LIST))
+        .flex_col().h(h).min_h(0).w_full().gap(6).overflow_hidden().rounded(8).px(8).py(6).bg(th.bg_canvas),"Voice transcript list") { u,list =>
+        var count=0;
+        for m in app.messages {
+            if m.session_id!=talk.owner || talk.first_message<0 || m.id<talk.first_message ||
+                (m.kind!=MsgKind.UserPrompt && m.kind!=MsgKind.AssistantText) { continue; }
+            let user=m.kind==MsgKind.UserPrompt;
+            let _=u.container(list,kgpui::div(uid()).flex_col().w_full().min_w(0).flex_shrink_0().gap(2)) { v,item =>
+                let _=el_text(v,item,if user { tr(zh,"你","You") } else { tr(zh,"助手","Assistant") },12,th.ink_muted);
+                let _=el_text(v,item,app.txt(m.body),14,th.ink_primary,400,false);
+            };
+            count++;
+        }
+        if count==0 {
+            let _=el_text(u,list,tr(zh,"通话开始后，发送的内容和回复会显示在这里。","Sent messages and replies will appear here."),13,th.ink_muted,400,false);
+        }
+    };
+}
+fn talk_panel(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,max_width:f32,welcome:bool) {
+    let zh=app.zh_locale;
+    let now=app.motion.now_ms;
+    let outgoing=!talk.call;
+    let p=if outgoing { talk_exit_progress(now) } else if app.reduced_motion { 1.0 }
+        else { cubic_progress((now-talk.opened_at)/150.0,0.165,0.84,0.44,1) };
+    // Reveal from the edge shared with the composer. Keep glyphs and
+    // buttons at their natural size while the occupied height changes.
+    let measured=if outgoing { talk_exit.height } else if talk.panel_h>0 { talk.panel_h } else { 112.0 };
+    var wrap=kgpui::div(9851).flex_col().w_full().min_w(0).max_w(max_width).flex_shrink_0()
+        .overflow_hidden().mb(p*(if welcome { 4.0 } else { 8.0 })).opacity(p);
+    if p<1 { wrap=wrap.h(max(1.0,measured*p)); }
+    wrap.paint_only=outgoing;
+    let _=ui.container(parent,wrap) { shell,slot =>
+        if outgoing {
+            let _=shell.container(slot,kgpui::div(9852).flex_col().w_full().h(measured).flex_shrink_0()
+                .px(12).py(10).gap(6).rounded(18).border_1().border_color(th.border).bg(th.bg_composer)) { a,card =>
+                let _=a.container(card,kgpui::div(uid()).flex_row().items_center().w_full().h(24).gap(8)) { b,row =>
+                    let _=el_icon(b,row,ICON_WAVE,16,th.ink_primary);
+                    let _=el_label_grow(b,row,tr(zh,"语音聊天","Voice chat"),14,th.ink_primary,500);
+                    if !talk_exit.joined { let _=el_nowrap(b,row,app.txt(talk_exit.model),13,th.ink_muted); }
+                };
+            };
+            return;
+        }
+        talk_panel_body(shell,slot,app,th);
+    };
+}
+fn talk_panel_body(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
+    let zh=app.zh_locale;
+    let now=app.motion.now_ms;
+    let _=ui.container(parent,kgpui::div(VOICE_PANEL).flex_col().min_w(0).w_full().flex_shrink_0().gap(6)
+        .px(12).py(10).rounded(18).border_1().border_color(th.border).bg(th.bg_composer),"Voice Chat Panel") { u,card =>
+        let _=u.container(card,kgpui::div(uid()).flex_row().items_center().w_full().gap(8).h(24)) { v,title =>
+            let _=el_icon(v,title,ICON_WAVE,16,th.ink_primary);
+            let name=if talk.reading { tr(zh,"正在朗读","Speaking") } else if talk.waiting>=0 { tr(zh,"正在回复","Responding") }
+                else if talk.phase==SPEECH_PENDING { tr(zh,"正在连接","Connecting") } else if talk_listening() { tr(zh,"正在听","Listening") }
+                else if talk.joined { tr(zh,"已静音","Muted") } else { tr(zh,"语音聊天","Voice chat") };
+            let _=el_label_grow(v,title,name,14,th.ink_primary,500);
+            if talk.joined { let _=el_nowrap(v,title,talk_clock(now,talk.started),13,th.ink_muted,500); }
+            else if talk.voice_model.len>0 { let _=el_text(v,title,app.txt(talk.voice_model),13,th.ink_muted); }
+        };
+        if !talk.joined && !talk.transcript {
+            let _=el_text(u,card,tr(zh,"在本机识别语音。点发送后，文字会交给当前模型，回复将自动朗读。","Speech stays on this Mac. Send shares the text with this model. Replies are read aloud."),13,th.ink_muted,400,false);
+        }
+        if talk.transcript { voice_transcript(u,card,app,th); }
+        let _=u.container(card,kgpui::div(uid()).flex_row().w_full().min_w(0).items_center().gap(8).h(32)) { v,row =>
+            if !talk.joined {
+                let _=el_pill_btn(v,row,tr(zh,"开始通话","Start call"),0,th,VOICE_START,true,false,28,"Start Voice Chat",VOICE_PANEL_CTA);
+                let _=v.child(row,kgpui::div(uid()).flex_1().min_w(0));
+            } else {
+                voice_meter(v,row);
+                if talk.waiting>=0 { voice_round(v,row,th,9838,VOICE_CANCEL_REPLY,ICON_STOP,"Stop voice response"); }
+                else if !talk_listening() && talk.last_reply>=0 {
+                    voice_round(v,row,th,9837,VOICE_REPLAY,if talk.reading { ICON_STOP } else { ICON_PLAY },if talk.reading { "Stop speaking" } else { "Replay response" });
+                }
+                voice_round(v,row,th,9836,if talk.waiting<0 && talk.phase!=SPEECH_FINISHING { VOICE_MUTE } else { 0 },
+                    if talk.muted { ICON_MIC_OFF } else { ICON_MIC },if talk.muted { "Unmute" } else { "Mute" },false,talk.muted);
+            }
+            voice_round(v,row,th,VOICE_SETTINGS_BUTTON,VOICE_SETTINGS,ICON_SETTINGS,"Voice Settings",false,talk.settings);
+            voice_round(v,row,th,9833,VOICE_TRANSCRIPT,ICON_MSG_SQUARE,"Voice Transcript",false,talk.transcript);
+            voice_round(v,row,th,9834,VOICE_END,ICON_HANGUP,"End Voice Chat",true);
+        };
+    };
+}
+fn voice_options_menu(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
+    if !talk.call || (!talk.settings && talk.options.value<=0.001) { return; }
+    let a=talk.option_anchor;
+    let zh=app.zh_locale;
+    if a.w<=0 { return; }
+    if talk.settings {
+        let _=ui.child(parent,kgpui::div(9841).absolute().top(0).left(0).size_full().on_click(VOICE_SETTINGS_CLOSE,false),"","Close voice settings");
+    }
+    let n=voice_names(voice_uses_zh(app));
+    let count=talk_menu_size(app);
+    let root=talk.submenu==0;
+    let voices=talk.submenu==VOICE_MENU_VOICE;
+    let rates=talk.submenu==VOICE_MENU_RATE;
+    let pages=voices && n>VOICE_PAGE_SIZE;
+    let h=if root { 134.0 } else { 46.0+count*32.0+(if pages { 32.0 } else { 0.0 }) };
+    let popup=chat_popup(VOICE_OPTIONS,a,h,app,th,talk.options.value,276,talk.settings);
+    let _=ui.container(parent,popup,"Voice Settings Menu") { u,box =>
+        let names=[tr(zh,"音色","Voice"),tr(zh,"语速","Speed"),tr(zh,"语言","Language")];
+        let langs=[tr(zh,"跟随界面","Interface"),"中文","English"];
+        let short=["Interface","中文","English"];
+        let values=[if n<=0 || app.chat.voice<0 { tr(zh,"默认","Default") } else { voice_label(app.chat.voice) },
+            voice_speed_label(app.chat.speed),langs[app.chat.language]];
+        let ax=["Next voice","Next speech rate","Next voice language"];
+        if !root {
+            let _=u.container(box,kgpui::div(9850).flex_row().items_center().w_full().h(32).px(8).gap(9).rounded(8)
+                .hover(th.bg_hover).pressed(th.bg_active).on_click(VOICE_MENU_BACK),"Voice menu back") { v,row =>
+                let _=el_icon(v,row,ICON_ARROW_LEFT,14,th.ink_muted);
+                let _=el_nowrap(v,row,names[talk.submenu-VOICE_MENU_VOICE],14,th.ink_primary,500);
+            };
+        }
+        for i in count {
+            let index=talk.menu_page*VOICE_PAGE_SIZE+i-1;
+            let selected=if root { false } else if voices { app.chat.voice==(if i==0 { -1 } else { index }) }
+                else if rates { app.chat.speed==i } else { app.chat.language==i };
+            let name=if root { names[i] } else if rates { voice_speed_label(i) }
+                else if !voices { langs[i] } else if i==0 { tr(zh,"系统默认","System default") } else { voice_label(index) };
+            let label=if root { str(ax[i]) } else if rates { str("Voice speed ",name) } else if !voices { str("Voice language ",short[i]) }
+                else if i==0 { str("Voice system default") } else { str("Voice ",name) };
+            let act=talk_menu_item(i);
+            let id=if root { 9842+i } else if voices { 74600000+(if i==0 { 0 } else { index+1 }) } else { 74700000+act };
+            let _=u.container(box,el_maybe_click(kgpui::div(id).flex_row().w_full().min_w(0).items_center().h(if root { 40 } else { 32 })
+                .px(10).gap(9).rounded(8).bg(if talk.menu_index==i { th.bg_hover } else { rgba(0,0,0,0) }).hover(th.bg_hover).pressed(th.bg_active)
+                .accessible(kgpui::Role.MenuItem).aria_selected(selected),if talk_listening() { 0 } else { act }),label) { v,row =>
+                if root {
+                    let _=el_nowrap(v,row,name,14,th.ink_primary);
+                    let _=el_label_grow(v,row,values[i],13,th.ink_muted);
+                    let _=el_icon(v,row,ICON_CHEVRON_RIGHT,14,th.ink_muted);
+                } else {
+                    let _=el_label_grow(v,row,name,14,th.ink_primary);
+                    if selected { let _=el_icon(v,row,ICON_CHECK,14,th.ink_primary); }
+                }
+            };
+        }
+        if pages {
+            let start=talk.menu_page*VOICE_PAGE_SIZE;
+            let end=min(start+VOICE_PAGE_SIZE,n);
+            let _=u.container(box,kgpui::div(uid()).flex_row().items_center().w_full().h(32).gap(6).px(8)) { v,row =>
+                let _=el_label_grow(v,row,str(start+1,"–",end," / ",n),13,th.ink_muted);
+                let _=el_icon_btn(v,row,ICON_ARROW_LEFT,th,if start>0 { ACT_VOICE_PAGE_BACK } else { 0 },false,26,14,"Previous voices");
+                let _=el_icon_btn(v,row,ICON_ARROW_RIGHT,th,if end<n { ACT_VOICE_PAGE_NEXT } else { 0 },false,26,14,"Next voices");
+            };
+        }
+    };
+}

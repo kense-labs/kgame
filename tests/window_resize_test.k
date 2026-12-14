@@ -1,0 +1,186 @@
+// Exercise the complete KGPUI tree with real fonts and one persistent session.
+// No window, saved workspace, model, or pointer injection is required.
+import kgpui from "../vendor/kgpui";
+import kgpui.desktop;
+import kgpui.macos;
+import kgpui.macos_ime;
+import gfx;
+import ui from "../vendor/ui";
+import std;
+import math;
+import kwrok from "..";
+
+var app=kwrok::AppState {..};
+var tree=kgpui::Tree {..};
+var elements=kgpui::Elements {..};
+var state=kgpui::State {..};
+var book=kwrok::FontBook {..};
+var tick:i64=1000;
+var samples:i64=0;
+
+struct Frame {
+    pane:kgpui::Rect, left:kgpui::Rect, right:kgpui::Rect,
+    box:kgpui::Rect, field:kgpui::Rect, pop:kgpui::Rect,
+    plus:f32, model:f32,
+}
+
+fn check(ok:bool,message:const u8[:]) {
+    if !ok { abort(str(app.viewport_w," × ",app.viewport_h,", frame ",samples," — ",message)); }
+}
+fn near(a:f32,b:f32,message:const u8[:]) {
+    if abs(a-b)>0.01 { check(false,str(message," (",a," vs ",b,")")); }
+}
+fn edge(r:kgpui::Rect) -> f32 { r.x+r.w }
+fn mid(r:kgpui::Rect) -> f32 { r.x+r.w*0.5 }
+fn rect(id:i64) -> kgpui::Rect {
+    let r=kwrok::element_rect(tree,id);
+    if r.w<=0 || r.h<=0 { check(false,str("missing or hidden node ",id)); }
+    r
+}
+fn parent_rect(id:i64) -> kgpui::Rect {
+    let index=tree.ids.get(id);
+    guard index else { abort(str("missing child ",id)); }
+    let parent=tree.nodes[index].parent;
+    check(parent>=0,"missing container");
+    rect(tree.nodes[parent].id)
+}
+fn mount() {
+    let viewport=kgpui::Rect {0,0,app.viewport_w,app.viewport_h};
+    check(elements.render_elements(tree,state,viewport) { u =>
+        kwrok::build_root_ui(u,app);
+        let _=u.measure_fonts(book.ui_faces,14,2);
+    },"layout failed");
+}
+fn popup(action:i64,box:kgpui::Rect) -> kgpui::Rect {
+    if action==0 { return kgpui::Rect {..}; }
+    let model=action==kwrok::ACT_TOGGLE_MODEL_MENU;
+    let actions=action==kwrok::ACT_COMPOSER_MENU;
+    let anchor=if actions { box } else if model { rect(kwrok::MODEL_BUTTON) }
+        else if action==kwrok::ACT_PLAN_MODE { rect(9621) } else { rect(kwrok::COMPOSER_PLUS) };
+    let saved=if actions { kwrok::composer_menu.anchor } else if model { app.model_anchor } else { app.permission_anchor };
+    check(saved==anchor,"popup used a stale anchor");
+    let r=rect(if actions { kwrok::COMPOSER_MENU } else if model { kwrok::MODEL_POPOVER } else { kwrok::PERMISSION_POPOVER });
+    check(r.x>=7.9 && r.y>=7.9 && edge(r)<=app.viewport_w-7.9 && r.y+r.h<=app.viewport_h-7.9,"popup clipped");
+    if model { near(edge(r),edge(anchor),"model right edge"); }
+    else { near(r.x,anchor.x,"popup left edge"); }
+    if actions { near(r.w,box.w,"actions width"); }
+    let gap=if r.y<anchor.y { anchor.y-r.y-r.h } else { r.y-anchor.y-anchor.h };
+    near(gap,if actions { 8 } else { 7 },"popup vertical attachment");
+    r
+}
+fn layout(w:f32,h:f32,action:i64=0) -> Frame {
+    app.viewport_w=w;
+    app.viewport_h=h;
+    samples++;
+    tick+=16;
+    kwrok::settle_viewport(app,tick);
+    let _=kwrok::composer_menu_tick(app,tick);
+    mount();
+    // Mirror render_kwrok_frame's correction before any paint is submitted.
+    if kwrok::sync_composer_anchors(app,tree) { mount(); }
+    check(!kwrok::sync_composer_anchors(app,tree),"anchors did not settle in one correction");
+    let left=rect(kwrok::SIDEBAR_ROOT);
+    let dl=rect(kwrok::ID_DIV_LEFT);
+    let center=parent_rect(kwrok::PANE_NODE);
+    let pane=rect(kwrok::PANE_NODE);
+    let dr=rect(kwrok::ID_DIV_RIGHT);
+    let right=parent_rect(9005);
+    let box=rect(kwrok::COMPOSER_BOX);
+    let field=rect(9200+kwrok::ED_COMPOSER);
+    near(left.x,0,"left edge");
+    near(edge(left),dl.x,"left sidebar gap");
+    near(edge(dl),center.x,"left divider gap");
+    near(edge(center),dr.x,"right divider gap");
+    near(edge(dr),right.x,"right sidebar gap");
+    near(edge(right),app.viewport_w,"right edge");
+    near(dl.w,5,"left divider width");
+    near(dr.w,1,"right divider width");
+    near(pane.x,center.x+1,"center border");
+    near(edge(pane),edge(center),"pane right edge");
+    near(left.w+dl.w+center.w+dr.w+right.w,app.viewport_w,"unallocated row width");
+    near(pane.w,app.plan.frames[0].w,"pane measurement mismatch");
+    check(right.w>=230 && left.w>=190 && center.w>=360,"unexpected sidebar collapse");
+    check(box.x>pane.x && edge(box)<edge(pane) && field.x>box.x && edge(field)<edge(box),"composer clipped");
+    near(mid(box),mid(pane),"composer off center");
+    near(mid(field),mid(box),"input off center");
+    return Frame {pane,left,right,box,field,popup(action,box),rect(kwrok::COMPOSER_PLUS).x,edge(rect(kwrok::MODEL_BUTTON))};
+}
+fn advancing(before:f32,after:f32,message:const u8[:],rounding:f32=0) {
+    if after<before-rounding-0.01 || after>before+0.51+rounding {
+        check(false,str(message," (",before," → ",after,")"));
+    }
+}
+fn sweep(vertical:bool) {
+    // Feed one physical pixel per frame, including odd drawable sizes.
+    let begin=if vertical { 540*2 } else { 820*2 };
+    let end=if vertical { 900*2 } else { 1200*2 };
+    var frames:Frame[>..]=[];
+    for pixel in begin..end+1 {
+        let size:f32=pixel*0.5;
+        let f=if vertical { layout(960,size) } else { layout(size,720) };
+        if pixel>begin {
+            let older=frames[frames.len-1];
+            if vertical {
+                near(f.pane.x,older.pane.x,"pane moved during vertical resize");
+                near(f.pane.w,older.pane.w,"pane widened during vertical resize");
+                near(mid(f.field),mid(older.field),"input drifted horizontally");
+                advancing(older.field.y,f.field.y,"input jumped vertically");
+                advancing(older.box.y,f.box.y,"composer jumped vertically");
+            } else {
+                advancing(older.pane.x,f.pane.x,"left boundary reversed");
+                advancing(older.right.x,f.right.x,"right boundary reversed");
+                // Both sidebars can round up on the same physical pixel.
+                advancing(older.pane.w,f.pane.w,"center width reversed",0.5);
+                advancing(mid(older.box),mid(f.box),"composer center reversed");
+                advancing(mid(older.field),mid(f.field),"input center reversed");
+                // A centered box can still shrink abruptly at a padding breakpoint.
+                // Symmetric insets round to a physical pixel on a 2x display.
+                advancing(older.box.w,f.box.w,"composer width reversed",0.5);
+                advancing(older.box.x,f.box.x,"composer left edge jumped",0.5);
+                advancing(edge(older.box),edge(f.box),"composer right edge reversed",0.5);
+                advancing(older.plus,f.plus,"actions anchor jumped",0.5);
+                advancing(older.model,f.model,"model anchor reversed",0.5);
+                near(f.field.y,older.field.y,"input drifted vertically");
+            }
+        }
+        frames.push(f);
+    }
+    for i in frames.len {
+        let size:f32=(end-i)*0.5;
+        let f=if vertical { layout(960,size) } else { layout(size,720) };
+        check(f==frames[end-i-begin],"direction-dependent layout");
+    }
+}
+fn main() {
+    kwrok::load_system_fonts(book);
+    kwrok::init_editors();
+    app.native_titlebar_active=true;
+    app.zh_locale=true;
+    app.sidebar_open=true;
+    app.right_sidebar_open=true;
+    app.reduced_motion=false;
+    app.active_worktree_id=71;
+    app.worktrees.push(kwrok::WorktreeInfo {id:71,name:app.put_txt("Resize"),..});
+    app.sessions.push(kwrok::SessionInfo {id:91,worktree_id:71,permission:kwrok::PermissionMode.PlanOnly,..});
+    let _=kwrok::ensure_pane_tab(app,0,kwrok::PaneKind.Chat,"Chat",kwrok::ProviderKind.OpenAI,91,-1);
+    app.active_editor_id=kwrok::ED_COMPOSER;
+    kwrok::init_motion(app.motion,true,app.sidebar_width,true,app.right_sidebar_width);
+    sweep(false);
+    sweep(true);
+    kwrok::out_line("PASS widths 820–1200 and heights 540–900 at 2x in both directions");
+    for action in [kwrok::ACT_TOGGLE_MODEL_MENU,kwrok::ACT_TOGGLE_PERM_MENU,kwrok::ACT_PLAN_MODE,kwrok::ACT_COMPOSER_MENU] {
+        check(kwrok::handle_action(app,action,tick),"open menu");
+        kwrok::settle_viewport(app,tick);
+        tick+=250;
+        let initial=layout(960,720,action);
+        for i in 0..12 { check(layout(960,720,action)==initial,"fixed viewport drift"); }
+        for size in [820,919,958,959,960,961,962,979,980,981,1100,1200,980,961,960,959,820] {
+            let _=layout(size,540+size-820,action);
+        }
+        check(layout(960,720,action)==initial,"popup drift after resizing");
+        kwrok::close_popovers(app);
+        tick+=250;
+        let _=layout(960,720);
+    }
+    kwrok::out_line(str("PASS ",samples," KGPUI layouts including repeated sizes, model, permissions, plan and composer menu anchors"));
+}

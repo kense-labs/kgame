@@ -1,67 +1,71 @@
 #!/usr/bin/env bash
-# Build a launchable, ad-hoc signed macOS app from the native Kar workbench.
 set -euo pipefail
 
-if [[ $# != 2 || ! -x "$1" ]]; then
-    echo 'Usage: macos-kwrok-app.sh KAR_DESKTOP_BINARY DESTINATION_DIRECTORY' >&2
-    exit 2
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+APP_DIR="${ROOT_DIR}/target/Kwork.app"
+BIN_SRC="${ROOT_DIR}/target/kwrok"
+ICON_SRC="${ROOT_DIR}/assets/icons/Kwork.icns"
+VERSION="0.3.0"
+
+if [ ! -x "${BIN_SRC}" ]; then
+  echo "error: ${BIN_SRC} not found. Run 'make build' first." >&2
+  exit 1
 fi
 
-binary="$1"
-mkdir -p "$2"
-destination="$(cd "$2" && pwd)/Kwork.app"
-stage="$(mktemp -d "$(dirname "$destination")/.kwork-package.XXXXXXXX")"
-app="$stage/Kwork.app"
-cleanup() {
-    if [[ -e "$stage/previous.app" && ! -e "$destination" ]]; then
-        mv "$stage/previous.app" "$destination" || return 1
-    fi
-    rm -rf "$stage"
-}
-trap cleanup EXIT
-root="$(cd "$(dirname "$0")/.." && pwd)"
-version="$(sed -n 's/^version = "\([^"]*\)"$/\1/p' "$root/crates/kar_desktop/Cargo.toml" | head -1)"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/Licenses"
-install -m755 "$binary" "$app/Contents/MacOS/Kwork"
-install -m644 "$root/assets/icons/Kwork.icns" "$app/Contents/Resources/Kwork.icns"
-install -m644 "$root/LICENSE-MIT" "$root/LICENSE" "$root/NOTICE" "$app/Contents/Resources/Licenses/"
-mkdir -p "$app/Contents/Resources/Licenses/AgentArtwork"
-install -m644 "$root/assets/icons/agents/SOURCES.md" "$root/assets/icons/agents/LICENSE-ACP" "$app/Contents/Resources/Licenses/AgentArtwork/"
-"$root/scripts/macos-dictation.sh" "$app"
-"$root/scripts/macos-aster.sh" "$app"
-python3 "$root/scripts/third-party-licenses.py" "$app/Contents/Resources/Licenses/THIRD_PARTY_LICENSES.txt" kar_desktop kwrok_dictation kwrok_webview
-cat > "$app/Contents/Info.plist" <<PLIST
+rm -rf "${APP_DIR}"
+mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
+
+cp "${BIN_SRC}" "${APP_DIR}/Contents/MacOS/Kwrok"
+chmod +x "${APP_DIR}/Contents/MacOS/Kwrok"
+
+if [ -f "${ICON_SRC}" ]; then
+  cp "${ICON_SRC}" "${APP_DIR}/Contents/Resources/Kwork.icns"
+fi
+for f in LICENSE LICENSE-MIT NOTICE PRIVACY.md; do
+  if [ -f "${ROOT_DIR}/${f}" ]; then
+    cp "${ROOT_DIR}/${f}" "${APP_DIR}/Contents/Resources/${f}"
+  fi
+done
+
+cat > "${APP_DIR}/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>NSMicrophoneUsageDescription</key><string>Dictate a message into the conversation composer.</string>
-    <key>CFBundleName</key><string>Kwork</string>
-    <key>CFBundleDisplayName</key><string>Kwork</string>
-    <key>CFBundleIdentifier</key><string>com.kense-labs.kwork.desktop</string>
-    <key>CFBundleExecutable</key><string>Kwork</string>
-    <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-    <key>CFBundleShortVersionString</key><string>$version</string>
-    <key>CFBundleVersion</key><string>$version</string>
-    <key>CFBundleIconFile</key><string>Kwork.icns</string>
-    <key>NSHighResolutionCapable</key><true/>
-    <key>LSEnvironment</key>
-    <dict>
-        <key>LC_CTYPE</key><string>UTF-8</string>
-    </dict>
-    <key>NSAppTransportSecurity</key>
-    <dict>
-        <key>NSAllowsArbitraryLoads</key><true/>
-    </dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleDisplayName</key>
+  <string>Kwork</string>
+  <key>CFBundleExecutable</key>
+  <string>Kwrok</string>
+  <key>CFBundleIconFile</key>
+  <string>Kwork</string>
+  <key>CFBundleIdentifier</key>
+  <string>ai.kense.kwork</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>Kwork</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>${VERSION}</string>
+  <key>CFBundleVersion</key>
+  <string>${VERSION}</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>13.0</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Kwork uses the microphone for dictation and voice chat when you start them. Audio is processed on this Mac.</string>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>Kwork uses on-device speech recognition to turn your speech into text. Voice chat sends the transcript to your selected model.</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>NSSupportsAutomaticGraphicsSwitching</key>
+  <true/>
 </dict>
 </plist>
-PLIST
-plutil -lint "$app/Contents/Info.plist" >/dev/null
-codesign --force --sign - "$app"
-codesign --verify --deep --strict "$app"
-if [[ -e "$destination" ]]; then
-    mv "$destination" "$stage/previous.app"
-fi
-mv "$app" "$destination"
-echo "$destination"
+EOF
+
+codesign --force --deep --sign - "${APP_DIR}"
+codesign --verify --deep --strict "${APP_DIR}"
+echo "Built and signed pure-K Apple Silicon bundle: ${APP_DIR} (v${VERSION})"

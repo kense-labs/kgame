@@ -1,0 +1,218 @@
+import kgpui from "../vendor/kgpui";
+import kgpui.desktop;
+import kgpui.macos;
+import kgpui.macos_ime;
+import gfx;
+import ui from "../vendor/ui";
+import std;
+import os;
+import kwrok from "..";
+
+extern fn foreground_group(fd: i32) -> i32 = "tcgetpgrp";
+
+fn check(ok: bool, message: const u8[:]) {
+    if !ok { abort(message); }
+}
+
+fn contains_line(app: kwrok::AppState&, key: i64, text: const u8[:]) -> bool {
+    let index = kwrok::terminal_index(app,key);
+    if index < 0 { return false; }
+    for j in app.terminals[index].count {
+        let row = kwrok::pty_row(app.terminals[index],j);
+        if kwrok::str_eq(kwrok::trim_slice(row.text),text) { return true; }
+    }
+    false
+}
+
+fn expect_line(app: kwrok::AppState&, key: i64, text: const u8[:]) {
+    for _ in 0..250 {
+        let _ = kwrok::poll_terminals(app);
+        if contains_line(app,key,text) { return; }
+        sleep_ms(12);
+    }
+    let i = kwrok::terminal_index(app,key);
+    if i >= 0 {
+        for j in min(10,app.terminals[i].count) {
+            kwrok::out_line(kwrok::pty_row(app.terminals[i],app.terminals[i].count-1-j).text);
+        }
+    }
+    abort(str("missing shell output ",text));
+}
+
+fn action(app: kwrok::AppState&, act: i64) {
+    check(kwrok::handle_action(app,act,100),str("action failed ",act));
+}
+
+fn pid(app: kwrok::AppState&, key: i64) -> i32 {
+    let index = kwrok::terminal_index(app,key);
+    check(index>=0,"terminal missing");
+    app.terminals[index].child_pid
+}
+
+fn main() {
+    var wrap = kwrok::LivePty { cols: 8, .. };
+    kwrok::pty_feed_bytes(wrap,"1234567中文👩‍💻éabc\n123456789");
+    check(kwrok::terminal_reflow(wrap)==5,"wrap at grapheme boundaries");
+    let next, cells = kwrok::terminal_segment(kwrok::pty_row(wrap,0).text,7,8);
+    check(cells == 8 && kwrok::str_eq(kwrok::pty_row(wrap,0).text[7..next],"中文👩‍💻éa"),"split unicode cluster");
+    wrap.cols = 32;
+    check(kwrok::terminal_reflow(wrap)==2,"widen should unwrap");
+    kwrok::pty_release(wrap);
+    kwrok::init_editors();
+    var app = kwrok::AppState { .. };
+    defer kwrok::close_terminals(app);
+    app.run_shells = true;
+    app.viewport_w = 1600;
+    app.viewport_h = 840;
+    app.active_worktree_id = 1;
+    app.active_project_id = 1;
+    app.next_id = 90;
+    app.worktrees.push(kwrok::WorktreeInfo { id: 1, project_id: 1, path: app.put_txt("/private/tmp"), .. });
+    app.worktrees.push(kwrok::WorktreeInfo { id: 2, project_id: 1, path: app.put_txt("/private/var"), .. });
+    app.sessions.push(kwrok::SessionInfo {id: 81,worktree_id: 1, ..});
+    app.sessions.push(kwrok::SessionInfo {id: 82,worktree_id: 2, ..});
+    action(app,kwrok::ACT_NEW_TERMINAL);
+    let a = app.active_tab_g0;
+    let pa = pid(app,a);
+    check(pa>0,"missing interactive zsh");
+    check(kwrok::send_terminal(app,"export SIDE=left; cd /; echo \"$SIDE-$$-$PWD\"\r"),"send A");
+    action(app,kwrok::terminal_action(0,kwrok::ACT_TERM_INPUT));
+    kwrok::editor_set(kwrok::ED_TERMINAL,"echo 左侧");
+    action(app,kwrok::ACT_CREATE_TAB_KIND_BASE+1);
+    let b = app.active_tab_g0;
+    let pb = pid(app,b);
+    check(a != b && pa != pb && pb>0 && kwrok::ed_terminal.text.len == 0,"new tab reused shell or command");
+    expect_line(app,a,str("left-",pa,"-/"));
+    check(kwrok::str_eq(app.terminals[kwrok::terminal_index(app,a)].cwd_bytes,"/"),"directory did not update");
+    check(kwrok::send_terminal(app,"export SIDE=right; echo \"$SIDE-$$-$PWD\"\r"),"send B");
+    expect_line(app,b,str("right-",pb,"-/private/tmp"));
+    check(!contains_line(app,b,str("left-",pa,"-/")),"crossed streams");
+    kwrok::editor_set(kwrok::ED_TERMINAL,"echo 右侧");
+    action(app,kwrok::ACT_SELECT_TAB_BASE+a);
+    check(kwrok::str_eq(kwrok::ed_terminal.text,"echo 左侧"),"lost draft");
+    action(app,kwrok::ACT_RUN_TERM);
+    expect_line(app,a,"左侧");
+    let ai = kwrok::terminal_index(app,a);
+    check(kwrok::pty_set_winsize(app.terminals[ai].master_fd,33,107),"kernel resize failed");
+    check(kwrok::send_terminal(app,"stty size\r"),"send stty");
+    expect_line(app,a,"33 107");
+    check(kwrok::send_terminal(app,"sleep 15\r"),"start foreground command");
+    let master = app.terminals[ai].master_fd;
+    for _ in 0..300 {
+        let _ = kwrok::poll_terminals(app);
+        if foreground_group(master)>0 && foreground_group(master)!=pa { break; }
+        sleep_ms(10);
+    }
+    check(foreground_group(master)>0 && foreground_group(master)!=pa,"no foreground job");
+    action(app,kwrok::ACT_PTY_CTRL_C);
+    for _ in 0..300 {
+        let _ = kwrok::poll_terminals(app);
+        if foreground_group(master)==pa { break; }
+        sleep_ms(10);
+    }
+    check(foreground_group(master)==pa,"foreground job ignored Ctrl+C");
+    check(kwrok::send_terminal(app,"echo \"interrupt-$$\"\r"),"post-signal command");
+    expect_line(app,a,str("interrupt-",pa));
+    kwrok::out_line("PASS PTY isolated command fields, environment, directories, output, kernel resize and foreground interrupt");
+
+    action(app,kwrok::ACT_SPLIT_H);
+    app.create_tab_group = 1;
+    action(app,kwrok::ACT_CREATE_TAB_KIND_BASE+1);
+    let c = app.active_tab_g1;
+    let pc = pid(app,c);
+    check(pc>0 && pc != pa && pc != pb,"split shell missing");
+    action(app,kwrok::terminal_action(0,kwrok::ACT_FOCUS_PTY));
+    check(kwrok::active_terminal_key(app)==a,"screen focus went to wrong pane");
+    action(app,kwrok::terminal_action(1,kwrok::ACT_TERM_INPUT));
+    kwrok::editor_set(kwrok::ED_TERMINAL,"echo \"pane-$$\"");
+    action(app,kwrok::terminal_action(1,kwrok::ACT_RUN_TERM));
+    expect_line(app,c,str("pane-",pc));
+    action(app,kwrok::terminal_action(0,kwrok::ACT_CLEAR_TERM));
+    check(contains_line(app,c,str("pane-",pc)) && !contains_line(app,a,"33 107"),"clear leaked");
+    action(app,kwrok::terminal_action(1,kwrok::ACT_RESTART_PTY));
+    check(pid(app,c)>0 && pid(app,c)!=pc && pid(app,a)==pa && pid(app,b)==pb,"restart leaked");
+    action(app,kwrok::ACT_TOGGLE_FLOATING_TERM);
+    let drawer = kwrok::active_terminal_key(app);
+    let pd = pid(app,drawer);
+    check(drawer == -1 && pd>0 && pd != pa,"drawer not isolated");
+    check(kwrok::send_terminal(app,"echo \"drawer-$$\"\r"),"drawer input");
+    action(app,kwrok::ACT_CLOSE_MODALS);
+    expect_line(app,drawer,str("drawer-",pd));
+    action(app,kwrok::ACT_TOGGLE_FLOATING_TERM);
+    check(pid(app,drawer)==pd,"drawer did not persist");
+    action(app,kwrok::ACT_TOGGLE_FLOATING_TERM);
+    action(app,kwrok::ACT_CLOSE_TAB_BASE+c);
+    check(kwrok::terminal_index(app,c)<0 && pid(app,a)==pa,"tab close leaked");
+    action(app,kwrok::ACT_SELECT_TAB_BASE+b);
+    check(kwrok::str_eq(kwrok::ed_terminal.text,"echo 右侧"),"B draft not restored");
+    kwrok::switch_active_worktree(app,2,110,true);
+    action(app,kwrok::ACT_TOGGLE_FLOATING_TERM);
+    check(kwrok::send_terminal(app,"echo \"cwd-$PWD\"\r"),"worktree 2 shell");
+    expect_line(app,-2,"cwd-/private/var");
+    kwrok::switch_active_worktree(app,1,120,true);
+    check(app.active_tab_g0==b && app.split_layout==kwrok::SplitLayout.SplitHorizontal && pid(app,b)==pb,"restore pane layout");
+    check(kwrok::relocate_tab(app,b,1,-1,122) && app.active_tab_g1 == b && pid(app,b)==pb,"move preserved shell");
+    check(kwrok::relocate_tab(app,b,0,a,124) && kwrok::find_tab_idx(app,b)<kwrok::find_tab_idx(app,a) && pid(app,b)==pb,"reorder retained process");
+    action(app,kwrok::ACT_TAB_KIND_NEXT);
+    check(app.active_tab_g0 == a,"switch same type");
+    check(kwrok::send_terminal(app,"echo \"return-$SIDE-$$-$PWD\"\r"),"worktree 1 shell");
+    expect_line(app,a,str("return-left-",pa,"-/"));
+    let before=app.tabs.len;
+    action(app,kwrok::ACT_TERM_RIGHT);
+    let right=kwrok::active_terminal_key(app);
+    let pr=pid(app,right);
+    check(pr>0 && right!=a && app.active_tab_g0==a && app.tabs.len==before,"right split created another tab");
+    check(kwrok::send_terminal(app,"echo \"right-$$-$PWD-$SIDE\"\r"),"right input");
+    expect_line(app,right,str("right-",pr,"-/-"));
+    action(app,kwrok::terminal_action(0,kwrok::ACT_TERM_INPUT,1));
+    kwrok::editor_set(kwrok::ED_TERMINAL,"echo 右上");
+    action(app,kwrok::ACT_TERM_DOWN);
+    let bottom=kwrok::active_terminal_key(app);
+    let pbot=pid(app,bottom);
+    check(pbot>0 && pbot!=pr && pbot!=pa,"nested child PID");
+    check(kwrok::send_terminal(app,"echo \"bottom-$$\"\r"),"bottom input");
+    expect_line(app,bottom,str("bottom-",pbot));
+    kwrok::switch_active_worktree(app,2,131,true);
+    check(kwrok::active_terminal_key(app)!=bottom,"switched worktree leaked shell");
+    action(app,kwrok::ACT_SELECT_SHELL+right);
+    check(app.active_worktree_id==1 && kwrok::active_terminal_key(app)==right && pid(app,bottom)==pbot,"cross-worktree terminal jump");
+    check(kwrok::str_eq(kwrok::ed_terminal.text,"echo 右上"),"sibling draft lost");
+    action(app,kwrok::terminal_action(0,kwrok::ACT_TERM_CLOSE,1));
+    check(kwrok::terminal_index(app,right)<0 && kwrok::active_terminal_key(app)==bottom && pid(app,bottom)==pbot,"splice upper right");
+    action(app,kwrok::terminal_action(0,kwrok::ACT_FOCUS_PTY,0));
+    check(kwrok::active_terminal_key(app)==a && pid(app,a)==pa,"return to original shell");
+    check(kwrok::send_terminal(app,"exit\r"),"exit");
+    expect_line(app,a,"[zsh exited]");
+    check(pid(app,a)<0 && pid(app,b)==pb,"natural exit leaked");
+    action(app,kwrok::ACT_TERM_CLOSE);
+    check(kwrok::terminal_slot(app,a)<0 && kwrok::active_terminal_key(app)==bottom && pid(app,bottom)==pbot,"resurrected root shell");
+    action(app,kwrok::ACT_SELECT_TAB_BASE+b);
+    action(app,kwrok::ACT_SELECT_TAB_BASE+a);
+    check(kwrok::active_terminal_key(app)==bottom && pid(app,bottom)==pbot,"lost surviving shell");
+    action(app,kwrok::ACT_TERM_DOWN);
+    let last=kwrok::active_terminal_key(app);
+    action(app,kwrok::ACT_CLOSE_CURRENT_TAB);
+    check(kwrok::terminal_index(app,bottom)<0 && kwrok::terminal_index(app,last)<0 && kwrok::terminal_layout_index(app,a)<0,"closed tab leaked panes");
+    var reaped: i32=0;
+    check(kwrok::pty_waitpid(pr,reaped,1)<0 && kwrok::pty_waitpid(pbot,reaped,1)<0,"unreaped split shells");
+    kwrok::out_line("PASS nested shell PID, cwd, draft, focus, splice, last survivor and tab teardown");
+    let kept = kwrok::live_terminal_count(app,1);
+    check(kept >= 2 && kwrok::live_terminal_count(app,2)==2,"unexpected number of live shells");
+    kwrok::close_terminals(app,2);
+    check(kwrok::live_terminal_count(app)==kept && pid(app,b)==pb && pid(app,drawer)==pd && kwrok::terminal_index(app,-2)<0,"owner cleanup");
+    kwrok::close_terminals(app);
+    check(app.terminals.len == 0,"terminal teardown");
+    var status: i32 = 0;
+    check(kwrok::pty_waitpid(pb,status,1) < 0 && kwrok::pty_waitpid(pd,status,1) < 0,"unreaped child");
+    kwrok::out_line("PASS PTY pane focus, clear, restart, drawer, worktree restoration, tab close and child reaping");
+
+    var vt = kwrok::LivePty { .. };
+    defer kwrok::pty_release(vt);
+    kwrok::pty_feed_bytes(vt,"abcd\r\x1b[K\x1b[32mgreen_ok\x1b[0m\n");
+    let green = kwrok::pty_row(vt,0);
+    check(green.tone == 2 && kwrok::str_eq(green.text,"green_ok"),"ANSI erase or color reset");
+    for j in 0..5000 { kwrok::pty_feed_bytes(vt,str("row-",j,"\n")); }
+    check(vt.count == kwrok::PTY_ROWS && kwrok::str_eq(kwrok::pty_row(vt,0).text,"row-2952") &&
+        kwrok::str_eq(kwrok::pty_row(vt,vt.count-1).text,"row-4999"),"scrollback ring");
+    kwrok::out_line("PASS terminal ANSI and bounded 2048-row scrollback");
+}

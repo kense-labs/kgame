@@ -1,0 +1,143 @@
+namespace kwrok;
+import kgpui;
+import std;
+import math;
+
+fn composer_inset(width:f32) -> f32 {
+    // Distribute the four extra points across the compact-width range.
+    round(clamp(12.0+(width-440.0)*0.1,12.0,16.0)*2.0)/2.0
+}
+fn composer_field(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,group:i64,si:i64,h:f32,ph:const u8[:]) {
+    let focused=app.focused_group==group;
+    if focused && !talk_input_locked() {
+        let _=el_editor_box(ui,parent,ED_COMPOSER,app,th,ph,h,15,rgba(0,0,0,0),false);
+        return;
+    }
+    let text=if focused && heard.len>0 { heard[..] } else if focused { ed_composer.text[..] }
+        else if si>=0 { app.txt(app.sessions[si].draft) } else { "" };
+    let el=kgpui::div(uid()).flex_row().w_full().min_w(0).h(h).px(4).py(1).overflow_hidden();
+    let _=ui.container(parent,el_maybe_click(el,if focused { 0 } else { ACT_FOCUS_GROUP_BASE+group })) { u,row =>
+        let _=el_label_grow(u,row,if text.len>0 { text } else { ph },15,if text.len>0 { th.ink_primary } else { th.ink_muted });
+    };
+}
+
+fn build_composer(ui:kgpui::Elements&,root:i64,app:AppState&,th:Theme,group:i64,sid:i64,pane_w:f32,
+                  entry:bool,welcome:bool,phase:f32,input_h:f32,settling:f32) {
+    let zh=app.zh_locale;
+    let si=find_session_idx(app,sid);
+    let focused=app.focused_group==group;
+    let recording=focused && talk.owner==sid && talk_listening();
+    let call=focused && talk.owner==sid && talk.call;
+    let running=session_running(app,sid);
+    let compact=pane_w<460;
+    let inset=composer_inset(pane_w);
+    let w=if entry { 608.0 } else { 764.0-156.0*phase };
+    let available=min(w,pane_w-inset*2);
+    let multi=si>=0 && app.sessions[si].multitask;
+    let plan=si>=0 && app.sessions[si].permission==PermissionMode.PlanOnly;
+    let tag=focused && (multi || plan);
+    let narrow_tag=available<394;
+    let purple=if th.dark { c_rgb(0xad90ff) } else { c_rgb(0x6c48ca) };
+    let yellow=if th.dark { c_rgb(0xf69f16) } else { c_rgb(0xa75e00) };
+    let mix=task_mix(app,sid,multi,app.motion.now_ms);
+    let attached=attachment_count(app,sid)>0;
+    let pending=attached && !attachment_can_send(app,sid);
+    let card=entry || attached || available<500 || (si>=0 && app.sessions[si].composer_card);
+    let inline=!card && phase<=0.001;
+    let reveal=if card { 1.0 } else { clamp(phase*1.45,0.0,1.0) };
+    let focus=if focused { app.motion.cur_composer_focus } else { 0.0 };
+    let edge=if th.dark { lerp_rgba(c_rgb(0x393939),c_rgb(0x444444),focus) } else { lerp_rgba(th.border,th.border_strong,0.62*focus) };
+    let ph=if recording && talk.phase==SPEECH_PENDING { tr(zh,"等待授权…","Waiting for permission…") }
+        else if recording { tr(zh,"正在听…","Listening…") } else if multi { tr(zh,"协调任务，每行一项","Coordinate tasks, one per line") }
+        else if plan { tr(zh,"规划更改","Plan changes") } else if !entry { tr(zh,"发送后续消息","Send a follow-up") }
+        else if compact { tr(zh,"描述你的任务","Describe a task") }
+        else { tr(zh,"规划、构建，输入 / 使用命令，输入 @ 添加上下文","Plan, build, / for commands, @ for context") };
+    let _=ui.container(root,kgpui::div(uid()).flex_col().items_center().w_full().min_w(0).px(inset).pt(6)
+        .pb(if welcome { 0 } else { 16.0+settling }).flex_shrink_0()) { u,wrap =>
+        if call || (focused && talk_exit.owner==sid && talk_exit.owner>=0) { talk_panel(u,wrap,app,th,w,welcome); }
+        if focused && talk.owner==sid && talk.error<0 { voice_notice(u,wrap,app,th,w); }
+        var box=kgpui::div(COMPOSER_BOX+group).flex_col().w_full().max_w(w).min_w(0).rounded(22).overflow_hidden()
+            .bg(th.bg_composer).border_1().border_color(if focused && file_drag_sid()==sid && sid>=0 { c_rgb(0x71aeff) } else { edge })
+            .px(7).pt(7.0-reveal).pb(7).gap(if attached { 0.0 } else { 8.0*reveal });
+        if !entry { box=box.shadow(kgpui::elevation(2,8,0,0.12)); }
+        let _=u.container(wrap,box) { v,inner =>
+            if attached { build_attachment_grid(v,inner,app,th,group,sid,available); }
+            if !inline {
+                if reveal>=1 { composer_field(v,inner,app,th,group,si,input_h,ph); }
+                else {
+                    let _=v.container(inner,kgpui::div(uid()).w_full().min_w(0).h(input_h*reveal).overflow_hidden().opacity(reveal)) { z,clip =>
+                        composer_field(z,clip,app,th,group,si,input_h,ph);
+                    };
+                }
+            }
+            if attached { let _=v.child(inner,kgpui::div(uid()).h(8).flex_shrink_0()); }
+            if recording { voice_recording(v,inner,app,th); return; }
+            let _=v.container(inner,kgpui::div(uid()).flex_row().items_center().justify_between().w_full().min_w(0).gap(4).overflow_hidden()) { r,foot =>
+                let _=r.container(foot,kgpui::div(uid()).flex_row().items_center().gap(4).flex_shrink_0()) { u6,left =>
+                    let _=u6.container(left,kgpui::div(COMPOSER_PLUS+group).flex_row().items_center().justify_center()
+                        .w(28).h(28).rounded_full().flex_shrink_0().bg(th.pill_bg).hover(th.pill_hover).pressed(th.pill_pressed)
+                        .on_click(if focused { ACT_COMPOSER_MENU } else { ACT_FOCUS_GROUP_BASE+group }),"Composer actions") { u7,pb =>
+                        let _=el_icon(u7,pb,ICON_PLUS,16,th.ink_muted);
+                    };
+                    if tag {
+                        let color=if multi { purple } else { yellow };
+                        let blend=if multi { mix } else { 1.0 };
+                        let _=u6.container(left,kgpui::div(9621).flex_row().items_center().gap(if narrow_tag { 4 } else { 6 })
+                            .pl(if narrow_tag { 6 } else { 10 }).pr(4).h(28).rounded_full().bg(lerp_rgba(th.pill_bg,color,0.14*blend))
+                            .hover(lerp_rgba(th.pill_hover,color,0.22)).pressed(th.pill_pressed)
+                            .on_click(if multi { ACT_TASK_EXIT } else { ACT_PLAN_MODE }),
+                            if multi { "Remove multitask mode" } else { "Review plan permissions" }) { a,pill =>
+                            let _=el_icon(a,pill,if multi { ICON_TASKS } else { ICON_PLAN },14,color);
+                            if !narrow_tag {
+                                let title=if multi { tr(zh,"多任务","Multitask") } else { tr(zh,"规划","Plan") };
+                                let _=el_nowrap(a,pill,title,14,color,500);
+                            }
+                            let _=a.container(pill,kgpui::div(uid()).w(16).h(16).flex_shrink_0().items_center().justify_center().rounded_full()) { b,close =>
+                                let _=el_icon(b,close,ICON_CLOSE,12,color);
+                            };
+                        };
+                    }
+                };
+                if inline {
+                    let _=r.container(foot,kgpui::div(uid()).flex_1().min_w(0).overflow_hidden().h(26)) { a,mid =>
+                        composer_field(a,mid,app,th,group,si,26,ph);
+                    };
+                }
+                let _=r.container(foot,kgpui::div(uid()).flex_row().items_center().gap(8).flex_shrink_0()) { a,right =>
+                    let extra:f32=if !tag { 0 } else if narrow_tag { 50 } else { 122 };
+                    let chip_max=min(224.0,max(42.0,available-138.0-extra-(if inline { 104.0 } else { 0.0 })));
+                    let backend=chat_backend(app,sid);
+                    let label=menu_model(app,sid,backend);
+                    let _=a.container(right,kgpui::div(MODEL_BUTTON+group).flex_row().items_center().gap(5).h(28).px(4).max_w(chip_max)
+                        .rounded(6).flex_shrink_0().overflow_hidden().hover(th.pill_hover).pressed(th.pill_pressed)
+                        .on_click(ACT_PANE_MODELS+group),"Select Model") { b,mb =>
+                        let _=b.child(mb,kgpui::div(uid()).max_w(chip_max-26.0).text_color(th.ink_secondary)
+                            .text_size(14).font_weight(400).whitespace_nowrap().truncate(),label);
+                        let _=el_icon(b,mb,ICON_CHEVRON_DOWN,13,th.ink_muted);
+                    };
+                    if !call {
+                        let _=a.container(right,kgpui::div(COMPOSER_MIC+group).w(28).h(28).rounded_full().items_center().justify_center()
+                            .hover(th.bg_hover).pressed(th.bg_active).on_click(if focused { DICTATE } else { ACT_FOCUS_GROUP_BASE+group }),"Dictate") { b,mic =>
+                            let _=el_icon(b,mic,ICON_MIC,17,th.ink_muted);
+                        };
+                    }
+                    let typed=if attached { !pending } else if focused { trim_slice(ed_composer.text).len>0 } else { si>=0 && app.sessions[si].draft.len>0 };
+                    if running {
+                        let _=el_circle_btn(a,right,ICON_STOP,28,th.pill_bg,th.pill_hover,th.ink_primary,ACT_STOP_SESSION_BASE+sid,"Stop Streaming");
+                    } else if !typed && !attached && !multi && !call {
+                        let _=a.container(right,kgpui::div(COMPOSER_VOICE+group).w(28).h(28).rounded_full().items_center().justify_center()
+                            .bg(th.accent_bg).hover(th.accent_hover).pressed(th.accent_pressed)
+                            .on_click(if focused { VOICE_OPEN } else { ACT_FOCUS_GROUP_BASE+group }),"Voice Chat") { b,btn =>
+                            let _=el_icon(b,btn,ICON_WAVE,16,th.bg_composer);
+                        };
+                    } else {
+                        let color=if !typed { th.pill_bg } else if plan { yellow } else { lerp_rgba(th.accent_bg,purple,mix) };
+                        let action=if multi { ACT_TASK_REVIEW } else { ACT_SEND_CHAT };
+                        let _=el_circle_btn(a,right,ICON_SEND,28,color,lerp_rgba(color,th.bg_composer,0.10),if typed { th.bg_composer } else { th.ink_faint },
+                            if focused && typed { action } else { 0 },if multi { "Review tasks" } else { "Send Message" });
+                    }
+                };
+            };
+        };
+    };
+}

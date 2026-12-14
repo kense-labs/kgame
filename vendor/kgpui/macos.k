@@ -1,0 +1,13 @@
+namespace macos;
+import application;
+import infrastructure.macos.abi;
+import infrastructure.macos.runtime;
+import infrastructure.macos.pasteboard;
+import infrastructure.macos.menu;
+import infrastructure.macos.dock;
+import infrastructure.macos.sdl_abi;
+import infrastructure.macos.sdl;
+import infrastructure.macos.accessibility;
+import infrastructure.macos.file_drop;
+import infrastructure.macos.visibility;
+import infrastructure.macos.geometry;

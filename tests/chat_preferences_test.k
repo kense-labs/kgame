@@ -1,0 +1,118 @@
+import kgpui from "../vendor/kgpui";
+import kgpui.desktop;
+import kgpui.macos;
+import kgpui.macos_ime;
+import gfx;
+import ui from "../vendor/ui";
+import std;
+import os;
+import kwrok from "..";
+
+fn check(ok:bool,why:const u8[:]) {
+    if !ok { abort(why); }
+}
+fn change(app:kwrok::AppState&,act:i64) {
+    check(kwrok::handle_action(app,act,70),"preference action ignored");
+    check(kwrok::voice_synth==0 && app.streams.len==0,"settings launched speech or a model");
+}
+fn check_layout(app:kwrok::AppState&,book:kwrok::FontBook&,width:f32) {
+    app.viewport_w=width;
+    app.viewport_h=940;
+    app.top_view=kwrok::TopView.Settings;
+    app.settings_section=kwrok::SettingsSection.Chat;
+    app.reduced_motion=true;
+    let _=kwrok::step_motion(app.motion,kwrok::build_motion_targets(app,200),200);
+    let bounds=kgpui::Rect {0,0,width,app.viewport_h};
+    var tree=kgpui::Tree { .. };
+    var elements=kgpui::Elements { .. };
+    var state=kgpui::State { .. };
+    check(elements.render_elements(tree,state,bounds) { u =>
+        kwrok::build_root_ui(u,app);
+        let _=u.measure_fonts(book.ui_faces,14,1);
+    },"chat preferences did not render");
+    var ax=kgpui::Semantics { .. };
+    check(elements.describe_elements(tree,state,ax),"chat settings accessibility");
+    var found=0;
+    for node in ax.nodes {
+        let act=elements.element_action(tree,node.id);
+        if (act>=kwrok::ACT_MOD_SUBMIT && act<=kwrok::ACT_VOICE_SPEED+3) || act==kwrok::ACT_VOICE_PICKER {
+            if node.role!=kgpui::Role.Button && node.role!=kgpui::Role.Switch && node.role!=kgpui::Role.RadioButton { continue; }
+            let b=node.bounds;
+            check(b.x>=0 && b.x+b.w<=width+0.1 && b.h>=19 && b.w>=31,"chat control clipped");
+            let target=tree.hit_target(kgpui::Point {b.x+b.w/2,b.y+b.h/2});
+            check(elements.element_action(tree,target)==act,"chat control obscured");
+            found++;
+        }
+    }
+    let expected=if kwrok::voice_names(kwrok::voice_uses_zh(app))>0 { 9 } else { 8 };
+    check(found==expected,"missing chat controls");
+}
+fn main() {
+    let root=str("/tmp/kwork-chat-prefs-",getpid(),"-",time_ns());
+    check(make_dir(root) && setenv("HOME",root),"isolated home");
+    defer {
+        let _=delete_file(str(root,"/.kwrok/state.json"));
+        let _=delete_dir(str(root,"/.kwrok"));
+        let _=delete_dir(root);
+    }
+    var app=kwrok::AppState { .. };
+    kwrok::init_editors();
+    kwrok::editor_set(kwrok::ED_COMPOSER,"private unsent text");
+    check(kwrok::apply_state_json(app,"{\"version\":7,\"zh_locale\":true}") &&
+        kwrok::voice_uses_zh(app) && app.chat.voice== -1 && app.chat.speed==2 && !app.submit_with_mod,
+        "legacy default preferences");
+    check(kwrok::apply_state_json(app,"{\"voice_language\":9,\"voice_speed\":-1,\"voice_id\":\"org.example.test\",\"submit_with_mod\":1}") &&
+        app.chat.language==0 && app.chat.voice== -1 && app.chat.speed==2 && !app.submit_with_mod,
+        "malformed preferences accepted");
+    check(!kwrok::handle_action(app,kwrok::ACT_MOD_SUBMIT,25) &&
+        kwrok::handle_action(app,kwrok::ACT_CHAT_SETTINGS,26) &&
+        app.top_view==kwrok::TopView.Settings && app.settings_section==kwrok::SettingsSection.Chat,"open Chat settings");
+    change(app,kwrok::ACT_MOD_SUBMIT);
+    check(app.submit_with_mod,"send modifier");
+    change(app,kwrok::ACT_VOICE_LANG+2);
+    check(!kwrok::voice_uses_zh(app),"explicit English readout");
+    let speeds:f32[4]=[0.75,1,1.2,1.5];
+    for i in speeds.len {
+        change(app,kwrok::ACT_VOICE_SPEED+i);
+        check(kwrok::voice_speed(app)==speeds[i] && kwrok::voice_input_ok("check",-1,kwrok::voice_speed(app)),"rate mismatch");
+    }
+    let n=kwrok::voice_names(false);
+    if n>0 {
+        check(!kwrok::chat_preference_action(app,kwrok::ACT_VOICE_ROW,0),"closed picker accepted click");
+        change(app,kwrok::ACT_VOICE_PREV);
+        check(app.chat.voice==n-1,"previous voice wrap");
+        change(app,kwrok::ACT_VOICE_NEXT);
+        check(app.chat.voice== -1,"cycle to default voice");
+        change(app,kwrok::ACT_VOICE_PICKER);
+        if n>kwrok::VOICE_PAGE_SIZE { change(app,kwrok::ACT_VOICE_PAGE_NEXT); }
+        let index=app.chat.page*kwrok::VOICE_PAGE_SIZE;
+        change(app,kwrok::ACT_VOICE_ROW);
+        check(!app.chat.picker && app.chat.voice==index,"incorrect voice page selection");
+    }
+    var disk:u8[>..]=[];
+    check(read_file(kwrok::state_file_path(),disk) && !kwrok::str_contains_ci(disk,"private unsent text"),
+        "draft leaked into preferences");
+    var restored=kwrok::AppState { .. };
+    check(kwrok::load_default_state(restored) && restored.submit_with_mod && restored.chat.speed==3 &&
+        restored.chat.language==2 && restored.chat.voice==app.chat.voice && !restored.chat.picker,
+        "chat settings not restored");
+    kwrok::restore_chat_voice(restored,"com.apple.voice.not-installed");
+    check(restored.chat.voice== -1,"unavailable voice did not fall back");
+    change(app,kwrok::ACT_VOICE_LANG);
+    check(app.chat.voice== -1 && kwrok::voice_uses_zh(app),"language switch recycled wrong voice");
+    var book=kwrok::FontBook { .. };
+    kwrok::load_system_fonts(book);
+    for zh in [true,false] {
+        app.zh_locale=zh;
+        app.dark_mode=zh;
+        for width in [320,720,1240] { check_layout(app,book,width); }
+        if kwrok::voice_names(zh)>0 {
+            change(app,kwrok::ACT_VOICE_PICKER);
+            check_layout(app,book,320);
+            check_layout(app,book,1240);
+            change(app,kwrok::ACT_VOICE_DEFAULT);
+        }
+    }
+    check(kwrok::voice_synth==0 && app.streams.len==0,"preferences started speech");
+    kwrok::out_line("PASS chat settings, language, rates, local voice selection, persistence, narrow layout and accessible clicks");
+}

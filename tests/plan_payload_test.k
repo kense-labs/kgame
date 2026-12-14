@@ -1,0 +1,205 @@
+// Build HTTP bodies in memory. For CLI turns this binary is the only
+// registered executable and re-enters the fixture branch below.
+import kgpui from "../vendor/kgpui";
+import kgpui.desktop;
+import kgpui.macos;
+import kgpui.macos_ime;
+import gfx;
+import ui from "../vendor/ui";
+import json;
+import os;
+import std;
+import kwrok from "..";
+
+fn check(ok:bool,why:const u8[:]) { if !ok { abort(why); } }
+fn count(text:const u8[:],part:const u8[:]) -> i64 {
+    var n=0;
+    for i in text.len { if kwrok::str_starts_with(text[i..],part) { n++; } }
+    n
+}
+fn put(data:u8[>..]&,part:const u8[:]) -> kwrok::Span {
+    let pos=kwrok::Span {data.len,part.len};
+    data.append(part);
+    pos
+}
+fn file(data:u8[>..]&,name:const u8[:],mime:const u8[:],body:const u8[:]) -> kwrok::TurnFile {
+    let a=put(data,name);
+    let b=put(data,mime);
+    let c=put(data,body);
+    kwrok::TurnFile {a,b,c}
+}
+fn test_slash(dir:const u8[:]) {
+    var app=kwrok::AppState {..};
+    app.sessions.push(kwrok::SessionInfo {id:5,permission:kwrok::PermissionMode.AskBeforeEdits,planning:true,..});
+    for cmd in ["/sh echo test","/git status","/check","/test"] {
+        check(kwrok::try_handle_slash_tool(app,5,cmd,dir,1) &&
+            app.messages[app.messages.len-1].kind==kwrok::MsgKind.SystemNote,"planning must block command launchers");
+    }
+    check(app.sessions[0].permission==kwrok::PermissionMode.AskBeforeEdits,"mode changed saved permission");
+    app.sessions[0].planning=false;
+    check(kwrok::try_handle_slash_tool(app,5,"/sh echo test",dir,2) &&
+        app.messages[app.messages.len-1].kind==kwrok::MsgKind.ToolApproval,"closing plan did not restore approval");
+    app.sessions[0].permission=kwrok::PermissionMode.PlanOnly;
+    check(kwrok::try_handle_slash_tool(app,5,"/sh echo test",dir,3) &&
+        app.messages[app.messages.len-1].kind==kwrok::MsgKind.SystemNote,"manual plan-only bypass");
+    check(!kwrok::try_handle_slash_tool(app,42,"/sh echo test",dir,4),"unknown chat cannot run tools");
+}
+fn check_system(b:i64,body:const u8[:]) {
+    var nodes:json::Node[>..]=[];
+    var decoded:u8[>..]=[];
+    let root,err=json::parse(body,nodes,decoded);
+    check(err.len==0,"invalid HTTP JSON");
+    let instruction=kwrok::plan_instructions();
+    check(count(body,instruction)==1 && count(body,"prior-response")==1 &&
+        count(body,"current-question")==1 && count(body,"foreign-question")==0,"turn/context leakage");
+    if b==0 {
+        check(count(kwrok::kar_json_field(root,"system"),instruction)==1,"Anthropic system");
+    } else if b==4 {
+        let parts=json::member(json::member(root,"systemInstruction"),"parts");
+        guard parts else { abort("Gemini system instruction missing"); }
+        check(count(kwrok::kar_json_field(parts.first,"text"),instruction)==1,"Gemini instruction");
+    } else {
+        let messages=json::member(root,"messages");
+        guard messages else { abort("messages missing"); }
+        check(kwrok::kar_json_field(messages.first,"role")=="system" &&
+            count(kwrok::kar_json_field(messages.first,"content"),instruction)==1,"chat system instruction");
+    }
+}
+fn test_http(dir:const u8[:],files:const kwrok::TurnFile[:],data:const u8[:]) {
+    var app=kwrok::AppState {..};
+    app.composer_session=11;
+    app.sessions.push(kwrok::SessionInfo {id:10,..});
+    app.sessions.push(kwrok::SessionInfo {id:11,..});
+    app.messages.push(kwrok::ChatMsg {id:1,session_id:10,kar_turn:1,kind:kwrok::MsgKind.UserPrompt,body:app.put_txt("prior-question"),..});
+    app.messages.push(kwrok::ChatMsg {id:2,session_id:10,kar_turn:1,kind:kwrok::MsgKind.AssistantText,body:app.put_txt("prior-response"),..});
+    app.messages.push(kwrok::ChatMsg {id:3,session_id:10,kar_turn:2,kind:kwrok::MsgKind.UserPrompt,body:app.put_txt("current-question"),..});
+    app.messages.push(kwrok::ChatMsg {id:4,session_id:11,kar_turn:1,kind:kwrok::MsgKind.UserPrompt,body:app.put_txt("foreign-question"),..});
+    for b in 0..6 {
+        var body:u8[>..]=[];
+        app.sessions[0].planning=true;
+        kwrok::build_chat_payload(app,b,10,"model",dir,body);
+        check_system(b,body);
+        let submitted=if b==3 { files[..1] } else { files };
+        kwrok::build_turn_payload(app,b,10,"model",dir,body,3,2,submitted,data);
+        check_system(b,body);
+        check(count(body,"private-note")==1 && count(body,"iVBOR")== (if b==3 { 0 } else { 1 }),"missing attachment");
+        kwrok::build_chat_payload(app,b,11,"model",dir,body);
+        check(count(body,kwrok::plan_instructions())==0 && count(body,"foreign-question")==1,"mode crossed sessions");
+        app.sessions[0].planning=false;
+        app.sessions[0].permission=kwrok::PermissionMode.PlanOnly;
+        kwrok::build_chat_payload(app,b,10,"model",dir,body);
+        check(count(body,kwrok::plan_instructions())==0 && count(body,"private-note")==0 &&
+            count(body,"current-question")==1,"mode persisted into history or manual policy triggered plan mode");
+    }
+    check(app.txt(app.messages[2].body)=="current-question" && count(app.arena_bytes,kwrok::plan_instructions())==0,
+        "HTTP instruction leaked into local history");
+}
+
+fn cli_fixture() {
+    let argv=args();
+    let claude=argv[1]=="--model";
+    let plan=kwrok::plan_instructions();
+    var input:u8[>..]=[];
+    var model=0;
+    var attached=false;
+    var resume=false;
+    for i in argv.len {
+        if argv[i]=="--model" { model=i; }
+        if argv[i]=="--image" || argv[i]=="--input-format" { attached=true; }
+        if argv[i]=="offline-thread" { resume=true; }
+        check(count(argv[i],"private-note")==0,"attachment exposed through CLI arguments");
+    }
+    let planning=!resume || attached;
+    if attached { read_stdin(input); }
+    if claude {
+        let p=if planning { 7 } else { 3 };
+        if planning {
+            check(argv[3]=="--permission-mode" && argv[4]=="plan" && argv[5]=="--append-system-prompt" &&
+                argv[6]==plan,"Claude plan settings");
+        }
+        check(argv[p]=="-p" && argv[2]=="sonnet","Claude print/model");
+        if planning && !attached {
+            check(argv[argv.len-2]=="--","leading dash must not become a Claude option");
+            input.append(argv[argv.len-1]);
+        } else if !attached { input.append(argv[p+1]); }
+        else { check(count(input,"\"media_type\":\"image/png\"")==1,"Claude missing image"); }
+        check(count(input,plan)==0,"Claude duplicated system prompt");
+    } else {
+        check(argv[1]=="exec" && argv[model+1]=="gpt-4.1","Codex exec/model");
+        if planning { check(argv[2]=="--sandbox" && argv[3]=="read-only","Codex must set sandbox before resume"); }
+        else { check(argv[2]=="resume" && model==3,"Codex retained mode after exit"); }
+        if resume { check(argv[model-1]=="resume","Codex resume"); }
+        if !attached { input.append(argv[argv.len-1]); }
+        else { check(argv[argv.len-1]=="-" && count(input,"Attached files")==1,"Codex stdin"); }
+        check(count(input,plan)==(if planning { 1 } else { 0 }),"Codex mode scope");
+    }
+    if attached { check(resume && count(input,"private-note")==1,"attached turn must resume"); }
+    let expected=if attached { "附图规划" } else if resume { "普通续聊" } else { "- 初始规划" };
+    check(count(input,expected)==1,"CLI changed question");
+    if claude {
+        write_stdout("{\"type\":\"result\",\"session_id\":\"offline-thread\",\"result\":\"ok\"}\n");
+    } else {
+        write_stdout("{\"type\":\"thread.started\",\"thread_id\":\"offline-thread\"}\n");
+        write_stdout("{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"ok\"}}\n");
+    }
+}
+fn test_cli(dir:const u8[:],b:i64,files:const kwrok::TurnFile[:],data:const u8[:]) {
+    let argv=args();
+    var exe:u8[>..]=[];
+    check(realpath(argv[0],exe) && exe.len>1,"locate test binary");
+    var app=kwrok::AppState {..};
+    app.kar_store_dir=app.put_txt(dir);
+    app.active_worktree_id=20;
+    app.composer_session=10;
+    app.worktrees.push(kwrok::WorktreeInfo {id:20,path:app.put_txt(dir),..});
+    app.sessions.push(kwrok::SessionInfo {id:10,worktree_id:20,provider:kwrok::backend_to_provider(b),
+        model:app.put_txt(if b==6 { "sonnet" } else { "gpt-4.1" }),permission:kwrok::PermissionMode.AskBeforeEdits,..});
+    app.runtimes.push(kwrok::DetectedRuntime {backend_id:b,available:true,bin_path:app.put_txt(exe),..});
+    let cid=kwrok::ensure_session_kar_chat(app,0,dir);
+    check(cid.len>0,"create offline chat");
+    let store=str(dir,"/",cid);
+    defer {
+        for name in ["0","1","2","3","preferences.json"] { let _=delete_file(str(store,"/",name)); }
+        let _=delete_file(str(dir,"/latest"));
+        let _=delete_dir(store);
+    }
+    for turn in 1..4 {
+        app.sessions[0].planning=turn<3;
+        let prompt=if turn==1 { "- 初始规划" } else if turn==2 { "附图规划" } else { "普通续聊" };
+        let id=kwrok::alloc_id(app);
+        let i=app.messages.len;
+        app.messages.push(kwrok::ChatMsg {id:id,session_id:10,kind:kwrok::MsgKind.UserPrompt,body:app.put_txt(prompt),..});
+        let sent=if turn==2 { kwrok::run_attached_turn(app,10,prompt,dir,1,id,files,data) }
+            else { kwrok::run_assistant_turn(app,10,prompt,dir,1) };
+        check(sent && app.streams.len==1 && app.txt(app.streams[0].prompt_text)==prompt,"wrong live prompt");
+        let end=clock_ns()+5000000000;
+        while app.streams.len>0 && clock_ns()<end {
+            let _=kwrok::poll_ai_stream(app,10);
+            sleep_ms(2);
+        }
+        if app.streams.len>0 { kwrok::stop_live_ai_stream(app,10,100); abort("CLI fixture timeout"); }
+        check(app.txt(app.messages[i].body)==prompt && app.txt(app.messages[i+1].body)=="ok","CLI transport or prompt");
+        var record:u8[>..]=[];
+        check(read_file(str(store,"/",turn),record) && count(record,prompt)==1 &&
+            count(record,kwrok::plan_instructions())==0 && count(record,"private-note")==0,"Kar stored transient context");
+    }
+}
+fn main() {
+    let argv=args();
+    if argv.len>1 { cli_fixture(); return; }
+    let dir=kwrok::turn_private_dir();
+    check(dir.len>0,"temporary test folder");
+    defer { let _=delete_dir(dir); }
+    let path=str(dir,"/seed.png");
+    var png:u8[>..]=[];
+    check(kwrok::write_rgba_png(path,1,1,[10,20,30,255]) && read_file(path,png) && delete_file(path),"PNG fixture");
+    var data:u8[>..]=[];
+    let t=file(data,"note.txt","text/plain","private-note");
+    let image=file(data,"image.png","image/png",png);
+    let files=[t,image];
+    test_slash(dir);
+    test_http(dir,files,data);
+    test_cli(dir,6,files,data);
+    test_cli(dir,7,files,data);
+    write_stdout("PASS plan scope, local approvals, six HTTP formats, two offline CLI fixtures, attachments and Kar history\n");
+}

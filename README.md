@@ -1,65 +1,120 @@
-# Kwrok
+# Kwork v0.3.0
 
-Kwrok is a native Rust and GPUI desktop for coding with Kar. Click a filename in an agent’s reply to read the diff beside the conversation, then ask a follow-up in the same chat.
+Kwork is a macOS workbench written in [K](https://kense.ai) with [KGPUI](vendor/kgpui) and Metal. It combines Kar chat history, an interactive zsh terminal, Git worktrees, source control, a text editor and per-worktree browser tabs.
 
-**[Download v0.1.5 for Apple Silicon](https://github.com/kense-labs/kwork/releases/download/v0.1.5/Kwork-0.1.5-macOS-arm64.dmg)** · [Website](https://kense-labs.github.io/kwork/) · [Review a change](#review-a-change) · [Offline dictation](#offline-dictation) · [Build from source](#build-from-source) · [简体中文](README.zh.md)
+## Navigation and editing
 
-<p align="center">
-  <img src="docs/images/kwrok-workbench.png" width="960" alt="Kwrok showing a project conversation beside an expanded Git diff for src/reading_time.rs" /><br>
-  <sub>The Field Notes project with the diff for <code>src/reading_time.rs</code> open beside the conversation.</sub>
-</p>
+A fresh profile opens with the composer centered, inspector closed and status bar hidden. Saved layout preferences take precedence. The **⋯** button on an empty chat opens the tab menu. Shift+Tab in the composer selects Plan only. Press it again to choose permissions explicitly.
 
-## Install
+Return sends a message. Shift+Return adds a line. To use ⌘Return to send, open **+ → Chat settings**. The same menu has permission modes, multitask review and file references. Follow-ups start in one row and expand as you type. Newlines inside a fenced code block stay in the draft.
 
-Open the DMG and drag **Kwork** to **Applications**. This build is for Apple Silicon Macs. The release page includes the SHA-256 checksum and signing details. [Release notes (v0.1.5)](https://github.com/kense-labs/kwork/releases/tag/v0.1.5)
+The microphone button starts on-device dictation. Use ⇧⌘Space to toggle or hold Control+M. Stop or Esc keeps the text. Cancel discards it. Send waits for the final transcript. The wave button opens voice chat. Check the displayed model and press **Start call** to start listening. Sending shares text with that model. Replies are read aloud using an installed system voice. Unmute to speak again. The voice panel and Chat settings share voice, speed and language choices.
 
-Choose a project folder. Kwrok includes a built-in default agent runtime out of the box; you can also connect external agents in **Settings → Agents & Accounts** and click **Set default** to use one for new chats.
+The microphone requires a signed app bundle with usage descriptions, macOS 27 or later, microphone and speech recognition permissions, and local recognition support for the selected language. A recording ends after 55 seconds at most. Changing chats cancels capture. Audio is processed on this Mac.
 
-## Review a change
+Click the model name in a chat to filter by provider or model ID. The pencil edits the ID for this chat. Use ↑/↓ and Return to select, Esc to go back, or ⌘/ to open or close the model menu. Availability reflects local configuration and CLI detection. It does not verify account access to a specific model.
 
-1. **Ask for a small edit.** In a Git project, try “Add a short section to the README explaining how to run the tests.”
-2. **Click the changed filename.** Expand the changed-files list in the reply and click `README.md`. The right panel shows the additions and deletions alongside the chat.
-3. **Follow up.** Ask “Which of those tests can I run offline?” in the same composer. When you reopen Kwrok, you can continue the conversation with its original agent.
+Use **+** on a tab strip to search the current worktree’s tabs, files, browsing history and agents. Type `src/navigation.k:120` to jump to a line. Open documents keep their drafts and original tabs. Enter a URL or prefix a query with `?` for a DuckDuckGo search. Multiword queries may also put web search first. Matching stays local until you press Return or click a result. Escape restores focus.
 
-To have the agent review the change, choose **Git changes → Draft review**. Kwrok fills the composer with a review request for the current changes or latest commit. You can edit the request and send it when ready.
+The gear lets you reorder or hide the five shortcuts. Hidden actions remain searchable. Click a key slot to cycle through available Control–1 to Control–5 bindings and unassigned. The terminal keeps its own input, and macOS desktop shortcuts may intercept these keys.
 
-| In the workbench | What you can do |
-| --- | --- |
-| Chat commands | Type `/` to see actions available in this session. In Codex, `/goal` manages a persistent goal. `/plan` opens a read-only planning thread. Choose **Implement plan** to carry it out in the original chat. |
-| Files and terminal | Browse the working directory, run a command in the integrated terminal, or open a document, spreadsheet, or slide deck in the embedded Office editors. |
-| Remote | Share a Kar chat or create a desktop-assistance invitation. Desktop invitations open a separate client, such as UU Remote on macOS. |
+| Shortcut | Action |
+|---|---|
+| ⌘O | Open a local folder |
+| ⌘P | Find a file by name or path. Append a location such as `src/navigation.k:120:3` |
+| ⌘J | Jump to a worktree, session or tab |
+| ⌘K | Search commands and workspace items, or settings while in Settings |
+| ⌘T | Open a browser tab in the browser or a zsh tab elsewhere |
+| ⌘⌥B / ⇧⌘B | Open a browser on the right / toggle the inspector |
+| ⌘L / ⌘F | Select the address / find text in the page |
+| ⌘[ / ⌘] | Back / forward |
+| ⌘R / ⇧⌘R | Reload / reload from origin |
+| ⇧⌘T | Reopen the last browser tab closed in this worktree |
+| ⌘⌥T | Open a new AI chat tab |
+| ⌘D / ⇧⌘D | Split the focused terminal to the right or below |
+| ⌘W | Close the current unpinned tab, including all its shells |
+| ⌘⇧[ / ⌘⇧] | Select the previous or next tab in this group |
+| ⌘⌥[ / ⌘⌥] | Cycle through tabs of the same kind |
+| Ctrl+Tab | Return to the most recently visited visible tab |
+| ⌘⌥A or ⌘⌥J | Toggle the floating terminal |
+| ⌘1 through ⌘4 | Choose single, horizontal, vertical or three-pane layout when space permits |
+| ⌘5 | Restore the last custom split layout |
+| / | Find an agent, session, terminal or file in an empty pane |
+| ⌘⌥W | Close the current worktree’s file tabs, keeping unsaved edits open |
+| ⌘F / ⌘⌥F | Find or replace in the current file. A short, single-line selection seeds the query |
+| ⌘G / ⌘⇧G | Next or previous match. Escape closes the find bar |
+| ⌘S | Save the current editor buffer |
 
-## Offline dictation
+Drag tabs to reorder them or move them between groups. Drop near the right or bottom edge of any pane to split again. Escape cancels a drag. The **+** menu also lets you split a pane or merge it with its neighbor while keeping both sets of tabs. Double-click a divider to reset its ratio. Each worktree supports up to 32 groups. Newer splits temporarily fold when the window becomes too small and reappear when it grows.
 
-Click the microphone in the composer, speak, and click again to stop. Kwrok places the transcript in the draft so you can edit it before sending. The DMG includes the Rust CPU recognizer and multilingual Whisper Base model. Local dictation and automatic language detection work offline, including for English and Mandarin.
+Right-click a tab to pin it, unpin it or copy its ID. Paste the ID into ⌘J to jump to a loaded tab. File tabs also offer full and relative paths. Pins prevent dragging or individually closing a tab. ⌘⌥W still closes saved file tabs.
 
-## Build from source
+Right-click a terminal tab or use the split controls in a terminal header to start up to 32 independent shells in one tab. New shells inherit the current directory when available. Drag a pane’s PID or directory to the tab bar to detach the shell without restarting it. Escape cancels the drag. Drag a divider to resize or double-click to reset it. Maximize one terminal temporarily or use the numbered button to cycle through folded panes. The × in a terminal header closes only that shell.
 
-Install stable Rust and the platform build tools. On macOS, install Xcode and its command-line tools. Run the following command from the repository root. Cargo fetches the pinned Kar revision on the first build.
+Choose **+ → Browser** to open a website, a numeric localhost port, or a worktree-relative HTML path. Pressing Return on plain text or a query prefixed with `?` searches DuckDuckGo. Suggestions come from local worktree history. The start page suggests development servers by process name and port. The Ports inspector shows up to 12 TCP listeners. Opening one attempts HTTP. HTML previews use the saved file and restrict WebKit read access to that file. For sites with sibling assets, use a local development server.
 
-```sh
-cargo run --locked -p kar_desktop -- --workspace /path/to/project
+Browser tabs share an ephemeral WebKit data store within each worktree. Switching worktrees keeps live pages in memory. Normal shutdown records the URL without its query or fragment, or the relative HTML path. Paths can themselves contain private information. The layout file excludes cookies, drafts and browsing history.
+
+Each worktree remembers its layout across normal restarts. Reopened terminals start fresh shells without replaying commands. Chats can stream concurrently and have independent stop controls. Each chat keeps its provider, model and local command permissions across restarts. Permission mode applies to Kwork’s `/sh`, `/git`, `/check` and `/test`. External CLIs use their own permission settings.
+
+Press ⌘N to create a worktree. Choose an available local branch under **Branch** to check it out directly. For a new branch, use **Branch from** to search local branches, choose a cached remote-tracking ref or paste a commit SHA. The default is the selected project’s HEAD. Local PR resolves an existing `refs/pull/<number>/head`. Kwork does not fetch missing refs.
+
+An initial message is sent only when the field is expanded and contains text. **Create more** keeps the project and agent selection. The worktree list groups checkouts by project. Removing a worktree requires confirmation, closes its terminals and keeps its Git branch and chat history.
+
+Type `@` to filter workspace files, or choose **+ → Mention file**. Select a file to insert a clickable reference. The prompt contains its relative path. Mentioning a file does not automatically attach its contents.
+
+Use **+ → Attach** or drop files on the composer to include their contents in the next message. Paste an image with ⌘V. Click a thumbnail to preview it, use the arrow keys to switch attachments and press Esc to close. A message accepts up to eight files totaling 12 MiB. Text files must be UTF-8 and at most 128 KiB each. Images use the first frame, scaled down if necessary and converted to PNG. If image support is unknown, choose a vision model. Attachments are unavailable for multitask, voice calls and slash commands.
+
+Drafts, attachments and unsaved edits stay in memory between tabs. Kar does not restore attachments on restart. A provider or CLI may retain content you send.
+
+`/read` previews up to 2,200 bytes of a regular text file inside the current worktree. Local commands and their results stay visible in chat and are excluded from subsequent HTTP chat requests.
+
+The editor opens regular UTF-8 files up to 4 MiB inside the workspace. It highlights common source formats and supports literal in-file searches with optional ASCII case matching. Replace All can be undone in one step.
+
+Autosave runs after 1.2 seconds of inactivity or when leaving the editor. Settings → Appearance lets you disable autosave or enable a final newline on save. The editor preserves LF or CRLF. External changes reload clean buffers. If local edits conflict with changes on disk, saving pauses so you can compare versions, keep editing, reload or overwrite. Resolve conflicts and save any remaining edits before quitting.
+
+Files uses natural sorting and watches the active worktree root, expanded directories and open files for changes. Search performs a case-insensitive literal search using Git and includes untracked files that pass its ignore rules. Changes, files, search results and long diffs have page controls. The branch in the status bar opens the local changes page.
+
+
+## Review changes
+
+Click the diff icon beside **Changes** or choose **View all** from a file diff. Staged and working-tree edits to the same path appear separately. Click a header to fold it, a filename to open the working copy, the expand icon for a single-file diff, or the globe to preview saved HTML in a right split.
+
+- Use F7 and Shift+F7 to navigate changes. Drag the file-tree divider or click it and use the arrow keys. Shift increases the step. Double-click resets the width.
+- The actions menu controls side-by-side layout, line numbers, whitespace, context folding and word wrap. Wrap shares a preference with Appearance. Narrow panes temporarily use one column. Lines above 16 KiB scroll horizontally.
+- Click a line to select it. Press C or click the plus in its gutter to add a note. Command-click opens the working copy at that line. Return saves, Shift+Return inserts a newline and Escape cancels. **Send notes** opens a recipient picker. The combined view includes unresolved notes on all changed files in this worktree. Single-file review includes only the active file. Sent notes stay in the batch until resolved. Notes live in memory.
+- Combined view loads eight files at a time, with 36 patch lines per section page. Single-file mode shows 160 lines per page. Combined patches over 16 MiB or past the loading deadline show an error. Untracked text previews support UTF-8 up to 4 MiB.
+- Compare images using Split, Swipe or Overlay. Double-click the divider or opacity slider to reset. Staged images compare HEAD with the index. Unstaged images compare the index with the working copy. Image tabs are read-only. Previews accept files up to 16 MiB and show the first frame.
+
+## Multitask and planning
+
+Choose **Multitask** on a new chat or type `/multitask`. Enter up to eight tasks, one per line. Blank lines are ignored. The send arrow opens a preview. **Start tasks** sends each line separately to the selected model. Editing or leaving the mode retains the draft. If a launch fails, unsent lines remain in the composer.
+
+Tasks run in separate Kar chats and **share a worktree**. Concurrent edits may conflict. CLI tools retain their own permissions. Open each chat or stop its first turn from the group card. Child chats persist across restarts. The group card and mode last for the current app session.
+
+**Plan an idea** enables **Plan only**. You can still preview tasks. Starting a batch and running Kwork shell or build commands are disabled. The yellow tag opens the permissions menu and leaving plan mode requires an explicit selection. This setting does not enforce read-only access in external tools.
+
+## Automations
+
+Open **Automations**, choose a template or **New automation**, and select a worktree. Schedules start paused. Run one manually or enable hourly, daily, weekday or weekly runs. Kwork checks local time while open and skips missed runs. Search by name, path or model and filter by status.
+
+- **Git status** and **Diff summary** run read-only checks locally. The summary includes staged and unstaged changes. **Agent task** opens a new chat and sends its prompt to the selected model or CLI on every run. A remote provider can receive this data.
+- `~/.kwrok/automations.json` stores up to 64 automations and 64 recent runs in plain text with owner-only permissions. It includes worktree paths, prompts, model IDs and Git previews up to 4,096 bytes. Deleting a schedule keeps its run history and separate Kar chats, stored by default in `~/.kar-k/k-v1/`. Keep secrets out of prompts.
+
+## Architecture (100% Pure K)
+- **`src/kar/store.k`** — Crash-safe `kar.k` persistence engine (`~/.kar-k/k-v1/chat-<id>/0,1,2...`), POSIX `flock`, exponential+binary `kar_last_turn`, atomic `pending -> completed / acknowledged`, turn checkpoint rollback, and `~/.kwrok/providers.json` + `~/.kwrok/projects.json`.
+- **`src/kar/pty.k`, `src/kar/terminals.k` and `src/terminal_splits.k`** manage independent macOS `forkpty` sessions, nonblocking I/O, grid resizing, keyboard input and 2,048 lines of scrollback. Basic ANSI sequences work. Full-screen terminal applications have limited support.
+- **`src/kar/providers.k`** — Real HTTPS/SSE & NDJSON streaming AI engine (Anthropic Messages, OpenAI, OpenRouter, DeepSeek with `reasoning_content`, Google Gemini, local Ollama auto-probe) + local Agent CLI discovery (`claude`, `codex`) + built-in offline pure-K workspace tools (`/sh`, `/read`, `/grep`, `/git`, `/diff`, `/check`, `/rollback`, `/help`) honoring `Full access` / `Ask before edits` / `Plan only`.
+- **`src/kar/git_workspace.k`** — Real multi-repo Git engine (`git worktree list --porcelain`, `worktree add/remove`, `status`/`diff`/`stage`/`commit`, `git grep` search, live editable Code Editor with `⌘S` save-to-disk, `lsof` listening ports, local Companion TCP HTTP server).
+- **`src/macos_native.k`** — True native macOS AppKit chrome via KGPUI v1.0.0 `macos` FFI: `NSWindowStyleMaskFullSizeContentView` unified 38px titlebar with integrated traffic lights, synced Dark/Light `NSAppearance`, native Application Menu Bar (`MenuHost`), native `NSOpenPanel` folder picker (`⌘O`), and smooth window dragging.
+- **`src/ui/*.k` + `src/motion.k`** — Responsive breakpoints (`820×540` to `4K 3840×2160`), combined diffs with inline notes, and KGPUI v1.0.0 critically-damped springs.
+
+## Build, Test & Install
+```bash
+make test      # Runs 25 pure-K suites, including resize, inspector, IME, voice and files
+make app       # Build and sign target/Kwork.app
+make install   # Builds -O2 release binary, packages & signs /Applications/Kwork.app
+open /Applications/Kwork.app
 ```
 
-For offline dictation from a source checkout, run `cargo install --locked --path crates/kwrok_dictation`, then download and select **Whisper Base** in the voice settings.
-
-**Run the tests**
-
-```sh
-cargo test --locked -p kwrok_dictation
-cargo test --locked -p kar_desktop
-```
-
-**Build the macOS app**
-
-```sh
-cargo build --locked -p kar_desktop
-./scripts/macos-kwrok-app.sh target/debug/kar-desktop target
-open target/Kwrok.app
-```
-
-[Desktop source](crates/kar_desktop) · [Dictation source](crates/kwrok_dictation) · [Kar runtime](https://github.com/kense-labs/Kar) · [Kantor Office](KANTOR.md)
-
-## Licenses
-
-Kense’s original code in Kwrok and Kar is available under MIT. The desktop app incorporates Kantor Office and is distributed as a whole under AGPL-3.0-or-later. Third-party components retain their own licenses. [Kwrok MIT license](LICENSE-MIT) · [Kar license](https://github.com/kense-labs/Kar/blob/main/LICENSE) · [Desktop license](LICENSE) · [Third-party notices](NOTICE)
+The [68-step desktop scenario](tests/desktop_visual.k) for tasks and automations runs separately with Agent Desktop. See the [isolated test setup](ORCA_ALIGNMENT.zh.md#复测) before running it.

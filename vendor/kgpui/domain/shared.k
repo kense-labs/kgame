@@ -1,0 +1,9 @@
+namespace kgpui;
+import domain.shared.geometry;
+import domain.shared.input;
+import domain.shared.utf8;
+import domain.shared.composition_data;
+import domain.shared.normalization_data;
+import domain.shared.normalization;
+import domain.shared.grapheme;
+import domain.shared.unicode_data;

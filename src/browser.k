@@ -1,0 +1,390 @@
+namespace kwrok;
+import kgpui;
+import kgpui.macos;
+import std;
+import math;
+
+let ACT_BROWSER:i64=440;
+let ACT_BROWSER_RIGHT:i64=441;
+let ACT_WEB_REOPEN:i64=442;
+let ACT_WEB_LOCATION:i64=443;
+let ACT_WEB_RELOAD:i64=444;
+let ACT_WEB_HARD:i64=445;
+let ACT_WEB_BACK:i64=446;
+let ACT_WEB_FORWARD:i64=447;
+let ACT_WEB_PREVIEW:i64=448;
+let ACT_WEB_NEW_TAB:i64=449;
+let ACT_WEB_REFRESH_PORTS:i64=450;
+let ACT_WEB_CONTROLS:i64=30000;
+let ACT_WEB_PORT:i64=40000;
+let WEB_NODE:i64=75000000;
+let WEB_BACK:i64=0;
+let WEB_FORWARD:i64=1;
+let WEB_RELOAD:i64=2;
+let WEB_STOP:i64=3;
+let WEB_HARD:i64=4;
+let WEB_ADDRESS:i64=5;
+let WEB_GO:i64=6;
+let WEB_ZOOM_OUT:i64=7;
+let WEB_ZOOM_IN:i64=8;
+let WEB_RESET:i64=9;
+let WEB_MORE:i64=10;
+let WEB_FIND:i64=11;
+let WEB_PREVIOUS:i64=12;
+let WEB_NEXT:i64=13;
+let WEB_DISMISS:i64=14;
+let WEB_HISTORY:i64=16;
+let WEB_LOCAL:i64=144;
+
+struct WebProfile { owner:i64, store:u64 }
+struct WebLink {
+    title:Span=Span {0,0},
+    owner:i64,
+    url:Span=Span {0,0},
+    group:i64=0,
+}
+struct WebTab {
+    tab:i64,
+    owner:i64,
+    view:u64=0,
+    navigation:u64=0,
+    url:Span=Span {0,0},
+    draft:Span=Span {0,0},
+    visible:bool=false,
+    loading:bool=false,
+    failed:bool=false,
+    pending:bool=false,
+    back:bool=false,
+    forward:bool=false,
+    zoom:i64=100,
+    more:bool=false,
+    found:i64=0,
+    find_serial:i64=0,
+    shot_serial:i64=0,
+    snapshot:i64=0,
+}
+
+fn web_index(app:AppState&, tid:i64) -> i64 {
+    for i in app.web_tabs.len { if app.web_tabs[i].tab==tid { return i; } }
+    -1
+}
+
+fn current_web(app:AppState&) -> i64 {
+    if app.top_view!=TopView.Workspace || app.floating_terminal_open { return -1; }
+    web_index(app,active_tab_id_for_group(app,app.focused_group))
+}
+
+fn web_http(text:const u8[:]) -> bool {
+    str_starts_with(text,"http://") || str_starts_with(text,"https://")
+}
+fn web_html(text:const u8[:]) -> bool {
+    (text.len>=5 && str_contains_ci(text[text.len-5..],".html")) || (text.len>=4 && str_contains_ci(text[text.len-4..],".htm"))
+}
+
+fn web_query(query:const u8[:]) -> u8[>..] {
+    let hex="0123456789ABCDEF";
+    var dest=str("https://duckduckgo.com/?q=");
+    for c in query {
+        if (c>='a' && c<='z') || (c>='A' && c<='Z') || digit_byte(c) || c=='-' || c=='_' || c=='.' { dest.push(c); }
+        else { dest.push('%'); dest.push(hex[c/16]); dest.push(hex[c%16]); }
+        if dest.len>4095 { return str(""); }
+    }
+    dest
+}
+
+fn web_target(root:const u8[:], value:const u8[:]) -> u8[>..] {
+    let text=trim_slice(value);
+    if text.len==0 || text.len>4095 || !kgpui::valid_utf8(text) { return str(""); }
+    for c in text { if c<32 || c==127 || c=='\\' { return str(""); } }
+    if text[0]=='?' && text.len>1 { return web_query(trim_slice(text[1..])); }
+    if text.len<=5 {
+        var number=true;
+        for c in text { if !digit_byte(c) { number=false; } }
+        if number && parse_i64_prefix(text)>0 && parse_i64_prefix(text)<=65535 { return str("http://localhost:",text); }
+    }
+    let explicit=web_http(text);
+    if !explicit && web_html(text) && document_path_ok(root,text) { return str(text); }
+    if !explicit && web_html(text) && !str_contains_ci(text,"/") { return str(""); }
+    if text[0]=='/' || text[0]=='.' || text[0]=='~' { return str(""); }
+    let prefix=if str_starts_with(text,"https://") { 8 } else if explicit { 7 } else { 0 };
+    var end=prefix;
+    while end<text.len && text[end]!='/' && text[end]!='?' && text[end]!='#' { end++; }
+    let host=text[prefix..end];
+    if host.len==0 || str_contains_ci(host,"@") { return str(""); }
+    let local=str_eq(host,"localhost") || str_starts_with(host,"localhost:") || str_starts_with(host,"127.") ||
+        str_eq(host,"[::1]") || str_starts_with(host,"[::1]:");
+    var port:i64 = -1;
+    for i in host.len { if host[i]==':' { port=i; } }
+    if port>=0 && host[host.len-1]!=']' {
+        if port==0 || port+1==host.len || host.len-port>6 { return str(""); }
+        for c in host[port+1..] { if !digit_byte(c) { return str(""); } }
+        let n=parse_i64_prefix(host[port+1..]);
+        if n<1 || n>65535 { return str(""); }
+    }
+    if !explicit && !local && port>=0 && !str_contains_ci(host,".") { return str(""); }
+    if !explicit && !local && port<0 && (!str_contains_ci(host,".") || str_contains_ci(host," ")) {
+        if str_contains_ci(text,"/") || str_contains_ci(text,":") { return str(""); }
+        return web_query(text);
+    }
+    if str_contains_ci(host," ") { return str(""); }
+    if explicit { return str(text); }
+    let scheme=if local { "http://" } else { "https://" };
+    if text.len+scheme.len>4095 { return str(""); }
+    str(scheme,text)
+}
+
+// Never persist credentials, query strings, fragments, search drafts or page data.
+fn web_saved(url:const u8[:]) -> const u8[:] {
+    if !web_http(url) { return if web_html(url) { url } else { "" }; }
+    for i in url.len {
+        if url[i]=='@' { return ""; }
+        if url[i]=='?' || url[i]=='#' { return url[..i]; }
+    }
+    url
+}
+
+fn web_restore(app:AppState&, tab:TabItem, url:const u8[:]) {
+    let wi=find_worktree_idx(app,tab.worktree_id);
+    var page=WebTab {tab:tab.id,owner:tab.worktree_id, ..};
+    if wi>=0 && url.len>0 {
+        let target=web_target(app.txt(app.worktrees[wi].path),url);
+        if str_eq(target,url) && str_eq(web_saved(url),url) {
+            page.url=app.put_txt(url);
+            page.draft=page.url;
+            page.pending=true;
+        }
+    }
+    app.web_tabs.push(page);
+}
+
+fn web_visit(app:AppState&, i:i64) {
+    let page=app.web_tabs[i];
+    if page.url.len==0 { return; }
+    let ti=find_tab_idx(app,page.tab);
+    let title=if ti>=0 { app.tabs[ti].title } else { arena_empty() };
+    var hit:i64 = -1;
+    for j in app.web_history.len {
+        if app.web_history[j].owner==page.owner && str_eq(app.txt(page.url),app.txt(app.web_history[j].url)) { hit=j; break; }
+    }
+    if hit<0 {
+        if app.web_history.len>=128 {
+            for j in 1..app.web_history.len { app.web_history[j-1]=app.web_history[j]; }
+            let _=app.web_history.pop();
+        }
+        app.web_history.push(WebLink {title:title,owner:page.owner,url:page.url, ..});
+    } else {
+        var link=app.web_history[hit];
+        link.title=title;
+        for j in hit+1..app.web_history.len { app.web_history[j-1]=app.web_history[j]; }
+        app.web_history[app.web_history.len-1]=link;
+    }
+}
+
+fn web_park(app:AppState&) {
+    let i=web_index(app,app.web_editing);
+    if i>=0 && !str_eq(app.txt(app.web_tabs[i].draft),ed_address.text) { app.web_tabs[i].draft=app.put_txt(ed_address.text); }
+    app.web_editing= -1;
+    if app.active_editor_id==ED_ADDRESS { app.active_editor_id=ED_NONE; }
+}
+
+fn web_address(app:AppState&, i:i64) {
+    app.web_find= -1;
+    if app.web_editing!=app.web_tabs[i].tab {
+        web_park(app);
+        app.web_editing=app.web_tabs[i].tab;
+        editor_set(ED_ADDRESS,app.txt(app.web_tabs[i].draft));
+    }
+    let _=ed_address.select_range(0,max(0,ed_address.boundaries.len-1));
+    app.web_tabs[i].more=false;
+    app.active_editor_id=ED_ADDRESS;
+    app.pty_focused=false;
+}
+
+fn web_cancel_edit(app:AppState&) {
+    let i=web_index(app,app.web_editing);
+    web_park(app);
+    if i>=0 { app.web_tabs[i].draft=app.web_tabs[i].url; }
+}
+
+fn web_navigate(app:AppState&, i:i64, text:const u8[:], now:i64) -> bool {
+    let dest=web_target(active_worktree_dir(app),text);
+    if dest.len==0 {
+        show_toast(app,tr(app.zh_locale,"请输入网址或工作树内的 HTML 文件路径","Enter a URL or a workspace HTML path"),true,now);
+        return true;
+    }
+    web_park(app);
+    app.web_find= -1;
+    app.web_tabs[i].url=app.put_txt(dest);
+    app.web_tabs[i].draft=app.web_tabs[i].url;
+    app.web_tabs[i].failed=false;
+    app.web_tabs[i].pending=true;
+    app.web_tabs[i].more=false;
+    app.active_editor_id=ED_NONE;
+    app.pty_focused=false;
+    true
+}
+
+fn web_new(app:AppState&, group:i64, url:const u8[:], now:i64) -> bool {
+    if app.active_worktree_id<=0 || app.create_modal_open { return false; }
+    let input=str(url);
+    close_popovers(app);
+    app.top_view=TopView.Workspace;
+    let g=if group_visible(compute_effective_layout(app),group) { group } else { 0 };
+    let tid=ensure_pane_tab(app,g,PaneKind.Browser,tr(app.zh_locale,"新标签页","New Tab"),ProviderKind.Shell,active_session_id(app),-1,true);
+    app.web_tabs.push(WebTab {tab:tid,owner:app.active_worktree_id, ..});
+    let _=select_tab(app,tid,now);
+    let i=app.web_tabs.len-1;
+    if input.len>0 { return web_navigate(app,i,input,now); }
+    web_address(app,i);
+    true
+}
+
+fn web_close(app:AppState&, tid:i64, remember:bool) {
+    let i=web_index(app,tid);
+    if i<0 { return; }
+    if app.web_editing==tid { web_park(app); }
+    let page=app.web_tabs[i];
+    let ti=find_tab_idx(app,tid);
+    if remember && ti>=0 {
+        if app.web_closed.len>=32 {
+            for j in 1..app.web_closed.len { app.web_closed[j-1]=app.web_closed[j]; }
+            let _=app.web_closed.pop();
+        }
+        app.web_closed.push(WebLink {owner:page.owner,url:page.url,group:app.tabs[ti].group, ..});
+    }
+    if app.web_find==tid { app.web_find= -1; }
+    if page.snapshot>0 { app.web_retired.push(WEB_NODE+tid); }
+    web_dispose(page.view);
+    let last=app.web_tabs.len-1;
+    if i!=last { app.web_tabs[i]=app.web_tabs[last]; }
+    let _=app.web_tabs.pop();
+}
+
+fn release_web(app:AppState&, owner:i64 = -1) {
+    var i=app.web_tabs.len;
+    while i>0 {
+        i--;
+        if owner<0 || app.web_tabs[i].owner==owner { web_close(app,app.web_tabs[i].tab,false); }
+    }
+    i=app.web_profiles.len;
+    while i>0 {
+        i--;
+        if owner>=0 && app.web_profiles[i].owner!=owner { continue; }
+        let _=macos::get(app.web_profiles[i].store,"release");
+        app.web_profiles[i]=app.web_profiles[app.web_profiles.len-1];
+        let _=app.web_profiles.pop();
+    }
+    web_forget(app.web_history,owner);
+    web_forget(app.pick_history,owner);
+    web_forget(app.web_closed,owner);
+}
+
+fn web_forget(links:WebLink[>..<]&, owner:i64) {
+    var kept=0;
+    for i in links.len {
+        if owner<0 || links[i].owner==owner { continue; }
+        links[kept]=links[i]; kept++;
+    }
+    while links.len>kept { let _=links.pop(); }
+}
+
+fn web_button(group:i64, act:i64) -> i64 { ACT_WEB_CONTROLS+group*160+act }
+
+fn web_action(app:AppState&, action:i64, now:i64) -> bool {
+    if app.create_modal_open || app.palette_open { return false; }
+    let group=app.focused_group;
+    if action==ACT_BROWSER || action==ACT_WEB_NEW_TAB { return web_new(app,group,"",now); }
+    if action==ACT_BROWSER_RIGHT || action==ACT_WEB_PREVIEW {
+        var origin=group;
+        if action==ACT_WEB_PREVIEW {
+            if app.editor_doc<0 || !web_html(app.txt(app.editor_file_path)) { return false; }
+            for t in app.tabs {
+                if t.kind==PaneKind.Editor && t.worktree_id==app.active_worktree_id && t.file_idx==app.editor_doc &&
+                    active_tab_id_for_group(app,t.group)==t.id { origin=t.group; break; }
+            }
+        }
+        let path=if action==ACT_WEB_PREVIEW { str(app.txt(app.editor_file_path)) } else { str("") };
+        let dst=split_leaf(app,origin,false,now);
+        if dst<0 { return true; }
+        return web_new(app,dst,path,now);
+    }
+    if action==ACT_WEB_REFRESH_PORTS {
+        scan_listening_ports(app);
+        if app.ports.len==0 { show_toast(app,tr(app.zh_locale,"未发现本地监听端口","No local listeners found"),false,now); }
+        return true;
+    }
+    if action>=ACT_WEB_PORT && action<ACT_WEB_PORT+65536 {
+        let port=action-ACT_WEB_PORT;
+        for p in app.ports {
+            if p.port==port { return web_new(app,group,str("http://localhost:",port),now); }
+        }
+        return false;
+    }
+    if action==ACT_WEB_REOPEN {
+        var j=app.web_closed.len;
+        while j>0 {
+            j--;
+            let link=app.web_closed[j];
+            if link.owner!=app.active_worktree_id { continue; }
+            let ok=web_new(app,link.group,app.txt(link.url),now);
+            if ok {
+                for k in j+1..app.web_closed.len { app.web_closed[k-1]=app.web_closed[k]; }
+                let _=app.web_closed.pop();
+            }
+            return ok;
+        }
+        return false;
+    }
+    var cmd=if action==ACT_WEB_LOCATION { WEB_ADDRESS } else if action==ACT_WEB_BACK { WEB_BACK }
+        else if action==ACT_WEB_FORWARD { WEB_FORWARD } else if action==ACT_WEB_HARD { WEB_HARD } else { WEB_RELOAD };
+    if action>=ACT_WEB_CONTROLS {
+        let g=(action-ACT_WEB_CONTROLS)/160;
+        if !group_visible(compute_effective_layout(app),g) { return false; }
+        let tid=active_tab_id_for_group(app,g);
+        if web_index(app,tid)<0 { return false; }
+        if g!=group { let _=select_tab(app,tid,now); }
+        cmd=(action-ACT_WEB_CONTROLS)%160;
+    }
+    let i=current_web(app);
+    if i<0 { return false; }
+    if cmd==WEB_ADDRESS { web_address(app,i); return true; }
+    if cmd==WEB_GO {
+        if app.web_editing!=app.web_tabs[i].tab || ed_address.composing { return false; }
+        return web_navigate(app,i,ed_address.text,now);
+    }
+    if cmd==WEB_FIND {
+        web_cancel_edit(app);
+        app.web_find=app.web_tabs[i].tab;
+        app.active_editor_id=ED_WEB_FIND;
+        app.web_tabs[i].more=false;
+        app.web_tabs[i].found=0;
+        let _=ed_web_find.select_range(0,max(0,ed_web_find.boundaries.len-1));
+        return true;
+    }
+    if cmd==WEB_DISMISS {
+        app.web_find= -1;
+        app.active_editor_id=ED_NONE;
+        return true;
+    }
+    if cmd==WEB_PREVIOUS || cmd==WEB_NEXT {
+        if app.web_find!=app.web_tabs[i].tab || ed_web_find.composing { return false; }
+        return web_find_text(app.web_tabs[i],ed_web_find.text,cmd==WEB_PREVIOUS);
+    }
+    if cmd>=WEB_LOCAL {
+        let n=cmd-WEB_LOCAL;
+        if n>=app.ports.len { return false; }
+        return web_navigate(app,i,str("http://localhost:",app.ports[n].port),now);
+    }
+    if cmd>=WEB_HISTORY {
+        let n=cmd-WEB_HISTORY;
+        if n>=app.web_history.len || app.web_history[n].owner!=app.active_worktree_id { return false; }
+        return web_navigate(app,i,app.txt(app.web_history[n].url),now);
+    }
+    web_cancel_edit(app);
+    if cmd==WEB_MORE { app.web_tabs[i].more=!app.web_tabs[i].more; return true; }
+    if app.web_tabs[i].failed && (cmd==WEB_RELOAD || cmd==WEB_HARD) {
+        return web_navigate(app,i,app.txt(app.web_tabs[i].url),now);
+    }
+    web_native_action(app.web_tabs[i],cmd);
+    true
+}

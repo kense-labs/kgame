@@ -1,0 +1,1182 @@
+namespace kwrok;
+import os;
+import slice_pool;
+import json;
+import std;
+import math;
+import kgpui;
+import ffi;
+
+// Real Pure-K Multi-Provider Streaming AI & Agentic Tool Engine:
+// - Direct HTTPS/SSE streaming via macOS `/usr/bin/curl -sS -N --no-buffer -K <cfg>` (keys never in argv!)
+//   supporting Anthropic Messages, OpenAI, OpenRouter, DeepSeek (w/ reasoning_content), Google Gemini, & Ollama
+// - Native local Agent CLI discovery & JSON/stream-json protocol (`claude`, `codex`) matching `kar.k`
+// - Atomic Kar turn reservation (`pending`) -> live streaming tokens -> atomic commit (`completed`) / `acknowledged`
+// - Real workspace tools (`/sh`, `/read`, `/grep`, `/git`, `/diff`, `/check`, `/test`, `/rollback`) with PermissionMode enforcement
+
+// Each job owns its byte runs. Growing the transcript by one token should
+// not leave a second copy of the entire answer in AppState's text arena.
+var stream_bytes = slice_pool<u8> { .. };
+struct StreamBuffer {
+    data: u8[:] = stream_bytes.items[..0],
+    len: i64 = 0,
+}
+fn stream_append(buf: StreamBuffer&, chunk: const u8[:]) {
+    let size = buf.len + chunk.len;
+    if size > buf.data.len {
+        buf.data = stream_bytes.realloc_slice(buf.data,max(size,max(256,buf.data.len*2)));
+    }
+    for c in chunk { buf.data[buf.len] = c; buf.len++; }
+}
+
+struct LiveAiStream {
+    proc_id: i64 = -1,
+    backend: i64 = 0,
+    session_id: i64 = -1,
+    msg_id: i64 = -1,
+    think_id: i64 = -1,
+    kar_turn: i64 = 0,
+    started_ms: i64 = 0,
+    out_eof: bool = false,
+    err_eof: bool = false,
+    failed: bool = false,
+    chat_id: Span,
+    runtime_name: Span,
+    bin_name: Span,
+    cwd_path: Span,
+    model_name: Span,
+    prompt_text: Span,
+    thread_id: Span,
+    line_buf: StreamBuffer,
+    err_buf: StreamBuffer,
+    answer: StreamBuffer,
+    thinking: StreamBuffer,
+    req_file: Span,
+    cfg_file: Span,
+    turn_dir: Span,
+}
+
+fn stream_index(app: AppState&, sid: i64) -> i64 {
+    for i in app.streams.len { if app.streams[i].session_id == sid { return i; } }
+    -1
+}
+fn session_running(app: AppState&, sid: i64) -> bool {
+    stream_index(app,sid) >= 0
+}
+fn expanded_macos_path() -> u8[>..] {
+    var out: u8[>..] = [];
+    var home: u8[>..] = [];
+    let has_home = env("HOME", home) && home.len > 0;
+    out.append("/opt/homebrew/bin:/usr/local/bin:");
+    if has_home {
+        out.append(home); out.append("/.local/bin:");
+        out.append(home); out.append("/.bun/bin:");
+        out.append(home); out.append("/.cargo/bin:");
+        out.append(home); out.append("/.npm-global/bin:");
+    }
+    var cur: u8[>..] = [];
+    if env("PATH", cur) && cur.len > 0 {
+        out.append(cur);
+    } else {
+        out.append("/usr/bin:/bin:/usr/sbin:/sbin");
+    }
+    out
+}
+
+fn find_tool_in_path(tool: const u8[:], out_path: u8[>..]&) -> bool {
+    out_path.clear();
+    let full_path = expanded_macos_path();
+    var start = 0;
+    for i in 0..full_path.len + 1 {
+        if i == full_path.len || full_path[i] == ':' {
+            let dir = full_path[start..i];
+            start = i + 1;
+            if dir.len == 0 { continue; }
+            let cand = str(dir, "/", tool);
+            if file_exists(cand) && !is_dir(cand) {
+                out_path.append(cand);
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn provider_key_for_backend(app: AppState&, backend: i64) -> const u8[:] {
+    if backend == 0 { return app.txt(app.provider_cfg.anthropic_key); }
+    if backend == 1 { return app.txt(app.provider_cfg.openai_key); }
+    if backend == 2 { return app.txt(app.provider_cfg.openrouter_key); }
+    if backend == 3 { return app.txt(app.provider_cfg.deepseek_key); }
+    if backend == 4 { return app.txt(app.provider_cfg.gemini_key); }
+    ""
+}
+
+fn set_provider_key_for_backend(app: AppState&, backend: i64, key: const u8[:]) {
+    let sp = app.put_txt(trim_slice(key));
+    if backend == 0 { app.provider_cfg.anthropic_key = sp; }
+    else if backend == 1 { app.provider_cfg.openai_key = sp; }
+    else if backend == 2 { app.provider_cfg.openrouter_key = sp; }
+    else if backend == 3 { app.provider_cfg.deepseek_key = sp; }
+    else if backend == 4 { app.provider_cfg.gemini_key = sp; }
+}
+
+fn probe_ollama_models(base_url: const u8[:], out_first_model: u8[>..]&) -> bool {
+    out_first_model.clear();
+    let url = str(if base_url.len > 0 { base_url } else { "http://127.0.0.1:11434" }, "/api/tags");
+    var out: u8[>..] = [];
+    var err: u8[>..] = [];
+    let code = run_cmd_sync(["/usr/bin/curl", "-sS", "--max-time", "1", url], "", out, err, 1400);
+    if code != 0 || out.len < 2 { return false; }
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root, jerr = json::parse(out, nodes, decoded);
+    if jerr.len > 0 { return false; }
+    let models = json::member(root, "models");
+    guard models else { return true; }
+    var c = models.first;
+    if c {
+        let name = kar_json_field(c, "name");
+        if name.len > 0 { out_first_model.append(name); }
+    }
+    true
+}
+
+fn detect_real_providers(app: AppState&) {
+    app.runtimes.clear();
+
+    var claude_bin: u8[>..] = [];
+    let has_claude = find_tool_in_path("claude", claude_bin);
+    var codex_bin: u8[>..] = [];
+    let has_codex = find_tool_in_path("codex", codex_bin);
+
+    var ollama_model: u8[>..] = [];
+    let ollama_ok = probe_ollama_models(app.txt(app.provider_cfg.ollama_url), ollama_model);
+    app.provider_cfg.ollama_online = ollama_ok;
+
+    // 0..7 real runtimes
+    app.runtimes.push(DetectedRuntime {
+        backend_id: 0, name: app.put_txt("Anthropic API"),
+        detail: app.put_txt(if app.provider_cfg.anthropic_key.len > 0 { "API key configured" } else { "Set ANTHROPIC_API_KEY" }),
+        available: app.provider_cfg.anthropic_key.len > 0, bin_path: app.put_txt("https://api.anthropic.com"),
+    });
+    app.runtimes.push(DetectedRuntime {
+        backend_id: 1, name: app.put_txt("OpenAI API"),
+        detail: app.put_txt(if app.provider_cfg.openai_key.len > 0 { "API key configured" } else { "Set OPENAI_API_KEY" }),
+        available: app.provider_cfg.openai_key.len > 0, bin_path: app.put_txt("https://api.openai.com"),
+    });
+    app.runtimes.push(DetectedRuntime {
+        backend_id: 2, name: app.put_txt("OpenRouter"),
+        detail: app.put_txt(if app.provider_cfg.openrouter_key.len > 0 { "API key configured" } else { "Set OPENROUTER_API_KEY" }),
+        available: app.provider_cfg.openrouter_key.len > 0, bin_path: app.put_txt("https://openrouter.ai"),
+    });
+    app.runtimes.push(DetectedRuntime {
+        backend_id: 3, name: app.put_txt("DeepSeek API"),
+        detail: app.put_txt(if app.provider_cfg.deepseek_key.len > 0 { "API key configured" } else { "Set DEEPSEEK_API_KEY" }),
+        available: app.provider_cfg.deepseek_key.len > 0, bin_path: app.put_txt("https://api.deepseek.com"),
+    });
+    app.runtimes.push(DetectedRuntime {
+        backend_id: 4, name: app.put_txt("Google Gemini"),
+        detail: app.put_txt(if app.provider_cfg.gemini_key.len > 0 { "API key configured" } else { "Set GEMINI_API_KEY" }),
+        available: app.provider_cfg.gemini_key.len > 0, bin_path: app.put_txt("generativelanguage.googleapis.com"),
+    });
+    let ollama_detail: u8[>..] = if ollama_ok {
+        if ollama_model.len > 0 { str("Online · ", ollama_model) } else { str("Online at ", app.txt(app.provider_cfg.ollama_url)) }
+    } else {
+        str("Not running on ", app.txt(app.provider_cfg.ollama_url))
+    };
+    app.runtimes.push(DetectedRuntime {
+        backend_id: 5, name: app.put_txt("Ollama (Local)"),
+        detail: app.put_txt(ollama_detail),
+        available: ollama_ok, bin_path: app.provider_cfg.ollama_url,
+    });
+    app.runtimes.push(DetectedRuntime {
+        backend_id: 6, name: app.put_txt("Claude Code CLI"),
+        detail: app.put_txt(if has_claude { claude_bin } else { "Not installed in PATH" }),
+        available: has_claude, bin_path: app.put_txt(claude_bin),
+    });
+    app.runtimes.push(DetectedRuntime {
+        backend_id: 7, name: app.put_txt("Codex CLI"),
+        detail: app.put_txt(if has_codex { codex_bin } else { "Not installed in PATH" }),
+        available: has_codex, bin_path: app.put_txt(codex_bin),
+    });
+
+    // Only pick a first-run default before the user has made a choice.
+    if !app.provider_cfg.chosen && !backend_is_ready(app, app.provider_cfg.active_backend) {
+        for r in app.runtimes {
+            if r.available {
+                app.provider_cfg.active_backend = r.backend_id;
+                if r.backend_id == 5 && ollama_model.len > 0 {
+                    app.provider_cfg.active_model = app.put_txt(ollama_model);
+                } else {
+                    app.provider_cfg.active_model = app.put_txt(backend_default_model(r.backend_id));
+                }
+                break;
+            }
+        }
+    }
+}
+
+fn backend_is_ready(app: AppState&, backend: i64) -> bool {
+    for r in app.runtimes {
+        if r.backend_id == backend { return r.available; }
+    }
+    if backend >= 0 && backend <= 4 { return provider_key_for_backend(app, backend).len > 0; }
+    if backend == 5 { return app.provider_cfg.ollama_online; }
+    false
+}
+
+fn runtime_bin_for_backend(app: AppState&, backend: i64) -> const u8[:] {
+    for r in app.runtimes {
+        if r.backend_id == backend { return app.txt(r.bin_path); }
+    }
+    ""
+}
+
+// A chat owns its model choice. Settings supplies defaults for new chats.
+// A request running in another pane retains the backend and model it started with.
+fn chat_backend(app: AppState&, sid: i64) -> i64 {
+    let ji = stream_index(app,sid);
+    if ji >= 0 { return app.streams[ji].backend; }
+    let si = find_session_idx(app,sid);
+    if si >= 0 && app.sessions[si].model.len > 0 { return provider_to_backend(app.sessions[si].provider); }
+    app.provider_cfg.active_backend
+}
+
+fn default_model_span(app: AppState&, backend: i64) -> Span {
+    if backend == app.provider_cfg.active_backend && app.provider_cfg.active_model.len > 0 { return app.provider_cfg.active_model; }
+    app.provider_cfg.models[backend]
+}
+
+fn chat_model_span(app: AppState&, sid: i64) -> Span {
+    let ji = stream_index(app,sid);
+    if ji >= 0 { return app.streams[ji].model_name; }
+    let si = find_session_idx(app,sid);
+    if si >= 0 && app.sessions[si].model.len > 0 { return app.sessions[si].model; }
+    app.provider_cfg.active_model
+}
+
+fn set_chat_backend(app: AppState&, sid: i64, b: i64) -> bool {
+    let si = find_session_idx(app,sid);
+    if si < 0 || b < 0 || b > 7 || session_running(app,sid) { return false; }
+    if app.sessions[si].provider != backend_to_provider(b) { app.sessions[si].kar_thread_id = arena_empty(); }
+    app.sessions[si].provider = backend_to_provider(b);
+    let model = default_model_span(app,b);
+    app.sessions[si].model = if model.len > 0 { model } else { app.put_txt(backend_default_model(b)) };
+    for i in app.tabs.len {
+        if app.tabs[i].kind == PaneKind.Chat && app.tabs[i].session_id == sid { app.tabs[i].provider = app.sessions[si].provider; }
+    }
+    true
+}
+
+fn sync_provider_editors(app: AppState&) {
+    let b = app.provider_cfg.active_backend;
+    editor_set(ED_API_KEY, provider_key_for_backend(app, b));
+    let mod_s = app.txt(app.provider_cfg.active_model);
+    editor_set(ED_MODEL, if mod_s.len > 0 { mod_s } else { backend_default_model(b) });
+    if b == 5 {
+        editor_set(ED_BASE_URL, app.txt(app.provider_cfg.ollama_url));
+    } else {
+        editor_set(ED_BASE_URL, app.txt(app.provider_cfg.endpoints[b]));
+    }
+}
+
+// --- Pure-K SSE & JSON Streaming Event Parsers (tested directly in tests/providers_git_test.k!) ---
+
+fn parse_sse_line_delta(backend: i64, raw_line: const u8[:],
+                        out_text: u8[>..]&, out_think: u8[>..]&,
+                        out_thread: u8[>..]&, out_error: u8[>..]&) -> bool {
+    out_text.clear();
+    out_think.clear();
+    out_thread.clear();
+    out_error.clear();
+
+    let trimmed = trim_slice(raw_line);
+    if trimmed.len == 0 { return false; }
+
+    var payload = trimmed;
+    if str_starts_with(trimmed, "data:") {
+        payload = trim_slice(trimmed[5..]);
+    }
+    if payload.len == 0 || str_eq(payload, "[DONE]") { return false; }
+    if payload[0] != '{' { return false; }
+
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root, err = json::parse(payload, nodes, decoded);
+    if err.len > 0 { return false; }
+
+    // Surface upstream API errors cleanly!
+    let err_obj = json::member(root, "error");
+    if err_obj {
+        let em = kar_json_field(err_obj, "message");
+        if em.len > 0 { out_error.append(em); return true; }
+        let em_str, ok_es = json::as_string(err_obj);
+        if ok_es && em_str.len > 0 { out_error.append(em_str); return true; }
+    }
+
+    if backend == 0 {
+        // Anthropic Messages SSE: {"type":"content_block_delta","delta":{"type":"text_delta","text":"..."}}
+        let ev_type = kar_json_field(root, "type");
+        if str_eq(ev_type, "content_block_delta") {
+            let delta = json::member(root, "delta");
+            let dt = kar_json_field(delta, "type");
+            if str_eq(dt, "thinking_delta") {
+                let th = kar_json_field(delta, "thinking");
+                if th.len > 0 { out_think.append(th); return true; }
+            } else {
+                let tx = kar_json_field(delta, "text");
+                if tx.len > 0 { out_text.append(tx); return true; }
+            }
+        }
+        return false;
+    }
+
+    if backend == 1 || backend == 2 || backend == 3 {
+        // OpenAI / OpenRouter / DeepSeek SSE: {"choices":[{"delta":{"content":"...","reasoning_content":"..."}}]}
+        let choices = json::member(root, "choices");
+        guard choices else { return false; }
+        let c0 = choices.first;
+        guard c0 else { return false; }
+        let delta = json::member(c0, "delta");
+        let rc = kar_json_field(delta, "reasoning_content");
+        if rc.len > 0 { out_think.append(rc); }
+        let ct = kar_json_field(delta, "content");
+        if ct.len > 0 { out_text.append(ct); }
+        // Non-streaming fallback shape {"choices":[{"message":{"content":"..."}}]}
+        if out_text.len == 0 {
+            let msg = json::member(c0, "message");
+            let mc = kar_json_field(msg, "content");
+            if mc.len > 0 { out_text.append(mc); }
+        }
+        return out_text.len > 0 || out_think.len > 0;
+    }
+
+    if backend == 4 {
+        // Google Gemini SSE: {"candidates":[{"content":{"parts":[{"text":"..."}]}}]}
+        let cands = json::member(root, "candidates");
+        guard cands else { return false; }
+        let c0 = cands.first;
+        guard c0 else { return false; }
+        let content = json::member(c0, "content");
+        let parts = json::member(content, "parts");
+        guard parts else { return false; }
+        var p = parts.first;
+        while p {
+            let tx = kar_json_field(p, "text");
+            if tx.len > 0 { out_text.append(tx); }
+            p .= p.next;
+        }
+        return out_text.len > 0;
+    }
+
+    if backend == 5 {
+        // Ollama NDJSON: {"message":{"role":"assistant","content":"..."},"done":false}
+        let msg = json::member(root, "message");
+        let ct = kar_json_field(msg, "content");
+        if ct.len > 0 { out_text.append(ct); return true; }
+        let th = kar_json_field(msg, "thinking");
+        if th.len > 0 { out_think.append(th); return true; }
+        return false;
+    }
+
+    if backend == 6 {
+        // Claude Code CLI JSON / stream-json (`kar.k` protocol)
+        let sid = kar_json_field(root, "session_id");
+        if sid.len > 0 { out_thread.append(sid); }
+        let ev_type = kar_json_field(root, "type");
+        if str_eq(ev_type, "result") {
+            let res = kar_json_field(root, "result");
+            if res.len > 0 { out_text.append(res); return true; }
+        } else if str_eq(ev_type, "assistant") {
+            let msg = json::member(root, "message");
+            let content = json::member(msg, "content");
+            if content {
+                var blk = content.first;
+                while blk {
+                    let tx = kar_json_field(blk, "text");
+                    if tx.len > 0 { out_text.append(tx); }
+                    blk .= blk.next;
+                }
+            }
+        }
+        return out_text.len > 0 || out_thread.len > 0;
+    }
+
+    if backend == 7 {
+        // Codex CLI JSONL (`kar.k` protocol)
+        let ev_type = kar_json_field(root, "type");
+        if str_eq(ev_type, "thread.started") {
+            let tid = kar_json_field(root, "thread_id");
+            if tid.len > 0 { out_thread.append(tid); return true; }
+        } else if str_eq(ev_type, "item.completed") {
+            let item = json::member(root, "item");
+            let it = kar_json_field(item, "type");
+            if str_eq(it, "agent_message") {
+                let tx = kar_json_field(item, "text");
+                if tx.len > 0 { out_text.append(tx); return true; }
+            }
+        }
+        return false;
+    }
+
+    false
+}
+
+fn build_system_context(app: AppState&, cwd_path: const u8[:]) -> u8[>..] {
+    var branch: u8[>..] = [];
+    let has_b = git_branch_for_dir(cwd_path, branch);
+    let dirty = git_dirty_count(cwd_path);
+    var sys: u8[>..] = [];
+    sys.append("You are Kwrok (powered by the pure-K Kar engine), a concise senior software engineering assistant working in local repository `");
+    sys.append(path_basename(cwd_path));
+    sys.append("` at `");
+    sys.append(cwd_path);
+    sys.append("`");
+    if has_b { sys.append(" on git branch `"); sys.append(branch); sys.append("`"); }
+    sys.append(" (");
+    format(sys, dirty);
+    sys.append(" modified files). Give clear, accurate, direct technical answers.");
+    sys
+}
+
+// Only reserved provider turns belong in a model request. Local slash
+// commands and their previews also use UserPrompt/AssistantText in the
+// transcript, but never receive a Kar turn number.
+fn in_chat_context(app: AppState&, m: ChatMsg, sid: i64) -> bool {
+    if m.session_id != sid || m.kar_turn <= 0 || m.body.len == 0 ||
+       (m.kind != MsgKind.UserPrompt && m.kind != MsgKind.AssistantText) { return false; }
+    let status = app.txt(m.timestamp);
+    status != "error" && status != "streaming" && status != "stopped"
+}
+
+fn build_chat_payload(app: AppState&, backend: i64, session_id: i64, model: const u8[:],
+                      cwd_path: const u8[:], out: u8[>..]&) {
+    build_turn_payload(app,backend,session_id,model,cwd_path,out,-1,-1,[],"");
+}
+
+// A mode belongs to the current request. Keep it out of the transcript,
+// the Kar reservation and the prompt used to commit the completed turn.
+fn plan_instructions() -> const u8[:] {
+    "For this turn only, provide an implementation plan in the user's language. Describe the steps and how to verify them. Do not implement the plan, execute commands, modify files, or change any external state."
+}
+
+fn build_turn_payload(app:AppState&,backend:i64,session_id:i64,model:const u8[:],cwd_path:const u8[:],
+                      out:u8[>..]&,user_msg_id:i64,turn:i64,files:const TurnFile[:],data:const u8[:]) {
+    out.clear();
+    var sys_prompt = build_system_context(app, cwd_path);
+    let si=find_session_idx(app,session_id);
+    if si>=0 && active_plan(app.sessions[si]) {
+        sys_prompt.append("\n\n");
+        sys_prompt.append(plan_instructions());
+    }
+
+    if backend == 0 {
+        // Anthropic Messages API
+        out.append("{\"model\":"); json::format_string(out, model);
+        out.append(",\"max_tokens\":4096,\"stream\":true,\"system\":");
+        json::format_string(out, sys_prompt);
+        out.append(",\"messages\":[");
+        var first = true;
+        for m in app.messages {
+            if in_chat_context(app,m,session_id) {
+                let body = app.txt(m.body);
+                if !first { out.push(','); }
+                first = false;
+                out.append("{\"role\":");
+                json::format_string(out, if m.kind == MsgKind.UserPrompt { "user" } else { "assistant" });
+                if files.len>0 && m.kind==MsgKind.UserPrompt && m.id==user_msg_id && m.kar_turn==turn {
+                    turn_content(out,backend,body,files,data);
+                } else { out.append(",\"content\":"); json::format_string(out, body); }
+                out.push('}');
+            }
+        }
+        out.append("]}");
+        return;
+    }
+
+    if backend == 4 {
+        // Google Gemini API
+        out.append("{\"systemInstruction\":{\"parts\":[{\"text\":");
+        json::format_string(out, sys_prompt);
+        out.append("}]},\"contents\":[");
+        var first = true;
+        for m in app.messages {
+            if in_chat_context(app,m,session_id) {
+                let body = app.txt(m.body);
+                if !first { out.push(','); }
+                first = false;
+                out.append("{\"role\":");
+                json::format_string(out, if m.kind == MsgKind.UserPrompt { "user" } else { "model" });
+                if files.len>0 && m.kind==MsgKind.UserPrompt && m.id==user_msg_id && m.kar_turn==turn {
+                    turn_content(out,backend,body,files,data);
+                } else { out.append(",\"parts\":[{\"text\":"); json::format_string(out, body); out.append("}]"); }
+                out.push('}');
+            }
+        }
+        out.append("]}");
+        return;
+    }
+
+    // OpenAI / OpenRouter / DeepSeek / Ollama (/chat/completions or /api/chat)
+    out.append("{\"model\":"); json::format_string(out, model);
+    out.append(",\"stream\":true,\"messages\":[{\"role\":\"system\",\"content\":");
+    json::format_string(out, sys_prompt);
+    out.push('}');
+    for m in app.messages {
+        if in_chat_context(app,m,session_id) {
+            let body = app.txt(m.body);
+            out.append(",{\"role\":");
+            json::format_string(out, if m.kind == MsgKind.UserPrompt { "user" } else { "assistant" });
+            if files.len>0 && m.kind==MsgKind.UserPrompt && m.id==user_msg_id && m.kar_turn==turn {
+                turn_content(out,backend,body,files,data);
+            } else { out.append(",\"content\":"); json::format_string(out, body); }
+            out.push('}');
+        }
+    }
+    out.append("]}");
+}
+
+fn cleanup_stream(app: AppState&, job: LiveAiStream) {
+    if job.turn_dir.len>0 { turn_cleanup(app.txt(job.turn_dir)); }
+    else {
+        if job.req_file.len > 0 { let _ = delete_file(app.txt(job.req_file)); }
+        if job.cfg_file.len > 0 { let _ = delete_file(app.txt(job.cfg_file)); }
+    }
+    stream_bytes.free_slice(job.line_buf.data);
+    stream_bytes.free_slice(job.err_buf.data);
+    stream_bytes.free_slice(job.answer.data);
+    stream_bytes.free_slice(job.thinking.data);
+}
+
+fn finish_stream(app: AppState&, index: i64, now_ms: i64, stopped: bool, exit_code: i64) {
+    let job = app.streams[index];
+    let elapsed = max(1,(now_ms-job.started_ms)/1000);
+    let answer = job.answer.data[..job.answer.len];
+    let failed = !stopped && (job.failed || exit_code != 0 || answer.len == 0);
+    let reason = if stopped { "stopped_by_user" } else if failed { "provider_error" } else { "" };
+    let store = app.txt(app.kar_store_dir);
+    let cid = app.txt(job.chat_id);
+    let saved = if answer.len > 0 {
+        kar_complete_turn(store,cid,job.kar_turn,app.txt(job.runtime_name),app.txt(job.bin_name),
+            app.txt(job.cwd_path),app.txt(job.model_name),app.txt(job.thread_id),app.txt(job.prompt_text),answer,reason)
+    } else { kar_acknowledge_uncertain(store,cid,job.kar_turn) };
+    let sidx = find_session_idx(app,job.session_id);
+    if sidx >= 0 {
+        if saved { app.sessions[sidx].kar_turns = job.kar_turn; }
+        app.sessions[sidx].status = if !saved || failed { AgentStatus.Error } else if stopped { AgentStatus.Idle } else { AgentStatus.Ready };
+        // The parent task card describes its first turn, even if a user
+        // subsequently continues the child chat or rolls it back.
+        if app.sessions[sidx].task_group>=0 && !app.sessions[sidx].task_finished && job.kar_turn==1 {
+            app.sessions[sidx].task_status=app.sessions[sidx].status;
+            app.sessions[sidx].task_finished=true;
+        }
+        app.sessions[sidx].worked_secs += elapsed;
+        app.sessions[sidx].unread = app.top_view != TopView.Workspace || app.composer_session != job.session_id || app.active_editor_id != ED_COMPOSER;
+    }
+    // Other sessions can prune their history while this process is running.
+    for i in app.messages.len {
+        if app.messages[i].id == job.think_id {
+            app.messages[i].title = app.put_txt(str("Thought for ",elapsed,"s"));
+            app.messages[i].body = app.put_txt(job.thinking.data[..job.thinking.len]);
+        }
+        if app.messages[i].session_id == job.session_id && app.messages[i].kar_turn == job.kar_turn &&
+           app.messages[i].kind == MsgKind.UserPrompt && (stopped || failed) { app.messages[i].timestamp = app.put_txt("error"); }
+        if app.messages[i].id != job.msg_id { continue; }
+        if answer.len > 0 { app.messages[i].body = app.put_txt(answer); }
+        else if stopped { app.messages[i].body = app.put_txt(tr(app.zh_locale,"已停止生成","Stopped generating")); }
+        else if job.turn_dir.len>0 {
+            // Provider diagnostics can echo request fields, including an
+            // entire base64 image or CLI input. Never copy them into chat.
+            app.messages[i].body=app.put_txt(tr(app.zh_locale,"模型未返回文本，请检查附件及模型支持。","No response. Check attachment and model support."));
+        } else {
+            let detail = trim_slice(job.err_buf.data[..job.err_buf.len]);
+            app.messages[i].body = if detail.len > 0 { app.put_txt(str("Provider error: ",detail)) }
+                else { app.put_txt(str("Provider exited with code ",exit_code," and returned no text.")) };
+        }
+        app.messages[i].timestamp = if stopped { app.put_txt("stopped") } else if failed { app.put_txt("error") } else { app.put_txt(str(elapsed,"s")) };
+    }
+    if !saved { show_toast(app,tr(app.zh_locale,"会话记录未写入磁盘","Could not save this turn to disk"),true,now_ms); }
+    else if stopped { show_toast(app,tr(app.zh_locale,"已停止生成","Stopped generating"),false,now_ms); }
+    cleanup_stream(app,job);
+    let last = app.streams.len - 1;
+    if index != last { app.streams[index] = app.streams[last]; }
+    let _ = app.streams.pop();
+}
+
+fn stop_live_ai_stream(app: AppState&, sid: i64, now_ms: i64) {
+    let i = stream_index(app,sid);
+    if i < 0 { return; }
+    let pid = app.streams[i].proc_id;
+    if pid >= 0 {
+        let _ = proc_kill(pid,9);
+        let _ = proc_wait(pid);
+        proc_close(pid);
+    }
+    finish_stream(app,i,now_ms,true,0);
+}
+
+fn ensure_session_kar_chat(app: AppState&, sidx: i64, cwd_path: const u8[:]) -> u8[>..] {
+    var cid = str(app.txt(app.sessions[sidx].kar_chat_id));
+    if cid.len > 0 { return cid; }
+    let store = app.txt(app.kar_store_dir);
+    let b = chat_backend(app,app.sessions[sidx].id);
+    let model = app.txt(app.sessions[sidx].model);
+    if kar_create_chat(store, backend_name(b), runtime_bin_for_backend(app, b), cwd_path, model, cid) {
+        app.sessions[sidx].kar_chat_id = app.put_txt(cid);
+        let _=save_chat_preferences(app,sidx);
+        app.kar_total_chats++;
+    } else { cid.clear(); }
+    cid
+}
+
+fn execute_shell_tool_now(app: AppState&, session_id: i64, prov: ProviderKind, sh_cmd: const u8[:], cwd_path: const u8[:], now_ms: i64) {
+    var out: u8[>..] = [];
+    var err: u8[>..] = [];
+    let code = run_shell_sync(sh_cmd, cwd_path, out, err, 8000);
+    var exit_lbl: u8[>..] = [];
+    exit_lbl.append("exit ");
+    format(exit_lbl, code);
+    app.messages.push(ChatMsg {
+        id: alloc_id(app), session_id: session_id, kar_turn: 0, kind: MsgKind.ToolRow, provider: prov,
+        title: app.put_txt("Bash"), body: app.put_txt(sh_cmd), meta: app.put_txt(exit_lbl),
+        delta_add: 0, delta_del: 0, timestamp: app.put_txt("now"), expanded: false,
+        approval_cmd: arena_empty(), approval_state: 0,
+    });
+    var clean: u8[>..] = [];
+    strip_ansi(if out.len > 0 { out } else { err }, clean);
+    let preview = if clean.len > 2400 { clean[..2400] } else { clean };
+    app.messages.push(ChatMsg {
+        id: alloc_id(app), session_id: session_id, kar_turn: 0, kind: MsgKind.AssistantText, provider: prov,
+        title: arena_empty(),
+        body: app.put_txt(if preview.len > 0 { preview } else { "(command exited with no output)" }),
+        meta: arena_empty(), delta_add: 0, delta_del: 0, timestamp: app.put_txt("now"),
+        expanded: true, approval_cmd: arena_empty(), approval_state: 0,
+    });
+    git_refresh_changes(app, cwd_path);
+    let sidx = find_session_idx(app, session_id);
+    if sidx >= 0 { app.sessions[sidx].status = AgentStatus.Ready; }
+    let _ = now_ms;
+}
+
+// Open the file under the canonical worktree root. Darwin O_NOFOLLOW_ANY
+// rejects a symlink substituted between validation and open. O_NONBLOCK
+// also keeps a substituted FIFO from hanging the UI.
+fn read_tool_preview(dir:const u8[:],path:const u8[:],out:u8[>..]&) -> i64 {
+    out.clear();
+    if dir.len==0 || path.len==0 { return -1; }
+    var base:u8[>..]=[];
+    if !realpath(dir,base) { return -1; }
+    var rel=path;
+    if path[0]=='/' {
+        var end=dir.len;
+        while end>0 && dir[end-1]=='/' { end--; }
+        if str_starts_with(path,str(dir[..end],"/")) { rel=path[end+1..]; }
+        else if base=="/" { rel=path[1..]; }
+        else if str_starts_with(path,str(base,"/")) { rel=path[base.len+1..]; }
+        else { return -1; }
+    }
+    if !document_path_ok(base,rel) { return -1; }
+    let full=str(base,"/",rel);
+    let size=stat_size(full,false);
+    if size<0 { return -1; }
+    var name=str(full,"\0");
+    let fd=kar_c_open(name[0],0x21000004); // O_NOFOLLOW_ANY | O_CLOEXEC | O_NONBLOCK
+    if fd<0 { return -1; }
+    defer kar_c_close(fd);
+    // A single extra byte distinguishes EOF from a truncated preview.
+    var buf:u8[2201]=[0;2201];
+    var n=0;
+    while n<buf.len {
+        let got=pty_read(fd,ffi::slice_ptr(buf)+(n as u64),(buf.len-n) as u64);
+        if got<0 { return -1; }
+        if got==0 { break; }
+        n+=got;
+    }
+    let end=utf8_limit(buf[..n],2200);
+    if !kgpui::valid_utf8(buf[..end]) { return -1; }
+    for c in buf[..end] { if c==0 { return -1; } }
+    out.append(buf[..end]);
+    if n>end { out.append("\n... (truncated)"); }
+    size
+}
+
+// Run local pure-K slash tools (`/sh`, `/read`, `/grep`, `/git`, `/diff`, `/check`, `/test`, `/rollback`, `/help`).
+// Returns true if handled locally as a slash tool.
+fn try_handle_slash_tool(app: AppState&, session_id: i64, prompt: const u8[:], cwd_path: const u8[:], now_ms: i64) -> bool {
+    let sidx = find_session_idx(app, session_id);
+    if sidx<0 { return false; }
+    let prov = app.sessions[sidx].provider;
+    let perm = local_permission(app.sessions[sidx]);
+
+    if str_eq(prompt, "/help") {
+        app.messages.push(ChatMsg {
+            id: alloc_id(app), session_id: session_id, kar_turn: 0, kind: MsgKind.SystemNote, provider: prov,
+            title: app.put_txt(tr(app.zh_locale, "Kwork 内置纯 K 本地工具", "Kwork Built-in Pure-K Local Tools")),
+            body: app.put_txt(str(
+                "/sh <cmd>        Run shell command in active worktree (honors Permission Mode)\n",
+                "/read <path>     Read a real file from the active worktree\n",
+                "/grep <query>    Search code across the active repository\n",
+                "/git <args>      Run any git command (e.g. /git log -n 5 --oneline)\n",
+                "/diff            Summarize unstaged and staged Git changes\n",
+                "/check           Auto-detect & run build check (k build / cargo / npm)\n",
+                "/rollback <N>    Rollback persisted ~/.kar-k/k-v1 chat history to turn N"
+            )),
+            meta: app.put_txt("kar local"), delta_add: 0, delta_del: 0, timestamp: app.put_txt("now"),
+            expanded: true, approval_cmd: arena_empty(), approval_state: 0,
+        });
+        if sidx >= 0 { app.sessions[sidx].status = AgentStatus.Ready; }
+        return true;
+    }
+
+    // All local command launchers share the same approval and plan-mode gate.
+    let shell=str_starts_with(prompt,"/sh ");
+    let git=str_starts_with(prompt,"/git ");
+    if shell || git || str_eq(prompt,"/check") || str_eq(prompt,"/test") {
+        var sh_cmd:u8[>..]=[];
+        if shell { sh_cmd.append(trim_slice(prompt[4..])); }
+        else if git { sh_cmd.append("git "); sh_cmd.append(trim_slice(prompt[5..])); }
+        else if file_exists(str(cwd_path, "/kwrok.k")) { sh_cmd.append("git status -sb && ls -lh target/ 2>/dev/null || true"); }
+        else if file_exists(str(cwd_path, "/Cargo.toml")) { sh_cmd.append("cargo check"); }
+        else if file_exists(str(cwd_path, "/package.json")) { sh_cmd.append("npm test"); }
+        else { sh_cmd.append("git status -sb"); }
+        if perm == PermissionMode.PlanOnly {
+            app.messages.push(ChatMsg {
+                id: alloc_id(app), session_id: session_id, kar_turn: 0, kind: MsgKind.SystemNote, provider: prov,
+                title: app.put_txt(tr(app.zh_locale, "仅规划模式已拦截命令", "Blocked by Plan Only mode")),
+                body: app.put_txt(str(tr(app.zh_locale,"未执行命令　","Command skipped   "),sh_cmd)),
+                meta: app.put_txt(tr(app.zh_locale,"仅规划","Plan only")), delta_add: 0, delta_del: 0, timestamp: app.put_txt("now"),
+                expanded: true, approval_cmd: arena_empty(), approval_state: 0,
+            });
+            if sidx >= 0 { app.sessions[sidx].status = AgentStatus.Ready; }
+            return true;
+        }
+        if perm == PermissionMode.AskBeforeEdits {
+            app.messages.push(ChatMsg {
+                id: alloc_id(app), session_id: session_id, kar_turn: 0, kind: MsgKind.ToolApproval, provider: prov,
+                title: app.put_txt(tr(app.zh_locale, "允许运行这条命令吗？", "Run this command?")),
+                body: app.put_txt(str("$ ", sh_cmd)),
+                meta: app.put_txt(path_basename(cwd_path)), delta_add: 0, delta_del: 0,
+                timestamp: app.put_txt("now"), expanded: true,
+                approval_cmd: app.put_txt(sh_cmd), approval_state: 0,
+            });
+            if sidx >= 0 { app.sessions[sidx].status = AgentStatus.NeedsYou; }
+            return true;
+        }
+        execute_shell_tool_now(app, session_id, prov, sh_cmd, cwd_path, now_ms);
+        return true;
+    }
+
+    if str_starts_with(prompt, "/read ") {
+        let rel = trim_slice(prompt[6..]);
+        var preview: u8[>..] = [];
+        let size=read_tool_preview(cwd_path,rel,preview);
+        let read_meta: u8[>..] = if size>=0 { str(size, " B") } else { str("unavailable") };
+        app.messages.push(ChatMsg {
+            id: alloc_id(app), session_id: session_id, kar_turn: 0, kind: MsgKind.ToolRow, provider: prov,
+            title: app.put_txt("Read"), body: app.put_txt(rel),
+            meta: app.put_txt(read_meta),
+            delta_add: 0, delta_del: 0, timestamp: app.put_txt("now"), expanded: false,
+            approval_cmd: arena_empty(), approval_state: 0,
+        });
+        if size<0 {
+            preview.append(tr(app.zh_locale,"请指定当前工作树内可读的 UTF-8 文本文件。","Choose a readable UTF-8 text file in the current worktree."));
+        }
+        app.messages.push(ChatMsg {
+            id: alloc_id(app), session_id: session_id, kar_turn: 0, kind: MsgKind.AssistantText, provider: prov,
+            title: arena_empty(), body: app.put_txt(preview), meta: arena_empty(),
+            delta_add: 0, delta_del: 0, timestamp: app.put_txt("now"), expanded: true,
+            approval_cmd: arena_empty(), approval_state: 0,
+        });
+        if sidx >= 0 { app.sessions[sidx].status = AgentStatus.Ready; }
+        return true;
+    }
+
+    if str_starts_with(prompt, "/grep ") {
+        let q = trim_slice(prompt[6..]);
+        workspace_grep(app, cwd_path, q);
+        var summary: u8[>..] = [];
+        format(summary, app.search_hits.len);
+        summary.append(" matches for `"); summary.append(q); summary.append("`:\n");
+        let show_n = min(14, app.search_hits.len);
+        for i in 0..show_n {
+            let h = app.search_hits[i];
+            summary.append(search_text(app,h.path)); summary.push(':'); format(summary, h.line_num);
+            summary.append("  "); summary.append(search_text(app,h.preview)); summary.push('\n');
+        }
+        app.messages.push(ChatMsg {
+            id: alloc_id(app), session_id: session_id, kar_turn: 0, kind: MsgKind.ToolRow, provider: prov,
+            title: app.put_txt("Grep"), body: app.put_txt(q), meta: app.put_txt(str(app.search_hits.len, " hits")),
+            delta_add: 0, delta_del: 0, timestamp: app.put_txt("now"), expanded: false,
+            approval_cmd: arena_empty(), approval_state: 0,
+        });
+        app.messages.push(ChatMsg {
+            id: alloc_id(app), session_id: session_id, kar_turn: 0, kind: MsgKind.AssistantText, provider: prov,
+            title: arena_empty(), body: app.put_txt(summary), meta: arena_empty(),
+            delta_add: 0, delta_del: 0, timestamp: app.put_txt("now"), expanded: true,
+            approval_cmd: arena_empty(), approval_state: 0,
+        });
+        if sidx >= 0 { app.sessions[sidx].status = AgentStatus.Ready; }
+        return true;
+    }
+
+    if str_eq(prompt, "/diff") {
+        var out: u8[>..] = [];
+        let ok=flow_git_report(cwd_path,FLOW_DIFF,out);
+        if ok && str_eq(active_worktree_dir(app),cwd_path) { schedule_git_refresh(app,now_ms); }
+        let txt_out=if !ok { str(tr(app.zh_locale,"Git 差异检查失败","Git diff failed"),"\n",trim_slice(out)) }
+            else if out.len>0 { str(trim_slice(out)) }
+            else { str(tr(app.zh_locale,"已跟踪文件没有暂存或未暂存的变更","No staged or unstaged changes to tracked files.")) };
+        app.messages.push(ChatMsg {
+            id: alloc_id(app), session_id: session_id, kar_turn: 0, kind: MsgKind.AssistantText, provider: prov,
+            title: arena_empty(), body: app.put_txt(txt_out), meta: arena_empty(),
+            delta_add: 0, delta_del: 0, timestamp: app.put_txt("now"), expanded: true,
+            approval_cmd: arena_empty(), approval_state: 0,
+        });
+        if sidx >= 0 { app.sessions[sidx].status = if ok { AgentStatus.Ready } else { AgentStatus.Error }; }
+        return true;
+    }
+
+    if str_starts_with(prompt, "/rollback ") {
+        let target_turn = parse_i64_prefix(trim_slice(prompt[10..]));
+        let ok = rollback_session_to_turn(app, session_id, target_turn, now_ms);
+        if !ok {
+            show_toast(app, tr(app.zh_locale, "无法回滚到指定轮次", "Could not rollback to that Kar turn"), true, now_ms);
+        }
+        if sidx >= 0 { app.sessions[sidx].status = AgentStatus.Ready; }
+        return true;
+    }
+
+    false
+}
+
+fn rollback_session_to_turn(app: AppState&, session_id: i64, keep_turn: i64, now_ms: i64) -> bool {
+    let sidx = find_session_idx(app, session_id);
+    if sidx < 0 || session_running(app,session_id) || keep_turn < 0 { return false; }
+    let cid = app.txt(app.sessions[sidx].kar_chat_id);
+    if cid.len == 0 { return false; }
+    let store = app.txt(app.kar_store_dir);
+    if !kar_rollback_to_turn(store, cid, keep_turn) { return false; }
+    app.sessions[sidx].kar_turns = keep_turn;
+    app.sessions[sidx].kar_thread_id = arena_empty();
+    // Remember that the truncated CLI thread must not resume after relaunch.
+    if app.sessions[sidx].model.len>0 { let _=save_model_choice(app,sidx); }
+
+    // Prune in-memory transcript messages strictly after `keep_turn` for this session
+    var kept: ChatMsg[>..<] = [];
+    for m in app.messages {
+        if m.session_id == session_id && m.kar_turn > keep_turn { continue; }
+        kept.push(m);
+    }
+    app.messages.clear();
+    for m in kept { app.messages.push(m); }
+
+    app.messages.push(ChatMsg {
+        id: alloc_id(app), session_id: session_id, kar_turn: keep_turn, kind: MsgKind.SystemNote,
+        provider: app.sessions[sidx].provider,
+        title: app.put_txt(tr(app.zh_locale, "Kar 断点回滚完成", "Kar Checkpoint Rollback Complete")),
+        body: app.put_txt(str("Rolled back persisted chat `", cid, "` in ~/.kar-k/k-v1 to turn #", keep_turn, ".")),
+        meta: app.put_txt(str("turn #", keep_turn)), delta_add: 0, delta_del: 0,
+        timestamp: app.put_txt("now"), expanded: true, approval_cmd: arena_empty(), approval_state: 0,
+    });
+    show_toast(app, tr(app.zh_locale, "已回滚 Kar 对话历史", "Rolled back Kar conversation log"), false, now_ms);
+    true
+}
+
+// Start a REAL streaming AI turn via Kar atomic reservation + curl SSE / local Agent CLI!
+fn discard_unsent_prompt(app: AppState&, sid: i64, prompt: const u8[:]) {
+    let last = app.messages.len-1;
+    if last < 0 { return; }
+    let m = app.messages[last];
+    if m.session_id == sid && m.kind == MsgKind.UserPrompt && m.kar_turn == 0 && str_eq(app.txt(m.body),prompt) {
+        let _ = app.messages.pop();
+    }
+}
+
+fn stream_launch_error(app: AppState&, job: LiveAiStream, mi: i64, si: i64, detail: const u8[:]) {
+    cleanup_stream(app,job);
+    let _ = kar_acknowledge_uncertain(app.txt(app.kar_store_dir),app.txt(job.chat_id),job.kar_turn);
+    let error_stamp = app.put_txt("error");
+    if mi > 0 && app.messages[mi-1].session_id == job.session_id && app.messages[mi-1].kar_turn == job.kar_turn {
+        app.messages[mi-1].timestamp = error_stamp;
+    }
+    app.messages[mi].timestamp = error_stamp;
+    app.messages[mi].body = app.put_txt(detail);
+    app.sessions[si].status = AgentStatus.Error;
+}
+
+fn run_assistant_turn(app: AppState&, session_id: i64, prompt: const u8[:], cwd_path: const u8[:], now_ms: i64) -> bool {
+    run_turn_impl(app,session_id,prompt,cwd_path,now_ms,-1,[],"")
+}
+fn run_turn_impl(app: AppState&, session_id: i64, prompt: const u8[:], cwd_path: const u8[:], now_ms: i64,
+                 user_msg_id:i64,files:const TurnFile[:],data:const u8[:]) -> bool {
+    let clean_prompt = trim_slice(prompt);
+    if clean_prompt.len == 0 { return false; }
+
+    if session_running(app,session_id) {
+        show_toast(app,tr(app.zh_locale,"此会话正在生成回复","This chat is already running"),false,now_ms);
+        return false;
+    }
+    // 1. Built-in real pure-K workspace slash tools always work even offline!
+    if files.len==0 && clean_prompt[0] == '/' && try_handle_slash_tool(app, session_id, clean_prompt, cwd_path, now_ms) {
+        return true;
+    }
+
+    let sidx = find_session_idx(app, session_id);
+    if sidx < 0 { return false; }
+
+    let backend = chat_backend(app,session_id);
+    let prov = backend_to_provider(backend);
+    if app.sessions[sidx].provider != prov { app.sessions[sidx].kar_thread_id = arena_empty(); }
+    app.sessions[sidx].provider = prov;
+
+    if !backend_is_ready(app,backend) {
+        app.sessions[sidx].status = AgentStatus.NeedsYou;
+        discard_unsent_prompt(app,session_id,clean_prompt);
+        let name = backend_name(backend);
+        if app.messages.len > 0 {
+            let prior = app.messages[app.messages.len-1];
+            if prior.kind == MsgKind.SetupHint && prior.session_id == session_id && str_eq(app.txt(prior.meta),name) { return false; }
+        }
+        app.messages.push(ChatMsg {
+            id: alloc_id(app), session_id: session_id, kind: MsgKind.SetupHint, provider: prov,
+            title: app.put_txt(str(name,tr(app.zh_locale," 暂不可用"," is unavailable"))),
+            body: app.put_txt(tr(app.zh_locale,
+                "消息未发送。请在设置中检查服务商配置，或切换到可用模型。你也可以输入 /help 查看本地命令。",
+                "Message not sent. Check provider settings or choose an available model. Type /help for local commands.")),
+            meta: app.put_txt(name), timestamp: app.put_txt("now"), expanded: true, ..
+        });
+        return false;
+    }
+
+    // 3. Atomic Kar turn reservation (`~/.kar-k/k-v1/chat-<id>/<N>` = status: pending)
+    let chosen_model = chat_model_span(app,session_id);
+    let model_str = if files.len>0 { str(menu_model(app,session_id,backend)) }
+        else if chosen_model.len > 0 { str(app.txt(chosen_model)) } else { str(backend_default_model(backend)) };
+    if backend>=6 && !model_id_ok(model_str) {
+        discard_unsent_prompt(app,session_id,clean_prompt);
+        show_toast(app,tr(app.zh_locale,"请检查模型 ID","Check the model ID"),true,now_ms);
+        return false;
+    }
+    app.sessions[sidx].model = app.put_txt(model_str);
+    let cid = ensure_session_kar_chat(app, sidx, cwd_path);
+    let store = app.txt(app.kar_store_dir);
+    let thread_str = str(app.txt(app.sessions[sidx].kar_thread_id));
+    let rt_name = backend_name(backend);
+    let bin_str = str(runtime_bin_for_backend(app, backend));
+
+    let reserved_turn = if cid.len > 0 { kar_reserve_turn(store,cid,clean_prompt,rt_name,bin_str,cwd_path,model_str,thread_str) } else { -1 };
+    if reserved_turn <= 0 {
+        // The pending turn may still belong to another running app.
+        discard_unsent_prompt(app,session_id,clean_prompt);
+        app.sessions[sidx].status = AgentStatus.NeedsYou;
+        show_toast(app,tr(app.zh_locale,"无法写入此会话或仍有未完成的请求。消息未发送","Could not reserve this chat. Check pending turns and storage. Message was not sent."),true,now_ms);
+        return false;
+    }
+
+    // Tag the last UserPrompt message with this persisted Kar turn number
+    if reserved_turn > 0 && app.messages.len > 0 {
+        let last_i = app.messages.len - 1;
+        if app.messages[last_i].session_id == session_id && app.messages[last_i].kind == MsgKind.UserPrompt {
+            app.messages[last_i].kar_turn = reserved_turn;
+        }
+    }
+
+    // Push live streaming AssistantText placeholder message
+    let msg_idx = app.messages.len;
+    app.messages.push(ChatMsg {
+        id: alloc_id(app), session_id: session_id, kar_turn: reserved_turn,
+        kind: MsgKind.AssistantText, provider: prov,
+        title: arena_empty(), body: arena_empty(), meta: app.sessions[sidx].model,
+        delta_add: 0, delta_del: 0, timestamp: app.put_txt("streaming"), expanded: true,
+        approval_cmd: arena_empty(), approval_state: 0,
+    });
+    app.sessions[sidx].status = AgentStatus.Working;
+
+    var job = LiveAiStream {
+        backend: backend, session_id: session_id, msg_id: app.messages[msg_idx].id,
+        kar_turn: reserved_turn, started_ms: now_ms, chat_id: app.sessions[sidx].kar_chat_id,
+        runtime_name: app.put_txt(rt_name), bin_name: app.put_txt(bin_str),
+        cwd_path: app.put_txt(cwd_path), model_name: app.sessions[sidx].model,
+        prompt_text: app.put_txt(clean_prompt), thread_id: app.sessions[sidx].kar_thread_id, ..
+    };
+
+    var argv: u8[>..] = [];
+    let private_dir=if files.len>0 { turn_private_dir() } else { str("") };
+    if files.len>0 {
+        if private_dir.len==0 {
+            stream_launch_error(app,job,msg_idx,sidx,"Could not create private attachment storage.");
+            return false;
+        }
+        job.turn_dir=app.put_txt(private_dir);
+    }
+    if backend>=6 {
+        if !turn_cli_argv(argv,private_dir,backend,bin_str,model_str,thread_str,clean_prompt,files,data,
+                          active_plan(app.sessions[sidx])) {
+            stream_launch_error(app,job,msg_idx,sidx,"Could not prepare attachments for the CLI.");
+            return false;
+        }
+    } else {
+        // Real HTTPS/SSE via `/usr/bin/curl -sS -N --no-buffer -K <cfg_file>` (API key never in argv!)
+        var payload: u8[>..] = [];
+        build_turn_payload(app,backend,session_id,model_str,cwd_path,payload,user_msg_id,reserved_turn,files,data);
+        let req_path = if files.len>0 { str(private_dir,"/payload") } else { str(store, "/.req-", getpid(), "-", now_ms, "-", job.msg_id, ".json") };
+        let cfg_path = if files.len>0 { str(private_dir,"/config") } else { str(store, "/.cfg-", getpid(), "-", now_ms, "-", job.msg_id, ".curl") };
+        if !write_file_atomic(req_path,payload) || !chmod(req_path,384) {
+            let _ = delete_file(req_path);
+            stream_launch_error(app,job,msg_idx,sidx,"error: failed to write request payload file");
+            return false;
+        }
+        let custom_url = trim_slice(app.txt(app.provider_cfg.endpoints[backend]));
+        let api_key = provider_key_for_backend(app, backend);
+        var url: u8[>..] = [];
+        var cfg: u8[>..] = [];
+        if backend == 0 {
+            url.append(if custom_url.len > 0 { custom_url } else { "https://api.anthropic.com/v1/messages" });
+            cfg.append("header = \"content-type: application/json\"\n");
+            cfg.append("header = \"anthropic-version: 2023-06-01\"\n");
+            cfg.append("header = \"x-api-key: "); cfg.append(api_key); cfg.append("\"\n");
+        } else if backend == 1 {
+            url.append(if custom_url.len > 0 { custom_url } else { "https://api.openai.com/v1/chat/completions" });
+            cfg.append("header = \"content-type: application/json\"\n");
+            cfg.append("header = \"Authorization: Bearer "); cfg.append(api_key); cfg.append("\"\n");
+        } else if backend == 2 {
+            url.append(if custom_url.len > 0 { custom_url } else { "https://openrouter.ai/api/v1/chat/completions" });
+            cfg.append("header = \"content-type: application/json\"\n");
+            cfg.append("header = \"Authorization: Bearer "); cfg.append(api_key); cfg.append("\"\n");
+            cfg.append("header = \"HTTP-Referer: https://github.com/kense-labs/kwrok\"\n");
+            cfg.append("header = \"X-Title: Kwrok\"\n");
+        } else if backend == 3 {
+            url.append(if custom_url.len > 0 { custom_url } else { "https://api.deepseek.com/v1/chat/completions" });
+            cfg.append("header = \"content-type: application/json\"\n");
+            cfg.append("header = \"Authorization: Bearer "); cfg.append(api_key); cfg.append("\"\n");
+        } else if backend == 4 {
+            url.append("https://generativelanguage.googleapis.com/v1beta/models/");
+            url.append(model_str);
+            url.append(":streamGenerateContent?alt=sse&key=");
+            url.append(api_key);
+            cfg.append("header = \"content-type: application/json\"\n");
+        } else {
+            let obase = app.txt(app.provider_cfg.ollama_url);
+            url.append(if obase.len > 0 { obase } else { "http://127.0.0.1:11434" });
+            url.append("/api/chat");
+            cfg.append("header = \"content-type: application/json\"\n");
+        }
+        cfg.append("url = "); json::format_string(cfg, url); cfg.push('\n');
+        cfg.append("data-binary = "); json::format_string(cfg, str("@", req_path)); cfg.push('\n');
+        if !write_file_atomic(cfg_path,cfg) || !chmod(cfg_path,384) {
+            let _ = delete_file(cfg_path);
+            let _ = delete_file(req_path);
+            stream_launch_error(app,job,msg_idx,sidx,"error: failed to write curl config file");
+            return false;
+        }
+        job.req_file = app.put_txt(req_path);
+        job.cfg_file = app.put_txt(cfg_path);
+
+        argv_push(argv, "/usr/bin/curl");
+        if files.len>0 {
+            argv_push(argv,"-q"); // Ignore user curl configuration for private, single-target requests.
+            argv_push(argv,"--globoff");
+            argv_push(argv,"--proto"); argv_push(argv,"=https,http");
+        }
+        argv_push(argv, "-sS");
+        argv_push(argv, "-N");
+        argv_push(argv, "--no-buffer");
+        argv_push(argv, "--max-time");
+        argv_push(argv, "180");
+        argv_push(argv, "-K");
+        argv_push(argv, cfg_path);
+        argv_finish(argv);
+    }
+
+    let pid = proc_spawn_ex(argv, cwd_path, "", true, "", true, true);
+    if pid < 0 {
+        stream_launch_error(app,job,msg_idx,sidx,"Could not launch the provider process.");
+        return false;
+    }
+
+    job.proc_id = pid;
+    app.streams.push(job);
+    true
+}
+
+fn process_stream_lines(app: AppState&, job: LiveAiStream&, chunk: const u8[:]) -> bool {
+    var updated = false;
+    var start = 0;
+    for i in chunk.len {
+        if chunk[i] != '\n' { continue; }
+        stream_append(job.line_buf,chunk[start..i]);
+        start = i+1;
+        var text: u8[>..] = []; var thought: u8[>..] = [];
+        var thread: u8[>..] = []; var error_text: u8[>..] = [];
+        let parsed = parse_sse_line_delta(job.backend,job.line_buf.data[..job.line_buf.len],text,thought,thread,error_text);
+        job.line_buf.len = 0;
+        if !parsed { continue; }
+        if thread.len > 0 {
+            job.thread_id = app.put_txt(thread);
+            let si = find_session_idx(app,job.session_id);
+            if si >= 0 && app.sessions[si].provider == backend_to_provider(job.backend) { app.sessions[si].kar_thread_id = job.thread_id; }
+        }
+        if error_text.len > 0 {
+            job.failed = true;
+            if job.err_buf.len < 8192 { stream_append(job.err_buf,error_text); }
+        }
+        if thought.len > 0 {
+            stream_append(job.thinking,thought);
+            if job.think_id < 0 {
+                job.think_id = alloc_id(app);
+                app.messages.push(ChatMsg {
+                    id: job.think_id, session_id: job.session_id, kar_turn: job.kar_turn,
+                    kind: MsgKind.ReasoningFold, provider: backend_to_provider(job.backend),
+                    title: app.put_txt("Thinking..."), meta: app.put_txt("reasoning"),
+                    timestamp: app.put_txt("now"), expanded: false, ..
+                });
+            }
+            updated = true;
+        }
+        if text.len > 0 && !(job.backend >= 6 && str_eq(job.answer.data[..job.answer.len],text)) {
+            stream_append(job.answer,text);
+            updated = true;
+        }
+    }
+    stream_append(job.line_buf,chunk[start..]);
+    updated
+}
+
+fn poll_ai_stream(app: AppState&, now_ms: i64) -> bool {
+    var changed = false;
+    var i = app.streams.len;
+    // Read one bounded batch per job per frame. Removing a finished job
+    // swaps in a job that has already been polled.
+    while i > 0 {
+        i--;
+        var job = app.streams[i];
+        let st = proc_poll(job.proc_id,0);
+        var dirty = false;
+        if st > 0 && (st & 1) != 0 && !job.out_eof {
+            var chunk: u8[>..] = [];
+            if proc_read_out(job.proc_id,chunk,16384) > 0 { dirty = process_stream_lines(app,job,chunk); }
+            else { job.out_eof = true; }
+        }
+        if st > 0 && (st & 2) != 0 && !job.err_eof {
+            var error_bytes: u8[>..] = [];
+            if proc_read_err(job.proc_id,error_bytes,8192) <= 0 { job.err_eof = true; }
+            else if job.err_buf.len < 8192 { stream_append(job.err_buf,error_bytes); }
+        }
+        let done = job.out_eof && job.err_eof;
+        if done || st < 0 || now_ms-job.started_ms > 180000 {
+            if job.line_buf.len > 0 { let _ = process_stream_lines(app,job,"\n"); }
+            if !done { let _ = proc_kill(job.proc_id,9); job.failed = true; }
+            let code = proc_wait(job.proc_id);
+            proc_close(job.proc_id);
+            app.streams[i] = job;
+            finish_stream(app,i,now_ms,false,code);
+            dirty = true;
+        } else { app.streams[i] = job; }
+        if dirty {
+            let si = find_session_idx(app,job.session_id);
+            if si >= 0 { app.sessions[si].new_output = true; }
+            changed = true;
+        }
+    }
+    changed
+}

@@ -1,0 +1,242 @@
+import kgpui from "../vendor/kgpui";
+import kgpui.desktop;
+import kgpui.macos;
+import kgpui.macos_ime;
+import gfx;
+import ui from "../vendor/ui";
+import std;
+import os;
+import ffi;
+import kwrok from "..";
+
+// Synthetic KGPUI packets and a detached view. No window, pasteboard access,
+// worker, file reads or live provider.
+fn check(ok:bool,message:const u8[:]) {
+    if !ok { abort(message); }
+}
+fn focus(app:kwrok::AppState&,sid:i64) {
+    let _=kwrok::ensure_pane_tab(app,0,kwrok::PaneKind.Chat,"Offline",kwrok::ProviderKind.OpenAI,sid,-1);
+    app.active_editor_id=kwrok::ED_COMPOSER;
+    check(kwrok::attachment_owner(app)==sid,"active chat");
+}
+fn setup(app:kwrok::AppState&) {
+    app.viewport_w=980;
+    app.viewport_h=640;
+    app.active_worktree_id=7;
+    app.worktrees.push(kwrok::WorktreeInfo {id:7,project_id:6,..});
+    for i in 10..12 {
+        app.sessions.push(kwrok::SessionInfo {id:i,worktree_id:7,provider:kwrok::ProviderKind.OpenAI,
+            model:app.put_txt("offline"),..});
+    }
+    focus(app,10);
+    kwrok::editor_set(kwrok::ED_COMPOSER,"不要改动的草稿");
+}
+fn input_items() {
+    var app=kwrok::AppState {..};
+    setup(app);
+    defer kwrok::release_attachments(app);
+    app.zh_locale=false;
+    var item=kgpui::ClipboardItem {..};
+    check(item.add_entry(kgpui::ClipboardKind.Text,"hello","","<b>hello</b>") &&
+        !kwrok::file_input_item(app,10,item,10),"intercepted text");
+    check(item.add_entry(kgpui::ClipboardKind.Png,"preview") &&
+        !kwrok::file_input_item(app,10,item,11),"intercepted rich text");
+    check(item.add_entry(kgpui::ClipboardKind.Path,"/mock/测试 1.txt") &&
+        item.add_entry(kgpui::ClipboardKind.Path,"/mock/next.png") &&
+        kwrok::file_input_item(app,10,item,12) && app.attachments.len==2,"multi-file selection");
+    check(app.txt(app.attachments[0].label)=="测试 1.txt" && app.txt(app.attachments[1].source)=="/mock/next.png" &&
+        !app.attachments[0].image && app.attachments[1].image && !app.attachments[1].ready,"wrong file order or preview");
+    check(kwrok::file_input_item(app,10,item,13) && app.attachments.len==2 && app.toast_is_warning,
+        "duplicate also pasted text");
+    item.reset_clipboard();
+    check(item.add_entry(kgpui::ClipboardKind.Text,"","","<img>") &&
+        item.add_entry(kgpui::ClipboardKind.Png,"\x89PNG\r\n\x1a\n\0binary") &&
+        item.add_entry(kgpui::ClipboardKind.Tiff,"II\0image") &&
+        kwrok::file_input_item(app,10,item,14) && app.attachments.len==4,"image-only paste");
+    item.reset_clipboard();
+    check(app.txt(app.attachments[2].label)=="Pasted image 3.png" &&
+        app.txt(app.attachments[3].label)=="Pasted image 4.tiff" &&
+        app.attachments[2].data=="\x89PNG\r\n\x1a\n\0binary" && app.attachments[3].data=="II\0image" &&
+        app.attachments[2].source.len==0,"image bytes not retained in draft");
+    check(item.add_entry(kgpui::ClipboardKind.Path,"relative.txt") &&
+        kwrok::file_input_item(app,10,item,15) && app.attachments.len==4 &&
+        app.txt(app.toast_text)=="Choose a local file","relative path");
+    item.reset_clipboard();
+    for i in 0..5 {
+        check(item.add_entry(kgpui::ClipboardKind.Path,str("/mock/",i,".txt")),"pack files");
+    }
+    check(kwrok::file_input_item(app,10,item,16) && app.attachments.len==4 &&
+        app.txt(app.toast_text)=="Up to 8 attachments per message","overflow partially queued");
+    check(kwrok::ed_composer.text=="不要改动的草稿" && app.messages.len==0 && app.file_job.worker<0,
+        "input changed prompt, sent or launched a worker");
+    focus(app,11);
+    check(!kwrok::file_input_item(app,10,item,17) && kwrok::attachment_count(app,11)==0,"stale owner on selection");
+    check(kwrok::file_input_item(app,11,item,18) && kwrok::attachment_count(app,11)==5 &&
+        kwrok::attachment_count(app,10)==4,"capacity leaked across sessions");
+    focus(app,10);
+    check(kwrok::ed_composer.text=="不要改动的草稿","lost draft on return");
+    app.sessions[0].multitask=true;
+    check(!kwrok::file_input_item(app,10,item,19) && app.attachments.len==9,"multitask ingress");
+    app.sessions[0].multitask=false;
+    item.entries[0].end=item.bytes.len+10;
+    check(!kwrok::file_input_item(app,10,item,20),"invalid packet");
+}
+fn mount(app:kwrok::AppState&,tree:kgpui::Tree&,web_x:f32) -> kgpui::Target {
+    var state=kgpui::State {..};
+    var els=kgpui::Elements {..};
+    check(els.render_elements(tree,state,kgpui::Rect {0,0,980,640}) { u =>
+        let root=u.child(-1,kgpui::div(1).size_full());
+        let _=u.child(root,kgpui::div(kwrok::COMPOSER_BOX).absolute().left(20).top(60).w(400).h(100));
+        let _=u.child(root,kgpui::div(kwrok::WEB_NODE+70).absolute().left(web_x).top(0).w(300).h(640));
+    },"mount split");
+    kwrok::file_drop_target(app,tree)
+}
+fn check_target() {
+    var app=kwrok::AppState {..};
+    setup(app);
+    var tree=kgpui::Tree {..};
+    check(!kwrok::file_drop_target(app,tree).enabled,"no composer");
+    app.web_tabs.push(kwrok::WebTab {tab:70,owner:7,visible:true,..});
+    let target=mount(app,tree,420);
+    check(target.enabled && target.id==10 && target.bounds==(kgpui::Rect {20,60,400,100}),"input bounds");
+    let bounds=macos::AXRect {1,2,980,640};
+    check(kwrok::file_drop_frame(target.bounds,bounds,true)==(macos::AXRect {21,62,400,100}) &&
+        kwrok::file_drop_frame(target.bounds,bounds,false)==(macos::AXRect {21,482,400,100}),"native Y flip");
+    check(!mount(app,tree,419).enabled,"overlay covers WebKit");
+    app.web_tabs[0].visible=false;
+    check(kwrok::file_drop_target(app,tree).enabled,"hidden WebKit blocked composer");
+    app.file_view.open=true;
+    check(!kwrok::file_drop_target(app,tree).enabled,"preview accepted drop");
+    app.file_view.open=false;
+    app.palette_open=true;
+    check(!kwrok::file_drop_target(app,tree).enabled,"palette accepted drop");
+    app.palette_open=false;
+    app.drag_target=kwrok::DragTarget.PaneCut;
+    check(!kwrok::file_drop_target(app,tree).enabled,"resizing accepted drop");
+    app.drag_target=kwrok::DragTarget.None;
+    app.window_focused=false;
+    check(kwrok::file_drop_target(app,tree).enabled,"external drag requires key window");
+}
+fn check_drop() {
+    var app=kwrok::AppState {..};
+    setup(app);
+    defer kwrok::release_attachments(app);
+    var batch=kgpui::FileDrops {..};
+    var drag=kgpui::FileDrag {..};
+    var item=kgpui::ClipboardItem {..};
+    let target=kgpui::Target {id:10,bounds:kgpui::Rect {20,60,400,100},enabled:true,..};
+    let here=kgpui::Point {24,64};
+    let away=kgpui::Point {420,64};
+    check(item.add_entry(kgpui::ClipboardKind.Path,"/mock/abc.txt"),"file packet");
+    check(drag.enter_files(here,10) && batch.record_drop(drag,kgpui::FileDropPhase.Entered,item) &&
+        kwrok::file_drop_events(app,target,batch,1) && kwrok::file_drag_sid()==10 &&
+        app.attachments.len==0,"hover loaded file or missing highlight");
+    batch.clear_drops();
+    check(drag.track_files(drag.serial,away,0) && batch.record_drop(drag,kgpui::FileDropPhase.Pending,item) &&
+        kwrok::file_drop_events(app,target,batch,2) && kwrok::file_drag_sid()== -1,"outside still highlighted");
+    batch.clear_drops();
+    check(drag.track_files(drag.serial,here,10) && batch.record_drop(drag,kgpui::FileDropPhase.Pending,item) &&
+        drag.submit_files(drag.serial,here,10) && batch.record_drop(drag,kgpui::FileDropPhase.Submit,item) &&
+        batch.record_drop(drag,kgpui::FileDropPhase.Exited,item) && drag.exit_files(drag.serial) &&
+        kwrok::file_drop_events(app,target,batch,3) && batch.events[1].consumed &&
+        kwrok::file_drag_sid()== -1 && app.attachments.len==1,"submit");
+    check(!kwrok::file_drop_events(app,target,batch,4) && app.attachments.len==1 && !app.toast_is_warning,
+        "submit replayed");
+    item.reset_clipboard();
+    check(item.add_entry(kgpui::ClipboardKind.Path,"/mock/late.txt"),"stale drop packet");
+    for i in 0..3 {
+        batch.clear_drops();
+        check(drag.enter_files(here,10) && batch.record_drop(drag,kgpui::FileDropPhase.Entered,item) &&
+            kwrok::file_drop_events(app,target,batch,5) && kwrok::file_drag_sid()==10,"reenter");
+        batch.clear_drops();
+        var current=target;
+        if i==0 { current.bounds.x=100; }
+        if i==1 { app.model_menu_open=true; }
+        if i==2 { focus(app,11); current.id=11; }
+        check(drag.submit_files(drag.serial,here,10) && batch.record_drop(drag,kgpui::FileDropPhase.Submit,item) &&
+            drag.exit_files(drag.serial) && kwrok::file_drop_events(app,current,batch,6) && batch.events[0].consumed &&
+            kwrok::file_drag_sid()== -1 && app.attachments.len==1,"stale submit routed");
+        app.model_menu_open=false;
+    }
+    check(app.messages.len==0 && app.file_job.worker<0 && kwrok::file_host.view==0,"unexpected side effects");
+    kwrok::file_drop_release();
+}
+var last_selector:u64=0;
+var deliveries:i64=0;
+export raw "kwrok_file_input_test_event" fn receive(view:u64,sel:u64,event:u64) {
+    last_selector=sel;
+    deliveries++;
+}
+extern ptr fn hit(fp:u64,view:u64,sel:u64,point:macos::NativePoint) -> u64;
+fn check_responder() {
+    // Send selectors directly to a detached test view with a nil payload.
+    // No event is posted, monitored, read from a window, or sent to SDL.
+    check(macos::load_appkit(),"AppKit");
+    let pool=macos::pool_push(macos::system.push);
+    defer macos::pool_pop(macos::system.pop,pool);
+    let lib=ffi::dlopen("/usr/lib/libobjc.A.dylib");
+    check(lib!=0,"Objective-C runtime");
+    defer ffi::dlclose(lib);
+    let alloc=ffi::dlsym(lib,"objc_allocateClassPair");
+    let add=ffi::dlsym(lib,"class_addMethod");
+    let register=ffi::dlsym(lib,"objc_registerClassPair");
+    check(alloc!=0 && add!=0 && register!=0,"runtime methods");
+    let cls=macos::allocate_class(alloc,macos::cls("NSView"),ffi::slice_ptr("KworkInputTestView\0"),0);
+    check(cls!=0,"test responder");
+    let methods=["mouseDown:","mouseDragged:","mouseUp:","rightMouseDown:","rightMouseUp:","scrollWheel:"];
+    for name in methods {
+        check(macos::add_method(add,cls,macos::selector(name),c_fn_ptr(receive),ffi::slice_ptr("v@:@\0"))!=0,name);
+    }
+    macos::class_operation(register,cls);
+    let view=macos::get(cls,"new");
+    check(view!=0 && macos::get(view,"window")==0,"must be detached");
+    let msg=macos::system.msg;
+    defer macos::notify0(msg,view,macos::selector("release"));
+    macos::ax_set_rect(msg,view,macos::selector("setFrame:"),macos::AXRect {0,0,820,540});
+    let zone=kgpui::Target {id:10,bounds:kgpui::Rect {110,60,350,100},enabled:true,..};
+    check(kwrok::file_drop_install(zone,view),"install native destination");
+    let host=kwrok::file_host.view;
+    let test=macos::selector("hitTest:");
+    check(macos::get(host,"window")==0 && macos::get(host,"nextResponder")==view &&
+        macos::flag0(msg,host,macos::selector("acceptsFirstResponder"))==0,"drop host stole keyboard focus");
+    check(hit(msg,view,test,macos::NativePoint {111,390})==host &&
+        hit(msg,view,test,macos::NativePoint {465,390})==view &&
+        hit(msg,view,test,macos::NativePoint {111,379})==view,"native hit area covers another pane");
+    for name in methods {
+        let sel=macos::selector(name);
+        let before=deliveries;
+        macos::notify1(msg,host,sel,0);
+        check(last_selector==sel && deliveries==before+1,str("native view swallowed ",name));
+    }
+    kwrok::file_drop_release();
+    check(hit(msg,view,test,macos::NativePoint {111,390})==view && kwrok::file_host.view==0,"destination not removed");
+    // NSOpenPanel returns an NSArray<NSURL *>. Build the result directly
+    // without opening a picker or querying any file at the fixture URLs.
+    var app=kwrok::AppState {..};
+    setup(app);
+    defer kwrok::release_attachments(app);
+    let urls=macos::get(macos::cls("NSMutableArray"),"array");
+    let url=macos::cls("NSURL");
+    for s in ["file:///mock/first%20file.txt","file://localhost/mock/second.png"] {
+        macos::set_value(urls,"addObject:",macos::call(url,"URLWithString:",macos::string(s)));
+    }
+    check(!kwrok::file_selected(app,11,urls,30) && app.attachments.len==0,"picker owner changed");
+    macos::set_value(urls,"addObject:",macos::call(url,"URLWithString:",macos::string("file://example.invalid/wrong")));
+    check(kwrok::file_selected(app,10,urls,31) && app.attachments.len==0 && app.toast_is_warning,"remote URL");
+    macos::notify0(msg,urls,macos::selector("removeLastObject"));
+    check(kwrok::file_selected(app,10,urls,32) && app.attachments.len==2 &&
+        app.txt(app.attachments[0].source)=="/mock/first file.txt" &&
+        app.txt(app.attachments[1].label)=="second.png" && app.file_job.worker<0,"picker paths");
+    let types=macos::get(macos::cls("NSMutableArray"),"array");
+    for s in ["public.html","public.tiff","public.png"] { macos::set_value(types,"addObject:",macos::string(s)); }
+    check(kwrok::file_image_type(types)==kgpui::ClipboardKind.Png,"clipboard used TIFF over PNG");
+    write_stdout("PASS detached NSView hit area, responder forwarding and native URL selection\n");
+}
+fn main() {
+    kwrok::init_editors();
+    input_items();
+    check_target();
+    check_drop();
+    check_responder();
+    write_stdout("PASS attachment selection, paste routing, native bounds and drop ownership\n");
+}

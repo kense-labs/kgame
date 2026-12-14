@@ -1,0 +1,9 @@
+namespace windows;
+import desktop;
+import infrastructure.window_wire;
+import infrastructure.windows;
+import infrastructure.window_menu;
+import infrastructure.window_input;
+import infrastructure.window_accessibility;
+import infrastructure.window_files;
+import infrastructure.window_geometry;

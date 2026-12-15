@@ -277,7 +277,22 @@ fn main() {
             check(host.render_view(tree,elements,fonts) { u => kwrok::build_root_ui(u,app); },"console resized");
             kwrok::layout_web(app,tree);
             check(abs(macos::ax_rect(msg,view,macos::selector("frame")).w-prior.w-40)<1 && app.web_tabs[0].visible,"live console drag");
-            let _=kwrok::handle_shortcuts_and_events(app,host,tree,[up],false,now);
+            var release=grab;
+            release.down=false;
+            release.x=shift.x+12;
+            check(kwrok::handle_shortcuts_and_events(app,host,tree,[release],false,now) &&
+                app.drag_target==kwrok::DragTarget.None,"console release");
+            check(host.render_view(tree,elements,fonts) { u => kwrok::build_root_ui(u,app); },"last console movement");
+            kwrok::layout_web(app,tree);
+            check(abs(macos::ax_rect(msg,view,macos::selector("frame")).w-prior.w-52)<1,"coalesced console release lost final 12pt");
+            var press=grab;
+            press.x=kwrok::element_rect(tree,kwrok::ID_DIV_WEB_CONSOLE).x;
+            release.x=press.x-24;
+            check(kwrok::handle_shortcuts_and_events(app,host,tree,[press,release],false,now) &&
+                app.drag_target==kwrok::DragTarget.None,"console drag with no motion event");
+            check(host.render_view(tree,elements,fonts) { u => kwrok::build_root_ui(u,app); },"coalesced console layout");
+            kwrok::layout_web(app,tree);
+            check(abs(macos::ax_rect(msg,view,macos::selector("frame")).w-prior.w-28)<1,"console release-only drag");
             check(kwrok::handle_action(app,kwrok::web_button(0,kwrok::WEB_CONSOLE),now),"hide console");
             app.apps_panel_width=560;
             kwrok::settle_viewport(app,now);

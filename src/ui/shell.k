@@ -142,7 +142,10 @@ fn build_pane_group(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme
     let sid = chat_session_for_group(app, group);
     let home = is_home_empty(app,sid);
     var pane_theme = th;
-    if th.dark && !home { pane_theme.bg_canvas = th.bg_app_canvas; }
+    if th.dark && !home {
+        pane_theme.bg_canvas = c_rgb(0x131313);
+        paint_reg_chat_edge(PANE_NODE + group, pane_theme.bg_canvas, th.bg_app_canvas);
+    }
     let box_el = kgpui::div(PANE_NODE + group)
         .flex_col().flex_1().w_full().h_full().min_w(0).min_h(0).overflow_hidden()
         .bg(pane_theme.bg_canvas);

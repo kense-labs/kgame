@@ -3,6 +3,8 @@ import kgpui;
 import math;
 import std;
 
+let WEB_HISTORY_POPUP:i64=75300207;
+
 fn web_history_rows(ui:kgpui::Elements&, parent:i64, app:AppState&, th:Theme, group:i64, q:const u8[:], limit:i64) {
     var count=0;
     var j=app.web_history.len;
@@ -84,7 +86,7 @@ fn design_floating_editor(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,
     let card=kgpui::div(design_button(g,60)).absolute().left(x).top(y).w(width).h(42)
         .flex_row().items_center().pl(13).pr(6).rounded(14).bg(bg).outline(c_rgba(0x3a96dd,0.35),1).track_pointer();
     let _=ui.container(parent,el_safe_shadow(card,width,42,5,12,-2,0.24),"Design note editor") { u,row =>
-        let _=u.container(row,kgpui::div(uid()).h(20).px(8).max_w(82).flex_row().items_center().rounded(4)
+        let _=u.container(row,kgpui::div(uid()).h(20).px(8).max_w(if width<230 { 48 } else { 82 }).flex_row().items_center().rounded(4)
             .bg(if th.dark { c_rgb(0x272f39) } else { c_rgb(0xe7f2ff) })) { v,badge =>
             let _=el_text(v,badge,tag,13,if th.dark { c_rgb(0x73b4ff) } else { c_rgb(0x0961ab) });
         };
@@ -106,7 +108,8 @@ fn design_floating_editor(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,
     };
     if !d.options { return; }
     let top=if y+88<=h { y+46 } else { max(2.0,y-46) };
-    let panel=kgpui::div(uid()).absolute().left(x).top(top).w(width).h(40).px(8).flex_row().gap(5)
+    let compact=width<220;
+    let panel=kgpui::div(uid()).absolute().left(x).top(top).w(width).h(40).px(if compact { 3 } else { 8 }).flex_row().gap(if compact { 1 } else { 5 })
         .items_center().rounded(11).bg(bg).outline(th.border,1).shadow_sm().track_pointer();
     let _=ui.container(parent,panel,"Selection options") { u,row =>
         let live=d.draft.frame==d.latest && p.view!=0 && !p.loading && !p.pending && !p.failed;
@@ -118,8 +121,11 @@ fn design_floating_editor(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,
         if a.w<1 || a.h<1 {
             let _=el_icon_btn(u,row,ICON_EXPAND_FILE,th,design_button(g,DESIGN_VIEWPORT),false,25,14,"Annotate full viewport");
         }
-        let crop=design_crop(d.frames[d.draft.frame],a);
-        let _=el_label_grow(u,row,str(crop.w,"×",crop.h),12,th.ink_secondary);
+        if compact { let _=u.child(row,kgpui::div(uid()).flex_1().min_w(0)); }
+        else {
+            let crop=design_crop(d.frames[d.draft.frame],a);
+            let _=el_label_grow(u,row,str(crop.w,"×",crop.h),12,th.ink_secondary);
+        }
         if d.edit_index>=0 {
             let _=el_icon_btn(u,row,ICON_TRASH,th,design_button(g,DESIGN_DELETE+d.edit_index),false,24,13,"Delete design note");
         }
@@ -205,7 +211,7 @@ fn design_image(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,page:WebTa
     let d=page.design;
     let k=design_frame(d);
     let f=d.frames[k];
-    let scale=min(max(1.0,room_w-4.0)/f.w,max(1.0,room_h-4.0)/f.h);
+    let scale=min(room_w/f.w,room_h/f.h);
     let w=f.w*scale; let h=f.h*scale;
     let id=design_asset(f.serial);
     var frame=kgpui::div(id).relative().w(w).h(h).flex_shrink_0().overflow_hidden().track_pointer().accessible(kgpui::Role.Image);
@@ -237,17 +243,42 @@ fn design_image(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,page:WebTa
     };
 }
 
-fn build_web_design(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,page:WebTab,g:i64,w:f32) {
+// Keep the live page and its latest capture in the same viewport. The
+// annotation toolbar replaces the browser toolbar, not the device or console.
+fn web_design_viewport(page:WebTab,room:f32,height:f32) -> kgpui::Rect {
+    if page.responsive.active {
+        let r=web_responsive_layout(page,room,max(1.0,height-44));
+        return kgpui::Rect {r.x,44+r.y,r.w,r.h};
+    }
+    let preset=page.viewport_preset;
+    let w=if preset>0 && preset<room-8 { preset as f32 } else { room };
+    kgpui::Rect {(room-w)/2,0,w,height}
+}
+
+fn build_web_design(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,page:WebTab,g:i64,w:f32,room:f32,height:f32) {
     let d=page.design;
     let k=design_frame(d);
     let h=max(1.0,app.viewport_h-apps_header_height(w,apps_tab_count(app))-46);
     let body=kgpui::div(uid()).relative().flex_col().flex_1().w_full().h_full().min_h(0).min_w(0).overflow_hidden().bg(th.bg_canvas);
     let _=ui.container(parent,body) { u,box =>
         design_toolbar(u,box,app,th,page,g,w);
-        let stage=kgpui::div(WEB_NODE+page.tab).relative().flex_col().flex_1().w_full().min_h(0).min_w(0)
+        let stage=kgpui::div(uid()).relative().flex_col().flex_1().w_full().min_h(0).min_w(0)
             .items_center().justify_center().overflow_hidden().bg(th.editor_surface);
         let _=u.container(box,stage) { v,area =>
-            if k>=0 && d.frames[k].rgba.len>0 { design_image(v,area,app,th,page,g,w,h); }
+            let viewport=web_design_viewport(page,room,height);
+            let slot=kgpui::div(WEB_NODE+page.tab).absolute().left(viewport.x).top(viewport.y)
+                .w(viewport.w).h(viewport.h).flex_col().items_center().justify_center();
+            if d.interact { let _=v.child(area,slot); }
+            else if k>=0 && d.frames[k].rgba.len>0 {
+                // Very small previews and older notes need the whole canvas
+                // for a readable editor. Keep their original aspect ratio.
+                if k==d.latest && viewport.w>=180 && viewport.h>=100 &&
+                    (page.responsive.active || page.console_open || page.viewport_preset>0) {
+                    let _=v.container(area,slot) { z,frame =>
+                        design_image(z,frame,app,th,page,g,viewport.w,viewport.h);
+                    };
+                } else { design_image(v,area,app,th,page,g,max(1.0,w-4),max(1.0,h-4)); }
+            }
             else if d.request>0 { let _=el_spinner(v,area,18,th.codex_accent); }
             else if d.cache_full { let _=el_text(v,area,tr(app.zh_locale,"快照缓存已满，请先删除旧批注","Snapshot cache full. Remove older notes."),FS_SMALL,th.ink_secondary); }
             else { let _=el_text(v,area,tr(app.zh_locale,"快照不可用，请退出后重试","Snapshot unavailable. Exit and retry."),FS_SMALL,th.ink_secondary); }
@@ -265,17 +296,18 @@ fn build_web_pane(ui:kgpui::Elements&, parent:i64, app:AppState&, th:Theme, tab:
     let console=app.web_tabs[i].console_open;
     let console_w=web_console_width(width,app.web_tabs[i].console_width);
     let room=if console && !stacked { max(1.0,width-console_w-1) } else { width };
-    let height=app.viewport_h-apps_header_height(width,apps_tab_count(app))-46-44-
+    let content_h=app.viewport_h-apps_header_height(width,apps_tab_count(app))-46-
         (if app.web_find==tab.id { 40 } else { 0 })-(if console && stacked { 160 } else { 0 });
-    web_responsive_prepare(app,i,room,max(1.0,height));
+    let height=max(1.0,content_h-44);
+    web_responsive_prepare(app,i,room,height);
     let page=app.web_tabs[i];
     let g=app.focused_group;
     let zh=app.zh_locale;
-    if page.design.active { build_web_design(ui,parent,app,th,page,g,width); return; }
+    if page.design.active { build_web_design(ui,parent,app,th,page,g,width,room,max(1.0,content_h)); return; }
     let editing=app.web_editing==tab.id && app.focused_group==g;
     let placeholder=tr(zh,"搜索或输入 URL","Search or enter URL");
     let field_bg=if th.dark { c_rgb(0x2b2b2b) } else { th.bg_composer };
-    let root=kgpui::div(uid()).flex_col().flex_1().w_full().h_full().min_h(0).min_w(0).overflow_hidden().bg(th.bg_canvas);
+    let root=kgpui::div(uid()).relative().flex_col().flex_1().w_full().h_full().min_h(0).min_w(0).overflow_hidden().bg(th.bg_canvas);
     let _=ui.container(parent,root) { u, body =>
         let _=u.container(body,kgpui::div(WEB_TOOLBAR).flex_row().items_center().w_full().h(46).pt(1).bg(if th.dark { c_rgb(0x191919) } else { th.bg_app_canvas }).pl(8).pr(12).gap(4).flex_shrink_0().border_b_1().border_color(th.border_subtle)) { v, bar =>
             let _=el_icon_btn(v,bar,ICON_ARROW_LEFT,th,if page.back { web_button(g,WEB_BACK) } else { 0 },false,28,14,"Back");
@@ -311,11 +343,6 @@ fn build_web_pane(ui:kgpui::Elements&, parent:i64, app:AppState&, th:Theme, tab:
                 let _=el_icon_btn(v,bar,ICON_CLOSE,th,web_button(g,WEB_DISMISS),false,23,12,"Close find");
             };
         }
-        if editing && page.url.len>0 {
-            let _=u.container(body,kgpui::div(uid()).flex_col().w_full().min_w(0).px(12).gap(3).flex_shrink_0()) { v, list =>
-                web_history_rows(v,list,app,th,g,ed_address.text,3);
-            };
-        }
         var split=kgpui::div(uid()).w_full().flex_1().min_h(0).min_w(0).overflow_hidden();
         split=if stacked { split.flex_col() } else { split.flex_row() };
         let _=u.container(body,split) { line,row =>
@@ -325,8 +352,8 @@ fn build_web_pane(ui:kgpui::Elements&, parent:i64, app:AppState&, th:Theme, tab:
                 var area=kgpui::div(WEB_NODE+tab.id).flex_col().items_center().min_h(0).min_w(0)
                     .overflow_hidden().bg(th.editor_surface).accessible(kgpui::Role.Region);
                 if page.url.len>0 { area=area.justify_center(); }
-                if page.responsive.active && !page.failed && !editing {
-                    let rect=web_responsive_layout(page,room,max(1.0,height));
+                if page.responsive.active && !page.failed && (page.url.len>0 || !editing) {
+                    let rect=web_responsive_layout(page,room,height);
                     web_responsive_rulers(s,slot,th,page,rect);
                     area=area.absolute().left(rect.x).top(rect.y).w(rect.w).h(rect.h);
                 } else if page.viewport_preset>0 && !page.responsive.active && page.viewport_preset<room-8 && !page.failed {
@@ -382,5 +409,14 @@ fn build_web_pane(ui:kgpui::Elements&, parent:i64, app:AppState&, th:Theme, tab:
                 build_web_console(line,row,app,th,page,g,if stacked { width } else { console_w },stacked);
             }
         };
+        // Suggestions float above the page. Typing another character must
+        // not resize the viewport as matches appear and disappear.
+        if editing && page.url.len>0 {
+            let popup=kgpui::div(WEB_HISTORY_POPUP).absolute().left(0).top(46).w_full().flex_col()
+                .min_w(0).px(12).gap(3).bg(th.bg_canvas);
+            let _=u.container(body,popup) { v,list =>
+                web_history_rows(v,list,app,th,g,ed_address.text,3);
+            };
+        }
     };
 }

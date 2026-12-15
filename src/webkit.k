@@ -264,16 +264,25 @@ fn layout_web(app:AppState&, tree:kgpui::Tree&) {
     let blocked=web_blocked(app);
     let dragging=web_divider_drag(app);
     let divider=element_rect(tree,ID_DIV_RIGHT);
+    let history=element_rect(tree,WEB_HISTORY_POPUP);
     for i in app.web_tabs.len {
         let id=app.web_tabs[i].tab;
         let r=element_rect(tree,WEB_NODE+id);
-        let show= !blocked && (!app.web_tabs[i].design.active || app.web_tabs[i].design.interact) && app.web_tabs[i].owner==app.active_worktree_id &&
+        // Native views paint above KGPUI. Let the cached page show through
+        // only when history suggestions actually overlap this web view.
+        let overlap=kgpui::intersection(r,history);
+        let covered=app.web_editing==id && overlap.w>0 && overlap.h>0;
+        let show= !blocked && !covered && (!app.web_tabs[i].design.active || app.web_tabs[i].design.interact) && app.web_tabs[i].owner==app.active_worktree_id &&
             r.w>1 && r.h>1 && app.web_tabs[i].url.len>0;
         if show && app.web_tabs[i].view==0 && !app.web_tabs[i].failed {
             if !web_create(app,i,content) { app.web_tabs[i].failed=true; app.web_dirty=true; continue; }
         }
         let view=app.web_tabs[i].view;
         if view==0 { continue; }
+        // Refresh once before the overlay hides a scrolled or resized page.
+        if covered && app.web_tabs[i].visible && app.web_tabs[i].shot_serial==0 {
+            let _=web_snapshot(app.web_tabs[i]);
+        }
         if show {
             web_divider=WebDividerCapture {view:view,dragging:dragging,..};
             if divider.w>0 && divider.h>0 {
@@ -286,7 +295,7 @@ fn layout_web(app:AppState&, tree:kgpui::Tree&) {
                 web_divider.console_right=split.x+split.w+5.0;
             }
             let rp=app.web_tabs[i].responsive;
-            let scale:f32=if rp.active && app.web_editing!=id { web_responsive_layout(app.web_tabs[i],rp.room_w,rp.room_h).scale } else { app.web_tabs[i].zoom/100.0 };
+            let scale:f32=if rp.active { web_responsive_layout(app.web_tabs[i],rp.room_w,rp.room_h).scale } else { app.web_tabs[i].zoom/100.0 };
             if scale>0 && scale!=app.web_tabs[i].applied_scale {
                 web_scale(macos::system.msg,view,macos::selector("setPageZoom:"),scale);
                 app.web_tabs[i].applied_scale=scale;

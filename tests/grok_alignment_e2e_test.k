@@ -403,6 +403,18 @@ fn main() {
     let rail=kwrok::element_rect(tree,kwrok::CHAT_SHORTCUTS);
     let bar=kwrok::element_rect(tree,kwrok::COMPOSER_BOX);
     check(abs(rail.w-260)<1 && abs(bar.w-764)<1 && bar.x+bar.w<=rail.x,"shortcut rail encroached on chat");
+    let chat_bounds=kwrok::element_rect(tree,kwrok::PANE_NODE);
+    var edge_count=0;
+    for cmd in scene.commands {
+        match cmd.paint {
+            Gradient g => {
+                if !g.vertical && cmd.rect.w==188 && cmd.rect.h==chat_bounds.h &&
+                    cmd.rect.x+cmd.rect.w==chat_bounds.x+chat_bounds.w { edge_count+=1; }
+            },
+            _ => {},
+        }
+    }
+    check(edge_count==1,"chat and title should share one right-edge gradient");
     let cold=tree.ids.get(kwrok::CHAT_SHORTCUT_TOGGLE);
     guard cold else { abort("working location toggle missing"); }
     check(els.records[cold].element.alpha==0,"idle toggle must stay out of view");

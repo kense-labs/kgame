@@ -162,6 +162,78 @@ fn check_design_interaction() {
     mount();
     kwrok::out_line("PASS DOM selection, floating note, parent/child controls, Space and toolbar restoration");
 }
+fn check_live_phone(slot:kgpui::Rect) {
+    let p=app.web_tabs[0];
+    let frame=macos::ax_rect(macos::system.msg,p.view,macos::selector("frame"));
+    let zoom=macos::ax_double_value(macos::system.msg,p.view,macos::selector("pageZoom"));
+    let r=kwrok::element_rect(tree,kwrok::WEB_NODE+p.tab);
+    check(p.visible && !kwrok::web_flag(p.view,"isHidden") && abs(zoom-0.5)<0.001 &&
+        abs(frame.w-195)<1 && abs(frame.h-422)<1 && abs(frame.x-slot.x)<1 &&
+        abs(r.x-slot.x)<1 && abs(r.y-slot.y)<1 && abs(r.w-slot.w)<1 && abs(r.h-slot.h)<1,
+        str("phone preview moved or changed zoom: ",r.x,",",r.y," ",frame.w,"x",frame.h," at ",zoom));
+}
+fn check_frozen_phone(slot:kgpui::Rect) -> i64 {
+    for n in 0..350 { tick(); if app.web_tabs[0].design.request==0 { break; } }
+    mount();
+    let r=image_rect();
+    let d=app.web_tabs[0].design;
+    let f=d.frames[d.latest];
+    check(!app.web_tabs[0].visible && !d.interact && f.zoom==50 && f.device_w==390 && f.device_h==844 &&
+        f.viewport_w==195 && f.viewport_h==422 && abs(r.x-slot.x)<1 && abs(r.y-slot.y)<1 &&
+        abs(r.w-slot.w)<1 && abs(r.h-slot.h)<1,"frozen phone no longer matches its live page");
+    f.serial
+}
+fn check_phone_interaction() {
+    press(kwrok::web_button(0,kwrok::WEB_RESPONSIVE));
+    check(kwrok::web_responsive_action(app,kwrok::WEB_RP_PHONE,now()) &&
+        kwrok::web_responsive_action(app,kwrok::WEB_RP_FIT+7,now()),"select phone at 50%");
+    mount();
+    press(kwrok::web_button(0,kwrok::WEB_CONSOLE));
+    let tid=app.web_tabs[0].tab;
+    let slot=kwrok::element_rect(tree,kwrok::WEB_NODE+tid);
+    check(kwrok::element_rect(tree,kwrok::WEB_CONSOLE_PANEL+tid).h==160,"stacked console missing");
+    check_live_phone(slot);
+    press(kwrok::web_button(0,kwrok::WEB_ADDRESS));
+    check_live_phone(slot);
+    kwrok::editor_set(kwrok::ED_ADDRESS,"one");
+    mount();
+    let list=kwrok::element_rect(tree,kwrok::WEB_HISTORY_POPUP);
+    check(list.h>=62 && !app.web_tabs[0].visible && kwrok::element_rect(tree,kwrok::WEB_NODE+tid)==slot,
+        "history suggestions pushed the phone down or were obscured by WebKit");
+    let _=action_rect(kwrok::web_button(0,kwrok::WEB_HISTORY));
+    kwrok::editor_set(kwrok::ED_ADDRESS,"not-a-match");
+    mount();
+    check_live_phone(slot);
+    kwrok::web_cancel_edit(app);
+    mount();
+    check_live_phone(slot);
+    for n in 0..8 { tick(); }
+    press(kwrok::web_button(0,kwrok::WEB_DESIGN));
+    let initial=check_frozen_phone(slot);
+    var space=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Space") as i32,down:true,..};
+    check(kwrok::web_design_event(app,tree,space,now()),"activate live phone");
+    mount();
+    check_live_phone(slot);
+    space.down=false;
+    check(kwrok::web_design_event(app,tree,space,now()),"recapture phone");
+    mount();
+    check(check_frozen_phone(slot)>initial,"stale phone capture");
+    drag(0.50,0.50,0.50,0.50);
+    await_element("div");
+    let note=app.web_tabs[0].design.draft;
+    check(app.txt(note.detail)=="div .mx-auto" && abs(note.area.x-0.22)<0.01 &&
+        abs(note.area.y-0.22)<0.01,"element selection shifted after Space");
+    design(kwrok::DESIGN_OPTIONS);
+    design(kwrok::DESIGN_CANCEL);
+    design(kwrok::DESIGN_EXIT);
+    check_live_phone(slot);
+    press(kwrok::web_button(0,kwrok::WEB_CONSOLE));
+    press(kwrok::web_button(0,kwrok::WEB_RESPONSIVE));
+    for n in 0..8 { tick(); }
+    mount();
+    check(abs(app.web_tabs[0].applied_scale-1.1)<0.001,"ordinary page zoom not restored");
+    kwrok::out_line("PASS 390x844 phone at 50%, address history overlay, stacked console, Space recapture and DOM target");
+}
 fn color_at(f:kwrok::DesignFrame,channel:i64) -> i64 { f.rgba[((f.h/2)*f.w+f.w/4)*4+channel] }
 fn check_geometry() {
     let a=kgpui::Rect {0.2,0.3,0.4,0.5};
@@ -258,6 +330,7 @@ fn main() {
     mount();
     for n in 0..8 { tick(); }
     check_design_interaction();
+    check_phone_interaction();
     press(kwrok::web_button(0,kwrok::WEB_DESIGN));
     let abandoned=app.web_tabs[0].design.request;
     design(kwrok::DESIGN_EXIT);

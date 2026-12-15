@@ -25,6 +25,7 @@ let PAINT_Hero_UNUSED: i64  = 11;
 let PAINT_HERO_EMBLEM: i64  = 11;
 let PAINT_SHIMMER_BAR: i64  = 12;
 let PAINT_TEXT_SHIMMER: i64 = 19;
+let PAINT_CHAT_EDGE: i64    = 20;
 
 struct PaintSlot {
     node_id: i64,
@@ -154,6 +155,14 @@ fn paint_reg_hero_emblem(node_id: i64, accent: kgpui::Rgba, surface: kgpui::Rgba
 }
 
 // Grok Build 1000ms sweeping luminous TextShimmer for live "Thinking..." & active tool calls
+fn paint_reg_chat_edge(node_id: i64, base: kgpui::Rgba, edge: kgpui::Rgba) {
+    let idx = paint_slots.len;
+    paint_slots.push(PaintSlot {
+        node_id: node_id, kind: PAINT_CHAT_EDGE, a: 0, b: 0,
+        val: 0, val2: 0, color: base, color2: edge, text_start: 0, text_len: 0,
+    });
+    let _ = paint_index.insert(node_id, idx);
+}
 fn paint_reg_text_shimmer(node_id: i64, label: const u8[:], font_size: f32, base_col: kgpui::Rgba, peak_col: kgpui::Rgba, min_radius:f32=14) {
     let ts, tl = paint_push_str(label);
     let idx = paint_slots.len;
@@ -187,6 +196,14 @@ fn paint_custom_node(app: AppState&, book: FontBook&, th: Theme, scene: kgpui::S
     let mask = kgpui::intersection(node.mask, box);
     if mask.w <= 0 || mask.h <= 0 { return true; }
 
+    if slot.kind == PAINT_CHAT_EDGE {
+        // Keep the subtle lift anchored to the right edge as panes resize.
+        // The title and the conversation share this single GPU gradient.
+        let w = min(box.w, 188.0);
+        let edge = kgpui::Rect { box.x + box.w - w, box.y, w, box.h };
+        scene.draw(mask, edge, slot.color.ink, kgpui::Paint.Gradient {slot.color2.ink, false});
+        return true;
+    }
     if slot.kind==PAINT_CONTEXT { paint_context_plot(app,th,scene,mask,box,slot); return true; }
     if slot.kind==PAINT_PICTURE { paint_picture(app,th,scene,mask,box,slot); return true; }
     if slot.kind==PAINT_GUTTER {

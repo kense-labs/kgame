@@ -283,8 +283,7 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
     let ready=backend_is_ready(app,backend);
     let zh=app.zh_locale;
     let pane = kgpui::div(uid())
-        .flex_col().flex_1().w_full().h_full().min_w(0).min_h(0).overflow_hidden()
-        .bg(th.bg_canvas);
+        .flex_col().flex_1().w_full().h_full().min_w(0).min_h(0).overflow_hidden();
 
     let _ = ui.container(parent, pane) { u, root =>
         if multi && is_focused_group && task_review_open(app,session_id) {

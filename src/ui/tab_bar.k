@@ -42,8 +42,7 @@ fn build_tab_bar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, e
 
     let bar = kgpui::div(if traffic_inset { ID_TITLE_DRAG } else { uid() })
         .flex_row().items_center().justify_between()
-        .w_full().h(HEADER_H).pl(pl_inset).pr(12).gap(6).flex_shrink_0().overflow_hidden()
-        .bg(th.bg_canvas);
+        .w_full().h(HEADER_H).pl(pl_inset).pr(12).gap(6).flex_shrink_0().overflow_hidden();
 
     let _ = ui.container(parent, bar) { u, b =>
         // Left: sidebar reopen (when collapsed) + Active Chat title & environment badge (empty on Home!)

@@ -737,10 +737,11 @@ fn published_press(actions:const AxBinding[:],id:i64,action:i64) -> bool {
     false
 }
 
-// Use the width under the pointer for motion. A temporarily clamped
-// sidebar must still reopen at the user's previous preferred width.
-fn drag_sidebar(app:AppState&,tree:kgpui::Tree&,x:f32) {
+// Use the same absolute pointer coordinates for motion and release. AppKit
+// may send only the final mouse-up location during a fast drag.
+fn apply_drag_position(app:AppState&,tree:kgpui::Tree&,x:f32,y:f32) {
     let dx=x-app.drag_start_x;
+    let dy=y-app.drag_start_y;
     if app.drag_target==DragTarget.LeftSidebar {
         let width=app.drag_start_val+dx;
         app.sidebar_open=width>=SIDEBAR_MIN_W*0.5;
@@ -761,6 +762,20 @@ fn drag_sidebar(app:AppState&,tree:kgpui::Tree&,x:f32) {
         // the split under the pointer even when no layout ran in between.
         app.web_split_width=app.apps_panel_width;
         app.web_split_ratio=app.apps_panel_width/max(1.0,app.viewport_w-left);
+    } else if app.drag_target==DragTarget.WebConsole {
+        let i=current_web(app);
+        let width=element_rect(tree,APPS_PANEL_NODE).w;
+        if i>=0 && width>0 && element_rect(tree,WEB_CONSOLE_PANEL+app.web_tabs[i].tab).w>0 {
+            app.web_tabs[i].console_width=web_console_width(width,app.drag_start_val-dx);
+        }
+    } else if app.drag_target==DragTarget.Picture {
+        scrub_picture(app,x);
+    } else if app.drag_target==DragTarget.ReviewTree {
+        app.review.tree_width=clamp(app.drag_start_val+dx,150.0,400.0);
+    } else if app.drag_target==DragTarget.PaneCut {
+        resize_cut(app,dx,dy);
+    } else if app.drag_target==DragTarget.TerminalCut {
+        resize_shell(app,dx,dy);
     }
 }
 
@@ -936,8 +951,7 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
                     }
                 }
             } else if app.drag_target != DragTarget.None {
-                // AppKit can coalesce the final motion into the release.
-                drag_sidebar(app,tree,e.x);
+                apply_drag_position(app,tree,e.x,e.y);
                 if app.drag_target==DragTarget.LeftSidebar {
                     let w=if app.sidebar_open { app.sidebar_width } else { 0.0 };
                     let _=app.motion.sidebar_w.follow(w,0,now_ms,true);
@@ -951,29 +965,8 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
                 dirty = true;
             }
         } else if e.kind == gfx::EVENT_MOUSE_MOTION && app.drag_target != DragTarget.None {
-            let dx = e.x - app.drag_start_x;
-            let dy = e.y - app.drag_start_y;
-            if app.drag_target==DragTarget.LeftSidebar || app.drag_target==DragTarget.RightSidebar {
-                drag_sidebar(app,tree,e.x);
-                dirty=true;
-            } else if app.drag_target==DragTarget.WebConsole {
-                let i=current_web(app);
-                if i>=0 {
-                    let width=element_rect(tree,APPS_PANEL_NODE).w;
-                    app.web_tabs[i].console_width=web_console_width(width,app.drag_start_val-dx);
-                    dirty=true;
-                }
-            } else if app.drag_target==DragTarget.Picture {
-                scrub_picture(app,e.x);
-                dirty=true;
-            } else if app.drag_target==DragTarget.ReviewTree {
-                app.review.tree_width=clamp(app.drag_start_val+dx,150.0,400.0);
-                dirty=true;
-            } else if app.drag_target==DragTarget.PaneCut {
-                resize_cut(app,dx,dy); dirty=true;
-            } else if app.drag_target==DragTarget.TerminalCut {
-                resize_shell(app,dx,dy); dirty=true;
-            }
+            apply_drag_position(app,tree,e.x,e.y);
+            dirty=true;
         } else if e.kind == gfx::EVENT_KEY && e.down {
             let cmd = (e.mods & gfx::MOD_GUI) != 0;
             let ctrl = (e.mods & gfx::MOD_CTRL) != 0;

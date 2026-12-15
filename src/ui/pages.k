@@ -331,14 +331,14 @@ fn settings_nav_row(ui:kgpui::Elements&,parent:i64,th:Theme,icon:i64,label:const
         else if th.dark { c_rgb(0xb9b9b9) } else { th.ink_secondary };
     let el=kgpui::div(id).flex_row().items_center().w_full().min_w(0).h(32).px(8).gap(8).rounded(8).flex_shrink_0()
         .bg(if selected { selected_bg } else { rgba(0,0,0,0) })
-        .hover(if selected { selected_bg } else { th.bg_hover }).pressed(th.bg_active)
+        .hover(if selected || th.dark { selected_bg } else { th.bg_hover }).pressed(th.bg_active)
         .accessible(kgpui::Role.Tab).aria_selected(selected).on_click(id);
     let _=ui.container(parent,el,ax) { u,row =>
         sidebar_icon(u,row,icon,if selected { fg } else if th.dark { c_rgb(0xa7a7a7) } else { th.ink_muted },16);
         if id==SET_GUIDE {
-            let _=u.container(row,kgpui::div(uid()).flex_row().items_center().gap(2).min_w(0)) { v,link =>
+            let _=u.container(row,kgpui::div(uid()).flex_row().items_center().gap(1).min_w(0)) { v,link =>
                 let _=el_nowrap(v,link,label,14,fg,418);
-                let _=el_icon(v,link,ICON_IDE_ARROW,10,th.ink_faint);
+                let _=el_icon(v,link,ICON_IDE_ARROW,10,if th.dark { c_rgb(0x545454) } else { th.ink_faint });
             };
         } else { let _=el_label_grow(u,row,label,14,fg,if selected { 500 } else { 418 }); }
     };

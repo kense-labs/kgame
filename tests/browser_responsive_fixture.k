@@ -45,6 +45,9 @@ fn test_web_responsive() {
     let half=kwrok::web_responsive_layout(app.web_tabs[0],500,640);
     require(half.scale==0.5 && half.w==422 && half.h==195 && app.web_tabs[0].zoom==125,
         "preview scale is independent of ordinary page zoom");
+    let design=kwrok::web_design_viewport(app.web_tabs[0],500,684);
+    require(design.x==half.x && design.y==44+half.y && design.w==half.w && design.h==half.h,
+        "Space in design mode preserves ruler offsets and the rotated device size");
     app.web_tabs[0].applied_scale=half.scale;
     require(kwrok::web_capture_zoom(app.web_tabs[0])==50,"annotation recorded stale desktop zoom");
     activate(app,kwrok::WEB_RP_TABLET);
@@ -88,7 +91,15 @@ fn test_web_responsive() {
     activate(app,kwrok::WEB_RP_AUTO);
     let auto=kwrok::web_responsive_layout(app.web_tabs[1],318,400);
     require(auto.width==318 && auto.height==400 && auto.scale==1 && app.web_tabs[1].viewport_preset==0,"restore automatic size");
+    let adaptive=kwrok::web_design_viewport(app.web_tabs[1],318,444);
+    require(adaptive.x==0 && adaptive.y==44 && adaptive.w==318 && adaptive.h==400,
+        "adaptive device keeps the preview bar inset");
     kwrok::web_responsive_toggle(app,1);
+    app.web_tabs[1].viewport_preset=390;
+    let preset=kwrok::web_design_viewport(app.web_tabs[1],520,452);
+    let narrow=kwrok::web_design_viewport(app.web_tabs[1],318,452);
+    require(preset.x==65 && preset.y==0 && preset.w==390 && preset.h==452 &&
+        narrow.x==0 && narrow.w==318 && narrow.h==452,"legacy width preset respects available console space");
     app.tabs[first].visited=101;
     kwrok::web_responsive_toggle(app,0);
     require(!app.web_tabs[0].responsive.active && app.web_tabs[0].viewport_preset==0 && app.web_tabs[0].zoom==125,

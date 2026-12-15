@@ -138,6 +138,17 @@ fn stop_review(app:AppState&) {
     app.review_patch.clear();
 }
 
+// A line draft belongs to the displayed patch. Never detach a live IME
+// composition or let navigation silently retarget a reply or edit.
+fn review_draft_pending(app:AppState&) -> bool {
+    app.diff_annotating_line>=0 && (ed_note.composing || ed_note.text.len>0 || app.review.edit_id>=0)
+}
+fn protect_review_draft(app:AppState&,now:i64) -> bool {
+    if !review_draft_pending(app) { return false; }
+    show_toast(app,tr(app.zh_locale,"请先保存或取消当前批注","Save or cancel the current note first"),false,now);
+    true
+}
+
 fn close_review_note(app:AppState&) {
     if app.diff_annotating_line>=0 {
         editor_set(ED_NOTE,"");
@@ -496,10 +507,7 @@ fn handle_review(app:AppState&, act:i64, now:i64) -> bool {
     }
     if app.diff_annotating_line>=0 && (op==REVIEW_ALL || op==REVIEW_BACK || op==REVIEW_FORWARD ||
         op==ACT_DIFF_PREV || op==ACT_DIFF_NEXT || op==ACT_GIT_REFRESH) {
-        if trim_slice(ed_note.text).len>0 {
-            show_toast(app,tr(zh,"请先保存或取消当前批注","Save or cancel the current note first"),false,now);
-            return true;
-        }
+        if protect_review_draft(app,now) { return true; }
         close_review_note(app);
     }
     if op==REVIEW_OPTIONS {
@@ -571,10 +579,7 @@ fn handle_review(app:AppState&, act:i64, now:i64) -> bool {
 // Navigation from either the transcript or the file list must keep an
 // unfinished note attached to its original line and file.
 fn select_diff_file(app:AppState&,idx:i64,now:i64) -> bool {
-    if app.diff_annotating_line>=0 && trim_slice(ed_note.text).len>0 {
-        show_toast(app,tr(app.zh_locale,"请先保存或取消当前批注","Save or cancel the current note first"),false,now);
-        return true;
-    }
+    if protect_review_draft(app,now) { return true; }
     let ok=open_diff_file(app,idx);
     if ok { app.apps_compact_list=false; }
     ok

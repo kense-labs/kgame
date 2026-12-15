@@ -213,6 +213,9 @@ fn change_counts(raw: const u8[:], counts: dictionary<const u8[:], ChangeStats>&
 }
 
 fn git_refresh_changes(app: AppState&, dir: const u8[:]) {
+    // File saves and completed turns can refresh Git while the user types.
+    // Reuse the monitor's deferred refresh so the patch stays bound to the draft.
+    if review_draft_pending(app) { schedule_git_refresh(app,app.motion.now_ms); return; }
     let root = str(dir);
     cancel_git_monitor(app);
     var out: u8[>..] = [];
@@ -639,6 +642,7 @@ fn count_kar_store_chats(store: const u8[:]) -> i64 {
 }
 
 fn add_or_activate_project(app: AppState&, raw_path: const u8[:], now_ms: i64, spawn_live_pty: bool, record_visit:bool=true) -> i64 {
+    if protect_review_draft(app,now_ms) { return -1; }
     let dir = trim_slice(raw_path);
     if dir.len == 0 || !is_dir(dir) { return -1; }
 
@@ -711,6 +715,7 @@ fn sync_worktree_history(app:AppState&) {
     app.wt_history_next=worktree_history_target(app,true);
 }
 fn step_worktree_history(app:AppState&,forward:bool,now:i64) -> bool {
+    if protect_review_draft(app,now) { return false; }
     let target=worktree_history_target(app,forward);
     if target<0 { sync_worktree_history(app); return false; }
     if forward {
@@ -727,13 +732,32 @@ fn step_worktree_history(app:AppState&,forward:bool,now:i64) -> bool {
     true
 }
 
+fn switch_commit_draft(app: AppState&, target_idx: i64) {
+    // The previous tree may already have been removed. Never save to a reused index.
+    let previous = find_worktree_idx(app, app.active_worktree_id);
+    if previous >= 0 {
+        if !str_eq(app.txt(app.worktrees[previous].commit_draft), ed_commit.text) {
+            app.worktrees[previous].commit_draft = app.put_txt(ed_commit.text);
+        }
+        app.worktrees[previous].commit_cursor = ed_commit.selection;
+    }
+    // Loading also clears IME preedit and undo/redo, even for identical drafts.
+    let selection = app.worktrees[target_idx].commit_cursor;
+    let _ = ed_commit.load_text(app.txt(app.worktrees[target_idx].commit_draft));
+    let _ = ed_commit.select_range(selection.anchor, selection.cursor);
+    field_offsets[ED_COMMIT] = 0;
+    if app.text_drag.id == ED_COMMIT { app.text_drag.id = ED_NONE; }
+}
+
 fn switch_active_worktree(app: AppState&, wt_id: i64, now_ms: i64, spawn_live_pty: bool, record_visit:bool=true) {
+    if protect_review_draft(app,now_ms) { return; }
     let widx = find_worktree_idx(app, wt_id);
     if widx < 0 { return; }
     if app.active_worktree_id > 0 { remember_groups(app); }
     cancel_tab_drag(app);
     close_popovers(app);
     if wt_id != app.active_worktree_id {
+        switch_commit_draft(app, widx);
         if record_visit {
             if find_worktree_idx(app,app.active_worktree_id)>=0 { push_worktree_visit(app.wt_back,app.active_worktree_id); }
             app.wt_forward.clear();
@@ -876,6 +900,7 @@ fn git_create_worktree_core(app: AppState&, proj_idx: i64, raw_name: const u8[:]
     out_sess_id = -1;
     out_dir.clear();
     out_branch.clear();
+    if protect_review_draft(app,now_ms) { return -1; }
     if proj_idx < 0 || proj_idx >= app.projects.len { return -1; }
     let proj = app.projects[proj_idx];
     let proj_path = str(app.txt(proj.path));
@@ -998,6 +1023,7 @@ fn git_create_worktree_real(app: AppState&, proj_idx: i64, raw_name: const u8[:]
 }
 
 fn git_remove_worktree_real(app: AppState&, wt_id: i64, now_ms: i64, force: bool = false) -> bool {
+    if wt_id==app.active_worktree_id && protect_review_draft(app,now_ms) { return false; }
     let widx = find_worktree_idx(app, wt_id);
     if widx < 0 || app.worktrees[widx].is_primary {
         show_toast(app, tr(app.zh_locale, "无法删除主工作树", "Cannot remove the primary worktree"), true, now_ms);
@@ -1010,6 +1036,15 @@ fn git_remove_worktree_real(app: AppState&, wt_id: i64, now_ms: i64, force: bool
             show_toast(app,tr(app.zh_locale,"请先处理工作树中的聊天草稿或正在生成的回复","Resolve chat drafts and running replies before removing this worktree"),true,now_ms);
             return false;
         }
+    }
+    let pending_commit = if app.active_worktree_id == wt_id {
+        ed_commit.composing || trim_slice(ed_commit.text).len > 0
+    } else {
+        trim_slice(app.txt(app.worktrees[widx].commit_draft)).len > 0
+    };
+    if pending_commit {
+        show_toast(app, tr(app.zh_locale, "请先提交或清空该工作树的提交说明", "Commit or clear the commit message before removing this worktree"), true, now_ms);
+        return false;
     }
     let wt_path = str(app.txt(app.worktrees[widx].path));
     for d in app.documents {

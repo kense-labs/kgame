@@ -57,6 +57,8 @@ fn github_client_form(ui: kgpui::Elements&, card: i64, app: AppState&, th: Theme
     let err = app.txt(app.github_account.error);
     if err.len > 0 {
         let _ = el_text(ui, card, err, 12, th.amber, 500, false);
+    } else if app.github_job.client_repair {
+        let _ = el_text(ui, card, tr(zh, "保存将替换本机无效的 Client ID。请勿输入密钥或令牌。", "Saving replaces the invalid local Client ID. Never enter a secret or token."), 12, th.amber, 500, false);
     } else {
         let _ = el_text(ui, card, tr(zh, "仅保存在本机。请勿输入 Client Secret 或令牌。按 Esc 返回。", "Saved on this Mac only. Never enter a client secret or token. Press Esc to go back."), 12, th.ink_muted, 400, false);
     }
@@ -140,10 +142,12 @@ fn build_github_login_modal(ui: kgpui::Elements&, parent: i64, app: AppState&, t
             // The modal handles its own Tab key. Keep the ring local to the
             // card, including links and icon buttons, without resizing them.
             let focus = github_focus_target(app);
+            app.github_job.focus_node = 0;
             if focus > 0 && app.github_login_open {
                 for i in card+1..v.records.len {
                     let item = v.records[i].element;
                     if item.action != focus || item.disabled { continue; }
+                    app.github_job.focus_node = item.id;
                     v.records[i].element.border = th.focus_ring;
                     if !item.layout_border { v.records[i].element.widths = kgpui::uniform_border(2); }
                     break;

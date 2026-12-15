@@ -395,6 +395,7 @@ fn kar_fork_chat_to_worktree(app: AppState&, source_sid: i64, at_turn: i64,
 
     if at_turn < -1 || turn > s.kar_turns || store.len == 0 || !is_dir(src_dir) { return false; }
     let isolated = app.projects[pi].is_git;
+    if (isolated || app.active_worktree_id!=s.worktree_id) && protect_review_draft(app,now_ms) { return false; }
     let slug = str("fork-t", turn, "-", time_ns());
     let dst_dir = if isolated { tree_destination(app.txt(app.projects[pi].path), slug) } else { str(src_dir) };
     let stage = str(store, "/.fork-", getpid(), "-", time_ns());

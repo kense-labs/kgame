@@ -268,6 +268,7 @@ fn select_tab(app: AppState&, tid: i64, now_ms: i64) -> bool {
         if t.worktree_id != app.active_worktree_id {
             if find_worktree_idx(app, t.worktree_id) < 0 { return false; }
             switch_active_worktree(app, t.worktree_id, now_ms, true);
+            if app.active_worktree_id!=t.worktree_id { return false; }
         }
         app.top_view = TopView.Workspace;
         if t.kind == PaneKind.Browser {
@@ -1139,7 +1140,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         return terminal_control(app,act,now_ms);
     }
 
-    if app.diff_annotating_line>=0 && trim_slice(ed_note.text).len>0 &&
+    if review_draft_pending(app) &&
        ((act>=ACT_DIFF_STAGE_BASE && act<ACT_DIFF_NOTE_SEND_BASE) || act==ACT_GIT_STAGE_ALL || act==ACT_GIT_COMMIT) {
         show_toast(app,tr(app.zh_locale,"请先保存或取消当前批注","Save or cancel the current note first"),false,now_ms);
         return true;
@@ -1394,6 +1395,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         let wt_id = act - ACT_SELECT_WT_BASE;
         if find_worktree_idx(app,wt_id)<0 { return false; }
         switch_active_worktree(app, wt_id, now_ms, true);
+        if app.active_worktree_id!=wt_id { return false; }
         app.top_view = TopView.Workspace;
         return true;
     }
@@ -1420,6 +1422,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
             if s.worktree_id != app.active_worktree_id {
                 if find_worktree_idx(app,s.worktree_id)<0 { return false; }
                 switch_active_worktree(app, s.worktree_id, now_ms, true);
+                if app.active_worktree_id!=s.worktree_id { return false; }
             }
             let _=mark_chat_read(app,idx);
             app.top_view = TopView.Workspace;

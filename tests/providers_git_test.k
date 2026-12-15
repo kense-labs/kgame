@@ -342,6 +342,59 @@ fn test_model_restore(store:const u8[:]) {
     kwrok::out_line("PASS model persistence and independent thread ownership");
 }
 
+fn test_commit_drafts(app:kwrok::AppState&,repo:const u8[:]) {
+    let primary=app.active_worktree_id;
+    let first="primary-only 草稿";
+    let second="branch-only 提交";
+    assert_true(kwrok::ed_commit.insert_text(first) && kwrok::ed_commit.select_range(6,2),"primary commit draft");
+    kwrok::switch_active_worktree(app,primary,0,false);
+    assert_true(kwrok::ed_commit.undo() && kwrok::ed_commit.redo() &&
+        kwrok::ed_commit.select_range(6,2),"same worktree lost commit history");
+    let wt_id=kwrok::git_create_worktree_real(app,0,"feat-wt-test","",0,0);
+    assert_true(wt_id>0 && app.worktrees.len==2 && app.active_worktree_id==wt_id,"git_create_worktree_real failed");
+    assert_true(kwrok::ed_commit.text.len==0 && !kwrok::ed_commit.undo() && !kwrok::ed_commit.redo(),"new tree inherited commit text or history");
+    assert_true(kwrok::ed_commit.insert_text(second) && kwrok::ed_commit.select_range(1,5),"branch commit draft");
+    assert_true(!kwrok::git_remove_worktree_real(app,wt_id,0),"removed tree with live commit draft");
+    assert_true(kwrok::ed_commit.compose("预编辑") && kwrok::handle_action(app,kwrok::ACT_WT_BACK,0) &&
+        app.active_worktree_id==primary && !kwrok::ed_commit.composing && kwrok::ed_commit.text==first &&
+        kwrok::ed_commit.selection.anchor==6 && kwrok::ed_commit.selection.cursor==2 &&
+        !kwrok::ed_commit.undo(),"commit draft or selection crossed worktrees");
+    assert_true(!kwrok::git_remove_worktree_real(app,wt_id,0),"removed tree with parked commit draft");
+    let state=kwrok::serialize_state_json(app);
+    assert_true(!kwrok::str_contains_ci(state,"primary-only") && !kwrok::str_contains_ci(state,"branch-only"),"commit draft persisted in workspace state");
+    assert_true(kwrok::handle_action(app,kwrok::ACT_WT_FORWARD,0) && app.active_worktree_id==wt_id &&
+        kwrok::ed_commit.text==second && kwrok::ed_commit.selection.anchor==1 &&
+        kwrok::ed_commit.selection.cursor==5 && !kwrok::ed_commit.redo(),"branch draft did not restore");
+
+    let dir=str(kwrok::active_worktree_dir(app));
+    assert_true(write_file(str(dir,"/branch-only.txt"),"branch edit\n"),"branch edit");
+    kwrok::git_refresh_changes(app,dir);
+    assert_true(app.diff_files.len==1,"branch change missing");
+    kwrok::git_stage_toggle_file(app,dir,0,0);
+    app.apps_panel_open=true;
+    app.apps_tab=kwrok::AppsTab.Changes;
+    assert_true(kwrok::handle_action(app,kwrok::ACT_GIT_COMMIT,0) && kwrok::ed_commit.text.len==0,"branch commit failed");
+    app.apps_panel_open=false;
+    var out:u8[>..]=[]; var err:u8[>..]=[];
+    assert_true(kwrok::run_cmd_sync(["/usr/bin/git","log","-1","--format=%s"],dir,out,err)==0 &&
+        kwrok::trim_slice(out)==second,"wrong branch commit message");
+    assert_true(kwrok::run_cmd_sync(["/usr/bin/git","log","-1","--format=%s"],repo,out,err)==0 &&
+        kwrok::trim_slice(out)=="update greeting","branch commit changed primary history");
+    kwrok::switch_active_worktree(app,primary,0,false);
+    assert_true(kwrok::ed_commit.text==first,"branch commit cleared primary draft");
+    kwrok::switch_active_worktree(app,wt_id,0,false);
+    assert_true(kwrok::ed_commit.text.len==0,"committed draft returned");
+    kwrok::editor_set(kwrok::ED_COMMIT,"clear me");
+    kwrok::switch_active_worktree(app,primary,0,false);
+    kwrok::switch_active_worktree(app,wt_id,0,false);
+    kwrok::editor_set(kwrok::ED_COMMIT,"");
+    assert_true(kwrok::git_remove_worktree_real(app,wt_id,0) && app.worktrees.len==1 &&
+        app.active_worktree_id==primary && kwrok::ed_commit.text==first,"cleared draft blocked removal or fallback lost its draft");
+    for tab in app.tabs { assert_true(tab.worktree_id!=wt_id,"stale tab"); }
+    kwrok::editor_set(kwrok::ED_COMMIT,"");
+    kwrok::out_line("PASS in-memory worktree commit drafts, selection, history, commit ownership and removal");
+}
+
 fn main() {
     test_local_context();
     let argv=args();
@@ -394,9 +447,11 @@ fn main() {
     let _ = make_dir(kar_tmp);
     var app = kwrok::AppState { .. };
     kwrok::init_editors();
+    kwrok::editor_set(kwrok::ED_COMMIT,"unbound draft");
     app.kar_store_dir = app.put_txt(kar_tmp);
     let pid = kwrok::add_or_activate_project(app, repo, 0, false);
     assert_true(pid > 0 && app.worktrees.len == 1, "add_or_activate_project failed");
+    assert_true(kwrok::ed_commit.text.len==0,"initial workspace inherited an unbound draft");
 
     test_review(repo,kar_tmp);
     // Modify via real Code Editor save_active_code_file!
@@ -432,13 +487,7 @@ fn main() {
     assert_true(kwrok::git_commit_staged(app, repo, "update greeting", 0), "git_commit_staged failed");
     assert_true(app.diff_files.len == 0, "working tree must be clean after commit");
 
-    // Create & remove real isolated Git worktree
-    let wt_id = kwrok::git_create_worktree_real(app, 0, "feat-wt-test", "", 0, 0);
-    assert_true(wt_id > 0 && app.worktrees.len == 2, "git_create_worktree_real failed");
-    assert_true(kwrok::git_remove_worktree_real(app, wt_id, 0), "git_remove_worktree_real failed");
-    assert_true(app.worktrees.len == 1, "worktree count must return to 1");
-
-    for tab in app.tabs { assert_true(tab.worktree_id != wt_id,"stale tab"); }
+    test_commit_drafts(app,repo);
     assert_true(kwrok::run_cmd_sync(["/usr/bin/git","branch","Review/已有","HEAD~1"],repo,out,err,2000)==0,"existing branch");
     app.create_from_tab = kwrok::CreateFromTab.Branch;
     let from_branch = kwrok::git_create_worktree_real(app,0,"Review/已有","",0,0);

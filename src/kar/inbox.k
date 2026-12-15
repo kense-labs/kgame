@@ -118,6 +118,7 @@ fn inbox_jump_to(app: AppState&, session_id: i64, now_ms: i64) -> bool {
     let wt_id = app.sessions[si].worktree_id;
     if wt_id != app.active_worktree_id {
         switch_active_worktree(app, wt_id, now_ms, true);
+        if app.active_worktree_id!=wt_id { return false; }
     }
     app.top_view = TopView.Workspace;
     app.sessions[si].unread = false;

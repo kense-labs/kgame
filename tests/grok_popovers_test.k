@@ -187,6 +187,18 @@ fn main() {
     let _=kwrok::grok_pop_tick(app,949);
     check(kwrok::workspace_rows.len==4 && kwrok::workspace_rows[0]==kwrok::ACT_GROK_WT_SELECT_BASE+11,"worktree search");
     check(!kwrok::ui_action(app,kwrok::ACT_GROK_WT_SELECT_BASE+10,951),"accepted hidden worktree");
+    kwrok::editor_set(kwrok::ED_SEARCH,"no-worktree-matches-this");
+    let _=kwrok::grok_pop_tick(app,953);
+    mount(app,tree,els,state,scene,book);
+    check(els.element_action(tree,9782)==kwrok::ACT_GROK_CLEAR &&
+        kwrok::ui_action(app,kwrok::ACT_GROK_CLEAR,954),"missing clear workspace search button");
+    let _=kwrok::grok_pop_tick(app,956);
+    mount(app,tree,els,state,scene,book);
+    check(kwrok::grok_pop.kind==kwrok::GROK_POP_PROJECT && kwrok::ed_search.text.len==0 &&
+        app.active_editor_id==kwrok::ED_SEARCH && kwrok::workspace_rows.len>=2 &&
+        kwrok::workspace_row_index(kwrok::ACT_GROK_WT_SELECT_BASE+10)>=0 &&
+        kwrok::workspace_row_index(kwrok::ACT_GROK_WT_SELECT_BASE+11)>=0 &&
+        kwrok::ed_composer.text=="untouched","clearing search lost picker, choices, focus or draft");
     kwrok::close_popovers(app);
     check(app.active_editor_id==kwrok::ED_COMPOSER && kwrok::ed_composer.text=="untouched","lost editor after search");
 

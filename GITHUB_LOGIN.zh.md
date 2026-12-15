@@ -14,9 +14,13 @@
 
 「保存」只在本机检查格式并创建 `~/.kwrok/github_client_id`，不会发起授权。回到登录框后，选择「在浏览器中登录」。如需更换应用，修改该文件中的单行 ID，或在启动 Kwork 的进程中设置 `KWORK_GITHUB_CLIENT_ID`。环境变量优先，重新打开登录弹窗即生效。
 
+本机文件为空或 ID 格式有误时，可通过「设置浏览器登录」重新填写并保存。如果设置期间另一个窗口已修改文件，重新打开弹窗再检查。环境变量中的 ID 格式有误时，请先修正或移除该变量并重启 Kwork。
+
 浏览器授权申请 `read:user` 和 `user:email`。Kwork 通过 [GitHub 用户接口](https://docs.github.com/en/rest/users/users#get-the-authenticated-user) 验证身份。无权读取私有邮箱时仍可登录。
 
 ## 资料和退出
+
+如果你已从钥匙串删除当前登录项，Kwork 会在下次启动时清理对应的失效引用，之后可重新登录。钥匙串锁定或访问被拒绝时，Kwork 会保留原记录。
 
 新登录的令牌存入 macOS 钥匙串的 `Kwork GitHub` 项。`~/.kwrok/github_auth.json` 仅保存资料、有效期与钥匙串引用，权限为 `0600`。如果无法保存，当前会话仍可使用，退出应用后需重新登录。
 

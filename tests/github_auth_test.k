@@ -82,6 +82,47 @@ fn exercise_client_setup(app: kwrok::AppState&, tree: kgpui::Tree&) {
         kwrok::str_eq(app.txt(app.github_client_id), fixture_client) && app.github_job.pid < 0, "offline reopen from disk");
 }
 
+fn exercise_client_repair(app: kwrok::AppState&) {
+    let file = str(kwrok::config_dir_path(), "/github_client_id");
+    let wrong = "ghp_not_a_client_id";
+    check(write_file_atomic(file, wrong), "invalid local client fixture");
+    kwrok::github_read_client(app);
+    check(app.github_client_id.len == 0, "a token-shaped value is never a public client");
+    app.github_client_id = app.put_txt("bad_id");
+    check(!kwrok::github_request(app, kwrok::GitHubStage.Device, 410) && app.github_job.pid < 0,
+        "a malformed in-memory client cannot start a request");
+    kwrok::github_read_client(app);
+    check(kwrok::handle_action(app, kwrok::ACT_GH_SETUP_CLIENT, 411) && app.github_job.client_repair &&
+        kwrok::ed_github_token.text.len == 0, "repair without displaying the invalid value");
+    kwrok::editor_set(kwrok::ED_GITHUB_TOKEN, fixture_client);
+    check(write_file_atomic(file, "changed"), "concurrent edit");
+    check(kwrok::handle_action(app, kwrok::ACT_GH_SAVE_CLIENT, 412) && app.github_job.client_setup &&
+        app.github_account.error.len > 0, "reject changed invalid configuration");
+    var raw: u8[>..] = [];
+    check(read_file(file, raw) && raw == "changed", "concurrent edit preserved");
+    check(kwrok::handle_action(app, kwrok::ACT_GH_BACK, 413) &&
+        kwrok::handle_action(app, kwrok::ACT_GH_SETUP_CLIENT, 414) && app.github_job.client_repair, "reopen repair");
+    let other = "0123456789abcdeffedc";
+    check(write_file_atomic(file, other), "another window configured a valid client");
+    kwrok::editor_set(kwrok::ED_GITHUB_TOKEN, fixture_client);
+    check(kwrok::handle_action(app, kwrok::ACT_GH_SAVE_CLIENT, 415) && app.github_job.client_setup &&
+        kwrok::handle_action(app, kwrok::ACT_GH_BACK, 416) && app.txt(app.github_client_id) == other,
+        "do not overwrite a new valid configuration");
+    check(setenv("KWORK_GITHUB_CLIENT_ID", wrong), "invalid environment client");
+    kwrok::github_read_client(app);
+    check(app.github_client_id.len == 0 && kwrok::handle_action(app, kwrok::ACT_GH_SETUP_CLIENT, 417) &&
+        !app.github_job.client_setup && kwrok::str_contains_ci(app.txt(app.github_account.error), "KWORK_GITHUB_CLIENT_ID") &&
+        !kwrok::str_contains_ci(app.txt(app.github_account.error), wrong), "explain invalid override without disclosing it");
+    let _ = unsetenv("KWORK_GITHUB_CLIENT_ID");
+    check(write_file_atomic(file, ""), "empty local client fixture");
+    kwrok::github_read_client(app);
+    check(kwrok::handle_action(app, kwrok::ACT_GH_SETUP_CLIENT, 418) && app.github_job.client_repair, "repair empty client");
+    kwrok::editor_set(kwrok::ED_GITHUB_TOKEN, fixture_client);
+    check(kwrok::handle_action(app, kwrok::ACT_GH_SAVE_CLIENT, 419) && !app.github_job.client_setup &&
+        !app.github_job.client_repair && app.github_job.pid < 0 && app.txt(app.github_client_id) == fixture_client &&
+        stat_mode(file, false) == 384, "repair local client atomically and stay offline");
+}
+
 // Interpose only the final SecItem calls. The production code still loads
 // Security.framework, builds real NSDictionary queries and decodes NSData.
 // No test may read or modify the user's macOS Keychain.
@@ -89,6 +130,7 @@ var saved_key: u64 = 0;
 var saved_data: u64 = 0;
 var reject_save = false;
 var reject_remove = false;
+var read_error: i32 = 0;
 fn sec_attr(query: u64, name: const u8[:]) -> u64 {
     macos::call(query, "objectForKey:", kwrok::github_sec_symbol(name))
 }
@@ -104,6 +146,7 @@ export raw "github_mock_add" fn mock_add(query: u64, result: u64) -> i32 {
     0
 }
 export raw "github_mock_read" fn mock_read(query: u64, result: u64) -> i32 {
+    if read_error != 0 { return read_error; }
     if !sec_match(query) || sec_attr(query, "kSecReturnData") == 0 || result == 0 { return -25300; }
     ffi::store_u64(result, macos::get(saved_data, "retain"));
     0
@@ -116,6 +159,21 @@ export raw "github_mock_delete" fn mock_delete(query: u64) -> i32 {
     saved_key = 0;
     saved_data = 0;
     0
+}
+
+fn exercise_missing_key() {
+    let path = kwrok::github_auth_path();
+    let old = "{\"version\":2,\"login\":\"former\",\"keychain_id\":\"missing-item\"}";
+    let newer = "{\"version\":2,\"login\":\"latest\",\"keychain_id\":\"another-item\"}";
+    check(saved_key == 0 && saved_data == 0 && stat_kind(path, false) == 0, "no existing account");
+    check(write_file_atomic(path, newer) && chmod(path, 384), "concurrent account metadata");
+    kwrok::github_drop_missing_reference(path, old);
+    var raw: u8[>..] = [];
+    check(read_file(path, raw) && raw == newer, "a newer session survives stale cleanup");
+    var stale = kwrok::AppState { .. };
+    kwrok::load_github_auth(stale);
+    check(!stale.github_account.signed_in && stat_kind(path, false) == 0,
+        "a confirmed missing Keychain item no longer blocks saving the next login");
 }
 
 fn complete_login(app: kwrok::AppState&, now: i64) {
@@ -356,6 +414,7 @@ fn main() {
     }
     check(found_gh_field, "GitHub Token field exposed in semantics");
     exercise_client_setup(app, tree);
+    exercise_client_repair(app);
     kwrok::editor_set(kwrok::ED_GITHUB_TOKEN, "ghp_bad_token_000");
 
     // 3. Invalid token returns HTTP 401 -> clean error banner, stays signed out, nothing saved
@@ -400,6 +459,16 @@ fn main() {
           kwrok::str_eq(slug, "user/project"), "GitHub repository validation");
 
     // 5. Cold reload into fresh AppState (zero network!) restores profile + forge token
+    for code in [-25308, -25293] {
+        read_error = code as i32;
+        var unavailable = kwrok::AppState { .. };
+        kwrok::load_github_auth(unavailable);
+        var untouched: u8[>..] = [];
+        check(!unavailable.github_account.signed_in && saved_key != 0 && saved_data != 0 &&
+            read_file(kwrok::github_auth_path(), untouched) && untouched == meta,
+            "locked or denied Keychain access must preserve session metadata");
+    }
+    read_error = 0;
     var cold = kwrok::AppState { .. };
     kwrok::load_github_auth(cold);
     check(cold.github_account.signed_in, "cold reload signed_in");
@@ -493,6 +562,10 @@ fn main() {
         }
     }
     check(focused_device, "browser button focus indicator");
+    state.focus = app.github_job.focus_node;
+    check(els.describe_elements(tree,state,sem) && sem.reported_focus()>0 &&
+        els.element_action(tree,sem.reported_focus())==kwrok::ACT_GH_DEVICE,
+        "GitHub keyboard focus and accessibility focus diverged");
     check(kwrok::handle_shortcuts_and_events(app, host, tree, [ret], false, 1201), "Enter starts device login from saved client");
     complete_login(app, 1210);
     check(app.github_job.stage == kwrok::GitHubStage.Poll && kwrok::str_eq(app.txt(app.github_job.user_code), "KWRK-ABCD"),
@@ -546,6 +619,7 @@ fn main() {
           app.github_pending_token.len == 0 && !app.github_login_open && kwrok::ed_github_token.text.len == 0 &&
           !kwrok::poll_github_login(app, 931050), "Escape cancels a pending request and clears the field");
 
+    exercise_missing_key();
     check(setenv("GITHUB_TOKEN", "ghp_test_local"), "set fixture environment token");
     check(kwrok::handle_action(app, kwrok::ACT_GH_IMPORT_LOCAL, 932000), "local token import");
     complete_login(app, 932010);

@@ -111,6 +111,8 @@ fn main() {
     check(gfx::frame() && host.route_frame(tree, [], [down_ev]), "press route_frame");
     check(host.state.capture == new_chat_id, "button capture on pointer down");
     render_pass(host, tree, els, scene, images, book, app, 120);
+    render_pass(host, tree, els, scene, images, book, app, 130);
+    check(app.motion.press_val>0 && app.motion.press_val<1, "press skipped interpolation");
     render_pass(host, tree, els, scene, images, book, app, 175);
     var found_scaled = false;
     for rec in els.records {
@@ -130,6 +132,12 @@ fn main() {
         }
     }
     app.reduced_motion=false;
+    // The reduced-motion check cleared the transform. The pointer is still
+    // captured, so build it back up before testing an ordinary release.
+    render_pass(host, tree, els, scene, images, book, app, 176);
+    render_pass(host, tree, els, scene, images, book, app, 205);
+    let held=app.motion.press_val;
+    check(held>0 && app.motion.press_down,"capture did not reengage after motion was restored");
     let up_ev = gfx::Event { kind: gfx::EVENT_MOUSE_BUTTON, down: false, button: gfx::MOUSE_LEFT, clicks: 1, x: nc_rect.x + 20, y: nc_rect.y + 15, .. };
     check(gfx::frame() && host.route_frame(tree, [], [up_ev]), "release route_frame");
     for id in host.actions {
@@ -137,12 +145,16 @@ fn main() {
         if act > 0 { let _ = kwrok::ui_action(app, act, 210); }
     }
     render_pass(host, tree, els, scene, images, book, app, 210);
+    render_pass(host, tree, els, scene, images, book, app, 219);
+    check(!app.motion.press_down && app.motion.press_val>0 && app.motion.press_val<held,
+        "release did not interpolate from the pressed state");
     // 3. Blank untouched chat does NOT spam duplicate empty Chat #2!
     check(app.sessions.len == 1, "clicking New chat on blank untouched chat must not create duplicate session");
     kwrok::editor_set(kwrok::ED_COMPOSER, "draft message");
     check(kwrok::handle_action(app, kwrok::ACT_NEW_KAR_SESSION, 220) && app.sessions.len == 2, "New chat with draft text creates a fresh session");
 
     render_pass(host, tree, els, scene, images, book, app, 285);
+    check(app.motion.press_id==0 && app.motion.press_val==0,"release did not settle");
     for rec in els.records {
         if rec.element.id == new_chat_id {
             check(abs(rec.element.visual_scale - 1.0) < 0.002, "released button returns to visual_scale 1.0");

@@ -11,7 +11,10 @@ enum GitHubStage { Idle, Cli, Keychain, Device, Poll, Profile, Emails }
 struct GitHubJob {
     stage: GitHubStage = GitHubStage.Idle,
     client_setup: bool = false,
+    client_repair: bool = false,
+    client_revision: u64 = 0,
     button_focus: i64 = 0,
+    focus_node: i64 = 0,
     pid: i64 = -1,
     deadline: i64,
     stdout_done: bool,
@@ -38,7 +41,13 @@ fn github_public_client_id(id: const u8[:]) -> bool {
     true
 }
 
-fn github_store_client(id: const u8[:]) -> bool {
+fn github_client_file(path: const u8[:], client: u8[>..]&) -> bool {
+    if stat_kind(path, false) != 1 { return false; }
+    let size = stat_size(path, false);
+    size >= 0 && size <= 128 && read_file(path, client) && client.len == size
+}
+
+fn github_store_client(id: const u8[:], repair: bool = false, revision: u64 = 0) -> bool {
     if !github_public_client_id(id) { return false; }
     var override: u8[>..] = [];
     if env("KWORK_GITHUB_CLIENT_ID", override) && override.len > 0 { return false; }
@@ -46,7 +55,14 @@ fn github_store_client(id: const u8[:]) -> bool {
     let lock = kar_lock_reserved_turn(path_dirname(path));
     if lock < 0 { return false; }
     defer kar_unlock_fd(lock);
-    if stat_kind(path, false) != 0 { return false; }
+    if repair {
+        // Repair only the invalid configuration the user agreed to replace.
+        // A new or valid value written by another window always wins.
+        var current: u8[>..] = [];
+        defer github_wipe(current);
+        if !github_client_file(path, current) || github_public_client_id(trim_slice(current)) ||
+           hash(current) != revision { return false; }
+    } else if stat_kind(path, false) != 0 { return false; }
     let tmp = str(path, ".", random_seed());
     defer { let _ = delete_file(tmp); }
     write_file_atomic(tmp, str(id, "\n")) && chmod(tmp, 384) && rename_file(tmp, path)
@@ -54,12 +70,13 @@ fn github_store_client(id: const u8[:]) -> bool {
 
 fn github_read_client(app: AppState&) {
     var client: u8[>..] = [];
+    defer github_wipe(client);
     if !env("KWORK_GITHUB_CLIENT_ID", client) || client.len == 0 {
         let path = str(config_dir_path(), "/github_client_id");
-        if stat_kind(path, false) == 1 && stat_size(path, false) <= 128 { let _ = read_file(path, client); }
+        if !github_client_file(path, client) { app.github_client_id = arena_empty(); return; }
     }
     let id = trim_slice(client);
-    app.github_client_id = if kar_valid_id(id) { app.put_txt(id) } else { arena_empty() };
+    app.github_client_id = if github_public_client_id(id) { app.put_txt(id) } else { arena_empty() };
 }
 
 fn github_wipe(buf: u8[>..]&) {
@@ -122,7 +139,7 @@ fn github_request(app: AppState&, stage: GitHubStage, now: i64) -> bool {
     cfg.append("header = \"User-Agent: Kwork-Kar/0.3.0\"\nheader = \"Accept: application/json\"\n");
     if oauth {
         let client = app.txt(app.github_client_id);
-        if !kar_valid_id(client) { return false; }
+        if !github_public_client_id(client) { return false; }
         cfg.append("data-urlencode = \"client_id="); cfg.append(client); cfg.append("\"\n");
         if stage == GitHubStage.Device {
             cfg.append("data-urlencode = \"scope=read:user user:email\"\n");

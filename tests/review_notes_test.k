@@ -206,6 +206,32 @@ fn test_threads() {
     kwrok::out_line("PASS reply/edit/cancel, versioned deletion, resolve/reopen, private and stale batch rejection");
 }
 
+fn test_draft_navigation() {
+    var app=kwrok::AppState {..};
+    fake_files(app);
+    app.projects.push(kwrok::ProjectInfo {id:10,is_git:true,..});
+    app.worktrees.push(kwrok::WorktreeInfo {id:21,project_id:10,..});
+    app.wt_back.push(21);
+    check(kwrok::start_review_note(app,app.diff_lines[2]),"start draft before navigation");
+    kwrok::editor_set(kwrok::ED_NOTE,"未完成的批注");
+    let token=app.review.draft_token;
+    let row=app.diff_annotating_line;
+    let total=app.diff_lines.len;
+    let _=act(app,kwrok::ACT_SELECT_WT_BASE+20);
+    let _=act(app,kwrok::ACT_SELECT_WT_BASE+21);
+    let _=act(app,kwrok::ACT_SELECT_SESS_BASE+52);
+    check(!kwrok::step_worktree_history(app,false,450) && app.wt_back.len==1 &&
+        app.wt_forward.len==0,"pending note consumed worktree history");
+    kwrok::git_refresh_changes(app,"");
+    check(app.active_worktree_id==20 && app.diff_annotating_line==row &&
+        app.review.draft_token==token && app.diff_lines.len==total && app.refresh_git_at>0 &&
+        kwrok::ed_note.text=="未完成的批注","navigation or refresh erased a pending review note");
+    check(act(app,kwrok::review_draft_action(app,true)) && app.diff_notes.len==1 &&
+        app.diff_notes[0].owner==20 && app.txt(app.diff_notes[0].body)=="未完成的批注" &&
+        !kwrok::review_draft_pending(app),"note did not save to its original worktree");
+    kwrok::out_line("PASS review draft keeps its patch, worktree, history and editor through navigation and refresh");
+}
+
 fn test_relocation() {
     var app=kwrok::AppState {..};
     fake_files(app);
@@ -344,6 +370,7 @@ fn main() {
     kwrok::live_font_scale=2;
     test_selection();
     test_threads();
+    test_draft_navigation();
     test_relocation();
     test_git();
     test_persist();

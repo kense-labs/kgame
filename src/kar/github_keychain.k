@@ -45,6 +45,12 @@ fn github_sec_set(query: u64, name: const u8[:], value: u64) -> bool {
 
 enum GitHubSecretOp { Add, Read, Delete }
 fn github_secret(op: GitHubSecretOp, account: const u8[:], token: u8[>..]&) -> bool {
+    var missing = false;
+    github_secret_result(op, account, token, missing)
+}
+
+fn github_secret_result(op: GitHubSecretOp, account: const u8[:], token: u8[>..]&, missing: bool&) -> bool {
+    missing = false;
     if !kar_valid_id(account) || !github_load_security() { return false; }
     let pool = macos::pool_push(macos::system.push);
     defer macos::pool_pop(macos::system.pop, pool);
@@ -64,7 +70,9 @@ fn github_secret(op: GitHubSecretOp, account: const u8[:], token: u8[>..]&) -> b
     token.clear();
     if !github_sec_set(query, "kSecReturnData", macos::call(macos::cls("NSNumber"), "numberWithBool:", 1)) { return false; }
     var data: u64 = 0;
-    if github_sec_read(github_security.read, query, data) != 0 || data == 0 { return false; }
+    let status = github_sec_read(github_security.read, query, data);
+    missing = status == -25300; // errSecItemNotFound, distinct from a locked Keychain or denied access
+    if status != 0 || data == 0 { return false; }
     defer macos::notify0(macos::system.msg, data, macos::selector("release"));
     let n = macos::get(data, "length");
     n > 0 && n <= 512 && ffi::bytes(macos::get(data, "bytes"), n as i64, token)
@@ -166,6 +174,18 @@ fn save_github_auth(app: AppState&) -> bool {
     true
 }
 
+// A Keychain prompt can outlive a sign-in in a second window. Compare the
+// complete v2 record under the same directory lock used for saving sessions.
+fn github_drop_missing_reference(path: const u8[:], original: const u8[:]) {
+    let lock = kar_lock_reserved_turn(path_dirname(path));
+    if lock < 0 { return; }
+    defer kar_unlock_fd(lock);
+    if stat_kind(path, false) != 1 || stat_size(path, false) != original.len || (stat_mode(path, false) & 63) != 0 { return; }
+    var current: u8[>..] = [];
+    defer github_wipe(current);
+    if read_file(path, current) && str_eq(current, original) { let _ = delete_file(path); }
+}
+
 fn load_github_auth(app: AppState&) {
     let path = github_auth_path();
     if stat_kind(path, false) != 1 || stat_size(path, false) > 65536 || (stat_mode(path, false) & 63) != 0 { return; }
@@ -181,8 +201,13 @@ fn load_github_auth(app: AppState&) {
     let key = if version == 2 { kar_json_field(root, "keychain_id") } else { str("") };
     let expires, has_expiry = json::as_i64(json::member(root, "expires_at"));
     var tok: u8[>..] = [];
+    defer github_wipe(tok);
     if version == 2 {
-        if !github_secret(GitHubSecretOp.Read, key, tok) { return; }
+        var missing = false;
+        if !github_secret_result(GitHubSecretOp.Read, key, tok, missing) {
+            if missing { github_drop_missing_reference(path, raw); }
+            return;
+        }
     } else {
         // Migrate only the prior, owner-only format. Never fall back to
         // a plaintext token on a failed read of the current format.

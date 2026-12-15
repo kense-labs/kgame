@@ -32,6 +32,9 @@ struct ProjectInfo {
 
 struct WorktreeInfo {
     panes: PaneMemory = PaneMemory { .. },
+    // In-memory only. The active tree edits its live copy in ed_commit.
+    commit_draft: Span = Span { 0, 0 },
+    commit_cursor: kgpui::Selection = kgpui::Selection { 0, 0 },
     id: i64,
     project_id: i64,
     name: Span,

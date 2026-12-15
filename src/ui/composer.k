@@ -57,7 +57,8 @@ fn build_composer(ui:kgpui::Elements&,root:i64,app:AppState&,th:Theme,group:i64,
         else if debug { tr(zh,"描述问题、报错或复现步骤","Describe the issue, error or steps to reproduce") }
         else if plan { tr(zh,"规划更改","Plan changes") } else if !entry { tr(zh,"发送后续消息","Send a follow-up") }
         else if compact { tr(zh,"描述你的任务","Describe a task") }
-        else { tr(zh,"规划、构建，输入 / 使用技能，输入 @ 添加上下文","Plan, build, / for skills, @ for context") };
+        // Quarter-em spaces keep the inline shortcuts aligned within the CJK hint.
+        else { tr(zh,"规划、构建，输入 / 使用技能，输入 @ 添加上下文","Plan, build, / for skills, @ for context") };
     let _=ui.container(root,kgpui::div(uid()).flex_col().items_center().w_full().min_w(0).px(inset).pt(6)
         .pb(if welcome { 0 } else if !entry { 4.0+settling } else { 16.0+settling }).flex_shrink_0()) { u,wrap =>
         if call || (focused && talk_exit.owner==sid && talk_exit.owner>=0) { talk_panel(u,wrap,app,th,w,welcome); }

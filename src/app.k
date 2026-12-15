@@ -1940,6 +1940,7 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
             (!slash_menu.open || slash_menu.motion.value>=0.99) &&
             (!composer_menu.open || composer_menu.motion.value>=0.99) && (!talk.settings || talk.options.value>=0.99)) || ax_host.root==0) {
             if live_app.active_editor_id > 0 { live_host.state.focus = 9200 + live_app.active_editor_id; }
+            else if live_app.github_login_open { live_host.state.focus = live_app.github_job.focus_node; }
             if live_ui_els.describe_elements(live_tree, live_host.state, ax_sem) {
                 let viewport=kgpui::Rect { 0, 0, live_app.viewport_w, live_app.viewport_h };
                 let session=active_session_id(live_app);

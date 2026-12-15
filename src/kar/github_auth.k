@@ -120,6 +120,8 @@ fn github_clear_account(app: AppState&) -> bool {
 
 fn github_reset_field(app: AppState&, setup: bool) {
     app.github_job.client_setup = setup;
+    app.github_job.client_repair = false;
+    app.github_job.client_revision = 0;
     app.github_job.button_focus = 0;
     app.github_account.error = arena_empty();
     app.text_drag.id = ED_NONE;
@@ -198,7 +200,7 @@ fn github_auth_dispatch(app: AppState&, act: i64, now: i64) -> bool {
         let id = trim_slice(ed_github_token.text);
         if !github_public_client_id(id) {
             app.github_account.error = app.put_txt(tr(zh, "请填写 20 位 OAuth App Client ID，勿粘贴密钥或令牌。", "Enter a 20-character OAuth App Client ID, never a secret or token."));
-        } else if !github_store_client(id) {
+        } else if !github_store_client(id, app.github_job.client_repair, app.github_job.client_revision) {
             app.github_account.error = app.put_txt(tr(zh, "无法保存，请检查已有配置或目录权限。", "Could not save. Check existing settings and folder permissions."));
         } else {
             github_reset_field(app, false);
@@ -221,7 +223,28 @@ fn github_auth_dispatch(app: AppState&, act: i64, now: i64) -> bool {
     }
     if !app.github_login_open { return false; }
     if act == ACT_GH_SETUP_CLIENT && app.github_client_id.len == 0 {
+        var previous: u8[>..] = [];
+        defer github_wipe(previous);
+        if env("KWORK_GITHUB_CLIENT_ID", previous) && previous.len > 0 {
+            app.github_account.error = app.put_txt(tr(zh, "请更正或移除 KWORK_GITHUB_CLIENT_ID 后重启。", "Fix or unset KWORK_GITHUB_CLIENT_ID and restart."));
+            return true;
+        }
+        let path = str(config_dir_path(), "/github_client_id");
+        let repair = stat_kind(path, false) != 0;
+        if repair {
+            if !github_client_file(path, previous) {
+                app.github_account.error = app.put_txt(tr(zh, "无法安全读取 github_client_id，请检查该文件。", "Check the unreadable or unsupported github_client_id file."));
+                return true;
+            }
+            if github_public_client_id(trim_slice(previous)) {
+                github_reset_field(app, false);
+                github_read_client(app);
+                return true;
+            }
+        }
         github_reset_field(app, true);
+        app.github_job.client_repair = repair;
+        if repair { app.github_job.client_revision = hash(previous); }
         return true;
     }
     if act == ACT_GH_CREATE_TOKEN {

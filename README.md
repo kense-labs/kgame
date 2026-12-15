@@ -86,7 +86,9 @@ Files uses natural sorting and watches the active worktree root, expanded direct
 
 ## Review changes
 
-After a reply, the chat shows changes in your current worktree, including your own edits. Click a filename to open its diff, or **Review** to see all changes. The card previews up to four files and switches to a summary in small panes. Save or cancel any note in progress before changing files.
+After a reply, the chat shows changes in your current worktree, including your own edits. Click a filename to open its diff, or **Review** to see all changes. The card previews up to four files and switches to a summary in small panes. Save or cancel a pending review note before changing files or worktrees. Git refresh waits while you type.
+
+Each worktree keeps its own commit message and selection until Kwork closes. Commit or clear the message before removing its worktree.
 
 Click the diff icon beside **Changes** or choose **View all** from a file diff. Staged and working-tree edits to the same path appear separately. Click a header to fold it, a filename to open the working copy, the expand icon for a single-file diff, or the globe to preview saved HTML in a right split.
 

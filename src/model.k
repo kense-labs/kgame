@@ -45,6 +45,7 @@ struct WorktreeInfo {
     // In-memory only. The active tree edits its live copy in ed_commit.
     commit_draft: Span = Span { 0, 0 },
     commit_cursor: kgpui::Selection = kgpui::Selection { 0, 0 },
+    rules_draft:RulesDraft=RulesDraft {..},
     integration_path: Span = Span { 0, 0 },
     mcp_stamp: u64 = 0,
     id: i64,
@@ -461,6 +462,10 @@ root struct AppState {
     customize_rules_always: bool = true,
     customize_rules_worktree: i64 = -1,
     customize_rules_dirty: bool = false,
+    customize_rules_dir:Span=Span {0,0},
+    customize_rules_saved:i64= -1,
+    customize_rules_discard:i64= -1,
+    rules_bytes:u8[>..<]=[],
     flow:FlowState=FlowState {..},
     flow_filter:i64=0,
     flow_reveal:i64=0,

@@ -92,6 +92,71 @@ fn fixture_commands(app:kwrok::AppState&) {
     kwrok::editor_set(kwrok::ED_COMPOSER,"");
 }
 
+fn fixture_rules(home:const u8[:]) {
+    let a=str(home,"/rules-a");
+    let b=str(home,"/rules-b");
+    let folder_a=str(a,"/.kwrok");
+    let folder_b=str(b,"/.kwrok");
+    let path=str(folder_a,"/rules.md");
+    let first="保留草稿 A";
+    let second="a different draft";
+    let rules=kwrok::ACT_CUSTOMIZE_TAB_BASE+4;
+    let save=kwrok::ACT_CUSTOMIZE_SAVE_RULES;
+    let discard=kwrok::ACT_CUSTOMIZE_DISCARD_RULES;
+    let confirm=kwrok::ACT_CUSTOMIZE_CONFIRM_DISCARD;
+    check(make_dir(a) && make_dir(b),"isolated rules directories");
+    var app=kwrok::AppState {..};
+    app.worktrees.push(kwrok::WorktreeInfo {id:1,path:app.put_txt(a),..});
+    app.worktrees.push(kwrok::WorktreeInfo {id:2,path:app.put_txt(b),..});
+    app.sessions.push(kwrok::SessionInfo {id:11,worktree_id:1,..});
+    app.sessions.push(kwrok::SessionInfo {id:12,worktree_id:2,..});
+    kwrok::switch_active_worktree(app,1,1,false);
+    check(kwrok::handle_action(app,kwrok::ACT_NAV_CUSTOMIZE,2) && kwrok::handle_action(app,rules,3) &&
+          kwrok::ed_customize_rules.insert_text(first) && kwrok::ed_customize_rules.select_range(4,1) &&
+          kwrok::rules_pending(app,0),"unsaved rules are protected before repaint");
+    kwrok::switch_active_worktree(app,999,4,false);
+    check(kwrok::ed_customize_rules.text==first && app.customize_rules_worktree==1,
+          "failed switch keeps the active editor");
+    kwrok::switch_active_worktree(app,2,5,false);
+    check(!kwrok::handle_action(app,save,6) && kwrok::rules_pending(app,0) && !kwrok::rules_pending(app,1) &&
+          kwrok::handle_action(app,rules,7) && kwrok::ed_customize_rules.text.len==0 &&
+          !kwrok::ed_customize_rules.undo() && kwrok::ed_customize_rules.insert_text(second),
+          "late save and undo cannot transfer rules into another directory");
+    let state=kwrok::serialize_state_json(app);
+    check(!kwrok::str_contains_ci(state,first) && !kwrok::str_contains_ci(state,second) &&
+          stat_kind(folder_a,false)==0 && stat_kind(folder_b,false)==0,"neither parked nor active rules are persisted");
+    kwrok::switch_active_worktree(app,1,8,false);
+    check(kwrok::handle_action(app,rules,9) && kwrok::ed_customize_rules.text==first &&
+          kwrok::ed_customize_rules.selection.anchor==4 && kwrok::ed_customize_rules.selection.cursor==1 &&
+          !kwrok::ed_customize_rules.undo() && app.customize_rules_dirty && app.rules_bytes.len==second.len &&
+          app.worktrees[1].rules_draft.text.start==0,"restore selection and reclaim only the restored draft");
+    var bytes:u8[>..]=[];
+    check(kwrok::handle_action(app,save,10) && !kwrok::rules_pending(app,0) && read_file(path,bytes) &&
+          kwrok::str_eq(bytes,first) && stat_kind(folder_b,false)==0,"save targets only the owning tree");
+    kwrok::editor_set(kwrok::ED_CUSTOMIZE_RULES,"");
+    kwrok::switch_active_worktree(app,2,11,false);
+    check(kwrok::handle_action(app,rules,12) && kwrok::ed_customize_rules.text==second &&
+          app.rules_bytes.len==0 && kwrok::rules_pending(app,0) && app.worktrees[0].rules_draft.text.len==0,
+          "explicit empty edit survives buffer compaction");
+    check(symlink(folder_a,folder_b),"create redirected rules directory");
+    check(kwrok::handle_action(app,save,13) && app.toast_is_warning && kwrok::rules_pending(app,1) &&
+          kwrok::ed_customize_rules.text==second,"reject redirected writes without losing edits");
+    bytes.clear(); // read_file appends to its destination
+    check(read_file(path,bytes) && kwrok::str_eq(bytes,first),"redirected save modified the other tree");
+    check(delete_file(folder_b),"remove test symlink");
+    check(kwrok::handle_action(app,discard,14) && kwrok::handle_action(app,kwrok::ACT_CUSTOMIZE_KEEP_RULES,15) &&
+          kwrok::ed_customize_rules.text==second && kwrok::handle_action(app,discard,16) &&
+          kwrok::ed_customize_rules.insert_text("!") && !kwrok::handle_action(app,confirm,17) &&
+          kwrok::rules_pending(app,1),"cancel and stale confirmation cannot discard a newer edit");
+    check(kwrok::handle_action(app,discard,18) && kwrok::handle_action(app,confirm,19) &&
+          !kwrok::rules_pending(app,1) && kwrok::ed_customize_rules.text.len==0 && stat_kind(folder_b,false)==0,
+          "confirmed discard reloads the saved state without creating a file");
+    kwrok::switch_active_worktree(app,1,20,false);
+    check(kwrok::handle_action(app,rules,21) && app.customize_rules_dirty && kwrok::ed_customize_rules.text.len==0 &&
+          kwrok::handle_action(app,save,22) && !kwrok::rules_pending(app,0) && stat_kind(path,false)==1 &&
+          stat_size(path,false)==0 && app.rules_bytes.len==0,"save an explicit deletion without restoring old bytes");
+}
+
 fn fixture_switch() {
     let home=str("/private/tmp/kwork-integration-fixture-",getpid(),"-",time_ns());
     let left=str(home,"/left");
@@ -154,6 +219,7 @@ fn fixture_switch() {
     check(app.integration_tree==1 && app.parked_skills.len==0 && app.parked_servers.len==0 &&
           app.txt(app.skills[0].desc)=="left_only","dropping an inactive tree leaves the selected one intact");
     fixture_commands(app);
+    fixture_rules(home);
 }
 
 fn main() {

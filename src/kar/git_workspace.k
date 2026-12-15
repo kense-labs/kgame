@@ -777,6 +777,7 @@ fn switch_active_worktree(app: AppState&, wt_id: i64, now_ms: i64, spawn_live_pt
         app.apps_open_mask &= ~(1<<5);
         if app.apps_tab==AppsTab.Context { app.apps_tab=AppsTab.Empty; }
         switch_commit_draft(app, widx);
+        if app.customize_rules_worktree>=0 { unbind_rules(app,true); }
         if record_visit {
             if find_worktree_idx(app,app.active_worktree_id)>=0 { push_worktree_visit(app.wt_back,app.active_worktree_id); }
             app.wt_forward.clear();
@@ -1106,6 +1107,10 @@ fn git_remove_worktree_real(app: AppState&, wt_id: i64, now_ms: i64, force: bool
         show_toast(app, tr(app.zh_locale, "请先提交或清空该工作树的提交说明", "Commit or clear the commit message before removing this worktree"), true, now_ms);
         return false;
     }
+    if rules_pending(app,widx) {
+        show_toast(app,tr(app.zh_locale,"请先保存或放弃该工作树的规则更改","Save or discard this worktree’s rule changes first"),true,now_ms);
+        return false;
+    }
     let wt_path = str(app.txt(app.worktrees[widx].path));
     for d in app.documents {
         if str_eq(app.txt(d.dir), wt_path) && (d.dirty || (app.editor_file_dirty && d.path.start == app.editor_file_path.start)) {
@@ -1147,6 +1152,7 @@ fn git_remove_worktree_real(app: AppState&, wt_id: i64, now_ms: i64, force: bool
         let _ = app.sessions.pop();
     }
     // Remove worktree from slice
+    if app.customize_rules_worktree==wt_id { unbind_rules(app,false); }
     forget_integrations(app,wt_id);
     for i in widx..app.worktrees.len - 1 { app.worktrees[i] = app.worktrees[i + 1]; }
     let _ = app.worktrees.pop();

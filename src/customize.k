@@ -18,6 +18,9 @@ let ACT_CUSTOMIZE_USE_BACKEND_BASE: i64 = 4685; // + backend ID
 let ACT_CUSTOMIZE_MCP_BASE: i64         = 4695; // + 0..3
 let ACT_CUSTOMIZE_HOOK_BASE: i64        = 4700; // + 0..3
 let ACT_CUSTOMIZE_OPEN_PROVIDERS: i64   = 4705;
+let ACT_CUSTOMIZE_DISCARD_RULES:i64     = 4706;
+let ACT_CUSTOMIZE_KEEP_RULES:i64        = 4707;
+let ACT_CUSTOMIZE_CONFIRM_DISCARD:i64   = 4708;
 let ACT_CUSTOMIZE_END: i64              = 4710;
 
 // Collision-free Kar capability actions (4900..4970)
@@ -34,21 +37,80 @@ let CUSTOMIZE_SEG_NODE: i64             = 88400000;
 let CUSTOMIZE_TAB_NODE: i64             = 88400010; // + 0..6
 let CUSTOMIZE_PLUGIN_NODE: i64          = 88400020; // + 0..30
 
-fn customize_rules_path(app: AppState&) -> u8[>..] {
-    str(active_worktree_dir(app), "/.kwrok/rules.md")
+// A zero-byte draft is an explicit deletion of the file's contents.
+// Parked drafts share a compact, process-local buffer outside the text arena.
+struct RulesDraft {
+    text:Span=Span {0,-1},
+    dir:Span=Span {0,0},
+    cursor:kgpui::Selection=kgpui::Selection {0,0},
+}
+
+fn rules_modified(app:AppState&) -> bool {
+    app.customize_rules_worktree>=0 && ed_customize_rules.revision!=app.customize_rules_saved
+}
+
+fn rules_pending(app:AppState&,wi:i64) -> bool {
+    app.worktrees[wi].rules_draft.text.len>=0 || (app.customize_rules_worktree==app.worktrees[wi].id &&
+        (ed_customize_rules.composing || rules_modified(app)))
+}
+
+fn drop_rules_draft(app:AppState&,wi:i64) {
+    let text=app.worktrees[wi].rules_draft.text;
+    app.worktrees[wi].rules_draft=RulesDraft {..};
+    if text.len<=0 { return; }
+    let end=text.start+text.len;
+    for j in end..app.rules_bytes.len { app.rules_bytes[j-text.len]=app.rules_bytes[j]; }
+    app.rules_bytes.resize(app.rules_bytes.len-text.len,0);
+    for j in app.worktrees.len {
+        if app.worktrees[j].rules_draft.text.start>=end {
+            app.worktrees[j].rules_draft.text.start-=text.len;
+        }
+    }
+}
+
+fn unbind_rules(app:AppState&,keep:bool) {
+    let wi=find_worktree_idx(app,app.customize_rules_worktree);
+    if keep && wi>=0 && rules_modified(app) {
+        let text=Span {app.rules_bytes.len,ed_customize_rules.text.len};
+        app.rules_bytes.append(ed_customize_rules.text);
+        app.worktrees[wi].rules_draft=RulesDraft {text,app.customize_rules_dir,ed_customize_rules.selection};
+    }
+    app.customize_rules_worktree= -1;
+    app.customize_rules_dir=arena_empty();
+    app.customize_rules_dirty=false;
+    app.customize_rules_discard= -1;
+    editor_set(ED_CUSTOMIZE_RULES,"");
+    field_offsets[ED_CUSTOMIZE_RULES]=0;
+    if app.text_drag.id==ED_CUSTOMIZE_RULES { app.text_drag.id=ED_NONE; }
 }
 
 fn customize_sync_rules(app: AppState&) {
-    if app.customize_rules_worktree == app.active_worktree_id { return; }
-    app.customize_rules_worktree = app.active_worktree_id;
-    app.customize_rules_dirty = false;
-    let path = customize_rules_path(app);
-    var raw: u8[>..] = [];
-    if file_exists(path) && read_file(path, raw) && kgpui::valid_utf8(raw) {
-        editor_set(ED_CUSTOMIZE_RULES, raw);
-    } else {
-        editor_set(ED_CUSTOMIZE_RULES, "");
+    if app.customize_rules_worktree==app.active_worktree_id { return; }
+    if app.customize_rules_worktree>=0 { unbind_rules(app,true); }
+    let wi=find_worktree_idx(app,app.active_worktree_id);
+    if wi<0 { return; }
+    app.customize_rules_worktree=app.active_worktree_id;
+    app.customize_rules_dir=app.worktrees[wi].path;
+    app.customize_rules_discard= -1;
+    let saved=app.worktrees[wi].rules_draft;
+    if saved.text.len>=0 {
+        let _=ed_customize_rules.load_text(app.rules_bytes[saved.text.start..saved.text.start+saved.text.len]);
+        let _=ed_customize_rules.select_range(saved.cursor.anchor,saved.cursor.cursor);
+        app.customize_rules_dir=saved.dir;
+        app.customize_rules_saved= -1;
+        app.customize_rules_dirty=true;
+        drop_rules_draft(app,wi);
+        return;
     }
+    let dir=app.txt(app.customize_rules_dir);
+    let folder=str(dir,"/.kwrok");
+    let path=str(folder,"/rules.md");
+    var raw:u8[>..]=[];
+    if dir.len>0 && stat_kind(folder,false)==2 && stat_kind(path,false)==1 && read_file(path,raw) && kgpui::valid_utf8(raw) {
+        editor_set(ED_CUSTOMIZE_RULES,raw);
+    } else { editor_set(ED_CUSTOMIZE_RULES,""); }
+    app.customize_rules_dirty=false;
+    app.customize_rules_saved=ed_customize_rules.revision;
 }
 
 // Check the target before selecting it. A file tab can point at a different
@@ -93,9 +155,7 @@ fn customize_dispatch(app: AppState&, act: i64, now_ms: i64) -> i64 {
         app.pty_focused = false;
         app.top_view = TopView.Customize;
         market_open(app,false);
-        app.reset_changes_scroll = true;
-        customize_sync_rules(app);
-        app.active_editor_id = if app.customize_tab == 4 { ED_CUSTOMIZE_RULES } else { ED_NONE };
+        app.customize_rules_discard= -1;
         return 0;
     }
     if act == ACT_FOCUS_CUSTOMIZE_RULES {
@@ -110,6 +170,7 @@ fn customize_dispatch(app: AppState&, act: i64, now_ms: i64) -> i64 {
         market.detail= -1;
         stop_customize_market();
         app.customize_tab = act - ACT_CUSTOMIZE_TAB_BASE;
+        app.customize_rules_discard= -1;
         app.reset_changes_scroll = true;
         if app.customize_tab == 4 {
             customize_sync_rules(app);
@@ -147,8 +208,31 @@ fn customize_dispatch(app: AppState&, act: i64, now_ms: i64) -> i64 {
         app.settings_section = SettingsSection.Providers;
         return ACT_NAV_SETTINGS;
     }
+    if act==ACT_CUSTOMIZE_RULES_TEMPLATE || act==ACT_CUSTOMIZE_SAVE_RULES ||
+       act==ACT_CUSTOMIZE_DISCARD_RULES || act==ACT_CUSTOMIZE_KEEP_RULES || act==ACT_CUSTOMIZE_CONFIRM_DISCARD {
+        if app.customize_tab!=4 || app.customize_rules_worktree!=app.active_worktree_id ||
+           find_worktree_idx(app,app.active_worktree_id)<0 { return -1; }
+        if ed_customize_rules.composing {
+            show_toast(app,tr(app.zh_locale,"请先完成文字输入","Finish composing text first"),false,now_ms);
+            return 0;
+        }
+    }
+    if act==ACT_CUSTOMIZE_DISCARD_RULES {
+        if !rules_modified(app) { return -1; }
+        app.customize_rules_discard=ed_customize_rules.revision;
+        return 0;
+    }
+    if act==ACT_CUSTOMIZE_KEEP_RULES || act==ACT_CUSTOMIZE_CONFIRM_DISCARD {
+        if app.customize_rules_discard!=ed_customize_rules.revision { return -1; }
+        app.customize_rules_discard= -1;
+        if act==ACT_CUSTOMIZE_CONFIRM_DISCARD {
+            unbind_rules(app,false);
+            customize_sync_rules(app);
+        }
+        app.active_editor_id=ED_CUSTOMIZE_RULES;
+        return 0;
+    }
     if act == ACT_CUSTOMIZE_RULES_TEMPLATE {
-        customize_sync_rules(app);
         let tpl = if app.zh_locale {
             "# 工作区规则\n- 保持代码简洁、类型安全，优先复用现有组件与主题令牌。\n- 提交修改前运行 `make check` 与相关单元/端到端测试。\n- 避免引入未使用的外部依赖或临时调试输出。\n"
         } else {
@@ -166,23 +250,26 @@ fn customize_dispatch(app: AppState&, act: i64, now_ms: i64) -> i64 {
         return 0;
     }
     if act == ACT_CUSTOMIZE_SAVE_RULES {
-        let dir = str(active_worktree_dir(app));
-        if !is_dir(dir) {
+        let wi=find_worktree_idx(app,app.active_worktree_id);
+        let dir=str(app.txt(app.customize_rules_dir));
+        if wi<0 || dir.len==0 || !str_eq(dir,app.txt(app.worktrees[wi].path)) || !is_dir(dir) {
             show_toast(app, tr(app.zh_locale, "当前工作树目录不可用", "Active worktree directory unavailable"), true, now_ms);
             return 0;
         }
         let kdir = str(dir, "/.kwrok");
-        if !is_dir(kdir) && !make_dir(kdir) {
+        if (stat_kind(kdir,false)==0 && !make_dir(kdir)) || stat_kind(kdir,false)!=2 {
             show_toast(app, tr(app.zh_locale, "无法创建 .kwrok 目录", "Could not create .kwrok directory"), true, now_ms);
             return 0;
         }
         let path = str(kdir, "/rules.md");
-        if !write_file_atomic(path, ed_customize_rules.text) {
+        let kind=stat_kind(path,false);
+        if (kind!=0 && kind!=1) || !write_file_atomic(path, ed_customize_rules.text) {
             show_toast(app, tr(app.zh_locale, "保存规则失败，请检查文件权限", "Failed to save rules; check permissions"), true, now_ms);
             return 0;
         }
         app.customize_rules_dirty = false;
-        app.customize_rules_worktree = app.active_worktree_id;
+        app.customize_rules_saved=ed_customize_rules.revision;
+        app.customize_rules_discard= -1;
         show_toast(app, tr(app.zh_locale, "已保存工作区规则 (.kwrok/rules.md)", "Saved workspace rules (.kwrok/rules.md)"), false, now_ms);
         return 0;
     }
@@ -409,7 +496,12 @@ fn build_customize_skills(ui: kgpui::Elements&, parent: i64, app: AppState&, th:
 fn build_customize_rules(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, compact: bool) {
     let zh = app.zh_locale;
     customize_sync_rules(app);
-    let wt_name = path_basename(active_worktree_dir(app));
+    if app.customize_rules_worktree<0 || app.customize_rules_dir.len==0 {
+        let _=el_text(ui,parent,tr(zh,"请先打开工作树","Open a worktree to edit rules."),14,th.ink_secondary);
+        return;
+    }
+    app.customize_rules_dirty=rules_modified(app);
+    let wt_name = path_basename(app.txt(app.customize_rules_dir));
     let rel_display = str(wt_name, "/.kwrok/rules.md");
     let _ = ui.container(parent, settings_card(th)) { u, card =>
         let _ = u.container(card, kgpui::div(uid())
@@ -445,6 +537,17 @@ fn build_customize_rules(ui: kgpui::Elements&, parent: i64, app: AppState&, th: 
                 tr(zh, "规则文件仅在点击“保存 ⌘S”后写入当前工作树目录。",
                    "Rules are written to disk only when you explicitly click Save ⌘S."),
                 12, th.ink_muted, 400, false);
+            if app.customize_rules_dirty {
+                let _=v.container(body,kgpui::div(uid()).flex_row().items_center().flex_wrap().w_full().gap(8)) { w,row =>
+                    if app.customize_rules_discard==ed_customize_rules.revision {
+                        let _=el_nowrap(w,row,tr(zh,"放弃未保存的规则？","Discard unsaved rules?"),13,th.ink_secondary);
+                        let _=el_pill_btn(w,row,tr(zh,"取消","Cancel"),0,th,ACT_CUSTOMIZE_KEEP_RULES,false,false,26,"Keep rule changes");
+                        let _=el_pill_btn(w,row,tr(zh,"确认放弃","Discard"),0,th,ACT_CUSTOMIZE_CONFIRM_DISCARD,false,false,26,"Confirm discard rule changes");
+                    } else {
+                        let _=el_pill_btn(w,row,tr(zh,"放弃更改","Discard changes"),0,th,ACT_CUSTOMIZE_DISCARD_RULES,false,false,26,"Discard rule changes");
+                    }
+                };
+            }
         };
     };
 }

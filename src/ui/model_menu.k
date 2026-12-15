@@ -98,8 +98,10 @@ fn model_summary(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
     let zh=app.zh_locale;
     let b=chat_backend(app,m.owner);
     let label=model_choice_label(app,m.owner);
-    let id=menu_model(app,m.owner,b);
-    let note=if model_auto_selected(app,m.owner) {
+    let ready=model_configured(app,b);
+    let note=if !ready {
+        str(tr(zh,"选择已配置的模型，或在更多模型中添加。","Choose a configured model or add one in More models."))
+    } else if model_auto_selected(app,m.owner) {
         str(tr(zh,"兼顾质量与速度，推荐用于大多数任务","Balanced speed and quality for most tasks"))
     } else { str(backend_name(b),tr(zh," · 当前对话使用的模型"," · Model for this chat")) };
     let pop=model_surface(MODEL_POPOVER,model_root_rect(app),th,app.motion.cur_model_pop,app.model_menu_open,app.reduced_motion);
@@ -119,7 +121,7 @@ fn model_summary(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
                 .text_size(14).line_height(20).whitespace_nowrap().truncate(),label);
             let _=el_icon(v,row,ICON_CHEVRON_RIGHT,14,th.ink_muted);
         };
-        if trigger>=0 { let _=u.aria_description(trigger,str(backend_name(b)," · ",id)); }
+        if trigger>=0 && ready { let _=u.aria_description(trigger,str(backend_name(b)," · ",model_display_name(menu_model(app,m.owner,b)))); }
     };
 }
 
@@ -140,12 +142,11 @@ fn model_search(u:kgpui::Elements&,box:i64,app:AppState&,th:Theme) {
     };
 }
 
-fn model_heading(ui:kgpui::Elements&,parent:i64,y:f32,th:Theme,label:const u8[:],detail:const u8[:]) {
+fn model_heading(ui:kgpui::Elements&,parent:i64,y:f32,th:Theme,label:const u8[:]) {
     let _=ui.container(parent,kgpui::div(uid()).absolute().left(0).top(y).h(41).w_full().flex_col().pl(8).pr(14.5).pt(6)) { u,box =>
         let _=u.child(box,kgpui::div(uid()).h(1).w_full().bg(th.border_subtle));
         let _=u.container(box,kgpui::div(uid()).flex_row().items_center().h(34).pt(5).gap(8).w_full()) { v,row =>
             let _=el_label_grow(v,row,label,13,th.ink_muted,500);
-            if detail.len>0 { let _=el_nowrap(v,row,detail,13,th.ink_muted); }
         };
     };
 }
@@ -174,25 +175,26 @@ fn model_option(u:kgpui::Elements&,box:i64,app:AppState&,th:Theme,i:i64,y:f32) {
     let current=b==chat_backend(app,m.owner) && !model_auto_selected(app,m.owner);
     let id=menu_model(app,m.owner,b);
     let name=backend_name(b);
-    let ready=backend_is_ready(app,b);
-    let edit=ed_model_filter.text.len>0 || m.tab_action==MODEL_EDIT+b;
+    let label=model_display_name(id);
+    let pinned=m.edit_target==b;
+    let edit=ed_model_filter.text.len>0 || pinned;
     let _=u.container(box,kgpui::div(uid()).absolute().left(0).top(y).flex_row().items_center().w_full().h(32)) { v,line =>
         let item=model_list_item(MODEL_ROW+b,th,m.keyboard && i==m.cursor && m.tab_action==0).pr(14.5)
             .aria_selected(current).aria_position_in_set(i+1).aria_size_of_set(m.count);
-        let _=v.container(line,item,str("Model: ",name," · ",id)) { w,row =>
+        let _=v.container(line,item,str("Model: ",name," · ",label)) { w,row =>
             let _=w.child(row,kgpui::div(uid()).min_w(0).max_w(model_id_width(app,name,current,edit)).text_color(th.ink_primary).text_size(14).line_height(20)
-                .font_weight(418).whitespace_nowrap().truncate(),id);
+                .font_weight(418).whitespace_nowrap().truncate(),label);
             let _=el_nowrap(w,row,name,14,th.ink_muted);
             if current {
                 let _=w.child(row,kgpui::div(uid()).flex_1().min_w(0));
                 let _=el_icon(w,row,ICON_CHECK,13,th.ink_muted);
             }
-            let _=w.aria_description(row,str(name,if ready { "" } else { tr(app.zh_locale," · 未配置"," · Setup required") }));
+            let _=w.aria_description(row,str(name," · ",id));
         };
         // The normal list has one full-width target. While filtering, keep a
         // separate edit slot on every result so hover never steals a row click.
         if edit {
-            if i==m.cursor {
+            if pinned || i==m.cursor {
                 let _=el_icon_btn(v,line,ICON_EDIT,th,MODEL_EDIT+b,m.tab_action==MODEL_EDIT+b,24,12,str("Edit model: ",name),MODEL_GUTTER+b);
             } else {
                 let _=v.child(line,kgpui::div(uid()).w(24).h(24).flex_shrink_0());
@@ -214,28 +216,21 @@ fn model_scroller(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,layout:M
                 let _=v.container(line,item,"Auto") { w,row =>
                     let _=el_label_grow(w,row,"Auto",14,th.ink_primary,418);
                     if selected { let _=el_icon(w,row,ICON_CHECK,13,th.ink_muted); }
-                    let _=w.aria_description(row,str(backend_name(b)," · ",configured_model(app,b)));
+                    let _=w.aria_description(row,str(backend_name(b)," · ",model_display_name(configured_model(app,b))));
                 };
             };
         }
         if m.count>0 {
             let search=trim_slice(ed_model_filter.text).len>0;
-            let heading=if search { tr(zh,"搜索结果","Results") } else if m.primary==1 {
-                tr(zh,"当前模型","Current model")
-            } else { tr(zh,"常用模型","Models") };
-            let setup=tr(zh,"需配置","Setup required");
-            let detail=if m.primary==0 || (m.primary==1 && !backend_is_ready(app,m.rows[0])) { setup } else { "" };
-            model_heading(u,box,layout.first-41-m.scroll,th,heading,detail);
-            if layout.split>0 {
-                let at=model_offset(layout,layout.split,m.count);
-                model_heading(u,box,at-41-m.scroll,th,tr(zh,"其他模型","Other models"),setup);
-            }
+            let heading=if search { tr(zh,"搜索结果","Results") } else { tr(zh,"其他模型","Other models") };
+            model_heading(u,box,layout.first-41-m.scroll,th,heading);
             for i in m.count {
                 if model_row_in_bounds(layout,m,i) { model_option(u,box,app,th,i,model_offset(layout,i,m.count)-m.scroll); }
             }
         } else if !m.show_auto {
             let _=u.container(box,kgpui::div(uid()).flex_row().items_center().justify_center().h(38).w_full()) { v,row =>
-                let _=el_nowrap(v,row,tr(zh,"未找到模型","No models found"),14,th.ink_muted);
+                let empty=if m.configured==0 { tr(zh,"尚未配置模型","No models configured") } else { tr(zh,"未找到模型","No models found") };
+                let _=el_nowrap(v,row,empty,14,th.ink_muted);
             };
         }
         let bottom=layout.more-m.scroll;
@@ -273,10 +268,9 @@ fn model_hint(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,rect:kgpui::
     card.paint_only=true;
     let _=ui.container(parent,card) { u,box =>
         picker_shadow(u,box,th);
-        let _=el_text(u,box,menu_model(app,m.owner,b),14,th.ink_primary,600);
+        let _=el_text(u,box,model_display_name(menu_model(app,m.owner,b)),14,th.ink_primary,600);
         let _=el_text(u,box,backend_name(b),14,th.ink_primary);
-        let _=el_text(u,box,if backend_is_ready(app,b) { tr(zh,"已配置","Configured") } else {
-            tr(zh,"点击配置服务商","Click to set up provider") },13,th.ink_secondary);
+        let _=el_text(u,box,menu_model(app,m.owner,b),13,th.ink_secondary);
         let _=el_text(u,box,tr(zh,"⌘↵ 编辑模型 ID","⌘↵ Edit model ID"),13,th.ink_muted);
     };
 }

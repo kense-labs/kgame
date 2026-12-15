@@ -30,9 +30,10 @@ struct ModelMenu {
     editing:i64= -1,
     cursor:i64= -1, // -1 Auto, 0..count-1 providers, count opens settings
     scroll:i64=0,
-    primary:i64=0,
+    configured:i64= -1,
     choices:bool=false,
     tab_action:i64=0,
+    edit_target:i64= -1, // Keep the Tab-revealed pencil stable until activated or dismissed.
     list_motion:MenuMotion=MenuMotion {..},
     show_auto:bool=true,
     keyboard:bool=false,
@@ -114,7 +115,7 @@ fn save_model_choice(app:AppState&,si:i64) -> bool {
         ",\"resume\":",if s.kar_thread_id.len>0 { "true" } else { "false" },"}\n");
     write_file_atomic(str(dir,"/model.json"),value)
 }
-fn restore_model_choice(app:AppState&,si:i64,dir:const u8[:]) {
+fn restore_model_choice(app:AppState&,si:i64,dir:const u8[:],model_since:i64) {
     let file=str(dir,"/model.json");
     var bytes:u8[>..]=[];
     if stat_kind(file,false)!=1 || stat_size(file,false)>2048 || !read_file(file,bytes) { return; }
@@ -126,12 +127,22 @@ fn restore_model_choice(app:AppState&,si:i64,dir:const u8[:]) {
     let b,bok=json::as_i64(json::member(root,"backend"));
     let resume,rok=json::as_bool(json::member(root,"resume"));
     let id=kar_json_field(root,"model");
-    if !tok || !bok || !rok || turn!=app.sessions[si].kar_turns || b<0 || b>7 || !model_id_ok(id) { return; }
+    let s=app.sessions[si];
+    if !tok || !bok || !rok || turn<0 || turn>s.kar_turns || b<0 || b>7 || !model_id_ok(id) { return; }
+    let mode,known=json::as_i64(json::member(root,"mode"));
+    let display=if known && (mode==1 || mode==2) { mode } else { 0 };
+    if turn<s.kar_turns {
+        // A submitted choice can explain the selection mark only while every
+        // subsequent turn used it. The actual model and thread come from Kar.
+        if display!=0 && turn+1>=model_since && s.provider==backend_to_provider(b) && app.txt(s.model)==id {
+            app.sessions[si].model_mode=display;
+        }
+        return;
+    }
     if !resume || app.sessions[si].provider!=backend_to_provider(b) { app.sessions[si].kar_thread_id=arena_empty(); }
     app.sessions[si].provider=backend_to_provider(b);
     app.sessions[si].model=app.put_txt(id);
-    let mode,known=json::as_i64(json::member(root,"mode"));
-    app.sessions[si].model_mode=if known && (mode==1 || mode==2) { mode } else { 0 };
+    app.sessions[si].model_mode=display;
 }
 
 fn configured_model(app:AppState&,b:i64) -> const u8[:] {
@@ -156,9 +167,58 @@ fn model_auto_selected(app:AppState&,sid:i64) -> bool {
     if si>=0 && app.sessions[si].model_mode!=0 { return app.sessions[si].model_mode==1; }
     id==backend_default_model(b)
 }
-fn model_choice_label(app:AppState&,sid:i64) -> const u8[:] {
-    if model_auto_selected(app,sid) { return "Auto"; }
-    menu_model(app,sid,chat_backend(app,sid))
+// API keys (including environment keys) configure their provider. A local
+// executable or an answering Ollama server alone does not configure a model.
+fn model_configured(app:AppState&,b:i64) -> bool {
+    if b<0 || b>=8 || !backend_is_ready(app,b) { return false; }
+    // Discovery only proves the CLI is installed. A saved choice is still
+    // unavailable while its sign-in check is pending after launch or rescan.
+    if b>=6 {
+        for rt in app.runtimes {
+            if rt.backend_id==b && rt.cli_status==CliStatus.Pending { return false; }
+        }
+    }
+    if b>=5 && app.provider_cfg.models[b].len==0 &&
+        !(app.provider_cfg.chosen && app.provider_cfg.active_backend==b && app.provider_cfg.active_model.len>0) { return false; }
+    model_id_ok(configured_model(app,b))
+}
+
+// Keep deployment IDs opaque outside this presentation helper. Recognize
+// model families, including catalog namespaces, without rewriting aliases.
+fn model_display_name(id:const u8[:]) -> u8[>..] {
+    var start=0;
+    for i in id.len { if id[i]=='/' { start=i+1; } }
+    let key=id[start..];
+    var out:u8[>..]=[];
+    var pos=0;
+    if str_starts_with(key,"gpt-") { out.append("GPT-"); pos=4; }
+    else if str_starts_with(key,"claude-") { out.append("Claude "); pos=7; }
+    else if str_starts_with(key,"deepseek-") { out.append("DeepSeek "); pos=9; }
+    else if str_starts_with(key,"gemini-") { out.append("Gemini "); pos=7; }
+    else if str_starts_with(key,"qwen") && key.len>4 && key[4]>='0' && key[4]<='9' { out.append("Qwen"); pos=4; }
+    else { return str(id); }
+    var word=true;
+    for i in pos..key.len {
+        var c=key[i];
+        if c=='-' || c==':' {
+            // Anthropic encodes the decimal point in e.g. sonnet-4-5.
+            let decimal=key[0]=='c' && i>=2 && key[i-2]=='-' && key[i-1]>='0' && key[i-1]<='9' &&
+                i+1<key.len && key[i+1]>='0' && key[i+1]<='9' && (i+2==key.len || key[i+2]=='-');
+            out.push(if decimal { '.' } else { ' ' });
+            word=true;
+            continue;
+        }
+        if (word || (c=='b' && i>0 && key[i-1]>='0' && key[i-1]<='9')) && c>='a' && c<='z' { c-=32; }
+        out.push(c);
+        word=false;
+    }
+    out
+}
+fn model_choice_label(app:AppState&,sid:i64) -> u8[>..] {
+    let b=chat_backend(app,sid);
+    if !model_configured(app,b) { return str(tr(app.zh_locale,"选择模型","Select model")); }
+    if model_auto_selected(app,sid) { return str("Auto"); }
+    model_display_name(menu_model(app,sid,b))
 }
 fn model_owner(app:AppState&) -> i64 {
     if app.top_view!=TopView.Workspace || app.palette_open || app.create_modal_open || app.floating_terminal_open { return -1; }
@@ -191,7 +251,7 @@ fn cycle_chat_model(app:AppState&,now:i64) -> bool {
     let b=chat_backend(app,sid);
     for i in 1..8 {
         let next=(b+i)%8;
-        if backend_is_ready(app,next) { return choose_model(app,sid,next,configured_model(app,next),now); }
+        if model_configured(app,next) { return choose_model(app,sid,next,configured_model(app,next),now); }
     }
     show_toast(app,tr(app.zh_locale,"没有其他可用模型","No other model is ready"),false,now);
     true
@@ -203,29 +263,39 @@ fn rebuild_model_rows(app:AppState&) {
        (ed_model_filter.text.len>0 && app.model_menu.query_revision!=ed_model_filter.revision)) {
         app.model_menu.choices=true;
     }
-    if app.model_menu.editing>=0 || app.model_menu.query_revision==ed_model_filter.revision { return; }
+    var mask:i64=0;
+    for i in 0..8 { if model_configured(app,i) { mask |= 1 << i; } }
+    if app.model_menu.editing>=0 {
+        if (mask & (1 << app.model_menu.editing))!=0 { return; }
+        app.model_menu.editing= -1;
+        editor_set(ED_MODEL_FILTER,model_saved_filter);
+        model_saved_filter.clear();
+    }
+    if app.model_menu.query_revision==ed_model_filter.revision && app.model_menu.configured==mask { return; }
+    app.model_menu.configured=mask;
     app.model_menu.query_revision=ed_model_filter.revision;
     let sid=app.model_menu.owner;
     let b=chat_backend(app,sid);
     let q=trim_slice(ed_model_filter.text);
     app.model_menu.count=0;
-    app.model_menu.show_auto=q.len==0 || str_contains_ci("Auto",q) || str_contains_ci("自动",q);
+    app.model_menu.show_auto=model_configured(app,app.provider_cfg.active_backend) &&
+        (q.len==0 || str_contains_ci("Auto",q) || str_contains_ci("自动",q));
     app.model_menu.cursor=if app.model_menu.show_auto { -1 } else { 0 };
     app.model_menu.scroll=0;
     app.model_menu.hover= -1;
     app.model_menu.tooltip=false;
     app.model_menu.keyboard=false;
     app.model_menu.tab_action=0;
-    app.model_menu.primary=0;
-    // Keep the current choice first, then configured runtimes, then offline ones.
-    for phase in 0..3 {
-        for i in 0..8 {
-            if (if i==b { 0 } else if backend_is_ready(app,i) { 1 } else { 2 })!=phase { continue; }
-            if q.len>0 && !str_contains_ci(backend_name(i),q) && !str_contains_ci(menu_model(app,sid,i),q) { continue; }
-            app.model_menu.rows[app.model_menu.count]=i;
-            app.model_menu.count++;
-            if phase<2 { app.model_menu.primary++; }
-        }
+    app.model_menu.edit_target= -1;
+    // Put the current provider first only while it is still configured.
+    for j in 0..9 {
+        let i=if j==0 { b } else { j-1 };
+        if (j>0 && i==b) || (mask & (1 << i))==0 { continue; }
+        let id=menu_model(app,sid,i);
+        if q.len>0 && !str_contains_ci(backend_name(i),q) && !str_contains_ci(id,q) &&
+            !str_contains_ci(model_display_name(id),q) { continue; }
+        app.model_menu.rows[app.model_menu.count]=i;
+        app.model_menu.count++;
     }
 }
 fn begin_model_menu(app:AppState&) {
@@ -280,7 +350,14 @@ fn model_list_origin(app:AppState&) -> kgpui::Rect {
     let right=root.x+root.w-4.0;
     let left=root.x-w+4.0;
     let x=if right+w<=app.viewport_w-8.0 { right } else { left };
-    let h=min(MODEL_LIST_HEIGHT,max(1.0,app.viewport_h-16.0));
+    // Anchor to the unfiltered list. Reserving eight rows for one provider
+    // leaves a dead gap between the trigger and submenu above the composer.
+    var n=0;
+    let mask=app.model_menu.configured;
+    for i in 0..8 { if (mask & (1 << i))!=0 { n++; } }
+    let auto=(mask & (1 << app.provider_cfg.active_backend))!=0;
+    let full:f32=max(142.0,52.0+(model_content_height(n,auto) as f32));
+    let h=min(min(MODEL_LIST_HEIGHT,full),max(1.0,app.viewport_h-16.0));
     let y=min(root.y+19.0,max(8.0,app.viewport_h-8.0-h));
     kgpui::Rect {clamp(x,8.0,max(8.0,app.viewport_w-w-8.0)),y,w,h}
 }
@@ -288,18 +365,19 @@ fn model_list_origin(app:AppState&) -> kgpui::Rect {
 // The search field is fixed. One set of content coordinates drives clipping,
 // pointer eligibility, keyboard navigation and the scroll thumb.
 struct ModelList {
-    first:i64=0, split:i64= -1, more:i64=0, height:i64=0, limit:i64=0,
+    first:i64=0, more:i64=0, height:i64=0, limit:i64=0,
+}
+fn model_content_height(count:i64,auto:bool) -> i64 {
+    let initial=if auto || count==0 { 38 } else { 0 };
+    initial+(if count>0 { 41+32*count } else { 0 })+13+32
 }
 fn model_list(app:AppState&) -> ModelList {
     let m=app.model_menu;
-    let filter=trim_slice(ed_model_filter.text).len>0;
     var layout=ModelList {..};
     let intro:i64=if m.show_auto { 38 } else { 0 };
     layout.first=intro+(if m.count>0 { 41 } else { 0 });
-    if !filter && m.primary>0 && m.primary<m.count { layout.split=m.primary; }
-    let end=layout.first+32*m.count+(if layout.split>0 { 41 } else { 0 });
-    layout.more=end+13+(if m.count==0 && !m.show_auto { 38 } else { 0 });
-    let content=layout.more+32;
+    let content=model_content_height(m.count,m.show_auto);
+    layout.more=content-32;
     layout.height=min(content,max(1,(model_list_origin(app).h as! i64)-52));
     layout.limit=content-layout.height;
     layout
@@ -307,7 +385,7 @@ fn model_list(app:AppState&) -> ModelList {
 fn model_offset(layout:ModelList,i:i64,count:i64) -> i64 {
     if i<0 { return 6; }
     if i==count { return layout.more; }
-    layout.first+32*i+(if layout.split>=0 && i>=layout.split { 41 } else { 0 })
+    layout.first+32*i
 }
 // Paint the same clipped rows during the fade out, but stop accepting actions
 // as soon as the menu closes.
@@ -321,6 +399,7 @@ fn model_in_view(app:AppState&,i:i64) -> bool {
     m.choices && m.editing<0 && model_row_in_bounds(model_list(app),m,i)
 }
 fn model_visible(app:AppState&,b:i64) -> bool {
+    if !model_configured(app,b) || app.model_menu.query_revision!=ed_model_filter.revision { return false; }
     for i in app.model_menu.count {
         if app.model_menu.rows[i]==b { return model_in_view(app,i); }
     }
@@ -336,6 +415,7 @@ fn model_edit_current(app:AppState&) -> i64 {
     if m.count==0 { return 0; }
     let i=clamp(m.cursor,0,m.count-1);
     app.model_menu.cursor=i;
+    app.model_menu.edit_target=m.rows[i];
     model_reveal(app,i);
     MODEL_EDIT+m.rows[i]
 }
@@ -356,6 +436,7 @@ fn model_tab(app:AppState&,reverse:bool) {
     let delta=if reverse { -1 } else { 1 };
     let focus=actions[(position+delta+actions.len)%actions.len];
     app.model_menu.tab_action=focus;
+    app.model_menu.edit_target= -1;
     if m.editing>=0 { return; }
     if focus==MODEL_MORE { model_reveal(app,m.count); }
     else if focus==0 { model_reveal(app,m.cursor); }
@@ -363,13 +444,7 @@ fn model_tab(app:AppState&,reverse:bool) {
 }
 fn model_pick(app:AppState&,b:i64,automatic:bool,now:i64) -> bool {
     let sid=app.model_menu.owner;
-    // A provider needing setup must not silently replace the current chat's model.
-    if !backend_is_ready(app,b) && !session_running(app,sid) {
-        let row=SET_MODELS+10+b;
-        if !settings_action(app,if settings_valid_target(app,row) { row } else { SET_MODELS },now) { return false; }
-        show_toast(app,str(tr(app.zh_locale,"请先配置 ","Set up "),backend_name(b)),false,now);
-        return true;
-    }
+    if !model_configured(app,b) { return false; }
     let id=if automatic { configured_model(app,b) } else { menu_model(app,sid,b) };
     choose_model(app,sid,b,id,now,automatic)
 }
@@ -388,6 +463,7 @@ fn model_action(app:AppState&,act:i64,now:i64) -> bool {
     if !m.choices { return false; }
     if act==MODEL_BACK && m.editing<0 {
         app.model_menu.choices=false;
+        app.model_menu.edit_target= -1;
         app.text_drag.id=ED_NONE;
         return true;
     }
@@ -410,7 +486,9 @@ fn model_action(app:AppState&,act:i64,now:i64) -> bool {
     }
     if act>=MODEL_EDIT && act<MODEL_EDIT+8 && m.editing<0 {
         let b=act-MODEL_EDIT;
-        if m.cursor<0 || m.cursor>=m.count || !model_visible(app,b) || m.rows[m.cursor]!=b { return false; }
+        if !model_visible(app,b) { return false; }
+        if m.edit_target!=b && (ed_model_filter.text.len==0 || m.cursor<0 || m.cursor>=m.count || m.rows[m.cursor]!=b) { return false; }
+        app.model_menu.edit_target= -1;
         model_saved_filter.clear();
         model_saved_filter.append(ed_model_filter.text);
         app.model_menu.editing=b;
@@ -422,7 +500,7 @@ fn model_action(app:AppState&,act:i64,now:i64) -> bool {
         editor_set(ED_MODEL_FILTER,configured_model(app,m.editing));
         return true;
     }
-    if act==MODEL_APPLY && m.editing>=0 {
+    if act==MODEL_APPLY && m.editing>=0 && model_configured(app,m.editing) {
         return choose_model(app,m.owner,m.editing,trim_slice(ed_model_filter.text),now);
     }
     if act>=MODEL_ROW && act<MODEL_ROW+8 && m.editing<0 {
@@ -521,7 +599,10 @@ fn menu_events(app:AppState&,tree:kgpui::Tree&,events:const gfx::Event[:],now:i6
                 continue;
             }
             if enter && app.model_menu.tab_action>0 { return model_action(app,app.model_menu.tab_action,now); }
-            if down || wheel || e.kind==gfx::EVENT_TEXT { app.model_menu.tab_action=0; }
+            if down || wheel || e.kind==gfx::EVENT_TEXT {
+                app.model_menu.tab_action=0;
+                app.model_menu.edit_target= -1;
+            }
             let m=app.model_menu;
             if (wheel || arrow) && m.editing<0 {
                 let first=if m.show_auto { -1 } else { 0 };

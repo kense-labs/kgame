@@ -23,6 +23,7 @@ let ACT_APPS_END: i64 = 4840;
 let APPS_PANEL_NODE: i64 = 9640;
 let APPS_TAB_NODE: i64 = 9645;               // + 1..4
 let APPS_CLOSE_NODE: i64 = 9655;             // + 1..4
+let APPS_LAUNCH_NODE: i64 = 9660;            // + 1..4
 
 fn apps_tab_slot(tab: AppsTab) -> i64 {
     match tab {
@@ -31,6 +32,7 @@ fn apps_tab_slot(tab: AppsTab) -> i64 {
         Files => 2,
         Terminal => 3,
         Browser => 4,
+        Context => 5,
     }
 }
 
@@ -39,6 +41,7 @@ fn apps_slot_tab(slot: i64) -> AppsTab {
     if slot == 2 { return AppsTab.Files; }
     if slot == 3 { return AppsTab.Terminal; }
     if slot == 4 { return AppsTab.Browser; }
+    if slot == 5 { return AppsTab.Context; }
     AppsTab.Empty
 }
 
@@ -86,7 +89,7 @@ fn apps_create_browser(app: AppState&, group: i64) -> i64 {
 // Never leave a hidden text field or PTY consuming keystrokes. Park drafts
 // independently of the central conversation and its current selection.
 fn apps_leave_input(app: AppState&) {
-    if app.web_editing > 0 { web_park(app); }
+    if app.web_editing>0 || web_responsive_field(app.active_editor_id) { web_park(app); }
     app.web_find = -1;
     if app.active_editor_id == ED_TERM_FIND { bind_terminal_find(0); }
     app.pty_focused = false;
@@ -160,18 +163,47 @@ fn apps_open_tab(app: AppState&, tab: AppsTab, now: i64) {
 }
 
 fn apps_close_tab(app: AppState&, slot: i64, now: i64) {
-    if slot < 1 || slot > 4 { return; }
+    if slot < 1 || slot > 5 { return; }
+    if slot==5 { app.context_panel.report= -1; }
     app.apps_open_mask &= ~(1 << slot);
     if apps_tab_slot(app.apps_tab) != slot { return; }
     // Prefer the next item in the strip, then the closest one on the left.
     var next = 0;
-    for s in 1..5 {
+    for s in 1..6 {
         if (app.apps_open_mask & (1 << s)) != 0 {
             next = s;
             if s > slot { break; }
         }
     }
     apps_open_tab(app, apps_slot_tab(next), now);
+}
+
+// Reopening a page restores its URL, not the in-progress address or the
+// captured frames backing web annotations. Hiding the panel keeps both.
+fn apps_browser_close_blocked(app: AppState&, tid: i64, now: i64) -> bool {
+    let i = web_index(app, tid);
+    if i < 0 { return false; }
+    let page = app.web_tabs[i];
+    if page.design.editing || page.design.count > 0 {
+        show_toast(app, tr(app.zh_locale, "网页仍有批注，请先清除批注或隐藏面板", "Clear page notes before closing, or hide the panel"), true, now);
+        return true;
+    }
+    let bound = app.web_editing == tid;
+    let draft = if bound { ed_address.text[..] } else { app.txt(page.draft) };
+    if (bound && ed_address.composing) || (draft.len > 0 && !str_eq(draft, app.txt(page.url))) {
+        show_toast(app, tr(app.zh_locale, "请先打开输入的网址，或在地址栏按 Esc 取消", "Open the typed address or press Esc in the address bar to discard it"), true, now);
+        return true;
+    }
+    false
+}
+
+fn apps_compact_list_visible(app: AppState&) -> bool {
+    // A list-only panel can become a split view during a resize. If the user
+    // then focuses the editor, shrinking it again must keep that field visible.
+    if app.apps_tab == AppsTab.Files && (app.active_editor_id == ED_CODE ||
+       app.active_editor_id == ED_FIND || app.active_editor_id == ED_REPLACE) { return false; }
+    if app.apps_tab == AppsTab.Changes && app.active_editor_id == ED_NOTE { return false; }
+    app.apps_compact_list
 }
 
 fn apps_panel_dispatch(app: AppState&, act: i64, now: i64) -> bool {
@@ -196,18 +228,33 @@ fn apps_panel_dispatch(app: AppState&, act: i64, now: i64) -> bool {
         apps_open_tab(app, AppsTab.Empty, now);
         return true;
     }
-    if act >= ACT_APPS_SELECT_BASE + 1 && act <= ACT_APPS_SELECT_BASE + 4 {
+    if act >= ACT_APPS_SELECT_BASE + 1 && act <= ACT_APPS_SELECT_BASE + 5 {
+        if act==ACT_APPS_SELECT_BASE+5 && !context_available(app,app.context_panel.report) { return false; }
         let slot = act - ACT_APPS_SELECT_BASE;
         apps_open_tab(app, apps_slot_tab(slot), now);
         return true;
     }
-    if act >= ACT_APPS_CLOSE_BASE + 1 && act <= ACT_APPS_CLOSE_BASE + 4 {
-        apps_close_tab(app, act - ACT_APPS_CLOSE_BASE, now);
+    if act >= ACT_APPS_CLOSE_BASE + 1 && act <= ACT_APPS_CLOSE_BASE + 5 {
+        let slot = act - ACT_APPS_CLOSE_BASE;
+        if slot == apps_tab_slot(AppsTab.Browser) {
+            let ti = apps_find_tab_of_kind(app, PaneKind.Browser);
+            if ti >= 0 {
+                let tid = app.tabs[ti].id;
+                // Use the same page disposal and recently-closed history as
+                // Cmd+W. Only the last background page needs its pill removed
+                // here: close_tab handles the active page and its successor.
+                if !close_tab(app, tid, now) { return false; }
+                if apps_find_tab_of_kind(app, PaneKind.Browser) >= 0 || (app.apps_open_mask & (1 << slot)) == 0 {
+                    return true;
+                }
+            }
+        }
+        apps_close_tab(app, slot, now);
         return true;
     }
     if act == ACT_APPS_TOGGLE_FILES_TREE || act == ACT_APPS_TOGGLE_CHANGES_LIST {
         if compute_effective_layout(app).right_w < 520.0 {
-            app.apps_compact_list = !app.apps_compact_list;
+            app.apps_compact_list = !apps_compact_list_visible(app);
             if app.apps_compact_list { app.active_editor_id = ED_NONE; }
             else { apps_open_tab(app, app.apps_tab, now); }
         } else if act == ACT_APPS_TOGGLE_FILES_TREE {
@@ -237,6 +284,7 @@ fn apps_tab_title(app: AppState&, slot: i64) -> u8[>..] {
         return str(tr(zh, "文件", "Files"));
     }
     if slot == 3 { return str(tr(zh, "终端", "Terminal")); }
+    if slot == 5 { return str(tr(zh,"上下文用量","Context usage")); }
     str(tr(zh, "浏览器", "Browser"))
 }
 
@@ -244,26 +292,43 @@ fn apps_tab_icon(slot: i64) -> i64 {
     if slot == 1 { return ICON_DIFF; }
     if slot == 2 { return ICON_FILE; }
     if slot == 3 { return ICON_TERMINAL; }
+    if slot == 5 { return ICON_MODEL_CUBE; }
     ICON_BROWSER
 }
 
-fn apps_launcher_row(width: f32) -> kgpui::Element {
-    let row = kgpui::div(uid()).w_full().gap(10);
-    if width < 300.0 { row.flex_col().h(190) } else { row.flex_row().h(90) }
+fn apps_launcher_tile(ui: kgpui::Elements&, parent: i64, th: Theme, slot: i64, title: const u8[:], ax: const u8[:], height: f32) {
+    let card = kgpui::div(APPS_LAUNCH_NODE + slot).flex_col().items_center().justify_center().w(120).h(height).flex_shrink_0()
+        .gap(8).rounded(12).bg(th.bg_canvas).border_1().border_color(th.border_subtle)
+        .accessible(kgpui::Role.Button).on_click(ACT_APPS_SELECT_BASE + slot)
+        .hover(th.bg_hover).pressed(th.bg_active).focus_visible(th.focus_ring);
+    let _ = ui.container(parent, card, ax) { u, box =>
+        let _ = el_icon(u, box, apps_tab_icon(slot), 18, th.ink_muted);
+        let _ = u.child(box, kgpui::div(uid()).w_full().h(20).line_height(20).text_size(14).font_weight(500)
+            .text_color(th.ink_primary).text_center().whitespace_nowrap(), title);
+    };
 }
 
-fn apps_launcher_tile(ui: kgpui::Elements&, parent: i64, th: Theme, icon: i64, title: const u8[:], sub: const u8[:], act: i64, ax: const u8[:]) {
-    let card = kgpui::div(uid()).flex_col().items_start().justify_center().flex_1().min_w(0).h(90)
-        .px(12).py(10).gap(6).rounded(12).bg(th.bg_surface).border_1().border_color(th.border_subtle)
-        .hover(th.bg_hover).pressed(th.bg_active).focus_visible(th.focus_ring).on_click(act);
-    let _ = ui.container(parent, card, ax) { u, box =>
-        let _ = u.container(box, kgpui::div(uid()).w(28).h(28).rounded(7).bg(th.bg_elevated).items_center().justify_center().flex_shrink_0()) { v, ic =>
-            let _ = el_icon(v, ic, icon, 15, th.ink_primary);
-        };
-        let _ = u.container(box, kgpui::div(uid()).flex_col().w_full().min_w(0).gap(1)) { v, txt =>
-            let _ = el_text(v, txt, title, 13, th.ink_primary, 500);
-            let _ = el_text(v, txt, sub, 11, th.ink_muted, 400);
-        };
+fn apps_launcher(ui: kgpui::Elements&, parent: i64, th: Theme, zh: bool, width: f32, height: f32) {
+    // Reserve a 12pt outer inset. The incomplete final row shares the first
+    // row's left edge, and compact windows keep every launch action visible.
+    let cols = if width >= 408 { 3 } else if width >= 276 { 2 } else { 1 };
+    let rows = (4 + cols - 1) / cols;
+    let cell_h: f32 = clamp(floor((height - 24.0 - 12.0 * (rows - 1)) / rows), 48.0, 96.0);
+    let grid_w: f32 = 132.0 * cols - 12.0;
+    let slots = [2, 1, 3, 4];
+    let titles = [tr(zh, "文件", "Files"), tr(zh, "更改", "Changes"), tr(zh, "终端", "Terminal"), tr(zh, "浏览器", "Browser")];
+    let labels = ["Launch Files", "Launch Changes", "Launch Terminal", "Launch Browser"];
+    let _ = ui.container(parent, kgpui::div(uid()).flex_col().items_center().justify_center().flex_1().h_full().gap(12).bg(th.bg_canvas)) { u, center =>
+        for row in rows {
+            let _ = u.container(center, kgpui::div(uid()).flex_row().w(grid_w).h(cell_h).gap(12).flex_shrink_0()) { v, strip =>
+                for col in cols {
+                    let index = row * cols + col;
+                    if index < slots.len {
+                        apps_launcher_tile(v, strip, th, slots[index], titles[index], labels[index], cell_h);
+                    }
+                }
+            };
+        }
     };
 }
 
@@ -405,14 +470,14 @@ fn apps_files_sidebar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: The
 fn apps_tab_count(app: AppState&) -> i64 {
     var count: i64 = 0;
     let active = apps_tab_slot(app.apps_tab);
-    for s in 1..5 {
+    for s in 1..6 {
         if (app.apps_open_mask & (1 << s)) != 0 || active == s { count++; }
     }
     count
 }
 
 fn apps_header_height(width: f32, count: i64) -> f32 {
-    if width < 340.0 && count >= 2 { 68.0 } else { HEADER_H }
+    if (width < 340.0 && count >= 2) || (width<380 && count>=5) { 68.0 } else { HEADER_H }
 }
 
 fn build_apps_panel(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, eff: EffectiveLayout) {
@@ -433,29 +498,27 @@ fn build_apps_panel(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme
         let header_h = apps_header_height(rw, open_cnt);
         let stacked = header_h > HEADER_H;
         let inset_px: f32 = if stacked { 6.0 } else { 10.0 };
-        let pl_inset: f32 = if app.apps_fullscreen && eff.traffic_in_center { 88.0 } else { inset_px };
+        let pl_inset: f32 = if app.apps_fullscreen { max(inset_px,title_content_left(app,eff)) } else { inset_px };
         var header = kgpui::div(if app.apps_fullscreen && eff.traffic_in_center { ID_TITLE_DRAG } else { uid() })
-            .items_center().justify_between().w_full().pl(pl_inset).pr(inset_px).flex_shrink_0()
-            .bg(th.bg_app_canvas).border_b_1().border_color(th.border_subtle);
+            .items_center().justify_between().w_full().pl(pl_inset).pr(inset_px).flex_shrink_0();
+        header = if app.apps_tab == AppsTab.Empty { header.bg(th.bg_canvas) }
+            else { header.bg(th.bg_app_canvas).border_b_1().border_color(th.border_subtle) };
         header = if stacked { header.flex_col().h(header_h).py(4).gap(4) } else { header.flex_row().h(header_h).gap(6) };
         let _ = u.container(panel, header) { u2, hdr =>
             var tabs = kgpui::div(uid()).flex_row().items_center().gap(3).min_w(0).overflow_hidden();
             tabs = if stacked { tabs.w_full().h(28) } else { tabs.flex_1() };
             let _ = u2.container(hdr, tabs) { u3, strip =>
-                if app.apps_fullscreen && eff.left_w < 4.0 {
-                    let _ = el_icon_btn(u3, strip, ICON_SIDEBAR_LEFT, th, ACT_TOGGLE_SIDEBAR, false, 28, 14, "Toggle Left Sidebar");
-                }
                 let ctrls_w: f32 = if stacked { 0.0 } else if has_side_toggle { 98.0 } else { 66.0 };
-                let left_btn_w: f32 = if app.apps_fullscreen && eff.left_w < 4.0 { 31.0 } else { 0.0 };
-                let strip_avail = rw - pl_inset - inset_px - ctrls_w - left_btn_w - 28.0 - 3.0 * open_cnt;
-                let tab_max_w = clamp(floor(strip_avail / max(1, open_cnt)), 40.0, 168.0);
+                let strip_avail = rw - pl_inset - inset_px - ctrls_w - 28.0 - 3.0 * open_cnt;
+                let tight=open_cnt==5 && strip_avail<200;
+                let tab_max_w = clamp(floor(strip_avail / max(1, open_cnt)), if tight { 32.0 } else { 40.0 }, 168.0);
                 let compact_tab = tab_max_w < 112.0;
                 let icon_only = tab_max_w < 76.0;
-                let tab_px: f32 = if icon_only { 4.0 } else if compact_tab { 5.0 } else { 9.0 };
-                let tab_gap: f32 = if compact_tab { 3.0 } else { 6.0 };
+                let tab_px: f32 = if tight { 1.0 } else if icon_only { 4.0 } else if compact_tab { 5.0 } else { 9.0 };
+                let tab_gap: f32 = if tight { 1.0 } else if compact_tab { 3.0 } else { 6.0 };
                 let tab_ic: f32 = if compact_tab { 12.0 } else { 13.0 };
                 let label_max_w = max(14.0, tab_max_w - tab_px * 2.0 - tab_gap * 2.0 - tab_ic - 16.0 - 2.0);
-                for slot in 1..5 {
+                for slot in 1..6 {
                     if (app.apps_open_mask & (1 << slot)) == 0 && active_slot != slot { continue; }
                     let on = active_slot == slot;
                     let title = apps_tab_title(app, slot);
@@ -473,7 +536,7 @@ fn build_apps_panel(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme
                         let _ = el_icon_btn(a, pill, ICON_CLOSE, th, ACT_APPS_CLOSE_BASE + slot, false, 16, 10, str("Close App Tab: ", title), APPS_CLOSE_NODE + slot);
                     };
                 }
-                let _ = el_icon_btn(u3, strip, ICON_PLUS, th, ACT_APPS_LAUNCHER, app.apps_tab == AppsTab.Empty, 28, 13, "App Launcher");
+                let _ = el_icon_btn(u3, strip, ICON_PLUS, th, ACT_APPS_LAUNCHER, false, 28, 13, "App Launcher");
             };
             var tools = kgpui::div(uid()).flex_row().items_center().gap(4).flex_shrink_0();
             if stacked { tools = tools.w_full().pl(6); }
@@ -483,10 +546,10 @@ fn build_apps_panel(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme
                     let _ = el_label_grow(u3, ctrls, name, 13, th.ink_secondary, 418);
                 }
                 if app.apps_tab == AppsTab.Changes {
-                    let visible = if compact { app.apps_compact_list } else { app.apps_changes_list_open };
+                    let visible = if compact { apps_compact_list_visible(app) } else { app.apps_changes_list_open };
                     let _ = el_icon_btn(u3, ctrls, ICON_SIDEBAR_LEFT, th, ACT_APPS_TOGGLE_CHANGES_LIST, visible, 28, 13, "Toggle Changes List");
                 } else if app.apps_tab == AppsTab.Files && has_side_toggle {
-                    let visible = if compact { app.apps_compact_list } else { app.apps_files_tree_open };
+                    let visible = if compact { apps_compact_list_visible(app) } else { app.apps_files_tree_open };
                     let _ = el_icon_btn(u3, ctrls, ICON_SIDEBAR_LEFT, th, ACT_APPS_TOGGLE_FILES_TREE, visible, 28, 13, "Toggle Files Tree");
                 }
                 let _ = el_icon_btn(u3, ctrls, if app.apps_fullscreen { ICON_COLLAPSE } else { ICON_EXPAND }, th, ACT_APPS_FULLSCREEN, app.apps_fullscreen, 28, 13,
@@ -498,29 +561,18 @@ fn build_apps_panel(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme
         // Main Apps Panel Content (`--cursor-pane`: #191919 dark / #FFFFFF light)
         let _ = u.container(panel, kgpui::div(uid()).flex_row().flex_1().w_full().min_w(0).min_h(0).overflow_hidden().bg(th.editor_surface)) { u2, body =>
             match app.apps_tab {
+                Context => context_report(u2,body,app,th,rw),
                 Empty => {
-                    let _ = u2.container(body, kgpui::div(uid()).flex_col().items_center().justify_center().flex_1().w_full().h_full().p(if rw < 340 { 12 } else { 24 }).gap(16).bg(th.bg_app_canvas)) { v, center =>
-                        let _ = el_nowrap(v, center, tr(zh, "工作区工具", "Workspace Apps"), 14, th.ink_secondary, 500);
-                        let _ = v.container(center, kgpui::div(uid()).flex_col().w_full().max_w(360.0).gap(10)) { g, grid =>
-                            let _ = g.container(grid, apps_launcher_row(rw)) { r, row1 =>
-                                apps_launcher_tile(r, row1, th, ICON_DIFF, tr(zh, "变更", "Changes"), tr(zh, "Git 差异与批注", "Diff & review"), ACT_APPS_SELECT_BASE + 1, "Launch Changes");
-                                apps_launcher_tile(r, row1, th, ICON_FILE, tr(zh, "文件", "Files"), tr(zh, "代码浏览与编辑", "Browse & edit"), ACT_APPS_SELECT_BASE + 2, "Launch Files");
-                            };
-                            let _ = g.container(grid, apps_launcher_row(rw)) { r, row2 =>
-                                apps_launcher_tile(r, row2, th, ICON_TERMINAL, tr(zh, "终端", "Terminal"), tr(zh, "交互式本地 zsh", "Live local zsh"), ACT_APPS_SELECT_BASE + 3, "Launch Terminal");
-                                apps_launcher_tile(r, row2, th, ICON_BROWSER, tr(zh, "浏览器", "Browser"), tr(zh, "预览与响应式检查", "Live preview"), ACT_APPS_SELECT_BASE + 4, "Launch Browser");
-                            };
-                        };
-                    };
+                    apps_launcher(u2, body, th, zh, rw, app.viewport_h - header_h);
                 },
                 Changes => {
-                    let show_side = if compact { app.apps_compact_list } else { app.apps_changes_list_open };
+                    let show_side = if compact { apps_compact_list_visible(app) } else { app.apps_changes_list_open };
                     let side_w: f32 = if !show_side { 0.0 } else if compact { rw } else { clamp(rw * 0.30, 196.0, 240.0) };
                     if show_side { apps_changes_sidebar(u2, body, app, th, side_w); }
                     if side_w < rw { build_diff_or_editor_pane(u2, body, app, th, false, rw - side_w, 0); }
                 },
                 Files => {
-                    let show_tree = if compact { app.apps_compact_list || !has_doc } else { app.apps_files_tree_open };
+                    let show_tree = if compact { apps_compact_list_visible(app) || !has_doc } else { app.apps_files_tree_open };
                     let tree_w: f32 = if !show_tree { 0.0 } else if compact { rw } else { clamp(rw * 0.28, 184.0, 232.0) };
                     if show_tree { apps_files_sidebar(u2, body, app, th, tree_w); }
                     let ed_w = rw - tree_w;

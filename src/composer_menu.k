@@ -15,16 +15,124 @@ let ACT_COMPOSER_MANAGE_MCP:i64=1817;
 let COMPOSER_MENU:i64=9750;
 let COMPOSER_ITEM:i64=9760;
 let COMPOSER_SERVER:i64=71980000;
+let ACT_COMPOSER_MATCH:i64=120000000;
+let ACT_COMPOSER_MATCH_END:i64=130000000;
+let COMPOSER_ROW_LIMIT:i64=32;
 
 struct ComposerMenu {
     open:bool=false, highlight:bool=false, owner:i64= -1, anchor:kgpui::Rect,
     previous:i64=ED_NONE, pty:bool=false, above:bool=false,
     motion:MenuMotion=MenuMotion {..},
-    cursor:i64=0, revision:i64= -1, count:i64=0, rows:i64[MCP_MAX_SERVERS]=[0;MCP_MAX_SERVERS],
+    cursor:i64=0, revision:i64= -1, count:i64=0, rows:i64[COMPOSER_ROW_LIMIT]=[0;COMPOSER_ROW_LIMIT],
+    worktree:i64= -1, draft_revision:i64= -1,
     mcp:bool=false, manage:bool=false, parent_anchor:i64=0, parent_cursor:i64=0,
 }
 var composer_menu=ComposerMenu {..};
 var composer_parent_query:u8[>..]=[];
+
+// Dynamic actions belong to one search. Preserve the exact name shown even
+// if an index is rebuilt, and recheck its identity before changing a draft.
+enum ComposerMatchKind { File, Skill, Chat }
+struct ComposerMatch {
+    kind:ComposerMatchKind, source:i64, name:Span, path:Span, ax_start:i64,
+}
+root struct ComposerResults {
+    items:ComposerMatch[>..<], names:u8[>..], base:i64=ACT_COMPOSER_MATCH,
+    next_file:i64=0, next_chat:i64=0, files:i64=0, chats:i64=0, active:bool=false,
+}
+var composer_results=ComposerResults {..};
+fn composer_match_action(act:i64) -> bool { act>=ACT_COMPOSER_MATCH && act<ACT_COMPOSER_MATCH_END }
+fn composer_match_name(item:ComposerMatch) -> const u8[:] {
+    composer_results.names[item.name.start..item.name.start+item.name.len]
+}
+fn composer_match_reset() {
+    composer_results.base+=composer_results.items.len+1;
+    if composer_results.base+COMPOSER_ROW_LIMIT>=ACT_COMPOSER_MATCH_END { composer_results.base=ACT_COMPOSER_MATCH; }
+    composer_results.items.clear();
+    composer_results.names.clear();
+    composer_results.next_file=0;
+    composer_results.next_chat=0;
+    composer_results.files=0;
+    composer_results.chats=0;
+    composer_results.active=false;
+}
+fn composer_match_add(kind:ComposerMatchKind,source:i64,name:const u8[:],path:Span) {
+    if composer_menu.count>=composer_menu.rows.len { return; }
+    let ax_start=composer_results.names.len;
+    composer_results.names.append(if kind==ComposerMatchKind.File { "Mention file: " }
+        else if kind==ComposerMatchKind.Skill { "Use skill: " } else { "Open chat: " });
+    let span=Span {composer_results.names.len,name.len};
+    composer_menu.rows[composer_menu.count]=composer_results.base+composer_results.items.len;
+    composer_menu.count++;
+    composer_results.names.append(name);
+    composer_results.items.push(ComposerMatch {kind,source,span,path,ax_start});
+}
+fn composer_skill_available(app:AppState&,skill:SkillEntry) -> bool {
+    if !skill.enabled || skill.name.len==0 || skill.name.len>256 { return false; }
+    let name=app.txt(skill.name);
+    if trim_slice(name).len!=name.len { return false; }
+    for c in name { if c<32 || c==127 { return false; } }
+    if skill.scope==1 { return true; }
+    // The loaded skills may still belong to the previous worktree.
+    let dir=active_worktree_dir(app);
+    let path=app.txt(skill.path);
+    if skill.scope!=0 || dir.len==0 || path.len<=dir.len || !str_starts_with(path,dir) { return false; }
+    if path[dir.len]!='/' && dir[dir.len-1]!='/' { return false; }
+    let start=dir.len+(if path[dir.len]=='/' { 1 } else { 0 });
+    let rel=path[start..];
+    str_starts_with(rel,".kwrok/skills/") || str_starts_with(rel,".agents/skills/") || str_starts_with(rel,".claude/skills/")
+}
+fn composer_chat_available(app:AppState&,s:SessionInfo) -> bool {
+    !s.archived && s.worktree_id==app.active_worktree_id && s.id>0 && s.id<ACT_SELECT_TAB_BASE-ACT_SELECT_SESS_BASE &&
+        s.title.len>0 && s.title.len<=4096
+}
+// Append matches in bounded batches. Newly indexed files must never reorder
+// the keyboard or mouse target that was already visible.
+fn composer_match_more(app:AppState&,q:const u8[:],advance:bool) -> bool {
+    if q.len==0 { return false; }
+    let before=composer_menu.count;
+    let chat_end=min(app.sessions.len,composer_results.next_chat+128);
+    while composer_results.chats<4 && composer_results.next_chat<chat_end {
+        let s=app.sessions[composer_results.next_chat];
+        composer_results.next_chat++;
+        if !composer_chat_available(app,s) { continue; }
+        let title=app.txt(s.title);
+        if q!="聊天" && q!="chats" && !str_contains_ci(title,q) { continue; }
+        composer_match_add(ComposerMatchKind.Chat,s.id,title,arena_empty());
+        composer_results.chats++;
+    }
+    if app.index_owner==app.active_worktree_id && composer_results.files<8 {
+        if advance && composer_results.next_file>=app.index_files.len { let _=index_step(app); }
+        let file_end=min(app.index_files.len,composer_results.next_file+384);
+        let query=if q[0]=='@' { trim_slice(q[1..]) } else { q };
+        while composer_results.files<8 && composer_results.next_file<file_end {
+            let i=composer_results.next_file;
+            composer_results.next_file++;
+            let path=index_path(app,app.index_files[i]);
+            if !str_contains_ci(path,query) { continue; }
+            composer_match_add(ComposerMatchKind.File,i,path,arena_empty());
+            composer_results.files++;
+        }
+    }
+    composer_menu.count!=before
+}
+fn composer_match_start(app:AppState&,q:const u8[:]) {
+    if q.len==0 || q.len>256 || composer_menu.worktree!=app.active_worktree_id { return; }
+    let wi=find_worktree_idx(app,app.active_worktree_id);
+    if wi<0 || app.worktrees[wi].path.len==0 { return; }
+    composer_results.active=true;
+    if app.index_owner!=app.active_worktree_id { index_reset(app); }
+    let query=if str_starts_with(q,"/skill ") { trim_slice(q[7..]) } else { q };
+    for i in min(app.skills.len,SKILL_MAX_COUNT) {
+        let skill=app.skills[i];
+        if !composer_skill_available(app,skill) { continue; }
+        let name=app.txt(skill.name);
+        if q!="技能" && q!="skills" && q!="/skill" && !str_contains_ci(name,query) { continue; }
+        composer_match_add(ComposerMatchKind.Skill,i,name,skill.path);
+        if composer_results.items.len>=4 { break; }
+    }
+    let _=composer_match_more(app,q,false);
+}
 
 // Slots are stable across searches. A delayed AX press must never be
 // reinterpreted as a different action at the same filtered row index.
@@ -80,6 +188,7 @@ fn composer_menu_filter(app:AppState&) {
     composer_menu.revision=ed_search.revision;
     composer_menu.count=0;
     if changed {
+        composer_match_reset();
         composer_menu.cursor=0;
         composer_menu.highlight=false;
         composer_menu.manage=false;
@@ -109,10 +218,13 @@ fn composer_menu_filter(app:AppState&) {
         composer_menu.rows[composer_menu.count]=slot;
         composer_menu.count++;
     }
+    composer_match_start(app,q);
 }
 fn composer_menu_valid(app:AppState&) -> bool {
     let sid=composer_menu.owner;
-    sid>=0 && sid==app.composer_session && sid==model_owner(app) && find_session_idx(app,sid)>=0 &&
+    let si=find_session_idx(app,sid);
+    si>=0 && sid>=0 && composer_menu.worktree==app.active_worktree_id && app.sessions[si].worktree_id==composer_menu.worktree &&
+        sid==app.composer_session && sid==model_owner(app) &&
         !app.model_menu_open && !app.permission_menu_open && !task_review_open(app,sid)
 }
 fn composer_menu_hide(app:AppState&,now:i64) {
@@ -136,7 +248,10 @@ fn composer_menu_tick(app:AppState&,now:i64) -> bool {
     var changed=false;
     if composer_menu.open {
         if !composer_menu_valid(app) { composer_menu_hide(app,now); changed=true; }
-        else if composer_menu.revision!=ed_search.revision { composer_menu_filter(app); changed=true; }
+        else {
+            if composer_menu.revision!=ed_search.revision { composer_menu_filter(app); changed=true; }
+            if composer_results.active && composer_match_more(app,trim_slice(ed_search.text),true) { changed=true; }
+        }
     }
     let old=composer_menu.motion.value;
     let moving=menu_step(composer_menu.motion,composer_menu.open,now,app.reduced_motion);
@@ -170,6 +285,47 @@ fn composer_mcp_page(app:AppState&,open:bool) {
         }
     }
 }
+fn composer_match_pick(app:AppState&,act:i64,now:i64) -> i64 {
+    let row=act-composer_results.base;
+    if !composer_results.active || row<0 || row>=composer_results.items.len ||
+       ed_composer.composing || talk_input_locked() || ed_composer.revision!=composer_menu.draft_revision { return -1; }
+    let hit=composer_results.items[row];
+    let name=composer_match_name(hit);
+    if hit.kind==ComposerMatchKind.Chat {
+        let si=find_session_idx(app,hit.source);
+        if si<0 || !composer_chat_available(app,app.sessions[si]) || app.txt(app.sessions[si].title)!=name { return -1; }
+        composer_menu_hide(app,now);
+        return ACT_SELECT_SESS_BASE+hit.source;
+    }
+    let first=min(ed_composer.selection.anchor,ed_composer.selection.cursor);
+    let last=max(ed_composer.selection.anchor,ed_composer.selection.cursor);
+    if hit.kind==ComposerMatchKind.File {
+        if app.index_owner!=composer_menu.worktree || hit.source>=app.index_files.len ||
+           index_path(app,app.index_files[hit.source])!=name { return -1; }
+        if !document_path_ok(active_worktree_dir(app),name) {
+            show_toast(app,tr(app.zh_locale,"文件已移走或不可读取","File moved or unavailable"),true,now);
+            return 0;
+        }
+        let start=if first==last && mention_trigger() { first-1 } else { first };
+        composer_menu_hide(app,now);
+        let _=insert_file_reference(app,name,start,last,now);
+        return 0;
+    }
+    if hit.source>=app.skills.len { return -1; }
+    let skill=app.skills[hit.source];
+    if !composer_skill_available(app,skill) || skill.path!=hit.path || app.txt(skill.name)!=name { return -1; }
+    composer_menu_hide(app,now);
+    app.active_editor_id=ED_COMPOSER;
+    app.pty_focused=false;
+    // /skill takes the rest of the message as the name. Never submit a
+    // command or silently overwrite an existing draft to make it parse.
+    if ed_composer.text.len>0 && (first!=0 || last!=ed_composer.boundaries.len-1) {
+        show_toast(app,tr(app.zh_locale,"技能需单独使用，请先保留草稿或全选后替换","A skill needs its own message. Save the draft or select all to replace it."),false,now);
+        return 0;
+    }
+    let _=ed_composer.replace_range(first,last,str("/skill ",name));
+    return 0;
+}
 // Menu-local operations return 0. A positive result is handled by the normal
 // action dispatcher after the menu releases the shared search editor.
 fn composer_menu_dispatch(app:AppState&,act:i64,now:i64) -> i64 {
@@ -182,6 +338,8 @@ fn composer_menu_dispatch(app:AppState&,act:i64,now:i64) -> i64 {
         composer_menu.open=true;
         composer_menu.mcp=false;
         composer_menu.owner=sid;
+        composer_menu.worktree=app.active_worktree_id;
+        composer_menu.draft_revision=ed_composer.revision;
         composer_menu.previous=app.active_editor_id;
         composer_menu.pty=app.pty_focused;
         composer_menu.above=false;
@@ -219,9 +377,9 @@ fn composer_menu_dispatch(app:AppState&,act:i64,now:i64) -> i64 {
         if act==ACT_COMPOSER_BACK { composer_mcp_page(app,false); return 0; }
         if act!=ACT_COMPOSER_MANAGE_MCP { return -1; }
         composer_menu_hide(app,now);
-        app.customize_tab=1;
         return ACT_NAV_CUSTOMIZE;
     }
+    if composer_match_action(act) { return composer_match_pick(app,act,now); }
     let slot=act-ACT_COMPOSER_ITEM;
     if slot<0 || slot>10 { return -1; }
     for i in 0..composer_menu.count {
@@ -236,11 +394,6 @@ fn composer_menu_dispatch(app:AppState&,act:i64,now:i64) -> i64 {
         return actions[slot];
     }
     -1
-}
-fn composer_menu_action(app:AppState&,act:i64,now:i64) -> bool {
-    let next=composer_menu_dispatch(app,act,now);
-    if next<=0 { return next==0; }
-    handle_action(app,next,now)
 }
 fn composer_menu_events(app:AppState&,tree:kgpui::Tree&,events:const gfx::Event[:],now:i64) -> bool {
     if !composer_menu.open { return false; }
@@ -257,7 +410,9 @@ fn composer_menu_events(app:AppState&,tree:kgpui::Tree&,events:const gfx::Event[
             if app.text_drag.id==ED_SEARCH { let _=drag_text(app,tree,e.x,e.y); }
             else if !composer_menu.mcp {
                 for i in 0..composer_menu.count {
-                    if hit_element_bounds(tree,COMPOSER_ITEM+composer_menu.rows[i],e.x,e.y) { composer_menu.highlight=true; composer_menu.cursor=i; break; }
+                    let slot=composer_menu.rows[i];
+                    let id=if composer_match_action(slot) { slot } else { COMPOSER_ITEM+slot };
+                    if hit_element_bounds(tree,id,e.x,e.y) { composer_menu.highlight=true; composer_menu.cursor=i; break; }
                 }
             }
         }
@@ -265,7 +420,7 @@ fn composer_menu_events(app:AppState&,tree:kgpui::Tree&,events:const gfx::Event[
         let key=e.kind==gfx::EVENT_KEY && e.down;
         let sc=e.scancode;
         if key && !ed_search.composing {
-            if composer_menu.mcp && (sc==gfx::scancode("Escape") || sc==gfx::scancode("Left")) {
+            if composer_menu.mcp && (sc==gfx::scancode("Escape") || (ed_search.text.len==0 && sc==gfx::scancode("Left"))) {
                 if !e.repeat { composer_mcp_page(app,false); }
                 return true;
             }
@@ -280,11 +435,12 @@ fn composer_menu_events(app:AppState&,tree:kgpui::Tree&,events:const gfx::Event[
             }
             if sc==gfx::scancode("Return") || sc==gfx::scancode("KP Enter") {
                 if composer_menu.mcp {
-                    if composer_menu.manage && !e.repeat { return composer_menu_action(app,ACT_COMPOSER_MANAGE_MCP,now); }
+                    if composer_menu.manage && !e.repeat { return handle_action(app,ACT_COMPOSER_MANAGE_MCP,now); }
                     continue;
                 }
                 if composer_menu.count>0 {
-                    return composer_menu_action(app,ACT_COMPOSER_ITEM+composer_menu.rows[composer_menu.cursor],now);
+                    let slot=composer_menu.rows[composer_menu.cursor];
+                    return handle_action(app,if composer_match_action(slot) { slot } else { ACT_COMPOSER_ITEM+slot },now);
                 }
                 continue;
             }
@@ -355,6 +511,33 @@ fn composer_menu_row(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,i:i64
         if slot==3 || slot==4 || slot==9 { let _=el_icon(u,row,ICON_CHEVRON_RIGHT,13,th.ink_muted); }
     };
 }
+fn composer_match_row(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,i:i64,w:f32) {
+    let act=composer_menu.rows[i];
+    let hit=composer_results.items[act-composer_results.base];
+    let name=composer_match_name(hit);
+    let file=hit.kind==ComposerMatchKind.File;
+    let skill=hit.kind==ComposerMatchKind.Skill;
+    let icon=if file { ICON_FILE } else if skill { ICON_SPARKLES } else { ICON_CHAT };
+    let label=if file { tr(app.zh_locale,"文件","File") } else if skill { tr(app.zh_locale,"技能","Skill") }
+        else { tr(app.zh_locale,"聊天","Chat") };
+    let ax=composer_results.names[hit.ax_start..hit.name.start+hit.name.len];
+    let selected=i==composer_menu.cursor;
+    let item=kgpui::div(act).flex_row().items_center().w(max(0.0,w-14.0)).mx(6).min_w(0).h(32)
+        .gap(8).px(7).rounded(8).bg(if selected { th.bg_hover } else { rgba(0,0,0,0) })
+        .hover(th.bg_hover).pressed(th.bg_active).accessible(kgpui::Role.MenuItem)
+        .aria_selected(selected).aria_size_of_set(composer_menu.count).aria_position_in_set(i+1).on_click(act);
+    let _=ui.container(parent,item,ax) { u,row =>
+        let _=el_icon(u,row,icon,16,th.ink_muted);
+        if file && path_basename(name).len<name.len && w>=320 {
+            let _=u.child(row,kgpui::div(uid()).max_w(w*0.5).min_w(0).text_size(14).font_weight(418)
+                .text_color(th.ink_primary).whitespace_nowrap().truncate(),path_basename(name));
+            let _=el_label_grow(u,row,path_dirname(name),14,th.ink_muted);
+        } else {
+            let _=el_label_grow(u,row,if file { path_basename(name) } else { name },14,th.ink_primary,418);
+        }
+        let _=el_nowrap(u,row,label,13,th.ink_muted);
+    };
+}
 fn composer_server_row(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,i:i64,w:f32) {
     let index=composer_menu.rows[i];
     if index>=app.mcp_servers.len { return; }
@@ -380,7 +563,8 @@ fn composer_server_row(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,i:i
 fn build_composer_menu(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
     if !composer_menu.open && composer_menu.motion.value<=0.001 { return; }
     if !composer_menu_valid(app) || composer_menu.anchor.w<=0 { return; }
-    if composer_menu.open { composer_menu_filter(app); }
+    // Menu events and the frame tick own search updates. Building the view
+    // only borrows the cached names and must not reallocate them.
     let si=find_session_idx(app,composer_menu.owner);
     let place=composer_menu_placement(app);
     let b=place.box;
@@ -432,6 +616,7 @@ fn build_composer_menu(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
                 };
             }
             if m.mcp { composer_server_row(u,box,app,th,i,b.w); }
+            else if composer_match_action(m.rows[i]) { composer_match_row(u,box,app,th,i,b.w); }
             else { composer_menu_row(u,box,app,th,i,si,b.w); }
         }
         if m.count==0 {

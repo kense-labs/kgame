@@ -167,8 +167,36 @@ fn settings_search(app:kwrok::AppState&) {
         !app.palette_open && !app.pty_focused && app.active_editor_id==kwrok::ED_NONE,"global agents link");
     click(app,"Search Settings");
     check(app.picker==kwrok::Picker.Settings,"scoped search");
+    let row=kwrok::element_rect(tree,9332);
+    check(row.h==34 && row.w>120,"missing settings row");
+    let hover=gfx::Event {kind:gfx::EVENT_MOUSE_MOTION,x:row.x+20,y:row.y+16,..};
+    check(kwrok::handle_shortcuts_and_events(app,host,tree,[hover],false,now) &&
+        app.palette_selected==2,"pointer highlight did not follow row");
+    let fine=gfx::Event {kind:gfx::EVENT_MOUSE_WHEEL,y: -0.125,..};
+    check(kwrok::handle_shortcuts_and_events(app,host,tree,[fine],false,now),"small trackpad delta");
+    mount(app);
+    let moved=kwrok::element_rect(tree,9332);
+    check(abs(row.y-moved.y-4.5)<=0.5 && app.palette_selected==2,"wheel stepped or wrapped selection");
+    let coast=gfx::Event {kind:gfx::EVENT_MOUSE_WHEEL,y: -50,..};
+    let _=kwrok::handle_shortcuts_and_events(app,host,tree,[coast,coast],false,now);
+    mount(app);
+    check(kwrok::picker_start(app)+kwrok::picker_capacity(app)==app.pick_rows.len,"momentum missed settings bottom");
+    kwrok::out_line("PASS settings trackpad fractional movement and bottom clamp");
     search(app,"no-such-setting-000",-1);
     check(!kwrok::ui_action(app,kwrok::ACT_PICK_ROW,now),"empty results executed");
+    search(app,"GitHub",kwrok::SET_GENERAL+1);
+    search(app,"使用 GitHub 登录",kwrok::SET_GENERAL+1);
+    choose_first(app);
+    check(!app.github_login_open && node("Sign in with GitHub").id>0,"account search should reveal the sign-in card");
+    app.github_account.signed_in=true;
+    app.github_account.login=app.put_txt("fixture");
+    key(app,"K",true);
+    search(app,"GitHub sign out",kwrok::SET_GENERAL+1);
+    search(app,"退出登录",kwrok::SET_GENERAL+1);
+    key(app,"Return");
+    check(app.github_account.signed_in && node("Open GitHub Profile").id>0,"account search signed out the user");
+    app.github_account=kwrok::GitHubAccount {..};
+    click(app,"Search Settings");
     search(app,"voice  speech-rate",kwrok::SET_VOICE+2);
     let speed=app.chat.speed;
     choose_first(app);
@@ -230,6 +258,21 @@ fn models_and_projects(app:kwrok::AppState&,repo:const u8[:]) {
     }
     mount(app);
     click(app,"Settings: AI Providers");
+    let providers=node("AI Providers").bounds;
+    let guide=target(app,"Install Codex CLI");
+    let cli=target(app,"Select Provider: Codex CLI").bounds;
+    check(target(app,"Install Claude CLI").id>0 && guide.bounds.x>=cli.x+cli.w &&
+        guide.bounds.x+guide.bounds.w<providers.x+providers.w,"CLI actions clipped or inside provider selection");
+    var rows=0;
+    for rec in els.records {
+        let item=rec.element;
+        if item.id<kwrok::SET_MODELS+10 || item.id>=kwrok::SET_MODELS+18 { continue; }
+        let bounds=kwrok::element_rect(tree,item.id);
+        check(item.has_hover && item.corners.top_left>=12 && item.corners.bottom_right>=12 &&
+            bounds.x>=providers.x+4 && bounds.x+bounds.w<=providers.x+providers.w-4,"provider highlight overflow");
+        rows++;
+    }
+    check(rows==8 && !kwrok::ui_action(app,kwrok::CLI_LOGIN+7,now),"missing provider rows or missing binary accepted");
     click(app,"Search Settings");
     search(app,"api key",kwrok::SET_MODELS+1);
     choose_first(app);

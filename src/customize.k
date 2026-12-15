@@ -4,8 +4,7 @@ import os;
 import std;
 import math;
 
-// Pure Grok Build Customize Cover Page (`max-w: 764px`):
-// Exact 7 Manage Tabs: Plugins, MCPs, Skills, Subagents, Rules, Commands, Hooks.
+// The marketplace and the seven management tabs share one search bar.
 
 let ACT_FOCUS_CUSTOMIZE_RULES: i64      = 4650;
 let ACT_NAV_CUSTOMIZE: i64              = 4651;
@@ -52,83 +51,15 @@ fn customize_sync_rules(app: AppState&) {
     }
 }
 
-fn customize_plugin_enabled(app: AppState&, idx: i64) -> bool {
-    (app.customize_plugins & (1 << idx)) != 0
-}
-
-fn customize_mcp_enabled(app: AppState&, idx: i64) -> bool {
-    (app.customize_mcps & (1 << idx)) != 0
-}
-
-fn customize_hook_enabled(app: AppState&, idx: i64) -> bool {
-    (app.customize_hooks & (1 << idx)) != 0
-}
-
-fn customize_plugin_icon(idx: i64) -> i64 {
-    if idx == 0 { return ICON_SHIELD_CHECK; }
-    if idx == 1 { return ICON_BOOK; }
-    if idx == 2 { return ICON_TERMINAL; }
-    if idx == 3 { return ICON_BROWSER; }
-    ICON_VOLUME
-}
-
-fn customize_plugin_title(idx: i64, zh: bool) -> const u8[:] {
-    if idx == 0 { return tr(zh, "Git 安全守护", "Git Safety Guard"); }
-    if idx == 1 { return tr(zh, "工作区规则注入", "Workspace Rules Context"); }
-    if idx == 2 { return tr(zh, "终端与构建工具链", "Terminal & Build Toolchain"); }
-    if idx == 3 { return tr(zh, "浏览器视觉设计批注", "Browser Design Review"); }
-    tr(zh, "原生语音朗读与听写", "Native Voice & TTS")
-}
-
-fn customize_plugin_desc(idx: i64, zh: bool) -> const u8[:] {
-    if idx == 0 { return tr(zh, "保护当前分支工作树，自动生成回合检查点并支持一键回滚。", "Protect worktrees with per-turn checkpoints and one-click rollback."); }
-    if idx == 1 { return tr(zh, "读取当前工作树下的 .kwrok/rules.md 编码规范并持续同步。", "Load coding conventions from .kwrok/rules.md in the active worktree."); }
-    if idx == 2 { return tr(zh, "启用 /check、/test、/sh、/git 等本地零开销纯 K 工具调用。", "Enable /check, /test, /sh, and /git local pure-K tool execution."); }
-    if idx == 3 { return tr(zh, "在内置 WebKit 面板框选区域并将截图批注加入聊天草稿。", "Capture annotated WebKit regions and attach notes to chat drafts."); }
-    tr(zh, "启用 macOS 原生语音合成消息朗读与麦克风实时听写。", "Enable macOS native voice read-aloud and live dictation.")
-}
-
-fn customize_mcp_title(idx: i64, zh: bool) -> const u8[:] {
-    if idx == 0 { return tr(zh, "文件系统 MCP", "Filesystem MCP"); }
-    if idx == 1 { return tr(zh, "Git 与工作树 MCP", "Git & Worktree MCP"); }
-    if idx == 2 { return tr(zh, "本地终端 PTY MCP", "Local Terminal PTY MCP"); }
-    tr(zh, "内置浏览器预览 MCP", "Web Preview MCP")
-}
-
-fn customize_mcp_desc(idx: i64, zh: bool) -> const u8[:] {
-    if idx == 0 { return tr(zh, "只读索引与工作区源码检索，支持 @ 文件引用与行号跳转。", "Workspace file indexing, grep search, and @ line-range context."); }
-    if idx == 1 { return tr(zh, "读取分支状态、暂存差异、隔离工作树与批注审查线程。", "Inspect branch status, staged diffs, worktrees, and review threads."); }
-    if idx == 2 { return tr(zh, "在批准策略保护下执行本地构建、测试与 shell 工具命令。", "Run approved local builds, tests, and shell commands safely."); }
-    tr(zh, "访问内置 WebKit 页面预览、端口检测与响应式视口检查。", "Inspect local dev ports, live WebKit previews, and device presets.")
-}
-
-fn customize_mcp_icon(idx: i64) -> i64 {
-    if idx == 0 { return ICON_FOLDER; }
-    if idx == 1 { return ICON_BRANCH; }
-    if idx == 2 { return ICON_TERMINAL; }
-    ICON_BROWSER
-}
-
-fn customize_hook_title(idx: i64, zh: bool) -> const u8[:] {
-    if idx == 0 { return tr(zh, "回合前检查点快照", "Pre-Turn Checkpoint Snapshot"); }
-    if idx == 1 { return tr(zh, "保存文件时自动检查", "On-Save Build Check"); }
-    if idx == 2 { return tr(zh, "提交前差异安全审查", "Pre-Commit Diff Guard"); }
-    tr(zh, "长任务完成提醒", "Completion Toast Notification")
-}
-
-fn customize_hook_desc(idx: i64, zh: bool) -> const u8[:] {
-    if idx == 0 { return tr(zh, "每次发送修改请求前自动记录状态，便于一键回滚对话轮次。", "Snapshot turn state before edits for instant checkpoint restore."); }
-    if idx == 1 { return tr(zh, "编辑器 ⌘S 存盘后自动刷新文件树与 Git 变更计数。", "Refresh workspace file index and Git diff counts after ⌘S save."); }
-    if idx == 2 { return tr(zh, "在 Git 提交前校验暂存区变更并阻止误提交未追踪临时文件。", "Verify staged hunks before commit and guard untracked scratch files."); }
-    tr(zh, "当自动化或后台智能体流式输出结束时显示原生提示气泡。", "Show a subtle completion toast when streaming or automations finish.")
-}
-
+// Older builds persisted display-only preference bits. Keep their action IDs
+// readable for existing state files, but list only detected integrations.
 fn customize_dispatch(app: AppState&, act: i64, now_ms: i64) -> i64 {
     if act == ACT_NAV_CUSTOMIZE {
         close_popovers(app);
         app.floating_terminal_open = false;
         app.pty_focused = false;
         app.top_view = TopView.Customize;
+        market_open(app,false);
         app.reset_changes_scroll = true;
         customize_sync_rules(app);
         app.active_editor_id = if app.customize_tab == 4 { ED_CUSTOMIZE_RULES } else { ED_NONE };
@@ -142,6 +73,9 @@ fn customize_dispatch(app: AppState&, act: i64, now_ms: i64) -> i64 {
     }
     if app.top_view != TopView.Customize { return -1; }
     if act >= ACT_CUSTOMIZE_TAB_BASE && act < ACT_CUSTOMIZE_TAB_BASE + 7 {
+        market.managing=true;
+        market.detail= -1;
+        stop_customize_market();
         app.customize_tab = act - ACT_CUSTOMIZE_TAB_BASE;
         app.reset_changes_scroll = true;
         if app.customize_tab == 4 {
@@ -241,6 +175,7 @@ fn customize_dispatch(app: AppState&, act: i64, now_ms: i64) -> i64 {
     }
     if act >= ACT_CUSTOMIZE_USE_BACKEND_BASE && act < ACT_CUSTOMIZE_USE_BACKEND_BASE + 8 {
         let b = act - ACT_CUSTOMIZE_USE_BACKEND_BASE;
+        if !model_configured(app,b) { return -1; }
         return ACT_SET_BACKEND_BASE + b;
     }
     -1
@@ -250,7 +185,7 @@ fn build_customize_tabs(ui: kgpui::Elements&, parent: i64, app: AppState&, th: T
     let zh = app.zh_locale;
     let labels = [
         tr(zh, "插件", "Plugins"),
-        "MCPs",
+        "MCP",
         tr(zh, "技能", "Skills"),
         tr(zh, "子智能体", "Subagents"),
         tr(zh, "规则", "Rules"),
@@ -262,52 +197,64 @@ fn build_customize_tabs(ui: kgpui::Elements&, parent: i64, app: AppState&, th: T
         "Customize Subagents", "Customize Rules", "Customize Commands", "Customize Hooks",
     ];
     let _ = ui.container(parent, kgpui::div(CUSTOMIZE_SEG_NODE)
-        .flex_row().flex_wrap().items_center().w_full().gap(4).pb(8)
-        .border_b_1().border_color(th.border_subtle)
+        .flex_row().flex_wrap().items_center().w_full().gap(8).flex_shrink_0()
         .accessible(kgpui::Role.TabList), "Customize Sections") { u, bar =>
         for i in 0..7 {
             let active = app.customize_tab == i;
-            let _ = u.container(bar, kgpui::div(CUSTOMIZE_TAB_NODE + i)
-                .flex_row().items_center().justify_center().h(30).px(11).rounded(8).flex_shrink_0()
-                .bg(if active { th.bg_active } else { rgba(0, 0, 0, 0) })
-                .hover(if active { th.bg_active_hover } else { th.bg_hover }).pressed(th.bg_active)
-                .accessible(kgpui::Role.Tab).aria_selected(active)
-                .on_click(ACT_CUSTOMIZE_TAB_BASE + i), ax_names[i]) { v, tab =>
-                let _ = el_nowrap(v, tab, labels[i], 13, if active { th.ink_primary } else { th.ink_muted }, if active { 500 } else { 400 });
+            let _ = u.container(bar, market_chip(CUSTOMIZE_TAB_NODE+i,th,active,ACT_CUSTOMIZE_TAB_BASE+i)
+                .accessible(kgpui::Role.Tab).aria_selected(active), ax_names[i]) { v, tab =>
+                let _ = el_nowrap(v, tab, labels[i], 14, if active { th.ink_primary } else { th.ink_secondary }, if active { 500 } else { 400 });
             };
         }
     };
 }
 
-fn build_customize_plugins(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme) {
-    let zh = app.zh_locale;
-    var active_count: i64 = 0;
-    for i in 0..5 { if customize_plugin_enabled(app, i) { active_count++; } }
-    let _ = ui.container(parent, kgpui::div(uid()).flex_row().items_center().justify_between().w_full().px(2)) { u, hdr =>
-        let _ = el_label_grow(u, hdr, tr(zh, "已安装插件", "Installed Plugins"), 13, th.ink_secondary, 500);
-        let _ = el_badge(u, hdr, str(active_count, " / 5 ", tr(zh, "已启用", "Active")), th.ready_bg, th.ready);
+fn customize_query() -> const u8[:] {
+    trim_slice(market.query)
+}
+fn customize_matches(label:const u8[:],subtitle:const u8[:]) -> bool {
+    let q=customize_query();
+    q.len==0 || str_contains_ci(label,q) || str_contains_ci(subtitle,q)
+}
+
+fn build_customize_plugins(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
+    let zh=app.zh_locale;
+    var rows:i64[>..<]=[];
+    for i in app.skills.len {
+        let entry=app.skills[i];
+        if customize_matches(app.txt(entry.name),app.txt(entry.desc)) { rows.push(i); }
+    }
+    for i in app.mcp_servers.len {
+        if customize_matches(app.txt(app.mcp_servers[i].name),"MCP") { rows.push(app.skills.len+i); }
+    }
+    let _=ui.container(parent,kgpui::div(uid()).flex_row().items_center().w_full().min_w(0).px(8).gap(8).h(24).flex_shrink_0()) { u,hdr =>
+        let _=el_label_grow(u,hdr,str(tr(zh,"技能和 MCP","Skills and MCP")," ",rows.len),14,th.ink_primary,500);
+        let _=el_pill_btn(u,hdr,tr(zh,"添加","Add"),ICON_PLUS,th,MARKET_BROWSE,false,false,24,"Add from marketplace");
     };
-    let _ = ui.container(parent, settings_card(th)) { u, card =>
-        for i in 0..5 {
-            if i > 0 { settings_divider(u, card, th); }
-            let on = customize_plugin_enabled(app, i);
-            let title = customize_plugin_title(i, zh);
-            let desc = customize_plugin_desc(i, zh);
-            let _ = u.container(card, kgpui::div(CUSTOMIZE_PLUGIN_NODE + i)
-                .flex_row().items_center().w_full().min_w(0).px(14).py(12).gap(12)
-                .hover(th.bg_hover).pressed(th.bg_active)
-                .on_click(ACT_CUSTOMIZE_PLUGIN_BASE + i), str("Toggle ", customize_plugin_title(i, false))) { v, row =>
-                let _ = v.container(row, kgpui::div(uid())
-                    .flex_row().items_center().justify_center().w(28).h(28).rounded(6).flex_shrink_0()
-                    .bg(if on { th.codex_accent_soft } else { th.bg_elevated })) { w, ic =>
-                    let _ = el_icon(w, ic, customize_plugin_icon(i), 15, if on { th.codex_accent } else { th.ink_muted });
+    let _=ui.container(parent,settings_card(th)) { u,card =>
+        if rows.len==0 {
+            let _=u.container(card,kgpui::div(uid()).w_full().min_w(0).px(14).py(16)) { v,r =>
+                let _=el_text(v,r,if customize_query().len>0 { tr(zh,"没有匹配项","No matches") }
+                    else { tr(zh,"还没有本地技能或 MCP 配置。","No local skills or MCP servers configured.") },14,th.ink_muted,400,false);
+            };
+        }
+        for j in rows.len {
+            let i=rows[j];
+            let skill=i<app.skills.len;
+            let title=if skill { app.txt(app.skills[i].name) } else { app.txt(app.mcp_servers[i-app.skills.len].name) };
+            let subtitle=if !skill { "MCP" } else if app.skills[i].scope==0 { tr(zh,"项目技能","Project skill") } else { tr(zh,"全局技能","Global skill") };
+            if j>0 { settings_divider(u,card,th); }
+            let _=u.container(card,kgpui::div(CUSTOMIZE_PLUGIN_NODE+i).flex_row().items_center().w_full().min_w(0).px(12).h(62)
+                .gap(12).flex_shrink_0().hover(th.bg_hover).pressed(th.bg_active)
+                .on_click(ACT_CUSTOMIZE_TAB_BASE+(if skill { 2 } else { 1 })),str(subtitle," ",title)) { v,r =>
+                let _=v.container(r,kgpui::div(uid()).flex_row().items_center().justify_center().w(28).h(28).rounded(6)
+                    .flex_shrink_0().bg(th.bg_active)) { w,b =>
+                    let _=el_icon(w,b,if skill { ICON_BOOK } else { ICON_TERMINAL },16,th.ink_primary);
                 };
-                let _ = v.container(row, kgpui::div(uid()).flex_col().flex_1().min_w(0).gap(2)) { w, col =>
-                    let _ = el_nowrap(w, col, title, 13, th.ink_primary, 500);
-                    let _ = el_text(w, col, desc, 12, th.ink_muted, 400, false);
+                let _=v.container(r,kgpui::div(uid()).flex_col().min_w(0).flex_1().gap(3)) { w,col =>
+                    let _=el_text(w,col,title,14,th.ink_primary,450);
+                    let _=el_text(w,col,subtitle,13,th.ink_muted);
                 };
-                let _ = el_switch(v, row, on, th, ACT_CUSTOMIZE_PLUGIN_BASE + i,
-                    str("Switch ", customize_plugin_title(i, false)), app.motion.customize_switches[i], CUSTOMIZE_PLUGIN_NODE + 20 + i);
             };
         }
     };
@@ -315,37 +262,6 @@ fn build_customize_plugins(ui: kgpui::Elements&, parent: i64, app: AppState&, th
 
 fn build_customize_mcps(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme) {
     let zh = app.zh_locale;
-    var active_count: i64 = 0;
-    for i in 0..4 { if customize_mcp_enabled(app, i) { active_count++; } }
-    let _ = ui.container(parent, kgpui::div(uid()).flex_row().items_center().justify_between().w_full().px(2)) { u, hdr =>
-        let _ = el_label_grow(u, hdr, tr(zh, "MCP 工具服务器", "MCP Servers"), 13, th.ink_secondary, 500);
-        let _ = el_badge(u, hdr, str(active_count, " / 4 ", tr(zh, "在线", "Connected")), th.ready_bg, th.ready);
-    };
-    let _ = ui.container(parent, settings_card(th)) { u, card =>
-        for i in 0..4 {
-            if i > 0 { settings_divider(u, card, th); }
-            let on = customize_mcp_enabled(app, i);
-            let _ = u.container(card, kgpui::div(uid())
-                .flex_row().items_center().w_full().min_w(0).px(14).py(12).gap(12)
-                .hover(th.bg_hover).pressed(th.bg_active)
-                .on_click(ACT_CUSTOMIZE_MCP_BASE + i), str("Toggle ", customize_mcp_title(i, false))) { v, row =>
-                let _ = v.container(row, kgpui::div(uid())
-                    .flex_row().items_center().justify_center().w(28).h(28).rounded(6).flex_shrink_0()
-                    .bg(th.bg_elevated)) { w, ic =>
-                    let _ = el_icon(w, ic, customize_mcp_icon(i), 14, if on { th.ink_primary } else { th.ink_muted });
-                };
-                let _ = v.container(row, kgpui::div(uid()).flex_col().flex_1().min_w(0).gap(2)) { w, col =>
-                    let _ = w.container(col, kgpui::div(uid()).flex_row().items_center().gap(6).w_full().min_w(0)) { x, r1 =>
-                        let _ = el_nowrap(x, r1, customize_mcp_title(i, zh), 13, th.ink_primary, 500);
-                        let _ = el_status_dot(x, r1, if on { AgentStatus.Ready } else { AgentStatus.Idle }, th);
-                    };
-                    let _ = el_text(w, col, customize_mcp_desc(i, zh), 12, th.ink_muted, 400, false);
-                };
-                let _ = el_switch(v, row, on, th, ACT_CUSTOMIZE_MCP_BASE + i,
-                    str("Switch ", customize_mcp_title(i, false)), app.motion.customize_switches[6 + i]);
-            };
-        }
-    };
     // External stdio / HTTP MCP Servers discovered from .kwrok/mcp.json & ~/.kwrok/mcp.json
     let _ = ui.container(parent, kgpui::div(uid()).flex_row().items_center().justify_between().w_full().px(2).pt(6)) { u, hdr =>
         let _ = el_label_grow(u, hdr, tr(zh, "已配置外部 MCP 服务器 (.kwrok/mcp.json)", "Configured External MCP Servers (.kwrok/mcp.json)"), 13, th.ink_secondary, 500);
@@ -358,8 +274,11 @@ fn build_customize_mcps(ui: kgpui::Elements&, parent: i64, app: AppState&, th: T
                     "No external MCP servers configured. Add stdio/HTTP servers in .kwrok/mcp.json or ~/.kwrok/mcp.json and click Refresh."), 12, th.ink_muted, 400, false);
             };
         } else {
+            var count:i64=0;
             for si in app.mcp_servers.len {
-                if si > 0 { settings_divider(u, card, th); }
+                if !customize_matches(app.txt(app.mcp_servers[si].name),"MCP") { continue; }
+                if count>0 { settings_divider(u, card, th); }
+                count++;
                 let srv = app.mcp_servers[si];
                 let _ = u.container(card, kgpui::div(uid()).flex_row().items_center().w_full().min_w(0).px(14).py(11).gap(12)) { v, row =>
                     let _ = v.container(row, kgpui::div(uid()).flex_col().flex_1().min_w(0).gap(2)) { w, col =>
@@ -396,6 +315,7 @@ fn build_customize_skills(ui: kgpui::Elements&, parent: i64, app: AppState&, th:
         var shown = 0;
         for i in 0..SLASH_TOTAL {
             if commands_only && i < 3 { continue; }
+            if !customize_matches(slash_cmd_name(i),slash_cmd_desc(i,zh)) { continue; }
             if shown > 0 { settings_divider(u, card, th); }
             shown++;
             let cmd = slash_cmd_name(i);
@@ -425,7 +345,7 @@ fn build_customize_skills(ui: kgpui::Elements&, parent: i64, app: AppState&, th:
     if !commands_only {
         let _ = ui.container(parent, kgpui::div(uid()).flex_row().items_center().justify_between().w_full().px(2).pt(6)) { u, hdr =>
             let _ = el_label_grow(u, hdr, tr(zh, "已发现的 SKILL.md 技能包", "Discovered SKILL.md Packages"), 13, th.ink_secondary, 500);
-            let _ = el_pill_btn(u, hdr, tr(zh, "重新扫描", "Rescan"), ICON_REFRESH, th, ACT_KAR_REFRESH, false, false, 24, "Rescan SKILL.md skills");
+            let _ = el_pill_btn(u, hdr, tr(zh, "重新扫描", "Rescan"), ICON_REFRESH, th, MARKET_RESCAN, false, false, 24, "Rescan SKILL.md skills");
         };
         let _ = ui.container(parent, settings_card(th)) { u, card =>
             if app.skills.len == 0 {
@@ -434,8 +354,11 @@ fn build_customize_skills(ui: kgpui::Elements&, parent: i64, app: AppState&, th:
                         "No SKILL.md packages found yet. Place SKILL.md in .kwrok/skills/, .agents/skills/, or ~/.kwrok/skills/."), 12, th.ink_muted, 400, false);
                 };
             } else {
-                for si in 0..min(app.skills.len, 32) {
-                    if si > 0 { settings_divider(u, card, th); }
+                var count:i64=0;
+                for si in app.skills.len {
+                    if !customize_matches(app.txt(app.skills[si].name),app.txt(app.skills[si].desc)) { continue; }
+                    if count>0 { settings_divider(u, card, th); }
+                    count++;
                     let sk = app.skills[si];
                     let _ = u.container(card, kgpui::div(uid()).flex_row().items_center().w_full().min_w(0).px(14).py(11).gap(12).hover(th.bg_hover)) { v, row =>
                         let _ = v.container(row, kgpui::div(uid()).flex_col().flex_1().min_w(0).gap(2)) { w, col =>
@@ -446,7 +369,7 @@ fn build_customize_skills(ui: kgpui::Elements&, parent: i64, app: AppState&, th:
                             let _ = el_text(w, col, app.txt(sk.desc), 12, th.ink_muted, 400, compact);
                         };
                         let _ = el_pill_btn(v, row, tr(zh, "加载", "Load"), ICON_ARROW_RIGHT, th,
-                            ACT_KAR_LOAD_SKILL_BASE + si, false, false, 26, str("Load skill ", app.txt(sk.name)));
+                            MARKET_LOAD + si, false, false, 26, str("Load skill ", app.txt(sk.name)));
                     };
                 }
             }
@@ -507,12 +430,14 @@ fn build_customize_subagents(ui: kgpui::Elements&, parent: i64, app: AppState&, 
         };
     };
     let _ = ui.container(parent, settings_card(th)) { u, card =>
+        var shown:i64=0;
         for b in 0..8 {
-            if b > 0 { settings_divider(u, card, th); }
+            if !customize_matches(backend_name(b),if model_configured(app,b) { configured_model(app,b) } else { "" }) { continue; }
+            if shown>0 { settings_divider(u, card, th); }
+            shown++;
             let prov = backend_to_provider(b);
-            let ready = backend_is_ready(app, b);
-            let active = app.provider_cfg.active_backend == b;
-            let model_str = configured_model(app, b);
+            let ready = model_configured(app, b);
+            let active = ready && app.provider_cfg.active_backend == b;
             let _ = u.container(card, kgpui::div(uid())
                 .flex_row().items_center().w_full().min_w(0).px(14).py(11).gap(12)
                 .bg(if active { th.bg_hover } else { rgba(0, 0, 0, 0) })
@@ -531,9 +456,16 @@ fn build_customize_subagents(ui: kgpui::Elements&, parent: i64, app: AppState&, 
                             let _ = el_badge(x, r1, tr(zh, "待配置", "Setup needed"), th.pill_bg, th.ink_muted);
                         }
                     };
-                    let _ = el_label_grow(w, col, model_str, 12, th.ink_muted, 400);
+                    if ready {
+                        let _ = el_label_grow(w, col, model_display_name(configured_model(app,b)), 12, th.ink_muted, 400);
+                    }
                 };
-                if active {
+                if !ready {
+                    let target = SET_MODELS + 10 + b;
+                    let _ = el_pill_btn(v, row, tr(zh, "去配置", "Configure"), 0, th,
+                        if settings_valid_target(app,target) { target } else { SET_MODELS },
+                        false, false, 26, str("Configure provider ", backend_name(b)));
+                } else if active {
                     let _ = el_badge(v, row, tr(zh, "当前默认", "Default"), th.codex_accent_soft, th.codex_accent);
                 } else {
                     let _ = el_pill_btn(v, row, tr(zh, "设为默认", "Set default"), 0, th,
@@ -569,34 +501,6 @@ fn build_customize_subagents(ui: kgpui::Elements&, parent: i64, app: AppState&, 
 
 fn build_customize_hooks(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme) {
     let zh = app.zh_locale;
-    var active_count: i64 = 0;
-    for i in 0..4 { if customize_hook_enabled(app, i) { active_count++; } }
-    let _ = ui.container(parent, kgpui::div(uid()).flex_row().items_center().justify_between().w_full().px(2)) { u, hdr =>
-        let _ = el_label_grow(u, hdr, tr(zh, "生命周期钩子", "Lifecycle Hooks"), 13, th.ink_secondary, 500);
-        let _ = el_badge(u, hdr, str(active_count, " / 4 ", tr(zh, "已启用", "Active")), th.ready_bg, th.ready);
-    };
-    let _ = ui.container(parent, settings_card(th)) { u, card =>
-        for i in 0..4 {
-            if i > 0 { settings_divider(u, card, th); }
-            let on = customize_hook_enabled(app, i);
-            let _ = u.container(card, kgpui::div(uid())
-                .flex_row().items_center().w_full().min_w(0).px(14).py(12).gap(12)
-                .hover(th.bg_hover).pressed(th.bg_active)
-                .on_click(ACT_CUSTOMIZE_HOOK_BASE + i), str("Toggle ", customize_hook_title(i, false))) { v, row =>
-                let _ = v.container(row, kgpui::div(uid())
-                    .flex_row().items_center().justify_center().w(28).h(28).rounded(6).flex_shrink_0()
-                    .bg(th.bg_elevated)) { w, ic =>
-                    let _ = el_icon(w, ic, ICON_SHIELD, 14, if on { th.ink_primary } else { th.ink_muted });
-                };
-                let _ = v.container(row, kgpui::div(uid()).flex_col().flex_1().min_w(0).gap(2)) { w, col =>
-                    let _ = el_nowrap(w, col, customize_hook_title(i, zh), 13, th.ink_primary, 500);
-                    let _ = el_text(w, col, customize_hook_desc(i, zh), 12, th.ink_muted, 400, false);
-                };
-                let _ = el_switch(v, row, on, th, ACT_CUSTOMIZE_HOOK_BASE + i,
-                    str("Switch ", customize_hook_title(i, false)), app.motion.customize_switches[10 + i]);
-            };
-        }
-    };
     let wt_hooks_path = str(active_worktree_dir(app), "/.kwrok/worktree.json");
     let has_wt_hooks = stat_kind(wt_hooks_path, false) == 1;
     let _ = ui.container(parent, kgpui::div(uid()).flex_row().items_center().justify_between().w_full().px(2).pt(6)) { u, hdr =>
@@ -611,8 +515,11 @@ fn build_customize_hooks(ui: kgpui::Elements&, parent: i64, app: AppState&, th: 
                     "No event rules yet. Configure GitCommit / GitDirty / FileChange / CiFailure / PrReview rules in ~/.kwrok/event_rules.json or install a launchd agent via --cli automation install-launchd."), 12, th.ink_muted, 400, false);
             };
         } else {
+            var shown:i64=0;
             for ri in app.event_rules.len {
-                if ri > 0 { settings_divider(u, card, th); }
+                if !customize_matches(app.txt(app.event_rules[ri].name),app.txt(app.event_rules[ri].prompt)) { continue; }
+                if shown>0 { settings_divider(u, card, th); }
+                shown++;
                 let er = app.event_rules[ri];
                 let _ = u.container(card, kgpui::div(uid()).flex_row().items_center().w_full().min_w(0).px(14).py(10).gap(12)) { v, row =>
                     let _ = v.container(row, kgpui::div(uid()).flex_col().flex_1().min_w(0).gap(2)) { w, col =>
@@ -628,35 +535,38 @@ fn build_customize_hooks(ui: kgpui::Elements&, parent: i64, app: AppState&, th: 
     };
 }
 
-fn build_customize_page(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, eff: EffectiveLayout) {
-    let zh = app.zh_locale;
-    let compact = eff.center_w < 600;
-    let fade = clamp(app.motion.cur_view_fade, 0.0, 1.0);
-    let _ = ui.container(parent, kgpui::div(uid())
-        .flex_col().flex_1().w_full().h_full().min_w(0).min_h(0).overflow_hidden()
-        .bg(th.bg_canvas)) { u, root =>
-        build_page_header(u, root, app, th, eff, tr(zh, "自定义", "Customize"), "");
-        let _ = u.container(root, kgpui::div(9006).track_scroll(app.page_scroll)
-            .flex_col().items_center().flex_1().w_full().min_w(0).min_h(0)
-            .px(if compact { 16 } else { 32 }).pt(28).pb(48).overflow_hidden()
-            .opacity(0.45 + 0.55 * fade)) { v, sc =>
-            let _ = v.container(sc, kgpui::div(uid())
-                .flex_col().w_full().max_w(764).min_w(0).gap(16).flex_shrink_0()) { w, wrap =>
-                let _ = w.container(wrap, kgpui::div(uid()).flex_col().w_full().min_w(0).gap(4)) { x, hero =>
-                    let _ = el_nowrap(x, hero, tr(zh, "自定义", "Customize"), 22, th.ink_primary, 500);
-                    let _ = el_text(x, hero,
-                        tr(zh, "管理插件、MCP 服务器、斜杠技能、子智能体、工作区规则与生命周期钩子。",
-                           "Manage plugins, MCP servers, skills, subagents, workspace rules, commands, and hooks."),
-                        13, th.ink_muted, 400, false);
-                };
-                build_customize_tabs(w, wrap, app, th, compact);
-                if app.customize_tab == 0 { build_customize_plugins(w, wrap, app, th); }
-                else if app.customize_tab == 1 { build_customize_mcps(w, wrap, app, th); }
-                else if app.customize_tab == 2 { build_customize_skills(w, wrap, app, th, compact, false); }
-                else if app.customize_tab == 3 { build_customize_subagents(w, wrap, app, th); }
-                else if app.customize_tab == 4 { build_customize_rules(w, wrap, app, th, compact); }
-                else if app.customize_tab == 5 { build_customize_skills(w, wrap, app, th, compact, true); }
-                else { build_customize_hooks(w, wrap, app, th); }
+fn build_customize_page(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,eff:EffectiveLayout) {
+    load_market_catalog();
+    let manage=market.managing || app.customize_tab!=0;
+    let compact=eff.center_w<600;
+    let padding:f32=if compact { 16 } else { 32 };
+    let width=min(732.0,max(0.0,eff.center_w-padding*2));
+    let fade=clamp(app.motion.cur_view_fade,0.0,1.0);
+    let _=ui.container(parent,kgpui::div(uid()).flex_col().flex_1().w_full().h_full().min_w(0).min_h(0)
+        .overflow_hidden().bg(th.bg_canvas)) { u,root =>
+        build_page_header(u,root,app,th,eff,"","");
+        let _=u.container(root,kgpui::div(9006).track_scroll(app.page_scroll).flex_col().items_center()
+            .flex_1().w_full().min_w(0).min_h(0).px(padding).pt(24).pb(48).overflow_hidden()
+            .opacity(0.45+0.55*fade)) { v,sc =>
+            let _=v.container(sc,kgpui::div(uid()).flex_col().w_full().max_w(732).min_w(0).gap(18).flex_shrink_0()) { w,wrap =>
+                if !manage && market.detail>=0 && market.detail<market.items.len {
+                    build_market_detail(w,wrap,app,th);
+                } else {
+                    market_toolbar(w,wrap,app,th,manage);
+                    if manage { build_customize_tabs(w,wrap,app,th,compact); }
+                    else { market_filters(w,wrap,app,th); }
+                    let _=w.container(wrap,kgpui::div(uid()).flex_col().w_full().min_w(0).pt(16)
+                        .gap(if app.customize_tab==0 { 6 } else { 14 }).flex_shrink_0()) { x,body =>
+                        if !manage { build_market_entries(x,body,app,th,width); }
+                        else if app.customize_tab==0 { build_customize_plugins(x,body,app,th); }
+                        else if app.customize_tab==1 { build_customize_mcps(x,body,app,th); }
+                        else if app.customize_tab==2 { build_customize_skills(x,body,app,th,compact,false); }
+                        else if app.customize_tab==3 { build_customize_subagents(x,body,app,th); }
+                        else if app.customize_tab==4 { build_customize_rules(x,body,app,th,compact); }
+                        else if app.customize_tab==5 { build_customize_skills(x,body,app,th,compact,true); }
+                        else { build_customize_hooks(x,body,app,th); }
+                    };
+                }
             };
         };
     };

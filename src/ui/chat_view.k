@@ -170,8 +170,10 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
         app.motion.cur_dock
     } else { 0.0 };
     let input_h=editor_h+max(0.0,57.0-editor_h)*(if welcome { 1.0 } else { phase });
-    // Anchor the text field even when the attachment grid disappears on send.
-    let settling=max(0.0,(h-HEADER_H-app.motion.dock_extra-6.0-51.0-max(57.0,editor_h)+bottom_space)*0.5-36.0)*phase;
+    // Match the first frame to the welcome field, including the gap
+    // between the docked composer and its workspace controls.
+    let footer_h=COMPOSER_FOOTER_GAP+COMPOSER_FOOTER_ROW+COMPOSER_FOOTER_BOTTOM;
+    let settling=max(0.0,(h-HEADER_H-app.motion.dock_extra-6.0-51.0-max(57.0,editor_h)+bottom_space)*0.5-footer_h)*phase;
     let ready=backend_is_ready(app,backend);
     let zh=app.zh_locale;
     let pane = kgpui::div(uid())
@@ -334,7 +336,7 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                             },
                             SystemNote => {
                                 if m.task_group>0 {
-                                    task_group_rows(u3,feed,app,th,m);
+                                    task_group_rows(u3,feed,app,th,m,transcript_w);
                                     continue;
                                 }
                                 let _ = u3.container(feed, kgpui::div(uid())
@@ -357,7 +359,7 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                                 if is_streaming && owner.live && m_body.len==0 && app.streams[ji].think_id>0 { continue; }
                                 let local_output=!owner.live && m.kar_turn==0 && pos>0 && app.messages[order[pos-1]].kind==MsgKind.ToolRow;
                                 let retry_ok=!is_streaming && !local_output && pos==last_assistant_pos && is_focused_group;
-                                chat_answer(u3,feed,app,th,owner,m_body,app.txt(m.timestamp),transcript_w,local_output || fixed.len>0,retry_ok);
+                                chat_answer(u3,feed,app,th,owner,m_body,app.txt(m.timestamp),transcript_w,local_output || fixed.len>0,retry_ok,m.sent_at_s);
                             },
                         }
                     }
@@ -380,6 +382,9 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
             chat_end(group);
         }
 
+        if !empty_thread && is_focused_group && app.context_panel.preview==session_id && session_id>=0 {
+            context_preview(u,root,app,th,pane_w,context_space(app,group,session_id,pane_w));
+        }
         let comp_px=composer_inset(pane_w);
         build_composer(u,root,app,th,group,session_id,pane_w,empty_thread,welcome,phase,input_h,settling);
         if welcome {
@@ -409,19 +414,26 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
             };
         } else if !empty_thread {
             let wi=find_worktree_idx(app,app.active_worktree_id);
-            let branch=if wi>=0 && app.worktrees[wi].branch.len>0 { app.txt(app.worktrees[wi].branch) } else { tr(zh,"本地","local") };
-            let _=u.container(root,kgpui::div(uid()).flex_row().justify_center().w_full().px(comp_px).pb(8).flex_shrink_0()) { v,wrap =>
-                let _=v.container(wrap,kgpui::div(uid()).flex_row().items_center().w_full().min_w(0).max_w(764).h(24).px(6).gap(8)
+            let git=branch_picker_project(app)>=0;
+            let label=if git {
+                if app.worktrees[wi].branch.len>0 { app.txt(app.worktrees[wi].branch) } else { tr(zh,"分支","Branch") }
+            } else if wi>=0 && app.worktrees[wi].name.len>0 { app.txt(app.worktrees[wi].name) }
+                else { tr(zh,"打开项目","Open project") };
+            let _=u.container(root,kgpui::div(uid()).flex_row().justify_center().w_full().px(comp_px).pb(COMPOSER_FOOTER_BOTTOM).flex_shrink_0()) { v,wrap =>
+                let _=v.container(wrap,kgpui::div(uid()).flex_row().items_center().w_full().min_w(0).max_w(764).h(COMPOSER_FOOTER_ROW).px(6).pr(12).gap(8)
                     .overflow_hidden()) { z,bar =>
                     let narrow=pane_w<445;
-                    let branch_open=grok_pop.kind==GROK_POP_PROJECT && grok_pop.group==group;
+                    let button=if git { COMPOSER_BRANCH_BTN+group } else { COMPOSER_PROJECT_BTN+group };
+                    let action=if git { ACT_BRANCH_PANE+group } else if wi>=0 { ACT_PROJECT_PANE+group } else { ACT_OPEN_FOLDER };
+                    let open=grok_pop.kind==(if git { GROK_POP_BRANCH } else { GROK_POP_PROJECT }) && grok_pop.group==group;
                     let env_open=grok_pop.kind==GROK_POP_ENV && grok_pop.group==group;
-                    let _=z.container(bar,kgpui::div(COMPOSER_PROJECT_BTN+group).flex_row().items_center().gap(5).h(24).px(6)
-                        .rounded(6).min_w(0).max_w(max(72.0,min(300.0,pane_w-270.0))).overflow_hidden().aria_expanded(branch_open)
-                        .hover(th.bg_hover).pressed(th.bg_active).on_click(ACT_PROJECT_PANE+group),"Choose workspace") { a,btn =>
-                        let _=el_icon(a,btn,ICON_BRANCH,14,th.ink_secondary);
+                    let _=z.container(bar,kgpui::div(button).flex_row().items_center().gap(5).h(24).px(6)
+                        .rounded(6).min_w(0).max_w(max(72.0,min(300.0,pane_w-270.0))).overflow_hidden().aria_expanded(open)
+                        .hover(th.bg_hover).pressed(th.bg_active).on_click(action),if git { "Choose branch" } else { "Choose workspace" }) { a,btn =>
+                        let _=a.aria_description(btn,label);
+                        let _=el_icon(a,btn,if git { ICON_BRANCH } else { ICON_FOLDER },14,th.ink_secondary);
                         let _=a.child(btn,kgpui::div(uid()).min_w(0).text_size(14).line_height(20).font_weight(418)
-                            .text_color(if branch_open { th.ink_primary } else { th.ink_secondary }).truncate(),branch);
+                            .text_color(if open { th.ink_primary } else { th.ink_secondary }).truncate(),label);
                         let _=el_icon(a,btn,ICON_CHEVRON_DOWN,11,th.ink_muted);
                     };
                     let _=z.container(bar,kgpui::div(COMPOSER_ENV_BTN+group).flex_row().items_center().gap(5).h(24).px(6)
@@ -432,14 +444,7 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                         let _=el_icon(a,btn,ICON_CHEVRON_DOWN,11,th.ink_muted);
                     };
                     let _=z.child(bar,kgpui::div(uid()).flex_1().min_w(0));
-                    let _=z.container(bar,kgpui::div(uid()).flex_row().items_center().min_w(0).h(24).px(6).gap(5).rounded(6)
-                        .hover(th.bg_hover).pressed(th.bg_active).on_click(ACT_PANE_PERMISSIONS+group),"Change permissions") { a,btn =>
-                        let _=el_icon(a,btn,ICON_SHIELD,13,th.ink_muted);
-                        if !narrow {
-                            let ask=sidx>=0 && app.sessions[sidx].draft_mode==DraftMode.Ask;
-                            let _=el_nowrap(a,btn,if ask { tr(zh,"只读","Read only") } else { permission_label(perm,zh) },12,th.ink_muted,418);
-                        }
-                    };
+                    context_button(z,bar,app,th,group,session_id);
                 };
             };
         }
@@ -450,53 +455,61 @@ fn task_review_panel(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width
     let zh=app.zh_locale;
     let p=app.task_preview;
     let blocked=task_blocker(app,p);
+    let compact=width<360;
+    let heading=if zh { str("确认 ",p.count," 项任务") } else { str("Review ",p.count,if p.count==1 { " task" } else { " tasks" }) };
+    let permission=permission_label(p.permission,zh);
     let _=ui.container(parent,kgpui::div(9622).track_scroll(kgpui::scroll_handle(9622))
         .flex_col().flex_1().w_full().min_h(0).items_center().px(if width<460 { 12 } else { 24 }).py(18).overflow_hidden()) { u,scroll =>
         let _=u.child(scroll,kgpui::div(uid()).flex_1().min_h(0));
-        let _=u.container(scroll,kgpui::div(uid()).flex_col().w_full().max_w(608).min_w(0).flex_shrink_0().p(14)
-            .gap(12).bg(th.bg_composer).rounded(18).border_1().border_color(th.border)) { v,box =>
-            let _=v.container(box,kgpui::div(uid()).flex_row().w_full().items_center().gap(8)) { w,title =>
-                let _=el_icon(w,title,ICON_TASKS,16,purple);
-                let _=el_label_grow(w,title,str(tr(zh,"确认任务","Review tasks"),"  ",p.count),15,th.ink_primary,600);
-                let _=el_nowrap(w,title,permission_label(p.permission,zh),13,th.ink_muted);
+        let _=u.container(scroll,kgpui::div(uid()).flex_col().w_full().max_w(608).min_w(0).flex_shrink_0().p(if compact { 12 } else { 16 })
+            .gap(12).bg(th.bg_composer).rounded(20).border_1().border_color(th.border)) { v,box =>
+            let _=v.container(box,kgpui::div(uid()).flex_col().w_full().min_w(0).gap(4).flex_shrink_0()) { w,head =>
+                let _=w.container(head,kgpui::div(uid()).flex_row().w_full().items_center().gap(8).h(24)) { z,title =>
+                    let _=el_icon(z,title,ICON_TASKS,16,purple);
+                    let _=el_label_grow(z,title,heading,15,th.ink_primary,500);
+                    if !compact { let _=el_nowrap(z,title,permission,13,th.ink_muted); }
+                };
+                var detail=str(backend_name(p.backend)," · ",model_display_name(app.txt(p.model))," · ",path_basename(active_worktree_dir(app)));
+                if compact { detail.append(" · "); detail.append(permission); }
+                let _=el_text(w,head,detail,13,th.ink_muted,418,false);
             };
-            let _=el_text(v,box,str(backend_name(p.backend),"  ·  ",app.txt(p.model),"  ·  ",path_basename(active_worktree_dir(app))),13,th.ink_secondary,400,false);
             if p.project>=0 {
                 let policy_seg = uid();
-                let _=v.container(box,kgpui::div(policy_seg).flex_row().items_center().w_full().h(32).p(2)
+                let _=v.container(box,kgpui::div(policy_seg).flex_row().items_center().w_full().h(32).p(2).flex_shrink_0()
                     .bg(th.bg_background).border_1().border_color(th.border_subtle).rounded(9).accessible(kgpui::Role.TabList),"Task worktree policy") { w,bar =>
                     for i in 0..2 {
                         let selected=p.isolated==(i==0);
                         let action=if i==0 { ACT_ISOLATE_TASKS } else { ACT_SHARE_TASKS };
                         let _=w.container(bar,kgpui::div(9625+i).flex_row().items_center().justify_center().min_w(0)
                             .flex_1().h_full().gap(6).rounded(7)
-                            .hover(th.bg_hover).pressed(th.pill_pressed).accessible(kgpui::Role.Tab).aria_selected(selected).on_click(action),
+                            .hover(th.bg_hover).pressed(th.pill_pressed).focus_visible(th.focus_ring).accessible(kgpui::Role.Tab).aria_selected(selected).on_click(action),
                             if i==0 { "Isolate each task" } else { "Share current worktree" }) { z,button =>
                             if width>430 { let _=el_icon(z,button,if i==0 { ICON_BRANCH } else { ICON_FOLDER },14,if selected { th.ink_primary } else { th.ink_muted }); }
-                            let _=el_nowrap(z,button,if i==0 { tr(zh,"独立工作树","Isolated") } else { tr(zh,"共享当前目录","Shared") },
+                            let _=el_nowrap(z,button,if i==0 { tr(zh,if width<248 { "独立" } else { "独立工作树" },"Isolated") }
+                                else { tr(zh,if width<248 { "共享" } else { "共享当前目录" },"Shared") },
                                 14,if selected { th.ink_primary } else { th.ink_secondary },if selected { 500 } else { 418 });
                         };
                     }
                 };
                 paint_reg_segment_pill(policy_seg,2,app.motion.cur_task_policy_pos,7,th.bg_tab_active,th.border_subtle);
             }
-            let _=v.container(box,kgpui::div(uid()).flex_col().w_full().min_w(0).gap(4)) { w,list =>
+            let _=v.container(box,kgpui::div(uid()).flex_col().w_full().min_w(0).gap(8).flex_shrink_0()) { w,list =>
                 for i in p.count {
-                    let _=w.container(list,kgpui::div(uid()).flex_row().items_start().w_full().min_w(0).gap(10).py(3)) { z,row =>
-                        let _=el_nowrap(z,row,str(i+1,"."),14,th.ink_muted);
-                        let _=z.container(row,kgpui::div(uid()).flex_col().flex_1().min_w(0)) { a,text =>
-                            let _=el_text(a,text,task_line(p,i),14,th.ink_primary,400,false);
-                        };
+                    let _=w.container(list,kgpui::div(uid()).flex_row().items_start().w_full().min_w(0).gap(8).flex_shrink_0()) { z,row =>
+                        let _=z.child(row,kgpui::div(uid()).w(16).flex_shrink_0().text_size(14).line_height(22).text_color(th.ink_muted),str(i+1,"."));
+                        let _=z.child(row,kgpui::div(uid()).flex_1().min_w(0).whitespace_normal().text_size(15).line_height(22)
+                            .text_color(th.ink_primary).font_weight(418),task_line(p,i));
                     };
                 }
             };
+            let _=v.child(box,kgpui::div(uid()).w_full().h(1).flex_shrink_0().bg(th.border_subtle));
             let base=app.txt(p.base);
             let note:u8[>..]=if blocked.len>0 { str(blocked) }
                 else if p.isolated { str(tr(zh,"每项任务从提交 ","Each task starts from commit "),base[..min(base.len,8)],
                     tr(zh," 建立独立分支与聊天，不含未提交的修改。命令行工具沿用自身权限。"," in its own branch and chat. Uncommitted changes are excluded. CLI tools retain their own permissions.")) }
                 else { str(tr(zh,"每项任务将单独发给所选模型。所有任务共享当前目录，编辑可能冲突。命令行工具沿用自身权限。","Each task uses a separate chat in the same folder. Edits can conflict. CLI tools retain their own permissions.")) };
             let _=el_text(v,box,note,13,if blocked.len>0 || !p.isolated { th.amber } else { th.ink_muted },418,false);
-            let _=v.container(box,kgpui::div(uid()).flex_row().justify_end().w_full().gap(8)) { w,row =>
+            let _=v.container(box,kgpui::div(uid()).flex_row().flex_wrap().justify_end().w_full().gap(8).flex_shrink_0()) { w,row =>
                 let _=el_pill_btn(w,row,tr(zh,"返回编辑","Edit"),0,th,ACT_TASK_EDIT,false,false,28,"Edit tasks",9623);
                 let _=el_pill_btn(w,row,tr(zh,"开始任务","Start tasks"),0,th,if blocked.len==0 { ACT_TASK_START } else { 0 },true,false,28,"Start tasks",9624);
             };
@@ -505,69 +518,111 @@ fn task_review_panel(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width
     };
 }
 
-fn task_group_rows(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,m:ChatMsg) {
+// A checkout and the session it launches share one position in the original
+// batch. If A fails, launching B must not move it above A's recovery button.
+struct TaskCardRow { checkout:i64= -1, session:i64= -1 }
+fn task_card_rows(app:AppState&,group:i64,rows:TaskCardRow[>..<]&) {
+    rows.clear();
+    for i in app.checkouts.len {
+        if app.checkouts[i].group==group { rows.push(TaskCardRow {checkout:i,..}); }
+    }
+    let jobs=rows.len;
+    for i in app.sessions.len {
+        let s=app.sessions[i];
+        if s.task_group!=group { continue; }
+        var slot= -1;
+        for k in jobs {
+            let j=app.checkouts[rows[k].checkout];
+            if j.phase==CheckoutPhase.Started && j.target==s.worktree_id && rows[k].session<0 { slot=k; break; }
+        }
+        if slot>=0 { rows[slot].session=i; }
+        else { rows.push(TaskCardRow {session:i,..}); }
+    }
+}
+
+fn task_group_rows(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,m:ChatMsg,width:f32=764) {
     let zh=app.zh_locale;
-    let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().min_w(0).p(10).gap(4).rounded(12)
+    let compact=width<408;
+    var entries:TaskCardRow[>..<]=[];
+    task_card_rows(app,m.task_group,entries);
+    let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().min_w(0).flex_shrink_0().p(6).gap(2).rounded(14)
         .bg(th.bg_composer).border_1().border_color(th.border_subtle)) { u,box =>
-        let _=u.container(box,kgpui::div(uid()).flex_row().items_center().w_full().px(6).gap(10).h(28)) { v,header =>
-            let _=el_nowrap(v,header,app.txt(m.title),14,th.ink_primary,600);
-            let _=el_label_grow(v,header,app.txt(m.meta),13,th.ink_muted);
+        let _=u.container(box,kgpui::div(uid()).flex_row().items_center().w_full().min_w(0).px(8).gap(8).h(32).flex_shrink_0()) { v,header =>
+            let _=el_icon(v,header,ICON_TASKS,16,th.ink_muted);
+            let _=el_nowrap(v,header,app.txt(m.title),14,th.ink_primary,500);
+            let _=el_label_grow(v,header,model_display_name(app.txt(m.meta)),13,th.ink_muted);
+            let _=v.aria_description(header,app.txt(m.meta));
         };
-        for s in app.sessions {
-            if s.task_group!=m.task_group { continue; }
+        for entry in entries {
+            if entry.session<0 {
+                let job=app.checkouts[entry.checkout];
+                if job.phase!=CheckoutPhase.Started { task_checkout_row(u,box,app,th,job); }
+                continue;
+            }
+            let s=app.sessions[entry.session];
             let wi=find_worktree_idx(app,s.worktree_id);
             let busy=first_task_turn_active(app,s);
             let waiting=busy && s.status==AgentStatus.NeedsYou;
             let state=if waiting { tr(zh,"等待确认","Needs approval") }
                 else if busy { tr(zh,"运行中","Running") } else if s.task_status==AgentStatus.Ready { tr(zh,"已完成","Done") }
                 else if s.task_status==AgentStatus.Idle { tr(zh,"已停止","Stopped") } else { tr(zh,"失败","Failed") };
-            let _=u.container(box,kgpui::div(uid()).flex_row().items_center().w_full().min_w(0).gap(4)) { v,row =>
-                let isolated=wi>=0 && app.worktrees[wi].id!=app.active_worktree_id;
-                let line=kgpui::div(uid()).flex_row().flex_1().min_w(0).items_center().gap(8).h(if isolated { 52 } else { 34 })
-                    .px(6).rounded(8).hover(th.bg_hover).pressed(th.bg_active);
+            let status=if wi<0 { tr(zh,"已移除","Removed") } else { state };
+            let branch=if wi>=0 && app.worktrees[wi].id!=app.active_worktree_id { app.txt(app.worktrees[wi].branch) } else { "" };
+            let status_col=if waiting { th.needs_you } else if !busy && s.task_status==AgentStatus.Error { th.danger } else { th.ink_muted };
+            let _=u.container(box,kgpui::div(uid()).flex_row().items_center().w_full().min_w(0).gap(2).flex_shrink_0()) { v,row =>
+                let line=kgpui::div(uid()).flex_row().flex_1().min_w(0).items_center().gap(8).h(if compact || branch.len>0 { 52 } else { 36 })
+                    .px(8).rounded(8).hover(th.bg_hover).pressed(th.bg_active).focus_visible(th.focus_ring);
                 let _=v.container(row,el_maybe_click(line,if wi>=0 { ACT_SELECT_SESS_BASE+s.id } else { 0 }),str("Open task: ",app.txt(s.title))) { w,item =>
-                    if busy && !waiting { let _=el_spinner(w,item,13,th.working); }
-                    else { let _=el_status_dot(w,item,if waiting { AgentStatus.NeedsYou } else { s.task_status },th); }
+                    let _=w.aria_description(item,str(status,if branch.len>0 { " · " } else { "" },branch));
+                    let _=w.container(item,kgpui::div(uid()).w(16).h(16).items_center().justify_center().flex_shrink_0()) { z,mark =>
+                        if busy && !waiting { let _=el_spinner(z,mark,14,th.working); }
+                        else { let _=el_status_dot(z,mark,if waiting { AgentStatus.NeedsYou } else { s.task_status },th); }
+                    };
                     let _=w.container(item,kgpui::div(uid()).flex_col().flex_1().min_w(0).gap(2)) { a,labels =>
-                        let _=a.child(labels,kgpui::div(uid()).w_full().text_size(14).line_height(20).text_color(th.ink_primary).truncate(),app.txt(s.title));
-                        if isolated {
-                            let _=a.child(labels,kgpui::div(uid()).w_full().text_size(12).line_height(16).text_color(th.ink_muted).truncate(),
-                                app.txt(app.worktrees[wi].branch));
+                        let _=a.child(labels,kgpui::div(uid()).w_full().text_size(14).line_height(20).font_weight(418).text_color(th.ink_primary).truncate(),app.txt(s.title));
+                        if compact || branch.len>0 {
+                            let _=a.container(labels,kgpui::div(uid()).flex_row().items_center().w_full().min_w(0).gap(6).h(18)) { z,meta =>
+                                if compact { let _=el_nowrap(z,meta,status,13,status_col); }
+                                if branch.len>0 { let _=el_label_grow(z,meta,branch,13,th.ink_muted); }
+                            };
                         }
                     };
-                    let _=el_nowrap(w,item,if wi<0 { tr(zh,"已移除","Removed") } else { state },13,th.ink_muted);
+                    if !compact { let _=el_nowrap(w,item,status,13,status_col); }
                     let _=el_icon(w,item,ICON_CHEVRON_RIGHT,12,th.ink_muted);
                 };
-                if busy { let _=el_icon_btn(v,row,ICON_STOP,th,ACT_STOP_TASK_BASE+s.id,false,26,13,str("Stop task: ",app.txt(s.title))); }
+                if busy { let _=el_icon_btn(v,row,ICON_STOP,th,ACT_STOP_TASK_BASE+s.id,false,24,14,str("Stop task: ",app.txt(s.title))); }
             };
         }
-        for j in app.checkouts {
-            if j.group!=m.task_group || j.phase==CheckoutPhase.Started { continue; }
-            let pending=checkout_pending(j);
-            let recovered=j.phase==CheckoutPhase.Recovered;
-            let status=if recovered { tr(zh,"已放回草稿","Restored to draft") }
-                else if j.phase==CheckoutPhase.Failed { app.txt(j.reason) }
-                else if j.phase==CheckoutPhase.Cancelled && j.target>=0 { tr(zh,"已取消，独立目录已保留","Cancelled, checkout retained") }
-                else if j.phase==CheckoutPhase.Cancelled { tr(zh,"已取消","Cancelled") }
-                else if j.cancel { tr(zh,"等待 Git 结束，不再发送","Finishing checkout without sending") }
-                else if j.phase==CheckoutPhase.Queued { tr(zh,"等待创建工作树","Queued") }
-                else { tr(zh,"正在创建独立工作树…","Creating a worktree…") };
-            let _=u.container(box,kgpui::div(uid()).flex_row().items_center().w_full().min_w(0).gap(8).px(6).h(52)) { v,row =>
-                if pending { let _=el_spinner(v,row,14,th.ink_muted); }
-                else { let _=el_icon(v,row,ICON_BRANCH,14,th.ink_muted); }
-                let _=v.container(row,kgpui::div(uid()).flex_col().flex_1().min_w(0).gap(2)) { w,col =>
-                    let _=w.child(col,kgpui::div(uid()).w_full().text_size(14).line_height(20).text_color(th.ink_primary).truncate(),app.txt(j.prompt));
-                    let _=w.child(col,kgpui::div(uid()).w_full().text_size(13).line_height(18).truncate()
-                        .text_color(if j.phase==CheckoutPhase.Failed { th.danger } else { th.ink_muted }),status);
-                    let _=w.aria_description(col,status);
-                };
-                if pending && !j.cancel {
-                    let _=el_icon_btn(v,row,ICON_STOP,th,ACT_CANCEL_CHECKOUT+j.id,false,26,13,str("Cancel checkout: ",app.txt(j.prompt)));
-                } else if !pending && !recovered {
-                    let _=el_pill_btn(v,row,tr(zh,"放回草稿","Restore"),0,th,ACT_RECOVER_CHECKOUT+j.id,false,false,24,
-                        str("Recover task: ",app.txt(j.prompt)));
-                }
-            };
+    };
+}
+
+fn task_checkout_row(u:kgpui::Elements&,box:i64,app:AppState&,th:Theme,j:Checkout) {
+    let zh=app.zh_locale;
+    let pending=checkout_pending(j);
+    let recovered=j.phase==CheckoutPhase.Recovered;
+    let status=if recovered { tr(zh,"已放回草稿","Restored to draft") }
+        else if j.phase==CheckoutPhase.Failed { app.txt(j.reason) }
+        else if j.phase==CheckoutPhase.Cancelled && j.target>=0 { tr(zh,"已取消，独立目录已保留","Cancelled, checkout retained") }
+        else if j.phase==CheckoutPhase.Cancelled { tr(zh,"已取消","Cancelled") }
+        else if j.cancel { tr(zh,"等待 Git 结束，不再发送","Finishing checkout without sending") }
+        else if j.phase==CheckoutPhase.Queued { tr(zh,"等待创建工作树","Queued") }
+        else { tr(zh,"正在创建独立工作树…","Creating a worktree…") };
+    let _=u.container(box,kgpui::div(uid()).flex_row().items_center().w_full().min_w(0).gap(8).pl(8).pr(4).min_h(52).py(6).flex_shrink_0()) { v,row =>
+        let _=v.container(row,kgpui::div(uid()).w(16).h(16).flex_shrink_0().items_center().justify_center()) { z,mark =>
+            if pending { let _=el_spinner(z,mark,14,th.ink_muted); }
+            else { let _=el_icon(z,mark,ICON_BRANCH,14,th.ink_muted); }
+        };
+        let _=v.container(row,kgpui::div(uid()).flex_col().flex_1().min_w(0).gap(2)) { w,col =>
+            let _=w.child(col,kgpui::div(uid()).w_full().text_size(14).line_height(20).font_weight(418).text_color(th.ink_primary).truncate(),app.txt(j.prompt));
+            let _=w.child(col,kgpui::div(uid()).w_full().min_w(0).text_size(13).line_height(18).whitespace_normal()
+                .text_color(if j.phase==CheckoutPhase.Failed { th.danger } else { th.ink_muted }),status);
+            let _=w.aria_description(col,status);
+        };
+        if pending && !j.cancel {
+            let _=el_icon_btn(v,row,ICON_STOP,th,ACT_CANCEL_CHECKOUT+j.id,false,24,14,str("Cancel checkout: ",app.txt(j.prompt)));
+        } else if !pending && !recovered {
+            let _=el_pill_btn(v,row,tr(zh,"放回草稿","Restore"),0,th,ACT_RECOVER_CHECKOUT+j.id,false,false,24,
+                str("Recover task: ",app.txt(j.prompt)));
         }
     };
 }

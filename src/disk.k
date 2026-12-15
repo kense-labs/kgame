@@ -63,6 +63,7 @@ fn close_watches(app: AppState&) {
     app.watch_queue = -1;
 }
 fn release_documents(app: AppState&) {
+    close_document_preview();
     close_watches(app);
     for doc in app.documents {
         document_bytes.free_slice(doc.original);
@@ -219,6 +220,7 @@ fn inspect_document(app: AppState&, di: i64) -> bool {
 }
 
 fn poll_workspace(app: AppState&, now: i64) -> bool {
+    if preview_window!=0 && preview_owner!=app.active_worktree_id { close_document_preview(); }
     if app.watch_reset { refresh_watches(app); app.watch_check = true; }
     if now < app.watch_next { return false; }
     app.watch_next = now + 150;
@@ -282,7 +284,7 @@ fn park_document(app: AppState&) {
 }
 
 fn load_file_into_code_editor(app: AppState&, dir: const u8[:], rel: const u8[:]) -> bool {
-    if picture_path(rel) { return false; }
+    if picture_path(rel) || native_preview_format(rel) { return false; }
     let folder = str(dir);
     let name = str(rel);
     var idx = -1;

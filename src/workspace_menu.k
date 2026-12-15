@@ -34,6 +34,27 @@ let ACT_GROK_RENAME_BACK:i64=4159;
 let ACT_GROK_CLEAR:i64=4160;
 let ACT_GROK_PREVIOUS:i64=4161;
 let ACT_GROK_NEXT:i64=4162;
+let ACT_SB_GROUP:i64=4840;
+let ACT_SB_SORT:i64=4841;
+let ACT_SB_SHOW:i64=4842;
+let ACT_SB_STATUS:i64=4843;
+let ACT_SB_PULL:i64=4844;
+let ACT_SB_ENV:i64=4845;
+let ACT_SB_SOURCE:i64=4846;
+let ACT_SB_BACK:i64=4847;
+let ACT_SB_GROUP_BY:i64=4850; // recent, project, worktree, flat
+let ACT_SB_NEWEST:i64=4854;
+let ACT_SB_OLDEST:i64=4855;
+let ACT_SB_TIME:i64=4856;
+let ACT_SB_STATE:i64=4860; // + 4..7 individual statuses
+let ACT_SB_PR:i64=4870; // + 0..2
+let ACT_SB_TREE:i64=4873; // + 0, 2, 3. Current worktree keeps its original action.
+let ACT_SB_FROM:i64=4880; // + 0..3
+let SIDEBAR_FLYOUT_NODE:i64=9788;
+struct SidebarMenu {
+    page:i64=0, pending:i64=0, hover_at:i64= -1, row_y:f32= -1, stacked:bool=false,
+}
+var sidebar_menu=SidebarMenu {..};
 let ACT_COMPOSER_PANE:i64=4200;
 let ACT_BRANCH_PANE:i64=ACT_COMPOSER_PANE-PANE_LIMIT;
 let ACT_PROJECT_PANE:i64=ACT_COMPOSER_PANE+PANE_LIMIT;
@@ -64,6 +85,7 @@ fn workspace_field(kind:i64) -> bool {
 }
 fn workspace_menu_action(act:i64) -> bool {
     (act>=ACT_GROK_ACCOUNT && act<=ACT_GROK_NEXT) || act==ACT_HEADER_CHAT_MENU ||
+    (act>=ACT_SB_GROUP && act<ACT_SB_FROM+4) ||
     (act>=ACT_BRANCH_PANE && act<ACT_COMPOSER_PANE) || (act>=ACT_PICK_BRANCH && act<ACT_PICK_BRANCH_END) ||
     (act>=ACT_GROK_WT_SELECT_BASE && act<ACT_CHAT_OPTIONS+1000000)
 }
@@ -100,6 +122,82 @@ fn account_main_action(app:AppState&,act:i64) -> bool {
 // The same ordered list drives keys, pointer selection and validation of
 // late AX presses. The workspace slice can contain any number of worktrees.
 var workspace_rows:i64[>..<]=[];
+fn sidebar_parent(act:i64) -> bool { act>=ACT_SB_GROUP && act<=ACT_SB_SOURCE }
+fn sidebar_main_action(act:i64) -> bool {
+    sidebar_parent(act) || act==ACT_GROK_ARCHIVED || act==ACT_GROK_MARK_ALL_READ
+}
+fn sidebar_choices(app:AppState&) {
+    let page=sidebar_menu.page;
+    sidebar_menu.stacked=page!=0 && !sidebar_flyout_fits(app);
+    if sidebar_menu.stacked { workspace_rows.push(ACT_SB_BACK); }
+    if page==0 {
+        workspace_rows.append([ACT_SB_GROUP,ACT_SB_SORT,ACT_SB_SHOW,ACT_SB_STATUS,ACT_SB_PULL,ACT_SB_ENV,ACT_SB_SOURCE,
+            ACT_GROK_ARCHIVED,ACT_GROK_MARK_ALL_READ]);
+    }
+    else if page==ACT_SB_GROUP { for i in 0..4 { workspace_rows.push(ACT_SB_GROUP_BY+i); } }
+    else if page==ACT_SB_SORT { workspace_rows.append([ACT_SB_NEWEST,ACT_SB_OLDEST]); }
+    else if page==ACT_SB_SHOW { workspace_rows.append([ACT_GROK_TOGGLE_PROJECTS,ACT_SB_TIME]); }
+    else if page==ACT_SB_STATUS {
+        workspace_rows.append([ACT_GROK_FILTER_ALL,ACT_GROK_FILTER_UNREAD,ACT_SB_STATE+4,ACT_SB_STATE+5,ACT_SB_STATE+6,ACT_SB_STATE+7]);
+    }
+    else if page==ACT_SB_PULL { for i in 0..3 { workspace_rows.push(ACT_SB_PR+i); } }
+    else if page==ACT_SB_ENV { workspace_rows.append([ACT_SB_TREE,ACT_GROK_FILTER_WT,ACT_SB_TREE+2,ACT_SB_TREE+3]); }
+    else if page==ACT_SB_SOURCE { for i in 0..4 { workspace_rows.push(ACT_SB_FROM+i); } }
+}
+fn sidebar_page(app:AppState&,page:i64,keyboard:bool) {
+    let old=sidebar_menu.page;
+    sidebar_menu=SidebarMenu {page:page,..};
+    workspace_choices(app);
+    grok_pop.pointer_cursor=!keyboard;
+    if page==0 { grok_pop.cursor=workspace_row_index(old); }
+    else if keyboard { grok_pop.cursor=if sidebar_menu.stacked { 1 } else { 0 }; }
+    grok_pop.reveal=keyboard;
+}
+fn sidebar_hover(app:AppState&,act:i64,now:i64) {
+    if sidebar_menu.stacked { return; }
+    let pending=if sidebar_parent(act) && act!=sidebar_menu.page { act } else { 0 };
+    if pending!=sidebar_menu.pending {
+        sidebar_menu.pending=pending;
+        sidebar_menu.hover_at=if pending>0 { now+120 } else { -1 };
+    }
+    if sidebar_menu.page!=0 && sidebar_main_action(act) {
+        if !sidebar_parent(act) {
+            sidebar_page(app,0,false);
+            grok_pop.cursor=workspace_row_index(act);
+        } else { grok_pop.cursor= -1; }
+    }
+}
+fn sidebar_set_status(app:AppState&,status:i64,env:i64) {
+    // Keep the original current-tree value for jump history and older state files.
+    app.sidebar_chat_filter=if env==1 && status==0 { 1 } else { status };
+    app.sidebar_environment=if app.sidebar_chat_filter==1 { 0 } else { env };
+}
+fn sidebar_apply(app:AppState&,act:i64,now:i64) -> i64 {
+    if act==ACT_GROK_FILTER_ALL {
+        if grok_pop.kind==GROK_POP_SIDEBAR && sidebar_menu.page==ACT_SB_STATUS {
+            sidebar_set_status(app,0,sidebar_environment_filter(app));
+        } else {
+            sidebar_set_status(app,0,0);
+            app.sidebar_pull_filter=0;
+            app.sidebar_source=0;
+        }
+    } else if act>=ACT_SB_GROUP_BY && act<ACT_SB_GROUP_BY+4 { app.sidebar_group=act-ACT_SB_GROUP_BY; }
+    else if act==ACT_SB_NEWEST || act==ACT_SB_OLDEST { app.sidebar_oldest_first=act==ACT_SB_OLDEST; }
+    else if act==ACT_GROK_TOGGLE_PROJECTS { app.sidebar_show_projects=!app.sidebar_show_projects; }
+    else if act==ACT_SB_TIME { app.sidebar_show_time=!app.sidebar_show_time; }
+    else if act==ACT_GROK_FILTER_UNREAD || (act>=ACT_SB_STATE+4 && act<=ACT_SB_STATE+7) {
+        let status=if act==ACT_GROK_FILTER_UNREAD { 2 } else { act-ACT_SB_STATE };
+        sidebar_set_status(app,if app.sidebar_chat_filter==status { 0 } else { status },sidebar_environment_filter(app));
+    } else if act>=ACT_SB_PR && act<=ACT_SB_PR+2 { app.sidebar_pull_filter=act-ACT_SB_PR; }
+    else if act==ACT_GROK_FILTER_WT || (act>=ACT_SB_TREE && act<=ACT_SB_TREE+3) {
+        let env=if act==ACT_GROK_FILTER_WT { 1 } else { act-ACT_SB_TREE };
+        sidebar_set_status(app,if app.sidebar_chat_filter==1 { 0 } else { app.sidebar_chat_filter },env);
+    } else if act>=ACT_SB_FROM && act<=ACT_SB_FROM+3 { app.sidebar_source=act-ACT_SB_FROM; }
+    else { return -1; }
+    let _=save_default_state(app);
+    if act!=ACT_GROK_TOGGLE_PROJECTS && act!=ACT_SB_TIME { grok_pop_hide(app,now); }
+    0
+}
 fn project_page_action(act:i64) -> bool {
     act==ACT_PICK_LOCAL || act==ACT_PICK_EXISTING
 }
@@ -136,17 +234,14 @@ fn workspace_choices(app:AppState&) {
                 if app.github_account.signed_in { ACT_GH_SIGN_OUT } else { ACT_GH_OPEN_LOGIN }]);
         }
     } else if k==GROK_POP_SIDEBAR {
-        workspace_rows.append([ACT_GROK_FILTER_ALL,ACT_GROK_FILTER_WT,ACT_GROK_FILTER_UNREAD,ACT_GROK_ARCHIVED,
-            ACT_GROK_TOGGLE_PROJECTS,ACT_GROK_MARK_ALL_READ,ACT_GROK_OPEN_SETTINGS]);
+        sidebar_choices(app);
     } else if k==GROK_POP_ENV {
         if grok_pop.local_options {
             workspace_rows.append([ACT_ENV_BACK,ACT_GROK_ENV_PERM_BASE,ACT_GROK_ENV_PERM_BASE+1,
                 ACT_GROK_ENV_PERM_BASE+2,ACT_GROK_FLOAT_TERM]);
         } else { workspace_rows.append([ACT_ENV_LOCAL,ACT_ENV_REMOTE,ACT_GROK_CREATE_WT]); }
     } else if k==GROK_POP_HEADER {
-        workspace_rows.append([ACT_SPLIT_DOWN,ACT_SPLIT_RIGHT]);
-        if app.split_layout!=SplitLayout.Single { workspace_rows.push(ACT_SPLIT_SINGLE); }
-        workspace_rows.append([ACT_FORK_CHAT,ACT_APPS_TOGGLE,ACT_APPS_SELECT_BASE+1,ACT_APPS_SELECT_BASE+3,ACT_NEW_KAR_SESSION]);
+        workspace_rows.append([ACT_SPLIT_DOWN,ACT_SPLIT_RIGHT,ACT_EDIT_IN_IDE]);
     } else if k==GROK_POP_CHAT {
         workspace_rows.append([ACT_GROK_PIN,ACT_GROK_RENAME,ACT_GROK_READ,ACT_FORK_CHAT,ACT_GROK_ARCHIVE]);
     } else if k==GROK_POP_RENAME {
@@ -202,7 +297,9 @@ fn workspace_reveal(tree:kgpui::Tree&) {
     guard idx else { return; }
     let row=tree.nodes[idx].bounds;
     if picker && !tree.contains_target(PICKER_LIST_NODE,WORKSPACE_ROW+workspace_rows[i]) { return; }
-    let scroll=kgpui::scroll_handle(if picker { PICKER_LIST_NODE } else if grok_pop.kind!=GROK_POP_ACCOUNT { GROK_POP_NODE }
+    let scroll=kgpui::scroll_handle(if picker { PICKER_LIST_NODE }
+        else if grok_pop.kind==GROK_POP_SIDEBAR && sidebar_menu.page!=0 && !sidebar_menu.stacked { SIDEBAR_FLYOUT_NODE }
+        else if grok_pop.kind!=GROK_POP_ACCOUNT { GROK_POP_NODE }
         else if grok_pop.account_help { ACCOUNT_HELP_NODE } else { ACCOUNT_MENU_NODE });
     let box=scroll.bounds(tree);
     let dy=if row.y<box.y+6 { row.y-box.y-6 } else { max(0.0,row.y+row.h-box.y-box.h+6) };
@@ -278,6 +375,7 @@ fn workspace_menu_events(app:AppState&,tree:kgpui::Tree&,events:const gfx::Event
             let id=tree.hit_target(grok_pop.pointer);
             let index=workspace_row_index(id-WORKSPACE_ROW);
             if index>=0 { grok_pop.cursor=index; }
+            if grok_pop.kind==GROK_POP_SIDEBAR { sidebar_hover(app,id-WORKSPACE_ROW,now); }
             if grok_pop.kind==GROK_POP_ACCOUNT {
                 let pending=id==WORKSPACE_ROW+ACT_GROK_HELP && !grok_pop.account_help && account_flyout_fits(app);
                 if pending && grok_pop.help_hover_at<0 { grok_pop.help_hover_at=now+160; }
@@ -286,6 +384,10 @@ fn workspace_menu_events(app:AppState&,tree:kgpui::Tree&,events:const gfx::Event
                     grok_pop.cursor= -1;
                 }
             }
+        }
+        if grok_pop.kind==GROK_POP_SIDEBAR && (e.kind==gfx::EVENT_KEY || e.kind==gfx::EVENT_MOUSE_BUTTON || e.kind==gfx::EVENT_MOUSE_WHEEL) {
+            sidebar_menu.pending=0;
+            sidebar_menu.hover_at= -1;
         }
         if e.kind==gfx::EVENT_MOUSE_WHEEL && e.y!=0 && grok_pop.kind!=GROK_POP_RENAME {
             workspace_move(if e.y>0 { -1 } else { 1 },true);
@@ -297,6 +399,25 @@ fn workspace_menu_events(app:AppState&,tree:kgpui::Tree&,events:const gfx::Event
             grok_pop.help_hover_at= -1;
         }
         if key && (!field || !ed_search.composing) {
+            if grok_pop.kind==GROK_POP_HEADER && (e.mods & gfx::MOD_GUI)!=0 && !e.repeat && (e.mods & (gfx::MOD_ALT | gfx::MOD_CTRL))==0 {
+                let shift=(e.mods & gfx::MOD_SHIFT)!=0;
+                if shift && sc==gfx::scancode("N") { return handle_action(app,ACT_EDIT_IN_IDE,now); }
+                if sc==gfx::scancode("D") { return handle_action(app,if shift { ACT_SPLIT_DOWN } else { ACT_SPLIT_RIGHT },now); }
+            }
+            if grok_pop.kind==GROK_POP_SIDEBAR {
+                if sidebar_menu.page!=0 && (sc==gfx::scancode("Escape") || sc==gfx::scancode("Left")) {
+                    sidebar_page(app,0,true);
+                    continue;
+                }
+                if sidebar_menu.page==0 && grok_pop.cursor>=0 && grok_pop.cursor<workspace_rows.len &&
+                   (sc==gfx::scancode("Right") || sc==gfx::scancode("Return") || sc==gfx::scancode("KP Enter") || sc==gfx::scancode("Space")) {
+                    let act=workspace_rows[grok_pop.cursor];
+                    if sidebar_parent(act) {
+                        if !e.repeat { sidebar_page(app,act,true); }
+                        continue;
+                    }
+                }
+            }
             if grok_pop.kind==GROK_POP_PROJECT {
                 if grok_pop.project_page!=0 && (sc==gfx::scancode("Left") || sc==gfx::scancode("Escape")) {
                     project_page(app,0);

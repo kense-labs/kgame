@@ -2,13 +2,19 @@
 
 Kwork is a macOS workbench written in [K](https://kense.ai) with [KGPUI](vendor/kgpui) and Metal. It combines Kar chat history, an interactive zsh terminal, Git worktrees, source control, a text editor and per-worktree browser tabs.
 
+After the first message, use the ring below the composer to inspect the local context estimate. Select a category to view its description in the report. The chart shows the composition of known text, using roughly one token per four UTF-8 bytes. Images and private CLI history are excluded. Percentages require a known context capacity.
+
+Open supported documents such as PDFs or Office files from Files to view them in a separate macOS Quick Look window. Preview support depends on the system and file format.
+
 ## GitHub sign-in
 
 Use the account menu at the bottom of the sidebar to sign in with a local GitHub credential or a personal access token. For browser sign-in, enable Device Flow on your GitHub OAuth app. Select **Set up browser sign-in** in the login dialog and enter the public Client ID. You can also configure it through `KWORK_GITHUB_CLIENT_ID` or `~/.kwrok/github_client_id`. See [data storage and network access](KWORK_DATA.md) and the [Chinese setup guide](GITHUB_LOGIN.zh.md). Model providers use their own credentials.
 
+Packaging accepts an explicit `KSTUDIO_APP` or looks for a matching release under the sibling Kstudio checkout, then its `target/KStudio.app`. Pin the version and executable digest with `KSTUDIO_VERSION` and `KSTUDIO_SHA256`. The nested app is in `Contents/Helpers`, with a receipt at `Contents/Resources/KStudio-build.txt`.
+
 ## Navigation and editing
 
-A new chat opens with the composer centered. Use **⋯** to split a pane, start a conversation or fork a chat. On wide windows, open Files, Changes, Terminal, Browser or Side chat directly from the conversation. Switch the sidebar with ⌘B and the Apps panel with ⌘⌥B. Scrolling up pauses automatic following while replies arrive.
+A new chat opens with the composer centered. Use **⋯** to split a pane down or right. Choose **Edit in IDE** or press ⇧⌘N to open the active worktree in the bundled KStudio window. After switching projects or branches, the command opens the newly selected directory. On wide windows, open Files, Changes, Terminal, Browser or Side chat directly from the conversation. Switch the sidebar with ⌘B and the Apps panel with ⌘⌥B. Scrolling up pauses automatic following while replies arrive.
 
 **Fork chat here** copies the conversation through the selected reply. Removing turns from the chat UI keeps workspace files intact. An explicit `/rollback` command can also restore files from a checkpoint.
 
@@ -20,9 +26,15 @@ The microphone button starts on-device dictation. Use ⇧⌘Space to toggle or h
 
 The microphone requires a signed app bundle with usage descriptions, macOS 27 or later, microphone and speech recognition permissions, and local recognition support for the selected language. A recording ends after 55 seconds at most. Changing chats cancels capture. Audio is processed on this Mac.
 
+Use **New Project** in the sidebar to create a named Kar chat. Under **Workspace**, search local folders or, while signed in, up to 200 recently updated repositories available to your GitHub account. **Add repository** opens the local folder picker. Turn on **Select multiple** to choose several folders, then press Esc to return. The first folder owns the conversation. Expand the project to switch folders. **Empty workspace** creates a dedicated local folder. Remote repositories download only when you confirm creation. These workspaces run locally.
+
 In a new chat, click the project name to choose a workspace or the Git branch name to search local branches. Selecting a branch opens its existing worktree or creates an isolated worktree, keeping edits in the original directory. Press ⌘, to open settings and Esc to go back.
 
-Click the model name, then hover over or select **Model** to search by provider or model ID. Auto uses the model configured for the default provider. A manual selection shows the actual ID. Use ↑/↓ and Return to select and Esc to go back. Edit the ID for this chat using the pencil in search results or ⌘↵ on a model. **More models** opens model settings. Availability reflects local configuration and CLI detection. The provider determines account access.
+Click the model name, then hover over or select **Model** to search configured models by provider, display name or ID. Auto uses the default provider’s model. Requests use the original ID behind the display name. Use ↑/↓ and Return to select, Esc to go back and ⌘↵ to edit the ID for this chat.
+
+**More models** opens model settings. Start browser sign-in for Claude Code CLI or Codex CLI here. After authorization, select the provider and save to keep its default model. CLI authorization is separate from GitHub sign-in. The provider determines model access.
+
+**Customize** searches the bundled marketplace catalog offline. Cursor entries link to their official listings. For supported xAI skills, preview a specific revision of `SKILL.md` from GitHub. After reviewing it, you can install the document under `~/.kwrok/skills/`. Additional scripts, dependencies and connections require separate setup.
 
 Use **+** on a tab strip to search the current worktree’s tabs, files, browsing history and agents. Type `src/navigation.k:120` to jump to a line. Open documents keep their drafts and original tabs. Enter a URL or prefix a query with `?` for a DuckDuckGo search. Multiword queries may also put web search first. Matching stays local until you press Return or click a result. Escape restores focus.
 
@@ -41,7 +53,9 @@ The gear lets you reorder or hide the five shortcuts. Hidden actions remain sear
 | ⌘R / ⇧⌘R | Reload / reload from origin |
 | ⇧⌘T | Reopen the last browser tab closed in this worktree |
 | ⌘⌥T | Open a new AI chat tab |
-| ⌘D / ⇧⌘D | Split the focused terminal to the right or below |
+| ⌘D / ⇧⌘D | Split the focused pane or terminal to the right or below |
+| ⇧⌘N | Edit the current worktree in KStudio |
+| ⌥⌘N | Create a worktree |
 | ⌘W | Close an unpinned tab and its shells. Keep the last chat in each pane open |
 | ⌘⇧[ / ⌘⇧] | Select the previous or next tab in this group |
 | ⌘⌥[ / ⌘⌥] | Cycle through tabs of the same kind |
@@ -63,11 +77,13 @@ Right-click a terminal tab or use the split controls in a terminal header to sta
 
 Choose **+ → Browser** to open a website, a numeric localhost port, or a worktree-relative HTML path. Pressing Return on plain text or a query prefixed with `?` searches DuckDuckGo. Suggestions come from local worktree history. The start page suggests development servers by process name and port. The Ports inspector shows up to 12 TCP listeners. Opening one attempts HTTP. HTML previews use the saved file and restrict WebKit read access to that file. For sites with sibling assets, use a local development server.
 
+Click the address or press ⌘L to edit the full URL. Use ⌘F to search the page and ⌘+, ⌘− or ⌘0 for page zoom. The phone button opens responsive preview with device presets, rotation, dimensions and rulers. Drag the divider to resize the read-only console. In narrow panes the console moves below the page, and the preview and console controls move into **More**. **More** also copies the URL or visible viewport to the clipboard, reloads from origin, and offers separate options to clear history, cookies and cache for this worktree. Existing tabs keep their back and forward lists.
+
 Browser tabs share an ephemeral WebKit data store within each worktree. Switching worktrees keeps live pages in memory. Normal shutdown records the URL without its query or fragment, or the relative HTML path. Paths can themselves contain private information. The layout file excludes cookies, drafts and browsing history.
 
 Each worktree remembers its layout across normal restarts. Reopened terminals start fresh shells without replaying commands. Chats can stream concurrently and have independent stop controls. Each chat keeps its provider, model and local command permissions across restarts. With **Ask before running** selected, Kwork asks for confirmation before running `/sh`, `/git`, `/check`, `/test`, `/adapter`, `/mcp call`, `/mcp refresh` or starting a task with `/orch`. A one-time approval applies only to that request. Child tasks inherit the parent chat’s permission limits.
 
-Press ⌘N to create a worktree. Choose an available local branch under **Branch** to check it out directly. For a new branch, use **Branch from** to search local branches, choose a cached remote-tracking ref or paste a commit SHA. The default is the selected project’s HEAD. Local PR resolves an existing `refs/pull/<number>/head`. Kwork does not fetch missing refs.
+Press ⌥⌘N to create a worktree. Choose an available local branch under **Branch** to check it out directly. For a new branch, use **Branch from** to search local branches, choose a cached remote-tracking ref or paste a commit SHA. The default is the selected project’s HEAD. Local PR resolves an existing `refs/pull/<number>/head`. Kwork does not fetch missing refs.
 
 An initial message is sent only when the field is expanded and contains text. **Create more** keeps the project and agent selection. The worktree list groups checkouts by project. Removing a worktree requires confirmation, closes its terminals and keeps its Git branch and chat history.
 
@@ -129,6 +145,7 @@ make test      # Runs all K suites, including Kar, GitHub sign-in, IME and Metal
 make cli-test  # Checks Kar CLI history, forks, rollback, merge conflicts and recovery
 make desktop-test  # Runs Agent Desktop against an isolated KworkReview bundle
 make app       # Build and sign target/Kwork.app
+KSTUDIO_REQUIRED=1 make app  # Require a verified KStudio bundle
 make install   # Builds -O2 release binary, packages & signs /Applications/Kwork.app
 open /Applications/Kwork.app
 ```

@@ -1,5 +1,7 @@
 import kgpui from "../vendor/kgpui";
 import kgpui.desktop;
+import apps_launcher_fixture;
+import context_usage_fixture;
 import kgpui.macos;
 import kgpui.macos_ime;
 import gfx;
@@ -180,6 +182,8 @@ fn main() {
     kwrok::live_font_scale = 2;
     kwrok::live_dpr = 2;
     check(kwrok::live_book.ui_faces.len > 0, "missing UI fonts");
+    apps_launcher_fixture::test_apps_launcher();
+    context_usage_fixture::test_context_usage();
     for width in [220.0, 245.0, 300.0, 320.0, 339.0, 340.0, 440.0, 520.0, 560.0, 820.0] {
         exercise(width as f32, true);
         exercise(width as f32, false);

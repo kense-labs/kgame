@@ -3,16 +3,20 @@ import kgpui;
 import std;
 import math;
 
+let COMPOSER_FOOTER_GAP:f32=4;
+let COMPOSER_FOOTER_ROW:f32=28;
+let COMPOSER_FOOTER_BOTTOM:f32=8;
+
 fn composer_inset(width:f32) -> f32 {
     // Distribute the four extra points across the compact-width range.
     round(clamp(12.0+(width-440.0)*0.1,12.0,16.0)*2.0)/2.0
 }
 // Measure the draft before sending moves the attachment tiles into the feed.
-fn welcome_extra_height(app:AppState&,sid:i64,group:i64,pane_w:f32) -> f32 {
+fn welcome_extra_height(app:AppState&,sid:i64,group:i64,pane_w:f32,limit:f32=608) -> f32 {
     let voice:f32=if group!=app.focused_group || talk.owner!=sid { 0.0 }
         else { (if talk.call { if talk.transcript { 142.0+clamp(app.viewport_h*0.16,108.0,160.0) } else { 138.0 } } else { 0.0 })+
             (if talk.error<0 { 48.0 } else { 0.0 }) };
-    let width=min(608.0,pane_w-composer_inset(pane_w)*2);
+    let width=min(limit,pane_w-composer_inset(pane_w)*2);
     voice+attachment_height(app,sid,width,group)
 }
 fn welcome_fits(h:f32,editor_h:f32,extra:f32) -> bool {
@@ -69,7 +73,7 @@ fn build_composer(ui:kgpui::Elements&,root:i64,app:AppState&,th:Theme,group:i64,
         // Quarter-em spaces keep the inline shortcuts aligned within the CJK hint.
         else { tr(zh,"规划、构建，输入 / 使用技能，输入 @ 添加上下文","Plan, build, / for skills, @ for context") };
     let _=ui.container(root,kgpui::div(uid()).flex_col().items_center().w_full().min_w(0).px(inset).pt(6)
-        .pb(if welcome { 0 } else if !entry { 4.0+settling } else { 16.0+settling }).flex_shrink_0()) { u,wrap =>
+        .pb(if welcome { 0 } else if !entry { COMPOSER_FOOTER_GAP+settling } else { 16.0+settling }).flex_shrink_0()) { u,wrap =>
         if call || (focused && talk_exit.owner==sid && talk_exit.owner>=0) { talk_panel(u,wrap,app,th,w,welcome); }
         if focused && talk.owner==sid && talk.error<0 { voice_notice(u,wrap,app,th,w); }
         var box=kgpui::div(COMPOSER_BOX+group).relative().flex_col().w_full().max_w(w).min_w(0).rounded(22).overflow_hidden()
@@ -97,7 +101,7 @@ fn build_composer(ui:kgpui::Elements&,root:i64,app:AppState&,th:Theme,group:i64,
             // The action circles sit 8pt inside the outer edge. Keep the
             // text inset and the attachment grid independent of this row.
             let _=v.container(inner,kgpui::div(uid()).flex_row().items_center().justify_between().self_stretch()
-                .mx(if entry { -1 } else { 0 }).min_w(0).gap(4).overflow_hidden()) { r,foot =>
+                .mx(-1).min_w(0).gap(4).overflow_hidden()) { r,foot =>
                 let _=r.container(foot,kgpui::div(uid()).flex_row().items_center().gap(4).flex_shrink_0()) { u6,left =>
                     let plus_open = focused && composer_menu.open;
                     let _=u6.container(left,kgpui::div(COMPOSER_PLUS+group).flex_row().items_center().justify_center()

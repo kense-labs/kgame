@@ -640,16 +640,18 @@ fn review_recipients(app:AppState&,q:const u8[:]) {
     let zh=app.zh_locale;
     if app.active_worktree_id!=app.review.batch_owner || app.review_batch.len==0 { return; }
     for s in app.sessions {
-        if s.worktree_id!=app.review.batch_owner || session_running(app,s.id) { continue; }
+        if s.archived || s.worktree_id!=app.review.batch_owner || session_running(app,s.id) { continue; }
         let b=chat_backend(app,s.id);
-        let detail=if backend_is_ready(app,b) { str(backend_name(b)) } else { str(backend_name(b),tr(zh," · 需配置"," · Setup needed")) };
+        if !model_configured(app,b) { continue; }
+        let detail=backend_name(b);
         let title=app.txt(s.title);
         offer_pick(app,q,if title.len>0 { title } else { tr(zh,"当前会话","Current chat") },detail,provider_icon(backend_to_provider(b)),ACT_SELECT_SESS_BASE+s.id,if s.id==active_session_id(app) { 15 } else { 10 });
     }
     for b in 0..8 {
+        if !model_configured(app,b) { continue; }
         let label=str(tr(zh,"新建 ","New "),backend_name(b));
-        let detail=if backend_is_ready(app,b) { tr(zh,"新会话","New chat") } else { tr(zh,"需配置","Setup needed") };
-        offer_pick(app,q,label,detail,provider_icon(backend_to_provider(b)),ACT_PANE_AGENT+b,if backend_is_ready(app,b) { 8 } else { 0 });
+        let detail=model_display_name(configured_model(app,b));
+        offer_pick(app,q,label,detail,provider_icon(backend_to_provider(b)),ACT_PANE_AGENT+b,8);
     }
 }
 
@@ -755,17 +757,17 @@ fn deliver_review(app:AppState&,action:i64,now:i64) -> bool {
     let fresh=action>=ACT_PANE_AGENT && action<ACT_PANE_AGENT+8;
     if fresh {
         let b=action-ACT_PANE_AGENT;
-        if !backend_is_ready(app,b) { show_toast(app,tr(app.zh_locale,"请先配置智能体","Set up this agent first"),true,now); return true; }
+        if !model_configured(app,b) { show_toast(app,tr(app.zh_locale,"请先配置智能体","Set up this agent first"),true,now); return true; }
         let count=app.sessions.len;
         let _=new_chat(app,now,b);
         if app.sessions.len<=count { return true; }
         sid=app.sessions[count].id;
     }
     let si=find_session_idx(app,sid);
-    if si<0 || app.sessions[si].worktree_id!=app.active_worktree_id { return false; }
+    if si<0 || app.sessions[si].archived || app.sessions[si].worktree_id!=app.active_worktree_id { return false; }
     if session_running(app,sid) { show_toast(app,tr(app.zh_locale,"该会话正在生成回复","This chat is busy"),false,now); return true; }
     let backend=chat_backend(app,sid);
-    if !backend_is_ready(app,backend) { show_toast(app,tr(app.zh_locale,"请先配置智能体","Set up this agent first"),true,now); return true; }
+    if !model_configured(app,backend) { show_toast(app,tr(app.zh_locale,"请先配置智能体","Set up this agent first"),true,now); return true; }
     let total=app.review_batch.len;
     app.messages.push(ChatMsg {
         id:alloc_id(app),session_id:sid,kind:MsgKind.UserPrompt,provider:backend_to_provider(backend),

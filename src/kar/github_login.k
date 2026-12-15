@@ -213,6 +213,7 @@ fn github_login_done(app: AppState&, now: i64) {
     cancel_github_login(app);
     let saved = save_github_auth(app);
     github_close_modal(app, now);
+    refresh_github_actions(app);
     let status = if !saved && acct.keychain_id.len == 0 { tr(app.zh_locale, "无法保存到钥匙串，仅本次登录", "Keychain unavailable. Signed in for this session only.") }
         else if !saved { tr(app.zh_locale, "无法保存更新后的 GitHub 资料", "Could not save the updated GitHub profile.") }
         else if refreshed { tr(app.zh_locale, "已刷新 GitHub 资料", "GitHub profile refreshed") }

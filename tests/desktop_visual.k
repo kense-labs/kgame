@@ -119,7 +119,8 @@ fn model_controls(raw:const u8[:],step:i64) -> bool {
     if step==51 || step==59 { return rows==0 && edits==0; }
     if step==50 || step==53 || step==58 || step==64 { return rows==1 && edits==1; }
     if step==63 { return rows==0 && edits==0 && find_control(raw,"Auto",true).len>0; }
-    rows>1 && edits==0 && find_control(raw,"Auto",true).len>0 &&
+    let selected=if step>=57 { "Model: Codex CLI · local-fixture" } else { "Model: Codex CLI · GPT-5.2 Codex" };
+    rows==1 && find_control(raw,selected,true).len>0 && edits==0 && find_control(raw,"Auto",true).len>0 &&
         find_control(raw,"Configure Providers",false).len==0 && find_control(raw,"Close models",false).len==0 &&
         find_control(raw,"Clear model search",false).len==0
 }
@@ -138,7 +139,7 @@ fn observed(raw:const u8[:],name:const u8[:],step:i64) -> bool {
     if step==50 { return find_control(raw,"Edit model: Anthropic",false).len==0; }
     if step==51 || step==59 { return find_control(raw,"Edit model: Codex CLI",false).len==0; }
     if step==37 { return find_control(raw,"Hide Apps",false).len==0; }
-    if step==40 { return find_control(raw,"Close Modal",false).len==0; }
+    if step==40 { return find_control(raw,"Create Project Dialog",false).len==0 && find_control(raw,"Project workspace picker",false).len==0; }
     if step==47 { return find_control(raw,"Automations",false).len==0; }
     if step==3 { return find_control(raw,"Permission Menu",false).len==0; }
     if step==14 { return find_control(raw,"Command Search",false).len==0; }
@@ -277,11 +278,13 @@ fn worktree_step(tool:const u8[:],win:const u8[:],dir:const u8[:],idx:i64,
     // During a layout change macOS can briefly publish only the window buttons.
     // Wait for this window's fixture before looking up the action. Never replay creation.
     let initial=visual_ready(tool,win,"Project: TreeFixture",false);
-    if name.len>0 {
+    if name=="New worktree" {
+        if find_control(initial,"New project",true).len==0 { abort("Expected project navigation"); }
+        let _=run([tool,"press","cmd+alt+n","--window-id",win,"--app","KworkReview"]);
+    } else if name.len>0 {
         let ref=find_control(initial,name,true);
         if ref.len==0 { write_stdout(str("Missing control ",name,"\n")); abort("Unavailable worktree action"); }
         if value.len>0 { set_field_once(tool,ref,value); }
-        else if name=="New project" { fixture_control_click(tool,win,initial,name,ref); }
         else { let _=run([tool,"click",ref]); }
     }
     let key=str(dir,"/",idx);
@@ -304,7 +307,11 @@ fn worktree_step(tool:const u8[:],win:const u8[:],dir:const u8[:],idx:i64,
     if idx==27 && find_control(raw,"Confirm removal",false).len>0 { abort("Cancel did not dismiss confirmation"); }
     if idx==30 && find_control(raw,"Submit Create Worktree",true).len>0 { abort("Non-git project enabled"); }
     if idx==34 && find_control(raw,"Submit Create Worktree",true).len>0 { abort("Checked-out branch enabled"); }
-    if idx==39 && find_control(raw,"Agent: Anthropic",false).len>0 { abort("Provider filter failed"); }
+    if idx==11 || idx==38 || idx==39 {
+        if find_control(raw,"Agent: Anthropic",false).len>0 || find_control(raw,"Agent: Codex CLI",false).len>0 ||
+           find_control(raw,"Agent: Gemini",true).len==0 || !kwrok::str_contains_ci(raw,"Gemini 2.5 Flash") ||
+           (find_control(raw,"Agent: OpenAI",true).len>0)!=(idx!=39) { abort("Agent availability or filter failed"); }
+    }
     if idx==20 && (kwrok::str_contains_ci(raw,"#42") || kwrok::str_contains_ci(raw,"Draft only")) { abort("Cancelled form leaked"); }
     if idx==24 && (find_control(raw,"Worktree Name",false).len>0 || find_control(raw,"Chat Composer",false).len==0) { abort("Missing new chat"); }
     var bytes:u8[>..]=[];
@@ -312,7 +319,7 @@ fn worktree_step(tool:const u8[:],win:const u8[:],dir:const u8[:],idx:i64,
     write_stdout(str("PASS ",idx," ",name," -> ",expect,"\n"));
 }
 fn worktree_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:]) {
-    worktree_step(tool,win,dir,0,"New project","Worktree Name");
+    worktree_step(tool,win,dir,0,"New worktree","Worktree Name");
     worktree_step(tool,win,dir,1,"Select Project","Repository: TreeFixture");
     worktree_step(tool,win,dir,2,"Command Search","Repository: TreeFixture","treefix");
     worktree_step(tool,win,dir,3,"Repository: TreeFixture","Worktree Name");
@@ -332,12 +339,12 @@ fn worktree_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:]) {
     worktree_step(tool,win,dir,17,"Worktree Name","请输入本地 PR 编号，如 #42","#oops");
     worktree_step(tool,win,dir,18,"Worktree Name","refs/pull/42/head","#42");
     worktree_step(tool,win,dir,19,"Close Modal","Chat Composer");
-    worktree_step(tool,win,dir,20,"New project","Worktree Name");
+    worktree_step(tool,win,dir,20,"New worktree","Worktree Name");
     worktree_step(tool,win,dir,21,"Worktree Name","feat/search-layout","Search layout");
     worktree_step(tool,win,dir,22,"Branch from","Start from: review/source");
     worktree_step(tool,win,dir,23,"Start from: review/source","review/source");
     worktree_step(tool,win,dir,24,"Submit Create Worktree","Worktree: feat/search-layout");
-    worktree_step(tool,win,dir,28,"New project","Select Project");
+    worktree_step(tool,win,dir,28,"New worktree","Select Project");
     worktree_step(tool,win,dir,29,"Select Project","Repository: SideProject");
     worktree_step(tool,win,dir,30,"Repository: SideProject","请选择 Git 仓库");
     worktree_step(tool,win,dir,31,"Select Project","Repository: TreeFixture");
@@ -410,6 +417,12 @@ fn flow_step(tool:const u8[:],win:const u8[:],dir:const u8[:],idx:i64,
     if find_control(initial,"Project: FlowFixture",false).len==0 { abort("Expected disposable FlowFixture"); }
     if name.len>0 {
         if idx==107 { permission_entry(tool,win,initial); }
+        if idx==49 || idx==57 {
+            let menu=if idx==49 { "Explore automations" } else { "Filter automations" };
+            let _=run([tool,"click",find_control(initial,menu,true)]);
+            let opened=visual_ready(tool,win,name,true);
+            initial.clear(); initial.append(opened);
+        }
         let ref=find_control(initial,name,true);
         if ref.len==0 { write_stdout(str("Missing control ",name,"\n")); abort("Unavailable automation action"); }
         // Keep one delivery. flow_observed verifies the exact field value
@@ -481,13 +494,8 @@ fn automation_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:],restart:
         flow_step(tool,win,dir,51,"Automation model","Automation choices");
         flow_step(tool,win,dir,52,"Close automation choices","Automation prompt");
         flow_step(tool,win,dir,53,"Automation model","Automation choices");
-        var previous=0;
-        while previous<4 {
-            let snap=run([tool,"snapshot","--window-id",win,"--app","KworkReview"]);
-            if find_control(snap,"Provider: Anthropic",false).len>0 { break; }
-            flow_step(tool,win,dir,if previous==0 { 54 } else { 70+previous },"Previous choices","Automation choices");
-            previous++;
-        }
+        flow_step(tool,win,dir,54,"Provider: OpenAI","Automation prompt");
+        flow_step(tool,win,dir,68,"Automation model","Provider: Anthropic");
         flow_step(tool,win,dir,22,"Provider: Anthropic","Automation prompt");
         flow_step(tool,win,dir,23,"Git 状态","Enable schedule");
         flow_step(tool,win,dir,24,"Save automation","Resume: 每日巡检");
@@ -671,8 +679,7 @@ fn fixture_control_id(raw:const u8[:],name:const u8[:],ref:const u8[:]) -> u8[>.
     id
 }
 fn fixture_control_click(tool:const u8[:],win:const u8[:],raw:const u8[:],name:const u8[:],ref:const u8[:]) {
-    let context=if name=="New project" { "Project: TreeFixture" }
-        else if name=="Choose model" { "Project: Studio" }
+    let context=if name=="Choose model" { "Project: Studio" }
         else if find_control(raw,"Settings Navigation",false).len>0 { "Settings Navigation" } else { "Project: FlowFixture" };
     if !visual_window(raw,win) || find_control(raw,context,false).len==0 || ref.len==0 ||
        name=="Send Message" || name=="Start tasks" || name=="Approve & Run" { abort("Unexpected fixture control"); }
@@ -688,7 +695,6 @@ fn fixture_control_click(tool:const u8[:],win:const u8[:],raw:const u8[:],name:c
         let next=find_control(fresh,name,true);
         if next==ref || next==last_ref || find_control(fresh,context,false).len==0 ||
            (opening && find_control(fresh,"Composer menu",false).len>0) ||
-           (name=="New project" && find_control(fresh,"Create Worktree Dialog",false).len>0) ||
            voice!=(find_control(fresh,"Voice Settings Menu",false).len>0) ||
            fixture_control_id(fresh,name,next)!=id {
             abort("Control changed while refreshing a stale reference");
@@ -960,6 +966,7 @@ fn desktop_step(tool:const u8[:],win:const u8[:],dir:const u8[:],idx:i64,
         if input.len>0 && !flow_value(raw,name,input) { continue; }
         if ((idx>=401 && idx<=420) || (idx>=430 && idx<=446)) && !flow_value(raw,"Chat Composer","保留草稿") { continue; }
         if idx==421 && !flow_value(raw,"Chat Composer","") { continue; }
+        if idx==528 && !flow_value(raw,"Chat Composer","@notes.txt ") { continue; }
         if idx==511 && (!flow_value(raw,"Share current worktree","1") || !flow_value(raw,"Isolate each task","0")) { continue; }
         if idx==512 && !flow_value(raw,"Isolate each task","1") { continue; }
         if idx==513 && find_control(raw,"Open task: fixture-beta",true).len==0 { continue; }
@@ -1035,10 +1042,15 @@ fn turns_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:]) {
     desktop_step(tool,win,dir,506,"Remove plan mode","Chat Composer","","Remove plan mode");
     desktop_step(tool,win,dir,507,"Chat Composer","Send Message","fixture-follow-up");
     desktop_step(tool,win,dir,508,"Send Message","Offline follow-up complete","","Stop Streaming");
+    desktop_step(tool,win,dir,524,"Choose branch","Pick branch: main");
+    desktop_step(tool,win,dir,525,"Pick branch: main","Offline follow-up complete","","Branch Picker Menu");
     desktop_step(tool,win,dir,520,"Review file: notes.txt","Line 2");
     desktop_step(tool,win,dir,521,"Hide Apps","Review changed files","","Line 2");
     desktop_step(tool,win,dir,522,"Review changed files","Line 2","","在编辑器中打开");
     desktop_step(tool,win,dir,523,"Hide Apps","Offline follow-up complete","","Line 2");
+    desktop_step(tool,win,dir,526,"Composer actions","Command Search");
+    desktop_step(tool,win,dir,527,"Command Search","Mention file: notes.txt","notes.txt","Plan Mode");
+    desktop_step(tool,win,dir,528,"Mention file: notes.txt","Send Message","","Composer menu");
     desktop_step(tool,win,dir,509,"New chat","Multitask");
     desktop_step(tool,win,dir,510,"Multitask","Remove multitask mode");
     desktop_step(tool,win,dir,516,"Chat Composer","Review tasks","fixture-alpha\nfixture-beta");
@@ -1087,8 +1099,8 @@ fn main() {
         "并排","Line 2","添加批注 · Line 2","Cancel Note","Diff: dashboard.png",
         "滑动","叠加","在编辑器中打开","File: app.k","Find in File",
         "File: dashboard.png","App Launcher","Launch Terminal","App Launcher","Launch Browser",
-        "Enter Full Screen","Exit Full Screen","Hide Apps","New project","Toggle Advanced",
-        "Close Modal","Account Open Settings","Settings: Editor & Terminal","Settings: Voice","Settings: Appearance",
+        "Enter Full Screen","Exit Full Screen","Hide Apps","New project","Project workspace",
+        "Close project dialog","Account Open Settings","Settings: Editor & Terminal","Settings: Voice","Settings: Appearance",
         "Dark Theme","Back to App","Toggle Left Sidebar","Toggle Left Sidebar","Select Model",
         "Model search","Model search","Clear model search","Model search","Edit model: Codex CLI",
         "Model search","Apply model","Select Model","Model search","Model search",
@@ -1097,13 +1109,13 @@ fn main() {
     ];
     let expect=[
         "Chat Composer","Remove plan mode","Permission: Plan only","仅规划","Model search",
-        "Back to App","Chat Composer","Customize MCPs","Customize Rules","Back to Chat",
+        "Back to App","Chat Composer","Manage Plugins","Customize Rules","Back to Chat",
         "Chat Composer","Back to Chat","Chat Composer","Command Search","Chat Composer",
         "Launch Changes","Review All Changes","Line 2","滑动","叠加",
         "并排","Line 2","Diff Note","Line 2","叠加",
         "滑动","叠加","1220 × 795","Find in File","Close Find",
         "1220 × 795","Launch Terminal","App Launcher","Launch Browser","Enter Full Screen",
-        "Exit Full Screen","Hide Apps","Show Apps","Close Modal","Worktree Prompt",
+        "Exit Full Screen","Hide Apps","Show Apps","Create Project Dialog","Project workspace picker",
         "Chat Composer","Back to App","Open Terminal","Voice language English","Dark Theme",
         "Chinese UI","Chat Composer","Chat Composer","Automations","Model search",
         "Edit model: Codex CLI","Clear model search","Auto","Edit model: Codex CLI","Use default model",
@@ -1124,12 +1136,25 @@ fn main() {
                 raw.clear(); raw.append(editor);
                 permission_entry(tool,win,raw);
             }
+            if i==8 {
+                let _=run([tool,"click",find_control(raw,"Manage Plugins",true)]);
+                let managed=visual_ready(tool,win,"Customize MCPs",true);
+                raw.clear(); raw.append(managed);
+            }
             if i==5 {
                 // The settings link is the last item in the scrollable list.
                 set_field_once(tool,find_control(raw,"Model search",true),"codex");
                 let filtered=visual_ready(tool,win,"Edit model: Codex CLI",true);
                 if !flow_value(filtered,"Model search","codex") { abort("Model filter not applied"); }
                 raw.clear(); raw.append(filtered);
+            }
+            if i==40 {
+                if find_control(raw,"Empty workspace",true).len==0 || find_control(raw,"Add repository",true).len==0 {
+                    abort("Missing workspace actions");
+                }
+                let _=run([tool,"click",find_control(raw,"Empty workspace",true)]);
+                let panel=visual_ready(tool,win,"Close project dialog",true);
+                raw.clear(); raw.append(panel);
             }
             if i==41 {
                 let _=run([tool,"click",find_control(raw,"Account Menu",true)]);

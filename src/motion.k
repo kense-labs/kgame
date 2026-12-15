@@ -259,7 +259,7 @@ fn step_motion(m: MotionState&, t: MotionTargets, now_ms: i64) -> bool {
 
     let sw_target = if t.sidebar_open { t.sidebar_target } else { 0.0 };
     let sw = m.sidebar_w.follow(sw_target, 0.24, now_ms, red || t.sidebar_dragging);
-    m.cur_sidebar_w = clamp(sw.value, 0.0, 440.0);
+    m.cur_sidebar_w = clamp(sw.value, 0.0, SIDEBAR_MAX_W);
     if sw.active { active = true; }
 
     let rw_target = if t.right_open { t.right_target } else { 0.0 };

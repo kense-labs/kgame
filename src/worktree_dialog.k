@@ -18,6 +18,7 @@ let TREE_SETTINGS:i64=906;
 let TREE_ROW:i64=910;
 let TREE_CANCEL_REMOVE:i64=925;
 let TREE_CONFIRM_REMOVE:i64=926;
+let TREE_ITEM_NODE:i64=72000000;
 
 fn tree_choice_open(app:AppState&) -> bool {
     app.create_modal_open && app.tree_choice!=TreeChoice.Closed
@@ -30,6 +31,12 @@ fn tree_field_visible(app:AppState&,id:i64) -> bool {
     if mention_menu.open { return id==ED_COMPOSER; }
     if composer_menu.open { return id==ED_SEARCH; }
     if talk.settings { return false; }
+    if web_more_open(app) { return false; }
+    if web_responsive_field(id) {
+        let i=current_web(app);
+        return i>=0 && !app.palette_open && !app.create_modal_open && app.web_tabs[i].responsive.active &&
+            !app.web_tabs[i].design.active && app.web_tabs[i].responsive.menu==0;
+    }
     if id==ED_TERM_FIND {
         return !app.palette_open && !app.create_modal_open && app.top_view==TopView.Workspace &&
             term_find_key!=0 && term_find_key==active_terminal_key(app) && terminal_find_open(term_find_key);
@@ -46,6 +53,7 @@ fn tree_field_visible(app:AppState&,id:i64) -> bool {
         return app.top_view==TopView.Customize && app.customize_tab==4 && !app.create_modal_open && !app.palette_open;
     }
     if !app.create_modal_open { return id!=ED_CREATE_NAME && id!=ED_CREATE_PROMPT; }
+    if project_dialog_open(app) { return app.project_draft.pending<0 && id==(if app.project_draft.choosing { ED_SEARCH } else { ED_CREATE_NAME }); }
     if tree_choice_open(app) { return id==ED_SEARCH; }
     id==ED_CREATE_NAME || (id==ED_CREATE_PROMPT && app.create_advanced_open)
 }
@@ -154,7 +162,39 @@ fn tree_preview(app:AppState&,branch:u8[>..]&,path:u8[>..]&) -> const u8[:] {
     if app.create_from_tab!=CreateFromTab.Branch && tree_has_branch(app,branch) {
         return tr(zh,"分支已存在，可在「分支」中直接选择","Branch already exists. Choose it under Branch.");
     }
+    if prompt.len>0 && !model_configured(app,app.create_backend_id) {
+        return tr(zh,"发送初始消息前，请选择已配置的智能体","Choose a configured agent to send the initial message.");
+    }
     ""
+}
+
+// The same provider can acquire a different model while the picker is open.
+// Invalidate the rows on either a readiness change or an ID change.
+fn tree_agent_revision(app:AppState&) -> u64 {
+    var revision:u64=0;
+    for b in 0..8 {
+        if model_configured(app,b) { revision=hash_mix(revision ^ hash(b) ^ hash(configured_model(app,b))); }
+    }
+    revision
+}
+
+fn tree_agent_label(app:AppState&) -> u8[>..] {
+    let b=app.create_backend_id;
+    if !model_configured(app,b) { return str(tr(app.zh_locale,"选择智能体","Choose agent")); }
+    str(model_display_name(configured_model(app,b)),"  ·  ",backend_name(b))
+}
+
+// Collapsing the optional prompt opts out of sending. Keep it in the new
+// worktree's chat, including when the form stays open for another creation.
+fn tree_keep_draft(app:AppState&,wt:i64) {
+    if trim_slice(ed_create_prompt.text).len==0 { return; }
+    for i in app.sessions.len {
+        if app.sessions[i].worktree_id!=wt { continue; }
+        app.sessions[i].draft=app.put_txt(ed_create_prompt.text);
+        app.sessions[i].cursor=ed_create_prompt.selection;
+        if app.sessions[i].id==app.composer_session { editor_set(ED_COMPOSER,app.txt(app.sessions[i].draft)); }
+        return;
+    }
 }
 
 fn tree_choice_capacity(app:AppState&) -> i64 {
@@ -164,8 +204,16 @@ fn tree_choice_start(app:AppState&) -> i64 {
     let cap=tree_choice_capacity(app);
     (app.palette_selected/cap)*cap
 }
+fn tree_item_action(app:AppState&,index:i64) -> i64 {
+    if app.tree_choice==TreeChoice.Agent { return app.tree_agent_base+app.pick_rows[index].action; }
+    TREE_ROW+index-tree_choice_start(app)
+}
 fn tree_refresh_rows(app:AppState&) {
-    if !tree_choice_open(app) || app.pick_revision==ed_search.revision { return; }
+    if !tree_choice_open(app) { return; }
+    let revision:u64=if app.tree_choice==TreeChoice.Agent { tree_agent_revision(app) } else { 0 };
+    if app.pick_revision==ed_search.revision && app.tree_agent_revision==revision { return; }
+    app.tree_agent_revision=revision;
+    app.tree_agent_count=0;
     app.pick_rows.clear();
     app.pick_bytes.clear();
     app.palette_selected=0;
@@ -178,10 +226,17 @@ fn tree_refresh_rows(app:AppState&) {
             offer_pick(app,q,app.txt(p.name),app.txt(p.path),ICON_FOLDER,i,if i==app.create_project_idx { 8 } else { 0 });
         }
     } else if app.tree_choice==TreeChoice.Agent {
+        app.tree_agent_base+=8;
+        if app.tree_agent_base>=ACT_CREATE_BACKEND_END { app.tree_agent_base=ACT_CREATE_BACKEND_BASE; }
         for b in 0..8 {
-            let ready=backend_is_ready(app,b);
-            offer_pick(app,q,backend_name(b),str(configured_model(app,b),if ready { tr(zh," · 可用"," · Ready") } else { tr(zh," · 未配置"," · Setup required") }),
-                provider_icon(backend_to_provider(b)),b,if app.create_backend_id==b { 8 } else if ready { 5 } else { 0 });
+            if !model_configured(app,b) { continue; }
+            app.tree_agent_count++;
+            let id=configured_model(app,b);
+            let label=model_display_name(id);
+            let score=pick_score(q,label,str(backend_name(b)," ",id));
+            if score<0 { continue; }
+            offer_pick(app,"",label,backend_name(b),provider_icon(backend_to_provider(b)),b,
+                score+(if app.create_backend_id==b { 8 } else { 0 }));
         }
     } else {
         let base=app.tree_choice==TreeChoice.Base;
@@ -216,6 +271,7 @@ fn tree_open_choice(app:AppState&,mode:TreeChoice) {
     app.tree_choice=mode;
     app.active_editor_id=ED_SEARCH;
     app.text_drag.id=ED_NONE;
+    app.tree_pointer=kgpui::Point {-1,-1};
     app.pick_revision= -1;
     if mode==TreeChoice.Branch || mode==TreeChoice.Base { tree_load_refs(app); }
     editor_set(ED_SEARCH,"");
@@ -233,6 +289,7 @@ fn tree_choose(app:AppState&,index:i64) -> bool {
         app.create_project_idx=action;
         tree_load_refs(app);
     } else if app.tree_choice==TreeChoice.Agent {
+        if !model_configured(app,action) || app.tree_agent_revision!=tree_agent_revision(app) { return false; }
         app.create_backend_id=action;
     } else if app.tree_choice==TreeChoice.Branch {
         editor_set(ED_CREATE_NAME,picker_text(app,row.label));
@@ -258,7 +315,11 @@ fn tree_choice_action(app:AppState&,act:i64) -> bool {
         app.palette_selected=clamp(app.palette_selected+(if act==TREE_NEXT { cap } else { -cap }),0,max(0,app.pick_rows.len-1));
         return true;
     }
-    if act>=TREE_ROW && act<TREE_ROW+8 { return tree_choose(app,tree_choice_start(app)+act-TREE_ROW); }
+    // A delayed click belongs to a specific provider and list revision.
+    let start=tree_choice_start(app);
+    for i in start..min(start+tree_choice_capacity(app),app.pick_rows.len) {
+        if act==tree_item_action(app,i) { return tree_choose(app,i); }
+    }
     false
 }
 
@@ -277,7 +338,16 @@ fn tree_dialog_events(app:AppState&,tree:kgpui::Tree&,events:const gfx::Event[:]
                 app.active_editor_id=ED_CREATE_PROMPT;
             }
         }
-        if e.kind==gfx::EVENT_MOUSE_MOTION && app.text_drag.id!=ED_NONE { let _=drag_text(app,tree,e.x,e.y); }
+        if e.kind==gfx::EVENT_MOUSE_MOTION {
+            if app.text_drag.id!=ED_NONE { let _=drag_text(app,tree,e.x,e.y); }
+            else if choosing && (e.x!=app.tree_pointer.x || e.y!=app.tree_pointer.y) {
+                app.tree_pointer=kgpui::Point {e.x,e.y};
+                let start=tree_choice_start(app);
+                for i in start..min(start+tree_choice_capacity(app),app.pick_rows.len) {
+                    if hit_element_bounds(tree,TREE_ITEM_NODE+tree_item_action(app,i),e.x,e.y) { app.palette_selected=i; break; }
+                }
+            }
+        }
         if e.kind==gfx::EVENT_MOUSE_BUTTON && !e.down { app.text_drag.id=ED_NONE; }
         if e.kind==gfx::EVENT_FOCUS_LOST { app.text_drag.id=ED_NONE; }
         let composing=if choosing { ed_search.composing } else { ed_create_name.composing || ed_create_prompt.composing };

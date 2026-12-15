@@ -107,6 +107,24 @@ fn github_expired(app: AppState&) -> bool {
         time_ns() / 1000000000 >= app.github_account.expires_at
 }
 
+// Expiration and background refresh can change the account while a menu
+// is open. Keep the selected action only if it still exists.
+fn refresh_github_actions(app: AppState&) {
+    if grok_pop.kind == GROK_POP_ACCOUNT {
+        let i = grok_pop.cursor;
+        let old = if i >= 0 && i < workspace_rows.len { workspace_rows[i] } else { -1 };
+        workspace_choices(app);
+        grok_pop.cursor = workspace_row_index(old);
+    }
+    if app.palette_open && app.picker == Picker.All && app.palette_tab == 0 {
+        let i = app.palette_selected;
+        let old = if i >= 0 && i < app.pick_rows.len { app.pick_rows[i].action } else { -1 };
+        picker_refresh(app, true);
+        if (old == ACT_GH_SIGN_OUT && !app.github_account.signed_in) ||
+           (old == ACT_GH_OPEN_LOGIN && app.github_account.signed_in) { app.palette_selected = -1; }
+    }
+}
+
 fn github_clear_account(app: AppState&) -> bool {
     let removed = github_remove_auth(app);
     let tok = app.github_account.token;
@@ -115,6 +133,7 @@ fn github_clear_account(app: AppState&) -> bool {
     }
     for i in tok.len { app.arena_bytes[tok.start + i] = 0; }
     app.github_account = GitHubAccount { .. };
+    refresh_github_actions(app);
     removed
 }
 

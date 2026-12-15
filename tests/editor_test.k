@@ -20,6 +20,68 @@ fn observe(app: kwrok::AppState&, now: i64) {
     abort("no workspace event");
 }
 
+fn check_docx_tree(app:kwrok::AppState&,root:const u8[:]) {
+    let dir=str(root,"/office");
+    let name="工作 计划.DOCX";
+    let doc=str(dir,"/",name);
+    let personal=str(dir,"/\xe6\x9c\xb1-private.docx");
+    let folder=str(dir,"/subfolder.docx");
+    let alias=str(dir,"/linked.docx");
+    let backup=str(doc,".bak");
+    check(make_dir(dir) && write_file(doc,"fixture") && write_file(personal,"private") &&
+        make_dir(folder) && symlink(doc,alias) && write_file(backup,"backup"),"DOCX tree fixtures");
+    kwrok::scan_workspace_files(app,dir);
+    check(app.files.len==1 && !app.files[0].is_dir && kwrok::tree_text(app,app.files[0].path)==name,
+        "Files should expose only the regular, non-personal Word document");
+    check(!kwrok::index_name_ok(name) && kwrok::is_hidden_personal_file(name),"DOCX leaked into automatic indexing");
+    check(delete_file(alias) && delete_file(backup) && delete_file(personal) && delete_file(doc) &&
+        delete_dir(folder) && delete_dir(dir),"DOCX tree cleanup");
+    kwrok::scan_workspace_files(app,root);
+}
+
+fn check_native_preview(app:kwrok::AppState&,root:const u8[:]) {
+    check_docx_tree(app,root);
+    for ext in [".PDF",".doc",".docx",".xls",".XLSX",".ppt",".pptx",".rtf",".odt",".ods",".odp",".pages",".numbers"] {
+        check(kwrok::native_preview_format(str("docs/预览 文件",ext)),"document extension");
+    }
+    for path in ["notes.md","sample.pdf.txt","folder.docx/hello.k","image.jpeg","index.html","secret.key"] {
+        check(!kwrok::native_preview_format(path),"text, HTML or picture incorrectly sent to Quick Look");
+    }
+    let rel="预览 文件 #1.PDF";
+    let path=str(root,"/",rel);
+    let escape=str(root,"-other");
+    let outside=str(escape,"/outside.docx");
+    let link=str(root,"/linked.pdf");
+    let alias=str(root,"/alias");
+    check(write_file(path,"%PDF-1.4\n%%EOF") && make_dir(escape) && write_file(outside,"binary\0") &&
+        symlink(path,link) && symlink(escape,alias),"preview fixtures");
+    let current=app.editor_doc;
+    let before=str(kwrok::ed_code.text);
+    let dirty=app.editor_file_dirty;
+    let count=app.documents.len;
+    check(!kwrok::load_file_into_code_editor(app,root,rel),"ASCII PDF entered the editor during restore");
+    var canonical:u8[>..]=[];
+    check(realpath(path,canonical),"canonical path");
+    var calls=0;
+    let _=kwrok::preview_local_document(app,rel,300) { full,owner =>
+        calls++;
+        check(full==canonical && owner==1,"preview did not use the exact local file");
+        true
+    };
+    for bad in ["missing.pdf","../outside.docx","alias/outside.docx","linked.pdf","/outside.pdf","a.k"] {
+        let _=kwrok::preview_local_document(app,bad,301) { full,owner =>
+            calls++;
+            false
+        };
+    }
+    check(calls==1 && app.toast_is_warning && kwrok::preview_window==0,"unsafe file reached native preview");
+    check(app.editor_doc==current && app.documents.len==count && app.editor_file_dirty==dirty &&
+        kwrok::ed_code.text==before,"preview replaced previous editor or its draft");
+    check(delete_file(link) && delete_file(alias) && delete_file(path) &&
+        delete_file(outside) && delete_dir(escape),"preview cleanup");
+    kwrok::out_line("PASS native document preview routing, traversal protection and draft isolation");
+}
+
 fn check_syntax() {
     var styles: u8[>..<] = [];
     let text = "fn example(x: i64) { /*\n\"*/ return \"//中文\"; }";
@@ -222,6 +284,7 @@ fn main() {
     let _ = kwrok::handle_action(app,kwrok::ACT_FIND_CLOSE,228);
     check(app.active_editor_id==kwrok::ED_CODE && app.matches.len==0,"return focus");
     kwrok::out_line("PASS find, reverse wrap, selection, case, emoji clusters, replace and undo");
+    check_native_preview(app,root);
     let _ = delete_file(path);
     let _ = delete_file(b);
     let _ = delete_dir(root);

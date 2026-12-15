@@ -112,12 +112,12 @@ fn title_and_dividers() {
     }
 }
 
-fn drag_divider(app:kwrok::AppState&,tree:kgpui::Tree&,id:i64,dx:f32) {
+fn drag_divider(app:kwrok::AppState&,tree:kgpui::Tree&,id:i64,dx:f32,release_delta:f32=0) {
     var host=desktop::Host {..};
     let x=kwrok::element_rect(tree,id).x+0.5;
     let down=gfx::Event {kind:gfx::EVENT_MOUSE_BUTTON,down:true,button:gfx::MOUSE_LEFT,clicks:1,x:x,y:66,..};
     let move=gfx::Event {kind:gfx::EVENT_MOUSE_MOTION,x:x+dx,y:66,..};
-    let up=gfx::Event {kind:gfx::EVENT_MOUSE_BUTTON,down:false,button:gfx::MOUSE_LEFT,x:x+dx,y:66,..};
+    let up=gfx::Event {kind:gfx::EVENT_MOUSE_BUTTON,down:false,button:gfx::MOUSE_LEFT,x:x+dx+release_delta,y:66,..};
     check(kwrok::handle_shortcuts_and_events(app,host,tree,[down,move,up],false,700) &&
         app.drag_target==kwrok::DragTarget.None,"divider drag events");
 }
@@ -131,10 +131,17 @@ fn clipped_dividers_and_focus() {
     let left=kwrok::element_rect(tree,kwrok::SIDEBAR_ROOT).w;
     let right=kwrok::element_rect(tree,kwrok::APPS_PANEL_NODE).w;
     check(left<app.sidebar_width && right<app.apps_panel_width,"clamped widths");
-    drag_divider(app,tree,kwrok::ID_DIV_LEFT,-8);
-    check(abs(app.sidebar_width-left+8)<0.1,"left drag used preferred rather than visible width");
+    check(right==kwrok::APPS_MIN_W,"maximum left width did not reserve Apps minimum");
     drag_divider(app,tree,kwrok::ID_DIV_RIGHT,12);
-    check(abs(app.apps_panel_width-right+12)<0.1,"right drag did not follow pointer");
+    check(app.apps_panel_width==right,"right drag bypassed minimum");
+    drag_divider(app,tree,kwrok::ID_DIV_LEFT,-24);
+    check(abs(app.sidebar_width-left+24)<0.1,"left drag used preferred rather than visible width");
+    app.apps_panel_width=540;
+    mount(app,tree,els,st,sem,900,720);
+    let expanded=kwrok::element_rect(tree,kwrok::APPS_PANEL_NODE).w;
+    check(abs(expanded-right-24)<0.1,"freed width not available after moving left divider");
+    drag_divider(app,tree,kwrok::ID_DIV_RIGHT,12);
+    check(abs(app.apps_panel_width-expanded+12)<0.1,"right drag did not follow pointer");
     app.sidebar_open=false;
     mount(app,tree,els,st,sem,900,800);
     drag_divider(app,tree,kwrok::ID_DIV_RIGHT,-450);
@@ -188,12 +195,91 @@ fn accessibility_repaint() {
         kwrok::published_press(last.actions,7,124),"AX press after rebinding");
 }
 
+fn sidebar_motion() {
+    var app=kwrok::AppState {..}; setup(app,false,1);
+    var tree=kgpui::Tree {..}; var els=kgpui::Elements {..}; var st=kgpui::State {..}; var sem=kgpui::Semantics {..};
+    mount(app,tree,els,st,sem,1200,401);
+    drag_divider(app,tree,kwrok::ID_DIV_LEFT,210,40);
+    check(app.sidebar_width==498 && app.sidebar_open,"arbitrary 26 percent sidebar cap");
+    mount(app,tree,els,st,sem,1200,704);
+    drag_divider(app,tree,kwrok::ID_DIV_LEFT,-480);
+    check(!app.sidebar_open && app.sidebar_width==498,"drag to collapse lost preferred width");
+    app.sidebar_open=true;
+    app.apps_panel_open=true;
+    mount(app,tree,els,st,sem,900,730);
+    check(kwrok::element_rect(tree,kwrok::SIDEBAR_ROOT).w<498,"expected a clamped sidebar");
+    drag_divider(app,tree,kwrok::ID_DIV_LEFT,-200,-100);
+    check(!app.sidebar_open && app.sidebar_width==498,"collapsed sidebar forgot preferred unclamped width");
+    app.sidebar_open=true;
+    app.apps_panel_open=false;
+    mount(app,tree,els,st,sem,1200,760);
+    for width in [498,248,210,177,149,103,54,12,0] {
+        app.motion.cur_sidebar_w=width;
+        check(els.render_elements(tree,st,kgpui::Rect {0,0,1200,800}) { u =>
+            kwrok::build_root_ui(u,app);
+            let _=u.measure_fonts(kwrok::live_book.ui_faces,14,2);
+        },"sidebar motion frame");
+        for i in 0..2 {
+            let r=kwrok::element_rect(tree,kwrok::SIDEBAR_TOOLS+i);
+            check(r.x==88+i*32 && r.y==8 && r.w==28 && r.h==28,str("titlebar jitter at ",width));
+        }
+    }
+}
+
+fn context_controls() {
+    var app=kwrok::AppState {..};
+    setup(app,false,1);
+    var tree=kgpui::Tree {..}; var els=kgpui::Elements {..}; var st=kgpui::State {..}; var sem=kgpui::Semantics {..};
+    app.messages.push(kwrok::ChatMsg {id:90,session_id:41,kar_turn:1,kind:kwrok::MsgKind.UserPrompt,body:app.put_txt("hello"),..});
+    mount(app,tree,els,st,sem,1360,800);
+    check(kwrok::context_action(app,kwrok::CONTEXT_TOGGLE,801),"usage toggle");
+    mount(app,tree,els,st,sem,1360,802);
+    let box=kwrok::element_rect(tree,kwrok::CONTEXT_CARD);
+    check(box.w==764 && box.h==275 && kwrok::element_rect(tree,kwrok::CONTEXT_ROW+6).h==26,"usage card dimensions");
+    check(kwrok::context_action(app,kwrok::CONTEXT_ROW+6,810),"usage link");
+    kwrok::context_reveal(app,tree);
+    check(app.context_panel.reveal==6,"consumed jump before the panel was mounted");
+    mount(app,tree,els,st,sem,1360,820);
+    kwrok::context_reveal(app,tree);
+    check(app.context_panel.reveal<0 && app.context_panel.expanded==64,"failed to reveal category");
+    check(kwrok::context_action(app,kwrok::CONTEXT_TOGGLE,821),"usage reopen");
+    app.context_panel.data.total= -1;
+    check(kwrok::context_action(app,kwrok::CONTEXT_REFRESH,822) && app.context_panel.data.total==app.context_panel.report_data.total,
+        "report and preview disagree after refresh");
+    check(kwrok::context_action(app,kwrok::CONTEXT_MINIMIZE,830),"minimize preview");
+    app.split_layout=kwrok::SplitLayout.SplitVertical;
+    app.viewport_h=540;
+    app.right_split_ratio=0.5;
+    mount(app,tree,els,st,sem,820,831);
+    check(app.plan.count==1 && app.plan.frames[0].h>=269 && app.plan.frames[0].h<=270,"short vertical split geometry");
+    check(kwrok::context_action(app,kwrok::CONTEXT_TOGGLE,832) && app.context_panel.preview<0 &&
+        app.apps_tab==kwrok::AppsTab.Context && app.context_panel.reveal==7,"short split must open report directly");
+}
+
+fn shared_right_divider() {
+    var app=kwrok::AppState {..};
+    setup(app,true,1);
+    app.apps_panel_width=540;
+    app.apps_tab=kwrok::AppsTab.Browser;
+    app.viewport_w=1600;
+    kwrok::settle_viewport(app,810);
+    let original=kwrok::compute_effective_layout(app).right_w;
+    check(original==676,"browser did not split available area equally");
+    for tab in [kwrok::AppsTab.Empty,kwrok::AppsTab.Files,kwrok::AppsTab.Browser] {
+        app.apps_tab=tab;
+        check(kwrok::compute_effective_layout(app).right_w==original,"switching apps moved the divider");
+    }
+}
+
 fn main() {
     accessibility_repaint();
     kwrok::live_font_scale=2; kwrok::live_dpr=2;
     kwrok::load_system_fonts(kwrok::live_book); kwrok::init_editors();
     title_and_dividers();
     clipped_dividers_and_focus();
+    sidebar_motion();
+    shared_right_divider();
+    context_controls();
     sweep(false,5);
     sweep(true,3);
     write_stdout("PASS pure Grok Build resize input, focus, dividers, and chrome across 900..1040\n");

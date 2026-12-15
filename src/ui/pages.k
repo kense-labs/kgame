@@ -4,14 +4,11 @@ import std;
 
 fn build_page_header(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, eff: EffectiveLayout,
                      title: const u8[:], subtitle: const u8[:]) {
-    let pl_inset: f32 = if eff.traffic_in_center { 80.0 } else { 14.0 };
+    let pl_inset: f32 = max(14.0,title_content_left(app,eff));
     let _ = ui.container(parent, kgpui::div(if eff.traffic_in_center { ID_TITLE_DRAG } else { uid() })
         .flex_row().items_center().justify_between().w_full().h(HEADER_H).pl(pl_inset).pr(12).gap(8).flex_shrink_0().overflow_hidden()
         .bg(th.bg_canvas)) { u, hdr =>
         let _ = u.container(hdr, kgpui::div(uid()).flex_row().items_center().gap(6).flex_1().min_w(0)) { u2, l =>
-            if eff.left_w < 4.0 {
-                let _ = el_icon_btn(u2, l, ICON_SIDEBAR_LEFT, th, ACT_TOGGLE_SIDEBAR, false, 28, 14, "Toggle Left Sidebar");
-            }
             let _ = el_nowrap(u2, l, title, 13, th.ink_primary, 500);
             if !eff.compact && subtitle.len > 0 {
                 let _ = el_label_grow(u2, l, subtitle, 12, th.ink_faint, 400);
@@ -404,6 +401,30 @@ fn settings_sidebar(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:
     };
 }
 
+fn cli_status_label(rt:DetectedRuntime,zh:bool) -> const u8[:] {
+    if rt.bin_path.len==0 { return tr(zh,"未安装","Not installed"); }
+    match rt.cli_status {
+        SigningIn => tr(zh,"等待授权","Awaiting sign-in"),
+        SignedIn => tr(zh,"已登录","Signed in"),
+        SignedOut => tr(zh,"未登录","Signed out"),
+        Failed => tr(zh,"未能验证","Unverified"),
+        _ => tr(zh,"检查中…","Checking…"),
+    }
+}
+
+fn settings_cli_button(ui:kgpui::Elements&,parent:i64,rt:DetectedRuntime,zh:bool,th:Theme) {
+    let b=rt.backend_id;
+    let action=if rt.bin_path.len==0 { CLI_INSTALL } else if rt.cli_status==CliStatus.SigningIn { CLI_CANCEL }
+        else if rt.cli_status==CliStatus.SignedIn { CLI_CHECK }
+        else if rt.cli_status==CliStatus.SignedOut || rt.cli_status==CliStatus.Failed { CLI_LOGIN } else { 0 };
+    let title=if action==CLI_INSTALL { tr(zh,"安装指南","Install guide") } else if action==CLI_CANCEL { tr(zh,"取消","Cancel") }
+        else if action==CLI_CHECK { tr(zh,"刷新","Refresh") } else { tr(zh,"登录","Sign in") };
+    let ax=if action==CLI_INSTALL { "Install " } else if action==CLI_CANCEL { "Cancel sign-in to " }
+        else if action==CLI_CHECK { "Check sign-in to " } else { "Sign in to " };
+    let _=el_pill_btn(ui,parent,title,if action==CLI_INSTALL { ICON_EXTERNAL_LINK } else { 0 },th,
+        if action>0 { action+b } else { 0 },false,false,26,str(ax,backend_name(b)));
+}
+
 fn settings_models(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32) {
     let zh=app.zh_locale;
     let b=app.provider_cfg.active_backend;
@@ -411,13 +432,13 @@ fn settings_models(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f
     let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().min_w(0).gap(8)) { u,section =>
         let _=u.container(section,kgpui::div(uid()).flex_row().items_center().w_full().min_w(0).gap(8).pl(4)) { v,bar =>
             let _=el_label_grow(v,bar,tr(zh,"默认模型服务","Default Provider"),12,th.ink_secondary,500);
-            let _=el_pill_btn(v,bar,tr(zh,"重新扫描","Rescan"),ICON_REFRESH,th,if dirty { 0 } else { ACT_REFRESH_PROVIDERS },
+            let _=el_pill_btn(v,bar,tr(zh,"重新扫描","Rescan"),ICON_REFRESH,th,if dirty || provider_login_busy() { 0 } else { ACT_REFRESH_PROVIDERS },
                 false,false,28,"Rescan Providers",SETTINGS_FRAME+3);
         };
         if app.runtimes.len==0 {
             let _=el_text(u,section,tr(zh,"尚无扫描结果。","No scan results yet."),13,th.ink_muted);
         } else {
-            let _=u.container(section,settings_card(th).accessible(kgpui::Role.RadioGroup),"AI Providers") { v,card =>
+            let _=u.container(section,settings_card(th).p(4).accessible(kgpui::Role.RadioGroup),"AI Providers") { v,card =>
                 for i in app.runtimes.len {
                     let rt=app.runtimes[i];
                     let chosen=rt.backend_id==b;
@@ -427,25 +448,33 @@ fn settings_models(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f
                         if rt.available { tr(zh,"已配置密钥","Key configured") } else { tr(zh,"需要密钥","Key required") }
                     } else if rt.backend_id==5 {
                         if rt.available { tr(zh,"在线","Online") } else { tr(zh,"离线","Offline") }
-                    } else if rt.available { tr(zh,"已安装","Installed") } else { tr(zh,"未找到","Not found") };
+                    } else { cli_status_label(rt,zh) };
                     if i>0 { settings_divider(v,card,th); }
-                    var el=setting_row(SET_MODELS+10+rt.backend_id,th).gap(10).py(10)
-                        .hover(th.bg_hover).pressed(th.bg_active).accessible(kgpui::Role.RadioButton,if chosen { 1 } else { 0 });
-                    if !chosen && dirty { el.disabled=true; el=el.opacity(0.55); }
-                    else { el=el.on_click(if chosen { SET_MODELS+2 } else { ACT_SET_BACKEND_BASE+rt.backend_id }); }
-                    let _=v.container(card,el,str("Select Provider: ",label)) { w,row =>
-                        let _=w.aria_description(row,state);
-                        let _=el_icon(w,row,provider_icon(prov),15,if rt.available { provider_color(prov,th) } else { th.ink_muted });
-                        if width<390 { setting_text(w,row,label,state,th); }
-                        else {
-                            let _=el_label_grow(w,row,label,13,th.ink_primary);
-                            let _=el_nowrap(w,row,state,12,if rt.available { th.ready } else { th.ink_muted });
-                        }
-                        if chosen { let _=el_icon(w,row,ICON_CHECK,14,th.ink_primary); }
-                        else { let _=w.child(row,kgpui::div(uid()).size(14).flex_shrink_0()); }
+                    // A rectangular overflow clip cannot mask a child hover
+                    // at the rounded card edge. Inset every interactive row.
+                    let cli=rt.backend_id==6 || rt.backend_id==7;
+                    let _=v.container(card,kgpui::div(uid()).flex_row().items_center().w_full().min_w(0).gap(6).pr(if cli { 6 } else { 0 })) { x,line =>
+                        var el=setting_row(SET_MODELS+10+rt.backend_id,th).flex_1().gap(10).px(8).py(10).rounded(12)
+                            .accessible(kgpui::Role.RadioButton,if chosen { 1 } else { 0 });
+                        if chosen && settings_location.target!=el.id { el=el.bg(th.bg_active); }
+                        if !chosen && dirty { el.disabled=true; el=el.opacity(0.55); }
+                        else { el=el.hover(th.bg_hover).pressed(th.bg_active).on_click(if chosen { SET_MODELS+2 } else { ACT_SET_BACKEND_BASE+rt.backend_id }); }
+                        let _=x.container(line,el,str("Select Provider: ",label)) { w,row =>
+                            let _=w.aria_description(row,state);
+                            let _=el_icon(w,row,provider_icon(prov),16,provider_color(prov,th));
+                            if width<390 { setting_text(w,row,label,state,th); }
+                            else {
+                                let _=el_label_grow(w,row,label,13,th.ink_primary);
+                                let _=el_nowrap(w,row,state,12,if rt.available && (!cli || rt.cli_status==CliStatus.SignedIn) { th.ready } else { th.ink_muted });
+                            }
+                            if chosen { let _=el_icon(w,row,ICON_CHECK,14,th.ink_primary); }
+                            else { let _=w.child(row,kgpui::div(uid()).size(14).flex_shrink_0()); }
+                        };
+                        if cli { settings_cli_button(x,line,rt,zh,th); }
                     };
                 }
             };
+            let _=el_text(u,section,tr(zh,"在浏览器完成 CLI 授权。安装或在终端登录后，请重新扫描。选择服务商并保存，可保留默认模型。","Complete CLI sign-in in your browser. Rescan after installing or signing in from Terminal. Select a provider and save to keep its default model."),12,th.ink_muted,400,false);
         }
     };
     let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().min_w(0).gap(8)) { u,section =>
@@ -465,7 +494,7 @@ fn settings_models(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f
                 if !first { settings_divider(v,card,th); }
                 first=false;
                 let stack=width<=500;
-                let _=v.container(card,setting_row(id,th,stack)) { w,row =>
+                let _=v.container(card,setting_row(id,th,stack).rounded(16)) { w,row =>
                     setting_text(w,row,labels[i],hints[i],th,stack);
                     var slot=kgpui::div(uid()).min_w(0).flex_shrink_0();
                     slot=if stack { slot.w_full() } else { slot.w(246) };
@@ -495,7 +524,7 @@ fn settings_provider_actions(ui:kgpui::Elements&,parent:i64,app:AppState&,th:The
         let _=u.container(bar,kgpui::div(uid()).flex_col().w_full().max_w(680).min_w(0).gap(8)) { v,inner =>
             let _=el_text(v,inner,hint,12,th.ink_muted,400,false);
             let _=v.container(inner,kgpui::div(uid()).flex_row().flex_wrap().items_center().w_full().gap(8)) { x,actions =>
-                let _=el_pill_btn(x,actions,tr(zh,"保存","Save"),ICON_CHECK,th,if valid { ACT_SAVE_PROVIDER_CFG } else { 0 },
+                let _=el_pill_btn(x,actions,tr(zh,"保存","Save"),ICON_CHECK,th,if valid && !provider_login_busy() { ACT_SAVE_PROVIDER_CFG } else { 0 },
                     true,false,28,"Save Config",SETTINGS_FRAME+4);
                 if dirty {
                     let _=el_pill_btn(x,actions,tr(zh,"放弃修改","Discard"),0,th,SET_DISCARD,false,false,28,"Discard changes",SET_DISCARD);

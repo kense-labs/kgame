@@ -173,17 +173,21 @@ fn build_command_palette(ui: kgpui::Elements&, parent: i64, app: AppState&, th: 
                 };
             }
             let start = picker_start(app);
-            let end = min(start + picker_capacity(app), app.pick_rows.len);
-            let _ = u2.container(card,kgpui::div(uid()).flex_col().w_full().p(7).gap(2)) { u3, results =>
+            app.pick_scroll=clamp(app.pick_scroll,0.0,picker_limit(app));
+            let end = min(start + picker_capacity(app)+1, app.pick_rows.len);
+            let height:f32=if end==0 { 86.0 } else { min(picker_capacity(app),app.pick_rows.len)*36.0-2.0 };
+            let _ = u2.container(card,kgpui::div(9329).relative().flex_col().h(height).mx(7).my(7).overflow_hidden().flex_shrink_0()) { u3, results =>
                 for i in start..end {
                     let r = app.pick_rows[i];
                     let name = picker_text(app,r.label);
                     let detail = picker_text(app,r.detail);
                     let sel = i == app.palette_selected;
-                    let _ = u3.container(results,kgpui::div(9330+i-start)
+                    let y:f32=i*36.0-app.pick_scroll;
+                    if y>=height || y+34<=0 { continue; }
+                    let _ = u3.container(results,kgpui::div(9330+i-start).absolute().top(y).left(0)
                         .flex_row().items_center().gap(10).w_full().min_w(0).h(34).px(11).rounded(R_MD).overflow_hidden()
                         .bg(if sel { th.bg_active } else { rgba(0,0,0,0) })
-                        .hover(if sel { th.bg_active_hover } else { th.bg_hover }).pressed(th.pill_pressed).accessible(kgpui::Role.MenuItem).aria_selected(sel)
+                        .pressed(th.pill_pressed).accessible(kgpui::Role.MenuItem).aria_selected(sel)
                         .on_click(ACT_PICK_ROW+i-start),str(name,"  ",detail)) { u4, row =>
                         let _ = el_icon(u4,row,r.icon,15,if sel { th.ink_primary } else { th.ink_muted });
                         let _ = el_label_grow(u4,row,name,FS_BODY,if sel { th.ink_primary } else { th.ink_secondary },if sel { 550 } else { 400 });
@@ -195,7 +199,10 @@ fn build_command_palette(ui: kgpui::Elements&, parent: i64, app: AppState&, th: 
                 }
                 if end == 0 {
                     let _ = u3.container(results,kgpui::div(uid()).flex_col().w_full().items_center().justify_center().h(86)) { u4, blank =>
-                        let _ = el_nowrap(u4,blank,tr(zh,"没有匹配结果","No matching results"),FS_BODY,th.ink_muted);
+                        let message=if app.picker==Picker.ReviewRecipient && trim_slice(ed_search.text).len==0 {
+                            tr(zh,"暂无可用会话，请先在设置中配置模型","No recipients available. Configure a model in Settings.")
+                        } else { tr(zh,"没有匹配结果","No matching results") };
+                        let _ = el_nowrap(u4,blank,message,FS_BODY,th.ink_muted);
                     };
                 }
             };
@@ -203,10 +210,10 @@ fn build_command_palette(ui: kgpui::Elements&, parent: i64, app: AppState&, th: 
                 .border_t_1().border_color(th.border_subtle)) { u3, ft =>
                 let _ = el_icon_btn(u3,ft,ICON_ARROW_UP,th,ACT_PICK_PREV,false,22,12,"Previous result");
                 let _ = el_icon_btn(u3,ft,ICON_ARROW_DOWN,th,ACT_PICK_NEXT,false,22,12,"Next result");
-                let _ = el_label_grow(u3,ft,str(app.palette_selected+1," / ",app.pick_rows.len),FS_XS,th.ink_muted);
+                let _ = el_label_grow(u3,ft,str(min(app.palette_selected+1,app.pick_rows.len)," / ",app.pick_rows.len),FS_XS,th.ink_muted);
                 if app.file_picker && app.picker==Picker.Mention {
                     let _=el_nowrap(u3,ft,tr(zh,"附加文件内容，发送前可预览","Attach contents · Preview before sending"),FS_SMALL,th.ink_primary,500);
-                } else if app.picker==Picker.ReviewRecipient {
+                } else if app.picker==Picker.ReviewRecipient && end>0 {
                     let _=el_nowrap(u3,ft,str(app.review_batch.len,tr(zh," 条批注   ↵ 发送"," notes   ↵ Send")),FS_SMALL,th.ink_primary,500);
                 } else { let _ = el_nowrap(u3,ft,tr(zh,"↑ ↓ 选择     ↵ 确认","↑ ↓  Navigate      ↵  Select"),FS_XS,th.ink_muted); }
             };
@@ -215,18 +222,25 @@ fn build_command_palette(ui: kgpui::Elements&, parent: i64, app: AppState&, th: 
 }
 
 // Codex Pill-Shaped Floating Toast Notification (`rounded_full`)
-fn build_toast(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme) {
+fn build_toast(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, eff:EffectiveLayout) {
     let p = app.motion.cur_toast;
     if p < 0.03 || app.toast_text.len == 0 { return; }
     // Leave the docked chat controls free while transient messages are visible.
     let clearance=if model_owner(app)>=0 { min(app.viewport_h*0.47,app.motion.cur_composer_height+104.0) } else { 32.0 };
-    let toast_el = kgpui::div(uid())
-        .absolute().bottom(clearance + p * 8.0).right(18)
-        .flex_row().items_center().gap(8).max_w(420).px(14).py(8).rounded_full().opacity(p)
+    // WKWebView is a native sibling above Metal. Keep notifications in
+    // chat or the toolbar so that reading a toast never suspends the page.
+    let browser=app.top_view==TopView.Workspace && app.apps_tab==AppsTab.Browser && eff.right_w>0;
+    let right:f32=if browser && !app.apps_fullscreen { eff.right_w+18 } else { 18 };
+    let width=max(120.0,min(420.0,app.viewport_w-right-16));
+    var toast_el = kgpui::div(uid())
+        .absolute().right(right)
+        .flex_row().items_center().gap(8).max_w(width).px(14).py(8).rounded_full().opacity(p)
         .bg(th.popover).border_1().border_color(if app.toast_is_warning { th.needs_you } else { th.border_strong })
         .shadow_lg().accessible(kgpui::Role.Status);
+    if browser && app.apps_fullscreen { toast_el=toast_el.top(HEADER_H+6); }
+    else { toast_el=toast_el.bottom(clearance+p*8.0); }
     let _ = ui.container(parent, toast_el, "Toast Notification") { u, box =>
         let _ = el_status_dot(u, box, if app.toast_is_warning { AgentStatus.NeedsYou } else { AgentStatus.Ready }, th);
-        let _ = u.child(box, kgpui::div(uid()).max_w(376).text_color(th.ink_primary).text_size(FS_SMALL).font_weight(500).whitespace_nowrap().truncate(), app.txt(app.toast_text));
+        let _ = u.child(box, kgpui::div(uid()).max_w(width-46).text_color(th.ink_primary).text_size(FS_SMALL).font_weight(500).whitespace_nowrap().truncate(), app.txt(app.toast_text));
     };
 }

@@ -9,15 +9,23 @@ fn web_history_rows(ui:kgpui::Elements&, parent:i64, app:AppState&, th:Theme, gr
     while j>0 && count<limit {
         j--;
         let link=app.web_history[j];
-        if link.owner!=app.active_worktree_id || str_eq(app.txt(link.url),q) || pick_score(q,app.txt(link.url),"")<0 { continue; }
+        let url=app.txt(link.url);
+        let title=app.txt(link.title);
+        if link.owner!=app.active_worktree_id || str_eq(url,q) || pick_score(q,url,title)<0 { continue; }
         if count==0 {
-            let _=el_nowrap(ui,parent,tr(app.zh_locale,"最近访问","Recent pages"),FS_XS,th.ink_muted,500);
+            let _=ui.child(parent,kgpui::div(uid()).w_full().px(8).h(30).text_size(14).line_height(20)
+                .text_color(th.ink_muted).font_weight(500),tr(app.zh_locale,"最近","Recent"));
         }
-        let _=ui.container(parent,kgpui::div(uid()).flex_row().items_center().w_full().h(30).px(8).gap(8).rounded(7)
-            .hover(th.bg_hover).pressed(th.bg_active).on_click(web_button(group,WEB_HISTORY+j)),app.txt(link.url)) { u, row =>
-            let _=el_icon(u,row,ICON_BROWSER,14,th.ink_muted);
-            let _=el_label_grow(u,row,app.txt(link.url),FS_SMALL,th.ink_secondary);
-            let _=el_icon(u,row,ICON_ARROW_RIGHT,12,th.ink_faint);
+        let _=ui.container(parent,kgpui::div(uid()).flex_row().items_center().w_full().h(32).px(8).gap(10).rounded(8)
+            .hover(th.bg_hover).pressed(th.bg_active).on_click(web_button(group,WEB_HISTORY+j)),url) { u,row =>
+            let _=el_icon(u,row,ICON_BROWSER,14,th.ink_primary);
+            let titled=title.len>0 && title!=url;
+            if titled {
+                let _=u.child(row,kgpui::div(uid()).max_w(220).min_w(0).text_size(14).line_height(20)
+                    .text_color(th.ink_primary).font_weight(418).whitespace_nowrap().truncate(),title);
+            }
+            let visible=if str_starts_with(url,"https://") { url[8..] } else if str_starts_with(url,"http://") { url[7..] } else { url };
+            let _=el_label_grow(u,row,visible,14,if titled { th.ink_muted } else { th.ink_primary });
         };
         count++;
     }
@@ -211,7 +219,7 @@ fn design_image(ui:kgpui::Elements&,parent:i64,app:AppState&,d:WebDesign,g:i64,r
 fn build_web_design(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,page:WebTab,g:i64,w:f32) {
     let d=page.design;
     let k=design_frame(d);
-    let h=max(1.0,app.plan.frames[g].h-TABBAR_H-88);
+    let h=max(1.0,app.viewport_h-apps_header_height(w,apps_tab_count(app))-88);
     let body=kgpui::div(uid()).flex_col().flex_1().w_full().h_full().min_h(0).min_w(0).overflow_hidden().bg(th.bg_canvas);
     let _=ui.container(parent,body) { u,box =>
         design_toolbar(u,box,app,th,page,g,w);
@@ -231,76 +239,44 @@ fn build_web_design(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,page:W
 fn build_web_pane(ui:kgpui::Elements&, parent:i64, app:AppState&, th:Theme, tab:TabItem, width:f32) {
     let i=web_index(app,tab.id);
     if i<0 { return; }
+    let stacked=width<580;
+    let console=app.web_tabs[i].console_open;
+    let console_w=web_console_width(width,app.web_tabs[i].console_width);
+    let room=if console && !stacked { max(1.0,width-console_w-1) } else { width };
+    let height=app.viewport_h-apps_header_height(width,apps_tab_count(app))-46-44-
+        (if app.web_find==tab.id { 40 } else { 0 })-(if console && stacked { 160 } else { 0 });
+    web_responsive_prepare(app,i,room,max(1.0,height));
     let page=app.web_tabs[i];
     let g=app.focused_group;
     let zh=app.zh_locale;
     if page.design.active { build_web_design(ui,parent,app,th,page,g,width); return; }
     let editing=app.web_editing==tab.id && app.focused_group==g;
-    let placeholder=tr(zh,"搜索或输入网址","Search or enter address");
+    let placeholder=tr(zh,"搜索或输入 URL","Search or enter URL");
+    let field_bg=if th.dark { c_rgb(0x2b2b2b) } else { th.bg_composer };
     let root=kgpui::div(uid()).flex_col().flex_1().w_full().h_full().min_h(0).min_w(0).overflow_hidden().bg(th.bg_canvas);
     let _=ui.container(parent,root) { u, body =>
-        let _=u.container(body,kgpui::div(uid()).flex_row().items_center().w_full().h(44).px(9).gap(4).flex_shrink_0().border_b_1().border_color(th.border_subtle)) { v, bar =>
-            let _=el_icon_btn(v,bar,ICON_ARROW_LEFT,th,if page.back { web_button(g,WEB_BACK) } else { 0 },false,24,15,"Back");
-            let _=el_icon_btn(v,bar,ICON_ARROW_RIGHT,th,if page.forward { web_button(g,WEB_FORWARD) } else { 0 },false,24,15,"Forward");
+        let _=u.container(body,kgpui::div(WEB_TOOLBAR).flex_row().items_center().w_full().h(46).pt(1).bg(if th.dark { c_rgb(0x191919) } else { th.bg_app_canvas }).pl(8).pr(12).gap(4).flex_shrink_0().border_b_1().border_color(th.border_subtle)) { v, bar =>
+            let _=el_icon_btn(v,bar,ICON_ARROW_LEFT,th,if page.back { web_button(g,WEB_BACK) } else { 0 },false,28,14,"Back");
+            let _=el_icon_btn(v,bar,ICON_ARROW_RIGHT,th,if page.forward { web_button(g,WEB_FORWARD) } else { 0 },false,28,14,"Forward");
             let _=el_icon_btn(v,bar,if page.loading { ICON_CLOSE } else { ICON_REFRESH },th,
-                if page.url.len>0 { web_button(g,if page.loading { WEB_STOP } else { WEB_RELOAD }) } else { 0 },false,24,13,
+                if page.url.len>0 { web_button(g,if page.loading { WEB_STOP } else { WEB_RELOAD }) } else { 0 },false,28,14.5,
                 if page.loading { "Stop loading" } else { "Reload" });
-            let _=v.container(bar,kgpui::div(uid()).flex_row().items_center().flex_1().min_w(0).h(30).gap(5).mx(3)) { v2, box =>
+            let _=v.container(bar,kgpui::div(uid()).flex_row().items_center().flex_1().min_w(0).h(32).gap(4)
+                .rounded(8).bg(if editing || page.url.len==0 { field_bg } else { rgba(0,0,0,0) }).overflow_hidden()) { v2, box =>
                 if editing {
                     let _=v2.container(box,kgpui::div(uid()).flex_1().min_w(0).overflow_hidden()) { v3, input =>
-                        let _=el_editor_box(v3,input,ED_ADDRESS,app,th,placeholder,29,FS_SMALL,th.bg_composer,true);
+                        let _=el_editor_box(v3,input,ED_ADDRESS,app,th,placeholder,32,14,rgba(0,0,0,0),false);
                     };
-                    let _=el_icon_btn(v2,box,ICON_ARROW_RIGHT,th,web_button(g,WEB_GO),false,24,14,"Go");
-                } else {
-                    let _=v2.container(box,kgpui::div(uid()).flex_row().items_center().h(29).flex_1().min_w(0).px(10).gap(7)
-                        .bg(th.bg_composer).border_1().border_color(th.border).rounded(R_MD).hover(th.bg_hover)
-                        .on_click(web_button(g,WEB_ADDRESS)),"Edit address") { v3, field =>
-                        if page.loading { let _=el_spinner(v3,field,12,th.codex_accent); }
-                        else { let _=el_icon(v3,field,if web_html(app.txt(page.url)) && !web_http(app.txt(page.url)) { ICON_FILE } else { ICON_BROWSER },13,th.ink_muted); }
-                        let _=el_label_grow(v3,field,if page.url.len>0 { app.txt(page.url) } else { placeholder },FS_SMALL,if page.url.len>0 { th.ink_primary } else { th.ink_faint });
-                        if page.zoom!=100 && width>400 { let _=el_nowrap(v3,field,str(page.zoom,"%"),FS_XS,th.codex_accent); }
-                    };
-                }
-            };
-            if width>=410 && page.url.len>0 {
-                let _=el_icon_btn(v,bar,ICON_SEARCH,th,web_button(g,WEB_FIND),app.web_find==tab.id,25,14,"Find in page");
-            }
-            if page.url.len>0 {
-                let err_total = page.probe.error_count + page.probe.net_fail_count;
-                if err_total > 0 && width >= 470 {
-                    let _ = el_pill_btn(v, bar, str(err_total, tr(zh, " 报错", " err")), ICON_SHIELD, th,
-                        web_button(g, WEB_PROBE_SEND), false, true, 26, "Send browser errors and DOM context to chat");
-                }
-                let enter=if web_design_ready(page) || page.design.count>0 { web_button(g,WEB_DESIGN) } else { 0 };
-                let label=if page.design.count>0 { str(tr(zh,"批注 ","Notes "),page.design.count) } else { str(tr(zh,"设计模式","Design Mode")) };
-                if width>=430 {
-                    let _=el_pill_btn(v,bar,label,ICON_EDIT,th,enter,false,page.design.count>0,26,"Design Mode");
-                } else {
-                    let _=el_icon_btn(v,bar,ICON_EDIT,th,enter,page.design.count>0,25,14,"Design Mode");
-                }
-            }
-            let _=el_icon_btn(v,bar,ICON_MORE_H,th,web_button(g,WEB_MORE),page.more,25,15,"Browser options");
-        };
-        if page.more {
-            let _=u.container(body,kgpui::div(uid()).flex_row().items_center().justify_center().w_full().h(39).px(8).gap(6).flex_shrink_0().overflow_hidden()
-                .border_b_1().border_color(th.border_subtle)) { v, opts =>
-                let _=el_pill_btn(v,opts,"−",0,th,web_button(g,WEB_ZOOM_OUT),false,false,24,"Zoom out");
-                let _=el_pill_btn(v,opts,str(page.zoom,"%"),0,th,web_button(g,WEB_RESET),false,false,24,"Reset zoom");
-                let _=el_pill_btn(v,opts,"+",0,th,web_button(g,WEB_ZOOM_IN),false,false,24,"Zoom in");
-                let _=el_pill_btn(v,opts,tr(zh,"强制刷新","Hard reload"),0,th,web_button(g,WEB_HARD),false,false,24,"Reload from origin");
-                if page.url.len > 0 {
-                    let _=el_pill_btn(v,opts,tr(zh,"诊断→聊天","Probe→Chat"),0,th,web_button(g,WEB_PROBE_SEND),false,false,24,"Attach DOM/Console/Network probe to chat");
-                }
-                if width >= 540 {
-                    let _=v.child(opts,kgpui::div(uid()).w(1).h(16).mx(2).bg(th.border_subtle).flex_shrink_0());
-                    let vp_labels=[tr(zh,"自适应","Auto"),"390","768","1280"];
-                    let vp_vals=[0,390,768,1280];
-                    for k in 0..4 {
-                        let _=el_pill_btn(v,opts,vp_labels[k],0,th,web_button(g,WEB_VP_AUTO+k),false,page.viewport_preset==vp_vals[k],24,str("Viewport ",vp_labels[k]));
+                    if ed_address.text.len>0 && width>=360 {
+                        let _=el_icon_btn(v2,box,ICON_ARROW_RIGHT,th,web_button(g,WEB_GO),false,28,16,"Go");
                     }
+                } else {
+                    web_read_address(v2,box,app,th,page,g,width);
                 }
             };
-        }
+            web_toolbar_end(v,bar,app,th,page,g,width);
+        };
+        if page.responsive.active { web_responsive_bar(u,body,app,th,page,g,width); }
         if app.web_find==tab.id && app.focused_group==g {
             let _=u.container(body,kgpui::div(uid()).flex_row().items_center().w_full().h(40).px(9).gap(5).flex_shrink_0()
                 .border_b_1().border_color(th.border_subtle)) { v, bar =>
@@ -318,44 +294,33 @@ fn build_web_pane(ui:kgpui::Elements&, parent:i64, app:AppState&, th:Theme, tab:
                 web_history_rows(v,list,app,th,g,ed_address.text,3);
             };
         }
-        let constrained=page.viewport_preset>0 && page.url.len>0 && !page.failed && (page.viewport_preset as f32)<width-8;
-        if constrained {
-            let _=u.container(body,kgpui::div(uid()).flex_col().items_center().justify_center().flex_1().min_h(0).w_full().min_w(0)
-                .overflow_hidden().bg(th.bg_background)) { s, stage =>
-                let vp_area=kgpui::div(WEB_NODE+tab.id).flex_col().items_center().justify_center().w(page.viewport_preset as f32).h_full().min_h(0)
-                    .overflow_hidden().bg(th.editor_surface).border_x_1().border_color(th.border_subtle).accessible(kgpui::Role.Region);
-                let _=s.container(stage,vp_area,"Web content") { v, canvas =>
-                    if page.snapshot>0 {
-                        let id=WEB_NODE+tab.id;
-                        let _=paint_index.insert(id,paint_slots.len);
-                        paint_slots.push(PaintSlot {node_id:id,kind:PAINT_WEB,a:page.snapshot, ..});
-                    } else if page.loading || page.pending {
-                        let _=el_spinner(v,canvas,18,th.codex_accent);
-                    } else {
-                        let _=el_icon(v,canvas,ICON_BROWSER,24,th.ink_faint);
-                        let _=el_nowrap(v,canvas,app.txt(tab.title),FS_SMALL,th.ink_faint);
-                    }
-                };
-            };
-        } else {
-        let area=kgpui::div(WEB_NODE+tab.id).flex_col().items_center().justify_center().flex_1().min_h(0).w_full().min_w(0)
-            .overflow_hidden().bg(th.editor_surface).accessible(kgpui::Role.Region);
-        let _=u.container(body,area,"Web content") { v, canvas =>
-            if page.url.len==0 || page.failed {
-                let _=v.container(canvas,kgpui::div(uid()).flex_col().items_center().w(min(425.0,width-30)).gap(12).min_h(0).overflow_hidden()) { v2, card =>
-                    let _=el_icon(v2,card,ICON_BROWSER,30,th.ink_muted);
-                    let _=el_nowrap(v2,card,if page.failed { tr(zh,"网页加载失败","Unable to load page") } else { tr(zh,"打开网页","Open a page") },21,th.ink_primary,500);
+        var split=kgpui::div(uid()).w_full().flex_1().min_h(0).min_w(0).overflow_hidden();
+        split=if stacked { split.flex_col() } else { split.flex_row() };
+        let _=u.container(body,split) { line,row =>
+            let stage=kgpui::div(uid()).relative().flex_col().items_center().flex_1().min_h(0).min_w(0)
+                .overflow_hidden().bg(th.bg_background);
+            let _=line.container(row,stage) { s,slot =>
+                var area=kgpui::div(WEB_NODE+tab.id).flex_col().items_center().min_h(0).min_w(0)
+                    .overflow_hidden().bg(th.editor_surface).accessible(kgpui::Role.Region);
+                if page.url.len>0 { area=area.justify_center(); }
+                if page.responsive.active && !page.failed && !editing {
+                    let rect=web_responsive_layout(page,room,max(1.0,height));
+                    web_responsive_rulers(s,slot,th,page,rect);
+                    area=area.absolute().left(rect.x).top(rect.y).w(rect.w).h(rect.h);
+                } else if page.viewport_preset>0 && !page.responsive.active && page.viewport_preset<room-8 && !page.failed {
+                    area=area.w(page.viewport_preset as f32).h_full().border_x_1().border_color(th.border_subtle);
+                } else { area=area.w_full().h_full(); }
+                let _=s.container(slot,area,"Web content") { v, canvas =>
                     if page.failed {
-                        let _=el_pill_btn(v2,card,tr(zh,"重新加载","Try again"),ICON_REFRESH,th,web_button(g,WEB_RELOAD),false,false,29);
-                    } else {
-                        let _=el_nowrap(v2,card,tr(zh,"输入网址、本地端口或 HTML 文件路径","Enter a URL, local port or HTML path"),FS_SMALL,th.ink_muted);
-                        let _=v2.container(card,kgpui::div(uid()).flex_row().items_center().justify_center().gap(8).w_full()) { v3, quick =>
-                            let _=el_pill_btn(v3,quick,tr(zh,"地址栏  ⌘L","Address  ⌘L"),ICON_SEARCH,th,web_button(g,WEB_ADDRESS),false,false,28);
-                            let _=el_pill_btn(v3,quick,tr(zh,"刷新端口","Refresh ports"),ICON_PORTS,th,ACT_WEB_REFRESH_PORTS,false,false,28);
+                        let _=v.container(canvas,kgpui::div(uid()).flex_col().items_center().justify_center().flex_1().gap(12)) { v2,card =>
+                            let _=el_nowrap(v2,card,tr(zh,"网页加载失败","Unable to load page"),16,th.ink_primary,500);
+                            let _=el_pill_btn(v2,card,tr(zh,"重新加载","Try again"),ICON_REFRESH,th,web_button(g,WEB_RELOAD),false,false,29);
                         };
-                        let _=v2.container(card,kgpui::div(uid()).flex_col().gap(4).w_full().min_w(0).px(8)) { v3, list =>
-                            if editing { web_history_rows(v3,list,app,th,g,ed_address.text,3); }
-                            else { web_history_rows(v3,list,app,th,g,"",3); }
+                    } else if page.url.len==0 {
+                        // Only history and listeners belonging to this workspace.
+                        let top=clamp(app.viewport_h-535.0,16.0,90.0);
+                        let _=v.container(canvas,kgpui::div(uid()).flex_col().w(max(1.0,min(540.0,room-92.0))).min_w(0).pt(top).gap(1).min_h(0).overflow_hidden()) { v3,list =>
+                            web_history_rows(v3,list,app,th,g,if editing { ed_address.text[..] } else { "" },4);
                             for j in 0..min(4,app.ports.len) {
                                 let p=app.ports[j];
                                 if web_port_rank(app.txt(p.process),p.port)==0 { break; }
@@ -367,20 +332,33 @@ fn build_web_pane(ui:kgpui::Elements&, parent:i64, app:AppState&, th:Theme, tab:
                                     let _=el_icon(v4,row,ICON_ARROW_RIGHT,13,th.ink_muted);
                                 };
                             }
+                            let _=v3.container(list,kgpui::div(uid()).flex_row().items_center().w_full().h(32).gap(10).px(8).rounded(8)
+                                .hover(th.bg_hover).pressed(th.bg_active).on_click(ACT_WEB_REFRESH_PORTS),"Refresh ports") { z,row =>
+                                let _=el_icon(z,row,ICON_PORTS,14,th.ink_muted);
+                                let _=el_label_grow(z,row,tr(zh,"刷新本地端口","Refresh local ports"),14,th.ink_muted);
+                            };
                         };
+                    } else if page.snapshot>0 {
+                        let id=WEB_NODE+tab.id;
+                        let _=paint_index.insert(id,paint_slots.len);
+                        paint_slots.push(PaintSlot {node_id:id,kind:PAINT_WEB,a:page.snapshot, ..});
+                    } else if page.loading || page.pending {
+                        let _=el_spinner(v,canvas,18,th.codex_accent);
+                    } else {
+                        let _=el_icon(v,canvas,ICON_BROWSER,24,th.ink_faint);
+                        let _=el_nowrap(v,canvas,app.txt(tab.title),FS_SMALL,th.ink_faint);
                     }
                 };
-            } else if page.snapshot>0 {
-                let id=WEB_NODE+tab.id;
-                let _=paint_index.insert(id,paint_slots.len);
-                paint_slots.push(PaintSlot {node_id:id,kind:PAINT_WEB,a:page.snapshot, ..});
-            } else if page.loading || page.pending {
-                let _=el_spinner(v,canvas,18,th.codex_accent);
-            } else {
-                let _=el_icon(v,canvas,ICON_BROWSER,24,th.ink_faint);
-                let _=el_nowrap(v,canvas,app.txt(tab.title),FS_SMALL,th.ink_faint);
+            };
+            if console {
+                if !stacked {
+                    var divider=kgpui::div(ID_DIV_WEB_CONSOLE).w(1).h_full().flex_shrink_0().track_pointer()
+                        .bg(if app.drag_target==DragTarget.WebConsole { th.focus_ring } else { th.border_subtle }).hover(th.border_strong);
+                    divider.cursor=kgpui::CursorStyle.ResizeColumn;
+                    let _=line.child(row,divider);
+                }
+                build_web_console(line,row,app,th,page,g,if stacked { width } else { console_w },stacked);
             }
         };
-        }
     };
 }

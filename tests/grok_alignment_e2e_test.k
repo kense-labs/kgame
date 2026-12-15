@@ -43,7 +43,8 @@ fn main() {
     // 1. Multi-weight variable SFNS typography & 96x96 4x Retina vector icon atlas
     check(book.ui_faces.len >= 5, "expected multi-weight SFNS UI faces");
     check(book.mono_faces.len >= 2, "expected regular + medium/bold mono faces");
-    check(kwrok::ICON_COUNT == 100, "expected 99 icons and the reserved slot");
+    check(kwrok::ICON_COUNT == 139 && kwrok::ICON_PROJECT_BOX==137 && kwrok::ICON_PROJECT_FOLDERS==138,
+        "expected 136 previous layers, two project icons and the reserved slot");
     check(kwrok::upload_icon_atlas(images), "icon atlas upload failed");
     for ic in 1..kwrok::ICON_COUNT {
         let found = images.assets.get(kwrok::ICON_KEY_BASE + ic);
@@ -234,6 +235,18 @@ fn main() {
     check(app.top_view == kwrok::TopView.Workspace && kwrok::str_eq(kwrok::ed_composer.text, "/diff"), "returned to Workspace with /diff in composer");
 
     // 6. `/` Slash Skills Menu (`src/slash_menu.k`): open, live filter, Tab autocomplete & Enter execute
+    kwrok::editor_set(kwrok::ED_COMPOSER, "/");
+    app.active_editor_id=kwrok::ED_COMPOSER;
+    render_pass(host,tree,els,scene,images,book,app,610);
+    check(kwrok::slash_show(app,611),"open command catalog");
+    let _=kwrok::slash_tick(app,640);
+    render_pass(host,tree,els,scene,images,book,app,640);
+    let slash_first=kwrok::element_rect(tree,kwrok::SLASH_ROW+11);
+    let slash_second=kwrok::element_rect(tree,kwrok::SLASH_ROW+19);
+    let slash_menu=kwrok::element_rect(tree,kwrok::SLASH_MENU);
+    check(kwrok::slash_menu.rows[0]==11 && slash_first.h==32 && slash_second.y==slash_first.y+32 && slash_first.w==slash_menu.w-16 &&
+        slash_first.y-slash_menu.y<=5 && kwrok::slash_hit(tree,slash_first.x+16,slash_first.y+16)==0,"command row size, order or hit target");
+    kwrok::slash_close(app,645);
     kwrok::editor_set(kwrok::ED_COMPOSER, "/re");
     app.active_editor_id = kwrok::ED_COMPOSER;
     render_pass(host, tree, els, scene, images, book, app, 650);

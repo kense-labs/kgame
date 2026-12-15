@@ -183,7 +183,7 @@ fn test_threads() {
     app.diff_notes.push(kwrok::DiffNote {owner:21,path:app.diff_notes[0].path,parent_id:id,id:800,
         file_idx:0,body:app.put_txt("DO NOT INCLUDE"),..});
     check(act(app,kwrok::ACT_DIFF_SEND_ALL_NOTES) && app.review_batch.len==3 && app.streams.len==0 && app.messages.len==0,"thread count or automatic handoff");
-    for r in app.pick_rows { check(r.action!=kwrok::ACT_SELECT_SESS_BASE+52,"other worktree recipient"); }
+    check(app.pick_rows.len==0,"offered an unconfigured review agent");
     var prompt:u8[>..]=[];
     check(kwrok::review_prompt(app,prompt) && kwrok::str_contains_ci(prompt,"src/中文 file.k (staged, original lines 11-12)") &&
         kwrok::str_contains_ci(prompt,"working tree, new lines 21-22") && kwrok::str_contains_ci(prompt,"updated\n  Reply: follow-up\n代码") &&
@@ -295,6 +295,7 @@ fn test_git() {
     let a=args();
     check(realpath(a[0],exe) && exe.len>1,"offline binary");
     app.runtimes.push(kwrok::DetectedRuntime {backend_id:7,available:true,bin_path:app.put_txt(exe),..});
+    app.provider_cfg.models[7]=app.put_txt("fixture");
     kwrok::git_refresh_changes(app,repo);
     check(app.parts.len==2 && app.parts[0].staged && !app.parts[1].staged && app.diff_files.len==2,"real mixed patch");
     create(app,1,2,false,"index request");
@@ -307,6 +308,9 @@ fn test_git() {
     let t=app.parts[2];
     create(app,t.start+1,t.start+2,false,"untracked");
     check(act(app,kwrok::ACT_DIFF_SEND_ALL_NOTES) && app.review_batch.len==3 && app.streams.len==0 && app.messages.len==0,"picker auto-sent");
+    kwrok::picker_refresh(app);
+    check(app.pick_rows.len==2,"expected configured session and new agent");
+    for r in app.pick_rows { check(r.action==kwrok::ACT_SELECT_SESS_BASE+51 || r.action==kwrok::ACT_PANE_AGENT+7,"unavailable or other worktree recipient"); }
     var prompt:u8[>..]=[];
     check(kwrok::review_prompt(app,prompt) && kwrok::str_contains_ci(prompt,"临时.txt (working tree, new lines 1-2)") &&
         !kwrok::str_contains_ci(prompt,repo),"source or path leaked");

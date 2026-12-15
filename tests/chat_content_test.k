@@ -135,7 +135,7 @@ fn check_layout(app:kwrok::AppState&,width:f32) {
             saw_bubble=r.w<=560 && r.w<=width-100 && r.h>0;
         }
         if el.semantic_role==kgpui::Role.Heading && el.font_size==22 {
-            saw_heading=r.h==28 && abs(r.w-min(width-32,764.0))<1 && abs(r.x*2+r.w-width)<1;
+            saw_heading=r.h==28 && abs(r.w-(min(width-32,764.0)-(if width>=432 { 24 } else { 0 })))<1 && abs(r.x*2+r.w-width)<1;
         }
         if el.action>=92000000 && el.action<93000000 {
             check(r.x>=0 && r.x+r.w<=width+0.1 && r.w>0 && r.h>=16,"message action overflows");
@@ -193,11 +193,58 @@ fn exercise_prompt_hover(app:kwrok::AppState&) {
     mount(app,800,640);
     check(!frame_contains("刚刚"),"unknown send time was invented");
     kwrok::live_host.state.hover=0;
+    app.messages[1].sent_at_s=time_ns()/1000000000-7200;
+    app.messages[1].timestamp=app.put_txt("88s");
+    mount(app,800,640);
+    check(frame_contains("2h") && !frame_contains("88s"),"latest answer must use completion time");
+    app.messages.push(kwrok::ChatMsg {id:33,session_id:11,kar_turn:2,kind:kwrok::MsgKind.AssistantText,
+        body:app.put_txt("next answer"),timestamp:app.put_txt("stopped"),..});
+    mount(app,800,640);
+    check(!frame_contains("2h") && frame_contains("已停止"),"older age persisted or status disappeared");
+    kwrok::live_host.state.hover=kwrok::CHAT_REPLY_NODE+action(kwrok::ChatOp.CopyMessage,32);
+    mount(app,800,640);
+    check(frame_contains("2h") && frame_contains("已停止"),"hover did not reveal earlier completion time");
+    kwrok::live_host.state.hover=0;
     app.messages.clear();
 }
 
+fn exercise_reasoning_clock(app:kwrok::AppState&) {
+    let thought="data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"observed\"}}]}\n";
+    let text="data: {\"choices\":[{\"delta\":{\"content\":\"answer\"}}]}\n";
+    for ms in [275,2500,0,-1] {
+        var job=kwrok::LiveAiStream {backend:3,session_id:11,msg_id:41,kar_turn:1,started_ms:100,..};
+        check(kwrok::process_stream_lines(app,job,thought,4100) && job.reasoning_since_ms==4100,"reasoning start");
+        if ms>=0 {
+            check(kwrok::process_stream_lines(app,job,text,4100+ms) && job.reasoning_since_ms<0,"reasoning boundary");
+            check(kwrok::process_stream_lines(app,job,text,14100),"continued answer");
+        }
+        if ms==275 {
+            app.streams.push(job);
+            mount(app,800,640);
+            check(frame_contains("片刻") && !frame_contains("思考中"),"answer kept the thinking indicator running");
+            let _=app.streams.pop();
+        }
+        kwrok::store_stream_reasoning(app,job);
+        kwrok::cleanup_stream(app,job);
+        check(app.messages.len==1 && app.txt(app.messages[0].body)=="observed" &&
+            app.messages[0].reasoning_ms==(if ms>0 { ms } else { -1 }),"wrong reasoning content or duration");
+        mount(app,800,640);
+        if ms>0 {
+            let duration=if ms<1000 { "片刻" } else { "2 秒" };
+            check(frame_contains("思考了") && frame_contains(duration) && !frame_contains("Thought for"),"localized reasoning time");
+        } else { check(frame_contains("思考过程") && !frame_contains("思考了"),"unmeasured reasoning duration displayed"); }
+        if ms==2500 {
+            app.zh_locale=false;
+            mount(app,800,640);
+            check(frame_contains("Thought for") && frame_contains("2s"),"reasoning language did not follow the session");
+            app.zh_locale=true;
+        }
+        app.messages.clear();
+    }
+}
+
 fn exercise_messages(app:kwrok::AppState&,prompt:const u8[:],answer:const u8[:],code:const u8[:]) {
-    for width in [320,428,764,1100] {
+    for width in [320,428,764,768,1100] {
         app.dark_mode=width<764;
         app.zh_locale=app.dark_mode;
         check_layout(app,width);
@@ -461,6 +508,7 @@ fn main() {
     app.sessions.push(kwrok::SessionInfo {id:12,worktree_id:1,..});
     let _=kwrok::ensure_pane_tab(app,0,kwrok::PaneKind.Chat,"Conversation",kwrok::ProviderKind.OpenAI,11,-1);
     exercise_prompt_hover(app);
+    exercise_reasoning_clock(app);
     app.messages.push(kwrok::ChatMsg {id:21,session_id:11,kar_turn:1,kind:kwrok::MsgKind.UserPrompt,body:app.put_txt(prompt),expanded:true,..});
     app.messages.push(kwrok::ChatMsg {id:22,session_id:11,kar_turn:1,kind:kwrok::MsgKind.AssistantText,body:app.put_txt(answer),..});
     app.messages.push(kwrok::ChatMsg {id:25,session_id:12,kar_turn:1,body:app.put_txt("other-session"),..});

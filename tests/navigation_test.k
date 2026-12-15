@@ -144,6 +144,14 @@ fn main() {
     check(app.palette_selected == app.pick_rows.len-1 && kwrok::picker_start(app)>0, "reverse wrap");
     kwrok::picker_move(app,1);
     check(app.palette_selected == 0,"forward wrap");
+    check(!kwrok::picker_pan(app,0.1) && kwrok::picker_pan(app,-0.125) && app.pick_scroll==4.5 &&
+        kwrok::picker_start(app)==0,"fractional touchpad pan");
+    for i in 0..7 { let _=kwrok::picker_pan(app,-0.125); }
+    check(kwrok::picker_start(app)==1 && app.pick_scroll==36,"lost scroll remainder");
+    let _=kwrok::picker_pan(app,-200);
+    let end=kwrok::picker_start(app);
+    check(end+kwrok::picker_capacity(app)==app.pick_rows.len && !kwrok::picker_pan(app,-0.01) &&
+        kwrok::picker_start(app)==end,"momentum wrapped at end");
     kwrok::editor_set(kwrok::ED_SEARCH,"no such command");
     kwrok::picker_refresh(app);
     check(app.palette_selected == -1 && !kwrok::handle_action(app,kwrok::ACT_PICK_ROW,106),"empty result executed");

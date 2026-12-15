@@ -68,6 +68,9 @@ struct FlowState {
     locked:bool=false, claim_retry_at:i64=0,
     run_lock:i32= -1, observing:bool=false, observe_at:i64=0,
     menu:i64=0, last_menu:i64=0, cursor:i64=0, anchor:kgpui::Rect,
+    pointer:kgpui::Point=kgpui::Point {-1,-1},
+    menu_models:Span[8]=[Span {0,-1};8],
+    explore:bool=false, filters:bool=false, template_visibility:i64=0,
     live_agent:bool=false, invalid:i64=0, editing:bool=false, deleting:i64= -1, detail:i64= -1,
     draft:Automation=Automation {..},
 }
@@ -417,7 +420,7 @@ fn flow_start(app:AppState&,index:i64,c:FlowClock,manual:bool,now:i64) -> bool {
         let model=str(app.txt(a.model));
         let store=str(app.txt(app.kar_store_dir));
         var cid:u8[>..]=[];
-        if store.len==0 || !backend_is_ready(app,a.backend) || !kar_create_chat(store,backend_name(a.backend),runtime_bin_for_backend(app,a.backend),dir,model,cid) {
+        if store.len==0 || !model_configured(app,a.backend) || !kar_create_chat(store,backend_name(a.backend),runtime_bin_for_backend(app,a.backend),dir,model,cid) {
             flow_finish(app,a.id,false,tr(zh,"模型不可用或无法创建对话","Model unavailable or chat creation failed"),now);
             return true;
         }
@@ -525,7 +528,15 @@ let FLOW_CADENCE:i64=2520;
 let FLOW_FOCUS:i64=2530;
 let FLOW_FILTER:i64=2560;
 let FLOW_CLEAR:i64=2563;
+let FLOW_MINE:i64=2564;
+let FLOW_EXPLORE:i64=2565;
+let FLOW_SHOW_FILTERS:i64=2566;
+let FLOW_SHOW_HISTORY:i64=2567;
+let FLOW_SHOW_TEMPLATES:i64=2568;
+let FLOW_CLEAR_QUERY:i64=2569;
 let FLOW_TEMPLATE:i64=2570;
+let FLOW_TEST_PLAN:i64=3;
+let FLOW_TEMPLATE_COUNT:i64=4;
 let FLOW_EDIT:i64=2600;
 let FLOW_RUN:i64=2700;
 let FLOW_TOGGLE:i64=2800;
@@ -534,6 +545,28 @@ fn flow_label(zh:bool,kind:i64) -> const u8[:] {
     if kind==FLOW_STATUS { return tr(zh,"Git 状态","Git status"); }
     if kind==FLOW_DIFF { return tr(zh,"变更摘要","Diff summary"); }
     tr(zh,"模型任务","Agent task")
+}
+fn flow_templates_visible(app:AppState&) -> bool {
+    if app.flow.template_visibility!=0 { return app.flow.template_visibility>0; }
+    app.viewport_h>=660 || (app.flows.len==0 && app.flow_runs.len==0)
+}
+fn flow_open_template(app:AppState&,i:i64) {
+    let zh=app.zh_locale;
+    flow_edit(app,-1);
+    app.flow.draft.kind=if i==FLOW_TEST_PLAN { FLOW_AGENT } else { i };
+    app.flow.draft.cadence=if i==FLOW_DIFF { 3 } else { 2 };
+    editor_set(ED_FLOW_NAME,flow_template_title(zh,i));
+    if app.flow.draft.kind==FLOW_AGENT {
+        let prompt=if i==FLOW_TEST_PLAN {
+            tr(zh,"检查当前工作树的变更和已有测试，按优先级列出遗漏的测试用例和预期结果。请勿修改文件或运行测试。",
+                "Review changes and existing tests in this worktree. List missing test cases and expected results in priority order. Do not edit files or run tests.")
+        } else {
+            tr(zh,"汇总当前工作树的变更，列出值得复查的风险。请勿修改文件。",
+                "Summarize changes in this worktree and flag risks for review. Do not edit files.")
+        };
+        editor_set(ED_FLOW_PROMPT,prompt);
+        app.active_editor_id=ED_FLOW_PROMPT;
+    }
 }
 fn flow_reset(app:AppState&) {
     app.flow_reveal=0;
@@ -549,9 +582,16 @@ fn flow_reset(app:AppState&) {
 }
 fn flow_edit(app:AppState&,index:i64) {
     flow_reset(app);
-    let b=app.provider_cfg.active_backend;
-    var a=Automation {dir:app.put_txt(str(active_worktree_dir(app))),backend:b,model:app.put_txt(str(configured_model(app,b))),..};
+    var a=Automation {..};
     if index>=0 { a=app.flows[index]; }
+    else {
+        a.dir=app.put_txt(str(active_worktree_dir(app)));
+        let b=app.provider_cfg.active_backend;
+        if model_configured(app,b) {
+            a.backend=b;
+            a.model=app.put_txt(str(configured_model(app,b)));
+        }
+    }
     app.flow.draft=a;
     app.flow.editing=true;
     editor_set(ED_FLOW_NAME,app.txt(a.name));
@@ -574,6 +614,12 @@ fn flow_commit(app:AppState&,now:i64) -> bool {
         app.active_editor_id=ED_FLOW_PROMPT;
         app.flow.invalid=ED_FLOW_PROMPT;
         app.flow_reveal=9200+app.active_editor_id;
+        return true;
+    }
+    if a.kind==FLOW_AGENT && !flow_model_ready(app,a) {
+        app.flow.invalid=FLOW_PROVIDER;
+        app.flow_reveal=9511;
+        show_toast(app,flow_model_error(app),true,now);
         return true;
     }
     a.hm=flow_parse_schedule_time(trim_slice(ed_flow_time.text), a.cadence==0);
@@ -611,7 +657,7 @@ fn flow_action(app:AppState&,act:i64,now:i64) -> bool {
     if app.flow.menu!=0 { return flow_pick(app,act); }
     if act==FLOW_BACK { flow_reset(app); return true; }
     if (app.flow.readonly || app.flow.observing) && act<FLOW_DETAIL && act!=FLOW_FOCUS+3 &&
-       (act<FLOW_FILTER || act>FLOW_CLEAR) { return false; }
+       (act<FLOW_FILTER || act>FLOW_CLEAR_QUERY) { return false; }
     if app.flow.deleting>=0 {
         let i=app.flow.deleting;
         if act==FLOW_CANCEL { app.flow.deleting= -1; return true; }
@@ -647,48 +693,71 @@ fn flow_action(app:AppState&,act:i64,now:i64) -> bool {
         } else if act==FLOW_ENABLE { app.flow.draft.enabled=!app.flow.draft.enabled; }
         else if act>=FLOW_KIND && act<FLOW_KIND+3 {
             app.flow.draft.kind=act-FLOW_KIND;
-            if app.flow.invalid==ED_FLOW_PROMPT { app.flow.invalid=ED_NONE; }
+            if app.flow.invalid==ED_FLOW_PROMPT || app.flow.invalid==FLOW_PROVIDER { app.flow.invalid=ED_NONE; }
             if app.active_editor_id==ED_FLOW_PROMPT && app.flow.draft.kind!=FLOW_AGENT { app.active_editor_id=ED_FLOW_NAME; }
         } else if act>=FLOW_CADENCE && act<FLOW_CADENCE+4 { app.flow.draft.cadence=act-FLOW_CADENCE; }
         else if act>=FLOW_TARGET && act<=FLOW_DAY {
+            if act==FLOW_PROVIDER {
+                if app.flow.draft.kind!=FLOW_AGENT { return false; }
+                // A rescan can change the compact row order while the menu is open.
+                for b in 0..8 {
+                    app.flow.menu_models[b]=if model_configured(app,b) { default_model_span(app,b) } else { Span {0,-1} };
+                }
+            }
             app.flow.last_menu=act;
             app.flow.menu=act;
+            app.flow.pointer=kgpui::Point {-1,-1};
             app.flow.cursor=max(0,flow_selected(app));
         } else { return false; }
+        return true;
+    }
+    if act==FLOW_MINE || act==FLOW_EXPLORE || act==FLOW_SHOW_HISTORY {
+        app.flow.explore=act==FLOW_EXPLORE;
+        app.active_editor_id=ED_NONE;
+        app.text_drag.id=ED_NONE;
+        app.flow_reveal=if act==FLOW_SHOW_HISTORY && app.flow_runs.len>0 { 9559 } else { 9557 };
+        return true;
+    }
+    if act==FLOW_SHOW_TEMPLATES {
+        app.flow.template_visibility=if flow_templates_visible(app) { -1 } else { 1 };
+        return true;
+    }
+    if act>=FLOW_TEMPLATE && act<FLOW_TEMPLATE+FLOW_TEMPLATE_COUNT && app.flows.len<FLOW_LIMIT {
+        flow_open_template(app,act-FLOW_TEMPLATE);
+        return true;
+    }
+    if act==FLOW_NEW && app.flows.len<FLOW_LIMIT { flow_edit(app,-1); return true; }
+    if app.flow.explore { return false; }
+    if act==FLOW_SHOW_FILTERS && app.flows.len>0 {
+        app.flow.filters=!app.flow.filters;
+        app.active_editor_id=ED_NONE;
+        app.text_drag.id=ED_NONE;
         return true;
     }
     if act==FLOW_FOCUS+3 && tree_field_visible(app,ED_FLOW_FILTER) {
         app.active_editor_id=ED_FLOW_FILTER;
         return true;
     }
-    if act==FLOW_CLEAR {
-        flow_clear_filter(app);
+    if (act==FLOW_CLEAR || act==FLOW_CLEAR_QUERY) && app.flows.len>0 {
+        editor_set(ED_FLOW_FILTER,"");
+        if act==FLOW_CLEAR { app.flow_filter=0; }
         app.active_editor_id=ED_FLOW_FILTER;
-        app.reset_changes_scroll=true;
+        app.flow_reveal=9557;
         return true;
     }
-    if act>=FLOW_FILTER && act<FLOW_FILTER+3 {
+    if act>=FLOW_FILTER && act<FLOW_FILTER+3 && app.flow.filters {
         app.flow_filter=act-FLOW_FILTER;
         app.active_editor_id=ED_NONE;
-        app.reset_changes_scroll=true;
+        app.flow_reveal=9557;
         return true;
     }
-    if act>=FLOW_TEMPLATE && act<FLOW_TEMPLATE+3 && app.flows.len<FLOW_LIMIT {
-        let i=act-FLOW_TEMPLATE;
-        flow_edit(app,-1);
-        app.flow.draft.kind=i;
-        app.flow.draft.cadence=if i==FLOW_DIFF { 3 } else { 2 };
-        editor_set(ED_FLOW_NAME,flow_template_title(app.zh_locale,i));
-        if i==FLOW_AGENT {
-            editor_set(ED_FLOW_PROMPT,tr(app.zh_locale,"汇总当前工作树的变更，列出值得复查的风险。请勿修改文件。","Summarize changes in this worktree and flag risks for review. Do not edit files."));
-            app.active_editor_id=ED_FLOW_PROMPT;
-        }
-        return true;
-    }
-    if act==FLOW_NEW && app.flows.len<FLOW_LIMIT { flow_edit(app,-1); return true; }
     if act>=FLOW_EDIT && act<FLOW_EDIT+app.flows.len { flow_edit(app,act-FLOW_EDIT); return true; }
     if act>=FLOW_RUN && act<FLOW_RUN+app.flows.len {
         let i=act-FLOW_RUN;
+        if app.flows[i].kind==FLOW_AGENT && !flow_model_ready(app,app.flows[i]) {
+            show_toast(app,flow_model_error(app),true,now);
+            return true;
+        }
         if flow_start(app,i,flow_now(),true,now) {
             app.flow_reveal=70803000+app.flow_runs.len-1;
         }
@@ -697,6 +766,10 @@ fn flow_action(app:AppState&,act:i64,now:i64) -> bool {
     if act>=FLOW_TOGGLE && act<FLOW_TOGGLE+app.flows.len {
         let i=act-FLOW_TOGGLE;
         let old=app.flows[i];
+        if !old.enabled && old.kind==FLOW_AGENT && !flow_model_ready(app,old) {
+            show_toast(app,flow_model_error(app),true,now);
+            return true;
+        }
         app.flows[i].enabled=!old.enabled;
         app.flows[i].last=flow_now().stamp;
         if !save_automations(app) { app.flows[i]=old; flow_error(app,now); }
@@ -718,12 +791,28 @@ fn flow_events(app:AppState&,tree:kgpui::Tree&,events:const gfx::Event[:],now:i6
         let sc=e.scancode;
         if app.flow.menu!=0 {
             if e.kind==gfx::EVENT_FOCUS_LOST || (down && sc==gfx::scancode("Escape")) { return flow_pick(app,FLOW_DISMISS); }
+            if e.kind==gfx::EVENT_MOUSE_MOTION && (app.flow.pointer.x!=e.x || app.flow.pointer.y!=e.y) {
+                app.flow.pointer=kgpui::Point {e.x,e.y};
+                let slot=tree.hit_target(kgpui::Point {e.x,e.y})-flow_option_id(app.flow.menu,0);
+                let cap=flow_capacity(app);
+                let start=app.flow.cursor/cap*cap;
+                if app.flow.menu==FLOW_PROVIDER {
+                    if slot>=0 && slot<8 && model_configured(app,slot) {
+                        let i=flow_provider_index(app,slot);
+                        if i>=start && i<start+cap { app.flow.cursor=i; }
+                    }
+                } else if slot>=start && slot<start+cap && slot<flow_options(app) { app.flow.cursor=slot; }
+            }
             let wheel=e.kind==gfx::EVENT_MOUSE_WHEEL && e.y!=0;
             if wheel || (down && (sc==gfx::scancode("Up") || sc==gfx::scancode("Down"))) {
                 let d=if (wheel && e.y>0) || (!wheel && sc==gfx::scancode("Up")) { -1 } else { 1 };
                 app.flow.cursor=clamp(app.flow.cursor+d,0,max(0,flow_options(app)-1));
             }
             if down && (sc==gfx::scancode("Return") || sc==gfx::scancode("KP Enter")) {
+                if app.flow.menu==FLOW_PROVIDER {
+                    let b=flow_provider_at(app,app.flow.cursor);
+                    return flow_pick(app,if b>=0 { FLOW_MODEL_CHOOSE+b } else { FLOW_MODEL_SETUP });
+                }
                 return flow_pick(app,FLOW_CHOOSE+app.flow.cursor%flow_capacity(app));
             }
             continue;
@@ -761,42 +850,99 @@ let FLOW_CHOOSE:i64=2540;
 let FLOW_PREV:i64=2550;
 let FLOW_NEXT:i64=2551;
 let FLOW_DISMISS:i64=2552;
+let FLOW_MODEL_CHOOSE:i64=2580; // + backend, independent of sorting or pagination
+let FLOW_MODEL_SETUP:i64=2588;
+fn flow_option_id(kind:i64,slot:i64) -> i64 {
+    71000000+(kind-FLOW_TARGET)*1000000+slot
+}
+fn flow_model_ready(app:AppState&,a:Automation) -> bool {
+    model_configured(app,a.backend) && model_id_ok(app.txt(a.model))
+}
+fn flow_model_error(app:AppState&) -> const u8[:] {
+    if flow_provider_at(app,0)<0 { return tr(app.zh_locale,"请先在设置中配置模型","Configure a model in Settings first"); }
+    tr(app.zh_locale,"请选择已配置的模型","Choose a configured model")
+}
+// The insertion index of backend b in the filtered list. Backend 8 is
+// the end sentinel, so its index is the number of visible providers.
+fn flow_provider_index(app:AppState&,b:i64) -> i64 {
+    var n=0;
+    for k in 0..b { if model_configured(app,k) { n++; } }
+    n
+}
+fn flow_provider_at(app:AppState&,row:i64) -> i64 {
+    var n=0;
+    for b in 0..8 {
+        if !model_configured(app,b) { continue; }
+        if n==row { return b; }
+        n++;
+    }
+    -1
+}
+fn flow_models_current(app:AppState&) -> bool {
+    for b in 0..8 {
+        let old=app.flow.menu_models[b];
+        if (old.len>=0)!=model_configured(app,b) { return false; }
+        if old.len<0 { continue; }
+        let id=if old.len>0 { app.txt(old) } else { backend_default_model(b) };
+        if id!=configured_model(app,b) { return false; }
+    }
+    true
+}
 fn flow_menu_kind(app:AppState&) -> i64 {
     if app.flow.menu!=0 { app.flow.menu } else { app.flow.last_menu }
 }
 fn flow_options(app:AppState&) -> i64 {
     if flow_menu_kind(app)==FLOW_DAY { return 7; }
-    if flow_menu_kind(app)==FLOW_PROVIDER { return 8; }
+    if flow_menu_kind(app)==FLOW_PROVIDER { return flow_provider_index(app,8); }
     app.worktrees.len
 }
 fn flow_selected(app:AppState&) -> i64 {
     let a=app.flow.draft;
     if flow_menu_kind(app)==FLOW_DAY { return a.weekday; }
-    if flow_menu_kind(app)==FLOW_PROVIDER { return a.backend; }
+    if flow_menu_kind(app)==FLOW_PROVIDER {
+        if !flow_model_ready(app,a) || app.txt(a.model)!=configured_model(app,a.backend) { return -1; }
+        return flow_provider_index(app,a.backend);
+    }
     flow_workspace(app,a)
 }
 fn flow_capacity(app:AppState&) -> i64 {
     let room=menu_room(app.flow.anchor,app.viewport_h);
     let row=flow_option_height(app);
-    if room>=14+row*flow_options(app) && flow_options(app)<=8 { return max(1,flow_options(app)); }
+    let count=flow_options(app);
+    if room>=14+row*count && count<=8 { return max(1,count); }
     clamp(((room-48.0)/row) as! i64,2,8)
 }
 fn flow_pick(app:AppState&,act:i64) -> bool {
+    if app.flow.menu==0 { return false; }
+    if act==FLOW_DISMISS { app.flow.menu=0; return true; }
+    if app.flow.menu==FLOW_PROVIDER && !flow_models_current(app) {
+        app.flow.menu=0;
+        show_toast(app,tr(app.zh_locale,"模型列表已更新，请重新选择","Models changed. Choose again."),true,app.motion.now_ms);
+        return true;
+    }
     let count=flow_options(app);
     let cap=flow_capacity(app);
-    if act==FLOW_DISMISS { app.flow.menu=0; return true; }
     if act==FLOW_PREV || act==FLOW_NEXT {
         app.flow.cursor=clamp(app.flow.cursor+(if act==FLOW_PREV { -cap } else { cap }),0,max(0,count-1));
+        return true;
+    }
+    if app.flow.menu==FLOW_PROVIDER {
+        if app.flow.draft.kind!=FLOW_AGENT { return false; }
+        if act==FLOW_MODEL_SETUP && count==0 { return settings_action(app,SET_MODELS,app.motion.now_ms); }
+        if act<FLOW_MODEL_CHOOSE || act>=FLOW_MODEL_CHOOSE+8 { return false; }
+        let b=act-FLOW_MODEL_CHOOSE;
+        if !model_configured(app,b) || flow_provider_index(app,b)/cap!=app.flow.cursor/cap { return false; }
+        app.flow.draft.backend=b;
+        app.flow.draft.model=app.put_txt(str(configured_model(app,b)));
+        if app.flow.invalid==FLOW_PROVIDER { app.flow.invalid=ED_NONE; }
+        app.flow.menu=0;
         return true;
     }
     if act<FLOW_CHOOSE || act>=FLOW_CHOOSE+cap { return false; }
     let i=(app.flow.cursor/cap)*cap+act-FLOW_CHOOSE;
     if i>=count { return false; }
     if app.flow.menu==FLOW_DAY { app.flow.draft.weekday=i; }
-    else if app.flow.menu==FLOW_PROVIDER {
-        app.flow.draft.backend=i;
-        app.flow.draft.model=app.put_txt(str(configured_model(app,i)));
-    } else { app.flow.draft.dir=app.worktrees[i].path; }
+    else { app.flow.draft.dir=app.worktrees[i].path; }
     app.flow.menu=0;
     return true;
 }
@@ -807,14 +953,17 @@ fn flow_option_height(app:AppState&) -> f32 {
 fn flow_clear_filter(app:AppState&) {
     editor_set(ED_FLOW_FILTER,"");
     app.flow_filter=0;
+    app.flow.explore=false;
+    app.flow.filters=false;
 }
 fn flow_matches(app:AppState&,a:Automation) -> bool {
     if app.flow_filter==1 && !a.enabled || app.flow_filter==2 && a.enabled { return false; }
     let q=trim_slice(ed_flow_filter.text);
     q.len==0 || str_contains_ci(app.txt(a.name),q) || str_contains_ci(app.txt(a.dir),q) ||
-        (a.kind==FLOW_AGENT && str_contains_ci(app.txt(a.model),q))
+        (a.kind==FLOW_AGENT && (str_contains_ci(app.txt(a.model),q) || str_contains_ci(model_display_name(app.txt(a.model)),q)))
 }
 fn flow_filter_events(app:AppState&,tree:kgpui::Tree&,events:const gfx::Event[:]) -> bool {
+    if app.flow.explore { return false; }
     for e in events {
         if e.kind==gfx::EVENT_KEY && e.down && !ed_flow_filter.composing && e.scancode==gfx::scancode("Escape") {
             if ed_flow_filter.text.len>0 { editor_set(ED_FLOW_FILTER,""); }
@@ -826,7 +975,7 @@ fn flow_filter_events(app:AppState&,tree:kgpui::Tree&,events:const gfx::Event[:]
         }
         if e.kind==gfx::EVENT_MOUSE_MOTION && app.text_drag.id==ED_FLOW_FILTER { let _=drag_text(app,tree,e.x,e.y); }
         if (e.kind==gfx::EVENT_MOUSE_BUTTON && !e.down) || e.kind==gfx::EVENT_FOCUS_LOST { app.text_drag.id=ED_NONE; }
-        if app.active_editor_id==ED_FLOW_FILTER && editor_edit_events(ED_FLOW_FILTER,[e]) { app.reset_changes_scroll=true; }
+        if app.active_editor_id==ED_FLOW_FILTER && editor_edit_events(ED_FLOW_FILTER,[e]) { app.flow_reveal=9557; }
     }
     events.len>0
 }

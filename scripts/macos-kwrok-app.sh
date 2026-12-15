@@ -9,7 +9,7 @@ if [[ "${1:-}" == --review ]]; then
   APP_NAME=KworkReview
   APP_ID=ai.kense.kwork.review
 fi
-APP_DIR="${ROOT_DIR}/target/${APP_NAME}.app"
+OUTPUT="${ROOT_DIR}/target/${APP_NAME}.app"
 BIN_SRC="${ROOT_DIR}/target/kwrok"
 ICON_SRC="${ROOT_DIR}/assets/icons/Kwork.icns"
 VERSION="0.3.0"
@@ -19,7 +19,42 @@ if [ ! -x "${BIN_SRC}" ]; then
   exit 1
 fi
 
-rm -rf "${APP_DIR}"
+# KSTUDIO_REQUIRED=1 makes a missing helper fatal. Pin KSTUDIO_VERSION and
+# KSTUDIO_SHA256 to the values in Contents/Resources/KStudio-build.txt.
+case "${KSTUDIO_REQUIRED:-0}" in
+  0|1) ;;
+  *) echo 'error: KSTUDIO_REQUIRED must be 0 or 1' >&2; exit 1 ;;
+esac
+STUDIO_ROOT="${ROOT_DIR}/../Kstudio"
+KSTUDIO_SRC="${KSTUDIO_APP:-$STUDIO_ROOT/target/KStudio.app}"
+STUDIO_VERSION=''
+if [[ -z "${KSTUDIO_APP:-}" && -f "$STUDIO_ROOT/k.kcl" ]]; then
+  # Prefer the current Developer ID release, never a stale release directory.
+  STUDIO_VERSION="$(awk -F'"' '/^[[:space:]]*version[[:space:]]*=/ { print $2; exit }' "$STUDIO_ROOT/k.kcl")"
+  if [[ "$STUDIO_VERSION" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]; then
+    RELEASE="$STUDIO_ROOT/target/release-v$STUDIO_VERSION/KStudio.app"
+    if [[ -d "$RELEASE" ]]; then
+      codesign --verify --strict -R='anchor apple generic and identifier "com.kense.kstudio" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists' "$RELEASE"
+      KSTUDIO_SRC="$RELEASE"
+    fi
+  fi
+fi
+VERIFY="${ROOT_DIR}/scripts/verify-kstudio.sh"
+if [[ -e "$KSTUDIO_SRC" || -L "$KSTUDIO_SRC" ]]; then
+  RECEIPT="$(KSTUDIO_VERSION="${KSTUDIO_VERSION:-$STUDIO_VERSION}" bash "$VERIFY" "$KSTUDIO_SRC")"
+  echo "Using KStudio from $KSTUDIO_SRC"
+elif [[ "${KSTUDIO_REQUIRED:-0}" == 1 || -n "${KSTUDIO_APP:-}${KSTUDIO_VERSION:-}${KSTUDIO_SHA256:-}" ]]; then
+  echo "error: KStudio.app not found at $KSTUDIO_SRC. Build Kstudio with 'make app' or set KSTUDIO_APP." >&2
+  exit 1
+else
+  echo "warning: building $APP_NAME without KStudio. Set KSTUDIO_APP or build $KSTUDIO_SRC first." >&2
+  RECEIPT=''
+fi
+
+# Leave the previous app intact if copying or either signature check fails.
+STAGE="$(mktemp -d "${ROOT_DIR}/target/.${APP_NAME}.XXXXXXXX")"
+trap 'rm -rf "$STAGE"' EXIT
+APP_DIR="$STAGE/${APP_NAME}.app"
 mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
 
 cp "${BIN_SRC}" "${APP_DIR}/Contents/MacOS/Kwrok"
@@ -37,6 +72,13 @@ done
 cp "${ROOT_DIR}/PRIVACY.md" "${APP_DIR}/Contents/Resources/Kantor-PRIVACY.md"
 cp "${ROOT_DIR}/KWORK_DATA.md" "${APP_DIR}/Contents/Resources/PRIVACY.md"
 cp "${ROOT_DIR}/GITHUB_LOGIN.zh.md" "${APP_DIR}/Contents/Resources/GITHUB_LOGIN.zh.md"
+
+if [[ -n "$RECEIPT" ]]; then
+  HELPER="$APP_DIR/Contents/Helpers/KStudio.app"
+  mkdir -p "$APP_DIR/Contents/Helpers"
+  /usr/bin/ditto "$KSTUDIO_SRC" "$HELPER"
+  printf '%s\n' "$RECEIPT" > "$APP_DIR/Contents/Resources/KStudio-build.txt"
+fi
 
 cat > "${APP_DIR}/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -77,6 +119,14 @@ cat > "${APP_DIR}/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
-codesign --force --deep --sign - "${APP_DIR}"
+# Sign inside out. If changing the helper identity, supply a signed
+# KSTUDIO_APP first. Recursive signing would replace its original seal.
+codesign --force --sign - "${APP_DIR}"
 codesign --verify --deep --strict "${APP_DIR}"
-echo "Built and signed pure-K Apple Silicon bundle: ${APP_DIR} (v${VERSION})"
+if [[ -n "$RECEIPT" ]]; then
+  bash "$VERIFY" "$HELPER" | cmp - "$APP_DIR/Contents/Resources/KStudio-build.txt"
+  printf 'Embedded KStudio\n%s\n' "$RECEIPT"
+fi
+rm -rf "$OUTPUT"
+mv "$APP_DIR" "$OUTPUT"
+echo "Built and signed pure-K Apple Silicon bundle: ${OUTPUT} (v${VERSION})"

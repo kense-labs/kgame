@@ -348,6 +348,12 @@ fn serialize_state_json(app: AppState&) -> u8[>..] {
     out.append("  \"sidebar_width\": "); json::format_int(out, app.sidebar_width as! i64); out.append(",\n");
     out.append("  \"sidebar_show_projects\": "); json::format_bool(out,app.sidebar_show_projects); out.append(",\n");
     out.append("  \"sidebar_chat_filter\": "); json::format_int(out,app.sidebar_chat_filter); out.append(",\n");
+    out.append("  \"sidebar_show_time\": "); json::format_bool(out,app.sidebar_show_time); out.append(",\n");
+    out.append("  \"sidebar_group\": "); json::format_int(out,app.sidebar_group); out.append(",\n");
+    out.append("  \"sidebar_oldest_first\": "); json::format_bool(out,app.sidebar_oldest_first); out.append(",\n");
+    out.append("  \"sidebar_pull_filter\": "); json::format_int(out,app.sidebar_pull_filter); out.append(",\n");
+    out.append("  \"sidebar_environment\": "); json::format_int(out,app.sidebar_environment); out.append(",\n");
+    out.append("  \"sidebar_source\": "); json::format_int(out,app.sidebar_source); out.append(",\n");
     out.append("  \"apps_panel_open\": "); json::format_bool(out, app.apps_panel_open); out.append(",\n");
     out.append("  \"apps_panel_width\": "); json::format_int(out, app.apps_panel_width as! i64); out.append(",\n");
     out.append("  \"split_ratio_pct\": "); json::format_int(out, (app.split_ratio * 100.0) as! i64); out.append(",\n");
@@ -390,11 +396,23 @@ fn apply_state_json(app: AppState&, raw: const u8[:]) -> bool {
     let lo, ok_lo = json::as_bool(json::member(root, "sidebar_open"));
     if ok_lo { app.sidebar_open = lo; }
     let lw, ok_lw = json::as_i64(json::member(root, "sidebar_width"));
-    if ok_lw && lw >= 210 && lw <= 400 { app.sidebar_width = lw; }
+    if ok_lw && lw >= SIDEBAR_MIN_W && lw <= SIDEBAR_MAX_W { app.sidebar_width = lw; }
     let projects,has_projects=json::as_bool(json::member(root,"sidebar_show_projects"));
     if has_projects { app.sidebar_show_projects=projects; }
     let filter,has_filter=json::as_i64(json::member(root,"sidebar_chat_filter"));
-    if has_filter && filter>=0 && filter<=3 { app.sidebar_chat_filter=filter; }
+    if has_filter && filter>=0 && filter<=7 { app.sidebar_chat_filter=filter; }
+    let ages,has_ages=json::as_bool(json::member(root,"sidebar_show_time"));
+    if has_ages { app.sidebar_show_time=ages; }
+    let grouping,has_grouping=json::as_i64(json::member(root,"sidebar_group"));
+    if has_grouping && grouping>=0 && grouping<=3 { app.sidebar_group=grouping; }
+    let oldest,has_oldest=json::as_bool(json::member(root,"sidebar_oldest_first"));
+    if has_oldest { app.sidebar_oldest_first=oldest; }
+    let pull,has_pull=json::as_i64(json::member(root,"sidebar_pull_filter"));
+    if has_pull && pull>=0 && pull<=2 { app.sidebar_pull_filter=pull; }
+    let environment,has_environment=json::as_i64(json::member(root,"sidebar_environment"));
+    if has_environment && environment>=0 && environment<=3 { app.sidebar_environment=environment; }
+    let source,has_source=json::as_i64(json::member(root,"sidebar_source"));
+    if has_source && source>=0 && source<=3 { app.sidebar_source=source; }
     let ro, ok_ro = json::as_bool(json::member(root, "apps_panel_open"));
     if ok_ro { app.apps_panel_open = ro; }
     let rw, ok_rw = json::as_i64(json::member(root, "apps_panel_width"));

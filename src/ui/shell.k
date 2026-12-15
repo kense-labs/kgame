@@ -4,7 +4,7 @@ import math;
 import std;
 
 // Pure Grok Build (Molten / Glass) 3-column workbench shell:
-//   [ Left Sidebar (248px, 210..400px) | Center Main (Chat / Home / Cover Page) | Right Apps Panel (optional, 10..90%) ]
+//   [ Left Sidebar (248px, 210..600px) | Center Main (Chat / Home / Cover Page) | Right Apps Panel (optional, 10..90%) ]
 // Zero window-wide bottom status bar. Zero Orca empty pane or center tab strip.
 
 struct EffectiveLayout {
@@ -25,13 +25,52 @@ fn apps_max_width(viewport: f32, left: f32) -> f32 {
     max(APPS_MIN_W, remaining - 360.0)
 }
 
+fn sidebar_max_width(app:AppState&) -> f32 {
+    let split=app.top_view==TopView.Workspace && app.apps_panel_open && !app.apps_fullscreen;
+    let reserve:f32=if split { 360.0+APPS_MIN_W+2.0 } else { 361.0 };
+    clamp(app.viewport_w-reserve,SIDEBAR_MIN_W,SIDEBAR_MAX_W)
+}
+
+// Titlebar tools belong to the window. Reserve the portion of their fixed
+// hit area that overlaps the content while the divider is moving.
+fn title_tools_left(app:AppState&) -> f32 {
+    if app.native_titlebar_active { 88.0 } else { 10.0 }
+}
+fn title_content_left(app:AppState&,eff:EffectiveLayout) -> f32 {
+    title_tools_left(app)+66.0-eff.left_w-(if eff.left_w>=4.0 { 1.0 } else { 0.0 })
+}
+
+// During live resize the browser shares the space to the right of the
+// sidebar with chat. Preserve a dragged split across window resizes, using
+// the original ratio even when one pane temporarily hits its minimum.
+fn apps_live_width(app:AppState&,room:f32,limit:f32) -> f32 {
+    let width=app.apps_panel_width;
+    let shown=app.motion.cur_right_w;
+    // Once established, the same divider belongs to every tab, including
+    // the launcher. Swapping the content must not move the divider.
+    if (app.apps_tab!=AppsTab.Browser && app.web_split_width==0) || width<=0 || room<=0 { return shown; }
+    if app.web_split_width!=width {
+        let initial=app.web_split_width==0 && width==540 && app.drag_target!=DragTarget.RightSidebar;
+        // settle_viewport also measures once before the sidebar spring is
+        // reset. Do not derive a saved width from that previous frame.
+        let max_l=sidebar_max_width(app);
+        let left=if app.sidebar_open && app.viewport_w>=680 { min(app.sidebar_width,max_l) } else { 0.0 };
+        let baseline=if app.drag_target==DragTarget.RightSidebar { room } else { max(1.0,app.viewport_w-left) };
+        app.web_split_ratio=if initial { 0.5 } else { width/baseline };
+        app.web_split_width=width;
+    }
+    // Animate opening/closing, but never ease behind the live window bounds.
+    let target=clamp(round(room*app.web_split_ratio*2.0)*0.5,APPS_MIN_W,limit);
+    target*clamp(shown/width,0.0,1.0)
+}
+
 fn compute_effective_layout(app: AppState&) -> EffectiveLayout {
     let vw = max(320.0, app.viewport_w);
     let compact = vw < 980.0;
 
     var lw: f32 = 0.0;
     if app.motion.cur_sidebar_w >= 4.0 && vw >= 680.0 {
-        let max_l = clamp(vw * 0.26, SIDEBAR_MIN_W, SIDEBAR_MAX_W);
+        let max_l = sidebar_max_width(app);
         lw = round(min(app.motion.cur_sidebar_w, max_l) * 2.0) / 2.0;
     }
 
@@ -43,7 +82,8 @@ fn compute_effective_layout(app: AppState&) -> EffectiveLayout {
         } else {
             let max_r = apps_max_width(vw, lw);
             if max_r >= APPS_MIN_W {
-                rw = round(clamp(app.motion.cur_right_w, 0.0, max_r) * 2.0) / 2.0;
+                let live=apps_live_width(app,vw-lw,max_r);
+                rw = round(clamp(live, 0.0, max_r) * 2.0) / 2.0;
             }
         }
     }
@@ -183,6 +223,11 @@ fn build_root_ui(ui: kgpui::Elements&, app: AppState&) {
                     }
                     build_apps_panel(u2, body, app, th, eff);
                 }
+                let _=u2.container(body,kgpui::div(uid()).absolute().left(title_tools_left(app)).top((HEADER_H-28)/2)
+                    .w(60).h(28).flex_row().items_center().gap(4)) { bar,tools =>
+                    let _=el_icon_btn(bar,tools,ICON_SIDEBAR_LEFT,th,ACT_TOGGLE_SIDEBAR,false,28,14,"Toggle Left Sidebar",SIDEBAR_TOOLS);
+                    let _=el_icon_btn(bar,tools,ICON_SEARCH,th,ACT_OPEN_PALETTE,false,28,14,"Search",SIDEBAR_TOOLS+1);
+                };
             };
         }
 
@@ -191,6 +236,7 @@ fn build_root_ui(ui: kgpui::Elements&, app: AppState&) {
         else { build_composer_hint(u,root,app,th); }
         build_popovers(u, root, app, th);
         build_grok_popovers(u, root, app, th);
+        web_options_menu(u,root,app,th,eff);
         flow_menu(u, root, app, th);
         build_composer_menu(u, root, app, th);
         build_mentions(u, root, app, th);
@@ -201,7 +247,7 @@ fn build_root_ui(ui: kgpui::Elements&, app: AppState&) {
         build_github_login_modal(u, root, app, th);
         build_command_palette(u, root, app, th);
         build_file_view(u, root, app, th);
-        build_toast(u, root, app, th);
+        build_toast(u, root, app, th, eff);
     };
 }
 

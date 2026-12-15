@@ -10,7 +10,11 @@ Earlier versions stored a plaintext token in that file. Kwork replaces the origi
 
 Signing out removes the local record for the current session. An older or temporary session cannot remove a different session's saved profile. Manage other tokens and grants in the service that issued them.
 
+When signed in, opening **New Project → Workspace** requests up to 200 recently updated repositories using the current GitHub authorization. Confirming **Create project** clones selected remote repositories over HTTPS into separate directories under `~/.kwrok/github`. Clones run sequentially. Cancelling a download can leave partial files there. Signing out leaves local checkouts and project metadata in place.
+
 ## Local storage
+
+Named projects store their display names, Kar conversation IDs and folder paths in `~/.kwrok/project_sets.json`. Empty workspaces use private folders under `~/.kwrok/project-folders`. Selecting multiple repositories creates a group with a single primary conversation directory. Switching members changes the active working directory.
 
 Kwork stores preferences, workspace paths, automations, review notes and connection settings under `~/.kwrok`. Separately configured API keys and integration credentials may be present in `providers.json` or `integrations.json`. Treat these files as sensitive.
 
@@ -18,7 +22,14 @@ Kar keeps conversation history under `~/.kar-k/k-v1` by default. Setting `KAR_CH
 
 ## Connected features
 
+- Kwork checks the sign-in status of configured Claude Code and Codex CLIs at startup. Opening model settings may also check installed CLIs. The CLI handles browser authorization when you choose to sign in. Kwork reads the exit status and discards the command output.
+- Marketplace searches use a bundled catalog. Opening a listing visits the linked service. Previewing a supported skill requests its pinned `SKILL.md` from GitHub. Confirming installation saves that document in `~/.kwrok/skills/`. Review instructions before using a skill with project files.
 - Model requests can include prompts, history, attachments, selected files, review notes and tool output. The selected provider or local CLI processes that data. Scheduled jobs may run while Kwork is open.
+- **Edit in IDE** starts KStudio with the selected local worktree directory as a single argument. KStudio manages its own project trust, settings and recent items.
+- Context usage is a local estimate computed when you open or refresh the report. The panel holds numeric counts. No separate model request is made.
+- Selecting a supported document opens a local file URL in the macOS Quick Look preview. The preview does not attach the document to a chat.
+- Adding browser annotations to a draft includes the selected image crops, their positions, page locations and notes. Inspect crops for sensitive information before sending. Adding page diagnostics is a separate action.
+- The browser console keeps up to 64 recent entries for a page in memory. Review diagnostics for sensitive data before sending them in chat. Copy URL and screenshot actions use the system clipboard. Clear history forgets visits and recently closed tabs for the current worktree. Open tabs retain navigation state.
 - The browser loads sites you open. Web searches send your query to the configured search destination. Remote Git operations and integrations use the selected repository or service.
 - Dictation uses local recognition. Sending a voice turn shares the transcript with the selected model.
 - Terminals, external tools and configured servers have their own permissions and network behavior. Check their configuration before using them with private projects.

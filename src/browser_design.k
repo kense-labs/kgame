@@ -31,6 +31,7 @@ fn design_asset(serial:i64) -> i64 { 960000000+serial }
 var design_pixels=slice_pool<u8>{..};
 struct DesignFrame {
     serial:i64, url:Span, zoom:i64, viewport_w:i64, viewport_h:i64,
+    device_w:i64=0, device_h:i64=0,
     w:i64,h:i64, rgba:u8[:]=design_pixels.items[..0],
 }
 struct DesignNote {
@@ -359,16 +360,12 @@ fn web_design_attach(app:AppState&,i:i64,now:i64) -> bool {
         pending.append(png);
         text.append(str("\n\n#",n.number," · ",design_location(app,f)," · ",design_name(n,f),
             "\nx=",c.x,", y=",c.y,", ",c.w,"×",c.h," / ",f.w,"×",f.h," px · ",
-            f.viewport_w,"×",f.viewport_h," pt · ",f.zoom,"%\n",app.txt(n.text)));
+            f.viewport_w,"×",f.viewport_h," pt · "));
+        if f.device_w>0 { text.append(str(f.device_w,"×",f.device_h," CSS px · ")); }
+        text.append(str(f.zoom,"%\n",app.txt(n.text)));
     }
-    if page.probe.selector.len > 0 || page.probe.error_count > 0 || page.probe.net_fail_count > 0 {
-        var pctx: u8[>..] = [];
-        web_probe_format_context(app, i, true, true, pctx);
-        if pctx.len > 0 {
-            text.append("\n\n");
-            text.append(pctx);
-        }
-    }
+    // A page probe belongs to the live tab, not to the selected snapshots.
+    // Only the explicit diagnostics action may add its contents to a draft.
     var chat:i64= -1;
     for t in app.tabs {
         if t.worktree_id==page.owner && t.kind==PaneKind.Chat && t.session_id==sid { chat=t.id; break; }
@@ -462,7 +459,8 @@ fn web_design_event(app:AppState&,tree:kgpui::Tree&,e:gfx::Event,now:i64) -> boo
             return true;
         }
         if !open || page.owner!=app.active_worktree_id { continue; }
-        if escape && focus {
+        if escape && focus && !app.pty_focused && (app.active_editor_id==ED_NONE ||
+           (app.active_editor_id==ED_ADDRESS && app.web_editing==page.tab && d.editing)) {
             if e.repeat { return true; }
             if d.queue { app.web_tabs[i].design.queue=false; }
             else if d.editing && app.web_editing==page.tab && ed_address.composing { ed_address.cancel_composition(); }

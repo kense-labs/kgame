@@ -12,8 +12,51 @@ extern ptr fn web_init(fp:u64, obj:u64, sel:u64, rect:macos::AXRect, config:u64)
 extern ptr fn web_script_init(fp:u64, obj:u64, sel:u64, src:u64, time:i64, main_only:i8) -> u64;
 extern ptr fn web_scale(fp:u64, obj:u64, sel:u64, value:f64);
 extern ptr fn web_decision(fp:u64, handler:u64, policy:i64);
+extern ptr fn web_hit_native(fp:u64, view:u64, sel:u64, point:macos::NativePoint) -> u64;
 var web_library:u64=0;
 var web_delegate:u64=0;
+var web_class:u64=0;
+var web_hit_parent:u64=0;
+
+// AppKit passes hitTest: a point in the superview's coordinates. Keep the
+// divider's grab margin in SDL even where it overlaps the native page.
+struct WebDividerCapture {
+    view:u64=0,
+    dragging:bool=false,
+    left:f64=0,
+    right:f64=0,
+    console_left:f64=0,
+    console_right:f64=0,
+}
+var web_divider=WebDividerCapture {..};
+
+export raw "kwork_web_hit_test" fn web_hit_test(view:u64, sel:u64, point:macos::NativePoint) -> u64 {
+    if view==web_divider.view && (web_divider.dragging ||
+       (point.x>=web_divider.left && point.x<web_divider.right) ||
+       (point.x>=web_divider.console_left && point.x<web_divider.console_right)) { return 0; }
+    web_hit_native(web_hit_parent,view,sel,point)
+}
+
+// Only Kwork's own browser views override hitTest:. Ordinary clicks and
+// scrolling go straight to WKWebView, including in full-screen mode.
+fn web_view_class(lib:u64, alloc:u64, register:u64, add:u64) -> u64 {
+    let base=macos::cls("WKWebView");
+    let imp=ffi::dlsym(lib,"class_getMethodImplementation");
+    let dispose=ffi::dlsym(lib,"objc_disposeClassPair");
+    if imp==0 || dispose==0 { return base; }
+    let hit=macos::selector("hitTest:");
+    web_hit_parent=macos::send0(imp,base,hit);
+    if web_hit_parent==0 { return base; }
+    let t=macos::allocate_class(alloc,base,ffi::slice_ptr("KworkBrowserViewV1\0"),0);
+    if t==0 { return base; }
+    if macos::add_method(add,t,hit,c_fn_ptr(web_hit_test),ffi::slice_ptr("@@:{CGPoint=dd}\0"))==0 {
+        macos::class_operation(dispose,t);
+        return base;
+    }
+    macos::class_operation(register,t);
+    t
+}
+
 struct WebGrant { view:u64, file:u64 }
 var web_grants:WebGrant[>..<]=[];
 
@@ -95,6 +138,7 @@ fn web_prepare() -> bool {
        macos::add_method(add,t,macos::selector("webView:decidePolicyForNavigationAction:decisionHandler:"),c_fn_ptr(web_policy),ffi::slice_ptr("v@:@@@?\0"))==0 { return false; }
     macos::class_operation(register,t);
     web_delegate=macos::get(t,"new");
+    web_class=web_view_class(lib,alloc,register,add);
     web_delegate!=0
 }
 
@@ -127,7 +171,7 @@ fn web_create(app:AppState&, i:i64, content:u64) -> bool {
             let _=macos::get(sc,"release");
         }
     }
-    let view=web_init(macos::system.msg,macos::get(macos::cls("WKWebView"),"alloc"),macos::selector("initWithFrame:configuration:"),
+    let view=web_init(macos::system.msg,macos::get(web_class,"alloc"),macos::selector("initWithFrame:configuration:"),
         macos::AXRect {0,0,320,240},config);
     if view==0 { return false; }
     app.web_tabs[i].view=view;
@@ -143,6 +187,7 @@ fn web_create(app:AppState&, i:i64, content:u64) -> bool {
 
 fn web_dispose(view:u64) {
     if view==0 { return; }
+    if web_divider.view==view { web_divider=WebDividerCapture {..}; }
     let pool=macos::pool_push(macos::system.push);
     defer macos::pool_pop(macos::system.pop,pool);
     web_revoke(view);
@@ -192,16 +237,19 @@ fn web_load(page:WebTab&, root:const u8[:], text:const u8[:]) {
     page.failed=nav==0;
 }
 
+fn web_divider_drag(app:AppState&) -> bool {
+    let d=app.drag_target;
+    d==DragTarget.LeftSidebar || d==DragTarget.RightSidebar || d==DragTarget.PaneCut ||
+        d==DragTarget.TerminalCut || d==DragTarget.ReviewTree || d==DragTarget.WebConsole
+}
+
 fn web_blocked(app:AppState&) -> bool {
-    app.github_login_open || app.motion.cur_github_modal>0.02 ||
-    grok_pop_open() || grok_pop.motion.value>0.001 ||
-    app.file_view.open || mention_menu.open || composer_menu.open || talk.settings ||
-    app.top_view!=TopView.Workspace || app.create_modal_open || app.palette_open ||
-    app.review.options>=0 || app.model_menu_open || app.permission_menu_open || app.floating_terminal_open ||
-    app.tab_drag.phase==kgpui::DragPhase.Active || app.drag_target!=DragTarget.None ||
+    active_choice_menu(app)!=0 || app.motion.cur_github_modal>0.02 || grok_pop.motion.value>0.001 ||
+    app.top_view!=TopView.Workspace || app.create_modal_open || app.remove_target>=0 || app.palette_open ||
+    app.review.options>=0 || app.floating_terminal_open ||
+    app.tab_drag.phase==kgpui::DragPhase.Active || app.drag_target==DragTarget.Picture ||
     app.motion.cur_palette_modal>0.02 || app.motion.cur_floating_drawer>0.02 || app.motion.cur_create_modal>0.02 ||
-    app.motion.cur_model_pop>0.02 || app.motion.cur_perm_pop>0.02 || app.motion.cur_toast>0.02 ||
-    (app.toast_text.len>0 && app.motion.now_ms<app.toast_until_ms)
+    app.motion.cur_model_pop>0.02 || app.motion.cur_perm_pop>0.02
 }
 
 fn layout_web(app:AppState&, tree:kgpui::Tree&) {
@@ -214,6 +262,8 @@ fn layout_web(app:AppState&, tree:kgpui::Tree&) {
     let bounds=macos::ax_rect(macos::system.msg,content,macos::selector("bounds"));
     let flipped=web_flag(content,"isFlipped");
     let blocked=web_blocked(app);
+    let dragging=web_divider_drag(app);
+    let divider=element_rect(tree,ID_DIV_RIGHT);
     for i in app.web_tabs.len {
         let id=app.web_tabs[i].tab;
         let r=element_rect(tree,WEB_NODE+id);
@@ -225,6 +275,27 @@ fn layout_web(app:AppState&, tree:kgpui::Tree&) {
         let view=app.web_tabs[i].view;
         if view==0 { continue; }
         if show {
+            web_divider=WebDividerCapture {view:view,dragging:dragging,..};
+            if divider.w>0 && divider.h>0 {
+                web_divider.left=divider.x-5.0;
+                web_divider.right=divider.x+divider.w+5.0;
+            }
+            let split=element_rect(tree,ID_DIV_WEB_CONSOLE);
+            if split.w>0 && split.h>0 {
+                web_divider.console_left=split.x-5.0;
+                web_divider.console_right=split.x+split.w+5.0;
+            }
+            let rp=app.web_tabs[i].responsive;
+            let scale:f32=if rp.active && app.web_editing!=id { web_responsive_layout(app.web_tabs[i],rp.room_w,rp.room_h).scale } else { app.web_tabs[i].zoom/100.0 };
+            if scale>0 && scale!=app.web_tabs[i].applied_scale {
+                web_scale(macos::system.msg,view,macos::selector("setPageZoom:"),scale);
+                app.web_tabs[i].applied_scale=scale;
+            }
+            if !app.web_tabs[i].visible || r.w!=app.web_tabs[i].frame_w || r.h!=app.web_tabs[i].frame_h {
+                app.web_tabs[i].frame_w=r.w;
+                app.web_tabs[i].frame_h=r.h;
+                app.web_tabs[i].snapshot_due=app.motion.now_ms+200;
+            }
             let y=if flipped { r.y as f64 } else { bounds.h-r.y-r.h };
             macos::ax_set_rect(macos::system.msg,view,macos::selector("setFrame:"),macos::AXRect { r.x,y,r.w,r.h });
             if app.web_tabs[i].pending {
@@ -233,6 +304,7 @@ fn layout_web(app:AppState&, tree:kgpui::Tree&) {
             }
         }
         let visible=show && !app.web_tabs[i].failed;
+        if !visible && web_divider.view==view { web_divider=WebDividerCapture {..}; }
         let apps_browser = app.apps_panel_open && app.apps_tab == AppsTab.Browser;
         if web_has_focus(view,win) && (!visible || app.active_editor_id!=ED_NONE || (active_tab_id_for_group(app,app.focused_group)!=id && !apps_browser)) {
             let _=macos::call(win,"makeFirstResponder:",content);
@@ -246,31 +318,35 @@ fn layout_web(app:AppState&, tree:kgpui::Tree&) {
             macos::set_value(view,"setHidden:",if visible { 0 } else { 1 });
             app.web_tabs[i].visible=visible;
             app.web_dirty=true;
-            if visible && !app.web_tabs[i].loading && app.web_tabs[i].snapshot==0 { let _=web_snapshot(app.web_tabs[i]); }
+            if visible { macos::set_value(view,"setNeedsDisplay:",1); }
         }
     }
 }
 
 fn web_native_action(page:WebTab&, act:i64) {
     let view=page.view;
+    if act==WEB_ZOOM_IN || act==WEB_ZOOM_OUT || act==WEB_RESET {
+        if page.responsive.active { return; }
+        page.zoom=if act==WEB_RESET { 100 } else { clamp(page.zoom+(if act==WEB_ZOOM_IN { 10 } else { -10 }),50,200) };
+        if view!=0 {
+            web_scale(macos::system.msg,view,macos::selector("setPageZoom:"),page.zoom/100.0);
+            page.applied_scale=page.zoom/100.0;
+        }
+        return;
+    }
     if view==0 { return; }
     let pool=macos::pool_push(macos::system.push);
     defer macos::pool_pop(macos::system.pop,pool);
-    if act==WEB_ZOOM_IN || act==WEB_ZOOM_OUT || act==WEB_RESET {
-        page.zoom=if act==WEB_RESET { 100 } else { clamp(page.zoom+(if act==WEB_ZOOM_IN { 10 } else { -10 }),50,200) };
-        web_scale(macos::system.msg,view,macos::selector("setPageZoom:"),page.zoom/100.0);
-        return;
-    }
     if act==WEB_STOP { let _=macos::get(view,"stopLoading"); page.loading=false; return; }
     let command=if act==WEB_BACK { "goBack" } else if act==WEB_FORWARD { "goForward" }
         else if act==WEB_HARD { "reloadFromOrigin" } else { "reload" };
     let nav=macos::get(view,command);
-    if nav!=0 { page.navigation=nav; page.loading=true; page.failed=false; }
+    if nav!=0 { web_probe_reset(page); page.navigation=nav; page.loading=true; page.failed=false; }
 }
 
 fn poll_web(app:AppState&, now:i64) -> bool {
     if !app.web_enabled || !macos::load_appkit() { return false; }
-    var changed=app.web_dirty;
+    var changed=web_option_poll(app,now) || app.web_dirty;
     app.web_dirty=false;
     if app.web_tabs.len==0 && web_opens.len==0 { web_events.clear(); return changed; }
     if !changed && web_events.len==0 && web_opens.len==0 && now<app.web_check { return false; }
@@ -306,6 +382,7 @@ fn poll_web(app:AppState&, now:i64) -> bool {
         let back=web_flag(view,"canGoBack");
         let forward=web_flag(view,"canGoForward");
         if loading!=page.loading || back!=page.back || forward!=page.forward { changed=true; }
+        if loading && !page.loading { web_probe_reset(app.web_tabs[i]); }
         app.web_tabs[i].loading=loading;
         app.web_tabs[i].back=back;
         app.web_tabs[i].forward=forward;
@@ -321,11 +398,21 @@ fn poll_web(app:AppState&, now:i64) -> bool {
         let url=if str_starts_with(raw,base) { raw[base.len..] } else { raw[..] };
         if url.len>0 && (web_http(url) || web_html(url)) && !str_eq(app.txt(page.url),url) {
             if app.web_tabs[i].design.request>0 { web_design_failed(app,i); }
+            web_probe_reset(app.web_tabs[i]);
             app.web_tabs[i].url=app.put_txt(url);
             if app.web_editing!=page.tab || page.design.editing { app.web_tabs[i].draft=app.web_tabs[i].url; }
             changed=true;
             finished=true;
         }
+        // Refresh only the backing image used while a popup covers WebKit.
+        // Live resize itself always uses the native view.
+        if page.visible && page.snapshot_due>0 && now>=page.snapshot_due && !web_divider_drag(app) &&
+           !web_blocked(app) && page.shot_serial==0 && !finished {
+            app.web_tabs[i].snapshot_due=0;
+            let _=web_snapshot(app.web_tabs[i]);
+        }
+        if finished && page.responsive.active && page.responsive.xray { web_responsive_xray(app.web_tabs[i]); }
+        web_console_tick(app.web_tabs[i],now);
         let title=web_string(macos::get(view,"title"));
         let ti=find_tab_idx(app,page.tab);
         if ti>=0 && title.len>0 && title.len<512 && !str_eq(title,app.txt(app.tabs[ti].title)) {
@@ -334,7 +421,10 @@ fn poll_web(app:AppState&, now:i64) -> bool {
         }
         if finished {
             web_visit(app,i);
-            if app.web_tabs[i].visible { let _=web_snapshot(app.web_tabs[i]); }
+            if app.web_tabs[i].visible {
+                app.web_tabs[i].snapshot_due=0;
+                let _=web_snapshot(app.web_tabs[i]);
+            }
             let _=web_eval_js(app.web_tabs[i], WEB_PROBE_DIAG, web_probe_collect_diag_js());
         }
     }
@@ -396,6 +486,7 @@ fn web_eval_js(page: WebTab&, kind: i64, js: const u8[:]) -> bool {
     let handler = web_handler(storage, c_fn_ptr(web_js_done), page.tab, web_serial);
     if handler == 0 { return false; }
     if kind == WEB_PROBE_DOM { page.probe.dom_serial = web_serial; }
+    else if kind==WEB_PROBE_CONSOLE { page.probe.console_serial=web_serial; }
     else { page.probe.diag_serial = web_serial; }
     let _ = macos::pair(page.view, "evaluateJavaScript:completionHandler:", macos::string(js), handler);
     true
@@ -444,6 +535,11 @@ fn web_same_document(app:AppState&,page:WebTab) -> bool {
     web_html(value) && str_eq(url,str(app.txt(app.worktrees[wi].path),"/",value))
 }
 
+fn web_capture_zoom(page:WebTab) -> i64 {
+    if page.responsive.active { return max(1,round(page.applied_scale*100) as! i64); }
+    page.zoom
+}
+
 // Take a fresh snapshot before hiding the native view. A cached background
 // image can predate scrolling, page zoom, or a change to the split size.
 fn web_capture(app:AppState&,i:i64) -> DesignFrame {
@@ -457,8 +553,11 @@ fn web_capture(app:AppState&,i:i64) -> DesignFrame {
     defer macos::notify0(macos::system.msg,config,macos::selector("release"));
     macos::set_value(config,"setAfterScreenUpdates:",1);
     let serial=web_request_snapshot(page,config);
-    DesignFrame {serial:serial,url:page.url,zoom:page.zoom,viewport_w:round(bounds.w) as! i64,
-        viewport_h:round(bounds.h) as! i64,..}
+    let rp=page.responsive;
+    let layout=web_responsive_layout(page,rp.room_w,rp.room_h);
+    DesignFrame {serial:serial,url:page.url,zoom:web_capture_zoom(page),viewport_w:round(bounds.w) as! i64,
+        viewport_h:round(bounds.h) as! i64,device_w:if rp.active { layout.width } else { 0 },
+        device_h:if rp.active { layout.height } else { 0 },..}
 }
 
 fn web_pixels(image:u64, rgba:u8[>..<]&) -> i64,i64,bool {
@@ -476,7 +575,7 @@ fn web_keep_capture(app:AppState&,images:desktop::Images&,i:i64,result:WebRespon
     let k=p.design.latest;
     if result.image==0 || !p.design.active || k<0 || !web_same_document(app,p) { return false; }
     let f=p.design.frames[k];
-    if f.serial!=result.serial || p.url!=f.url || p.zoom!=f.zoom { return false; }
+    if f.serial!=result.serial || p.url!=f.url || web_capture_zoom(p)!=f.zoom { return false; }
     var rgba:u8[>..<]=[];
     let w,h,ok=web_pixels(result.image,rgba);
     if !ok || w<1 || h<1 || rgba.len!=w*h*4 { return false; }
@@ -489,6 +588,21 @@ fn web_keep_capture(app:AppState&,images:desktop::Images&,i:i64,result:WebRespon
     app.web_tabs[i].design.frames[k].rgba=design_pixels.alloc_copy(rgba);
     app.web_tabs[i].design.request=0;
     true
+}
+
+// Probe payloads can be larger than URLs. Reject oversize JSON instead
+// of parsing a truncated UTF-8 string, and never retain the NSString.
+fn web_js_string(ns:u64) -> u8[>..] {
+    var bytes:u8[>..]=[];
+    let ptr=macos::get(ns,"UTF8String");
+    if ptr==0 { return bytes; }
+    for i in 0..WEB_PROBE_MAX+1 {
+        let c=ffi::load_u8(ptr+(i as u64));
+        if c==0 { if !kgpui::valid_utf8(bytes) { bytes.clear(); } return bytes; }
+        bytes.push(c);
+    }
+    bytes.clear();
+    bytes
 }
 
 fn web_drain(app:AppState&, images:desktop::Images&) -> bool {
@@ -510,16 +624,20 @@ fn web_drain(app:AppState&, images:desktop::Images&) -> bool {
             app.web_dirty=true;
             changed=true;
         }
+        let console=i>=0 && result.serial>0 && result.serial==app.web_tabs[i].probe.console_serial;
+        if console { app.web_tabs[i].probe.console_serial=0; }
         if result.js_str != 0 {
-            let js_bytes = web_string(result.js_str);
+            let js_bytes = web_js_string(result.js_str);
             let _ = macos::get(result.js_str, "release");
             if i >= 0 && js_bytes.len > 1 &&
-               (result.serial == app.web_tabs[i].probe.diag_serial || result.serial == app.web_tabs[i].probe.dom_serial) {
-                if web_probe_apply_json(app, i, js_bytes, app.motion.now_ms) { changed = true; }
+               (console || result.serial == app.web_tabs[i].probe.diag_serial || result.serial == app.web_tabs[i].probe.dom_serial) {
+                if web_probe_apply_json(app, i, js_bytes, app.motion.now_ms, console) { changed = true; }
             }
         }
+        let captured=i>=0 && result.serial>0 && result.serial==app.web_tabs[i].shot_serial;
+        if captured { app.web_tabs[i].shot_serial=0; }
         if result.image==0 { continue; }
-        if i>=0 && result.serial==app.web_tabs[i].shot_serial {
+        if captured {
             var rgba:u8[>..<]=[];
             let w,h,ok=web_pixels(result.image,rgba);
             let asset=kgpui::Asset {key:WEB_NODE+result.id,version:result.serial,width:w,height:h};
@@ -546,7 +664,7 @@ fn web_responder(app:AppState&, menu:macos::MenuHost&, now:i64) -> bool {
     let pool=macos::pool_push(macos::system.push);
     defer macos::pool_pop(macos::system.pop,pool);
     var focused:i64 = -1;
-    if !web_blocked(app) {
+    if !web_blocked(app) && !web_divider_drag(app) {
         for page in app.web_tabs {
             if page.visible && web_has_focus(page.view,win) { focused=page.tab; break; }
         }

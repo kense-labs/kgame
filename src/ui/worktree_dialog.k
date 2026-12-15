@@ -56,20 +56,22 @@ fn tree_picker_page(ui:kgpui::Elements&,card:i64,app:AppState&,th:Theme) {
     let end=min(start+cap,app.pick_rows.len);
     // Keep the search field fixed during filtering without reserving eight
     // rows for a repository that only has a couple of branches.
-    let possible=if mode==TreeChoice.Project { app.projects.len } else if mode==TreeChoice.Agent { 8 }
+    let possible=if mode==TreeChoice.Project { app.projects.len } else if mode==TreeChoice.Agent { app.tree_agent_count }
         else { app.create_ref_list.len+(if mode==TreeChoice.Base { 1 } else { 0 }) };
-    let slots=clamp(max(possible,app.pick_rows.len),2,cap);
+    let slots=clamp(max(possible,app.pick_rows.len),if mode==TreeChoice.Agent { 1 } else { 2 },cap);
     let _=ui.container(card,kgpui::div(TREE_CHOICE_NODE).flex_col().w_full().min_w(0).h(44*slots)) { u,rows =>
         if end==0 {
             let _=u.container(rows,kgpui::div(uid()).w_full().flex_1().items_center().justify_center()) { v,empty =>
-                let _=el_nowrap(v,empty,tr(zh,"没有匹配结果","No matches"),FS_SMALL,th.ink_muted);
+                let message=if mode==TreeChoice.Agent && possible==0 { tr(zh,"暂无已配置的模型","No configured models") }
+                    else { tr(zh,"没有匹配结果","No matches") };
+                let _=el_nowrap(v,empty,message,FS_SMALL,th.ink_muted);
             };
         }
         for i in start..end {
             let r=app.pick_rows[i];
             let label=picker_text(app,r.label);
             let note=picker_text(app,r.detail);
-            let current=if mode==TreeChoice.Agent { r.action==app.create_backend_id }
+            let current=if mode==TreeChoice.Agent { r.action==app.create_backend_id && model_configured(app,r.action) }
                 else if mode==TreeChoice.Project { r.action==app.create_project_idx }
                 else if mode==TreeChoice.Branch { str_eq(trim_slice(ed_create_name.text),label) }
                 else if r.action<0 { if r.action== -1 { app.create_base.len==0 } else { str_eq(app.create_base,label) } }
@@ -77,15 +79,17 @@ fn tree_picker_page(ui:kgpui::Elements&,card:i64,app:AppState&,th:Theme) {
                     let sp=app.create_ref_list[r.action];
                     str_eq(app.create_refs[sp.start..sp.start+sp.len],app.create_base)
                 };
-            let ax=if mode==TreeChoice.Agent { "Agent: " } else if mode==TreeChoice.Project { "Repository: " }
-                else if mode==TreeChoice.Branch { "Existing branch: " } else { "Start from: " };
+            let ax=if mode==TreeChoice.Agent { str("Agent: ",note) } else if mode==TreeChoice.Project { str("Repository: ",label) }
+                else if mode==TreeChoice.Branch { str("Existing branch: ",label) } else { str("Start from: ",label) };
             let sel=i==app.palette_selected;
-            let _=u.container(rows,kgpui::div(uid()).flex_row().items_center().w_full().min_w(0).h(44).gap(10).px(10).rounded(8)
-                .bg(if sel { th.bg_active } else { rgba(0,0,0,0) }).hover(if sel { th.bg_active_hover } else { th.bg_hover }).pressed(th.bg_active)
-                .accessible(kgpui::Role.MenuItem).aria_selected(current).on_click(TREE_ROW+i-start),str(ax,label)) { v,line =>
+            let act=tree_item_action(app,i);
+            let item=u.container(rows,kgpui::div(TREE_ITEM_NODE+act).flex_row().items_center().w_full().min_w(0).h(44).gap(10).px(10).rounded(8)
+                .bg(if sel { th.bg_active } else { rgba(0,0,0,0) }).pressed(th.bg_active)
+                .accessible(kgpui::Role.MenuItem).aria_selected(current).on_click(act),ax) { v,line =>
                 let _=el_icon(v,line,r.icon,16,th.ink_secondary);
                 choice_text(v,line,th,label,note,current);
             };
+            if item>=0 && mode==TreeChoice.Agent { let _=u.aria_description(item,label); }
         }
     };
     let _=ui.container(card,kgpui::div(uid()).flex_row().w_full().items_center().gap(5).border_t_1().border_color(th.border_subtle).pt(8).h(38)) { u,row =>
@@ -101,7 +105,7 @@ fn tree_picker_page(ui:kgpui::Elements&,card:i64,app:AppState&,th:Theme) {
             let _=el_icon_btn(u,row,ICON_ARROW_UP,th,if start>0 { TREE_PREV } else { 0 },false,24,13,"Previous worktree choices");
             let _=el_nowrap(u,row,str(1+start/cap," / ",(app.pick_rows.len+cap-1)/cap),FS_SM,th.ink_secondary);
             let _=el_icon_btn(u,row,ICON_ARROW_DOWN,th,if end<app.pick_rows.len { TREE_NEXT } else { 0 },false,24,13,"Next worktree choices");
-        } else { let _=el_nowrap(u,row,tr(zh,"↑ ↓ 选择    ↵ 确认","↑ ↓ Navigate    ↵ Select"),FS_SM,th.ink_muted); }
+        } else if end>0 { let _=el_nowrap(u,row,tr(zh,"↑ ↓ 选择    ↵ 确认","↑ ↓ Navigate    ↵ Select"),FS_SM,th.ink_muted); }
     };
 }
 
@@ -184,7 +188,8 @@ fn tree_create_page(ui:kgpui::Elements&,card:i64,app:AppState&,th:Theme) {
             tree_selector(u,group,th,tr(zh,"分支起点","Branch from"),base,ICON_BRANCH,TREE_BASE,"Branch from");
         }
         let _=u.child(group,kgpui::div(uid()).w_full().h(1).bg(th.border_subtle));
-        tree_selector(u,group,th,tr(zh,"智能体","Agent"),str(backend_name(cb),"  ·  ",configured_model(app,cb)),provider_icon(backend_to_provider(cb)),ACT_CREATE_CYCLE_AGENT,"Select Agent");
+        let icon=if model_configured(app,cb) { provider_icon(backend_to_provider(cb)) } else { ICON_SPARKLES };
+        tree_selector(u,group,th,tr(zh,"智能体","Agent"),tree_agent_label(app),icon,ACT_CREATE_CYCLE_AGENT,"Select Agent");
     };
     let t=app.motion.cur_tree_prompt;
     let _=ui.container(card,kgpui::div(uid()).flex_col().w_full().min_w(0).overflow_hidden().h(28+64*t)) { u,col =>
@@ -192,7 +197,10 @@ fn tree_create_page(ui:kgpui::Elements&,card:i64,app:AppState&,th:Theme) {
             .hover(th.bg_hover).pressed(th.bg_active).on_click(ACT_CREATE_TOGGLE_ADV),"Toggle Advanced") { v,row =>
             let _=el_icon(v,row,if app.create_advanced_open { ICON_CHEVRON_DOWN } else { ICON_CHEVRON_RIGHT },13,th.ink_muted);
             let _=el_label_grow(v,row,tr(zh,"初始消息","Initial message"),FS_SMALL,th.ink_secondary,500);
-            let _=el_nowrap(v,row,if app.create_advanced_open { tr(zh,"创建后自动发送","Send after creation") } else { tr(zh,"可选","Optional") },FS_SM,th.ink_muted);
+            let prompt_hint=if app.create_advanced_open { tr(zh,"创建后自动发送","Send after creation") }
+                else if trim_slice(ed_create_prompt.text).len>0 { tr(zh,"创建后保留为草稿","Keep as draft after creation") }
+                else { tr(zh,"可选","Optional") };
+            let _=el_nowrap(v,row,prompt_hint,FS_SM,th.ink_muted);
         };
         if app.create_advanced_open || t>0.02 {
             var field_wrap=kgpui::div(uid()).w_full().pt(5).flex_shrink_0().opacity(t);
@@ -243,6 +251,7 @@ fn build_create_worktree_modal(ui:kgpui::Elements&,parent:i64,app:AppState&,th:T
     else if app.create_modal_open { app.last_removing=false; }
     let p=app.motion.cur_create_modal;
     if p<0.03 { return; }
+    if app.project_draft.active && !live_removing && !app.last_removing { build_project_dialog(ui,parent,app,th); return; }
     let removing=if open { live_removing } else { app.last_removing };
     let chooser=tree_choice_open(app);
     if !open && chooser && shared_search_busy(app) { return; }

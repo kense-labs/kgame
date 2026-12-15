@@ -6,6 +6,7 @@ import std;
 import math;
 import kgpui;
 import ffi;
+import src.kar.provider_login;
 
 // Real Pure-K Multi-Provider Streaming AI & Agentic Tool Engine:
 // - Direct HTTPS/SSE streaming via macOS `/usr/bin/curl -sS -N --no-buffer -K <cfg>` (keys never in argv!)
@@ -52,6 +53,8 @@ struct LiveAiStream {
     think_id: i64 = -1,
     kar_turn: i64 = 0,
     started_ms: i64 = 0,
+    reasoning_since_ms:i64= -1,
+    reasoning_ms:i64=0,
     out_eof: bool = false,
     err_eof: bool = false,
     failed: bool = false,
@@ -170,12 +173,15 @@ fn probe_ollama_models(base_url: const u8[:], out_first_model: u8[>..]&) -> bool
 }
 
 fn detect_real_providers(app: AppState&) {
+    // A running status probe belongs to the executable that was discovered
+    // before this scan. Never apply its result to another runtime.
+    if provider_login_busy() { provider_login_stop(); }
     app.runtimes.clear();
 
     var claude_bin: u8[>..] = [];
-    let has_claude = find_tool_in_path("claude", claude_bin);
+    let has_claude = provider_cli_find(6, claude_bin);
     var codex_bin: u8[>..] = [];
-    let has_codex = find_tool_in_path("codex", codex_bin);
+    let has_codex = provider_cli_find(7, codex_bin);
 
     var ollama_model: u8[>..] = [];
     let ollama_ok = probe_ollama_models(app.txt(app.provider_cfg.ollama_url), ollama_model);
@@ -221,11 +227,13 @@ fn detect_real_providers(app: AppState&) {
         backend_id: 6, name: app.put_txt("Claude Code CLI"),
         detail: app.put_txt(if has_claude { claude_bin } else { "Not installed in PATH" }),
         available: has_claude, bin_path: app.put_txt(claude_bin),
+        cli_status: if has_claude { CliStatus.Pending } else { CliStatus.None },
     });
     app.runtimes.push(DetectedRuntime {
         backend_id: 7, name: app.put_txt("Codex CLI"),
         detail: app.put_txt(if has_codex { codex_bin } else { "Not installed in PATH" }),
         available: has_codex, bin_path: app.put_txt(codex_bin),
+        cli_status: if has_codex { CliStatus.Pending } else { CliStatus.None },
     });
 
     // Only pick a first-run default before the user has made a choice.
@@ -617,8 +625,30 @@ fn cleanup_stream(app: AppState&, job: LiveAiStream) {
     stream_bytes.free_slice(job.thinking.data);
 }
 
+// Only the interval between observed reasoning and the next answer/tool
+// delta is measurable. Batched events and interrupted phases have no clock.
+fn stream_reasoning_end(job:LiveAiStream&,now_ms:i64) {
+    if job.reasoning_since_ms<0 { return; }
+    let delta=now_ms-job.reasoning_since_ms;
+    if delta<=0 || job.reasoning_ms<0 { job.reasoning_ms= -1; }
+    else { job.reasoning_ms+=delta; }
+    job.reasoning_since_ms= -1;
+}
+fn store_stream_reasoning(app:AppState&,job:LiveAiStream) {
+    if job.think_id<0 || job.thinking.len==0 { return; }
+    for i in app.messages.len {
+        let m=app.messages[i];
+        if m.id!=job.think_id || m.session_id!=job.session_id || m.kind!=MsgKind.ReasoningFold { continue; }
+        app.messages[i].body=app.put_txt(job.thinking.data[..job.thinking.len]);
+        app.messages[i].reasoning_ms=if job.reasoning_since_ms<0 && job.reasoning_ms>0 { job.reasoning_ms } else { -1 };
+        break;
+    }
+}
+
 fn finish_stream(app: AppState&, index: i64, now_ms: i64, stopped: bool, exit_code: i64) {
     let job = app.streams[index];
+    // Tool continuations also retire the stream buffers before returning.
+    store_stream_reasoning(app,job);
     let elapsed = max(1,(now_ms-job.started_ms)/1000);
     let answer = str(job.answer.data[..job.answer.len]);
     let sidx = find_session_idx(app, job.session_id);
@@ -724,10 +754,6 @@ fn finish_stream(app: AppState&, index: i64, now_ms: i64, stopped: bool, exit_co
     }
     // Other sessions can prune their history while this process is running.
     for i in app.messages.len {
-        if app.messages[i].id == job.think_id {
-            app.messages[i].title = app.put_txt(str("Thought for ",elapsed,"s"));
-            app.messages[i].body = app.put_txt(job.thinking.data[..job.thinking.len]);
-        }
         if app.messages[i].session_id == job.session_id && app.messages[i].kar_turn == job.kar_turn &&
            app.messages[i].kind == MsgKind.UserPrompt && (stopped || failed) { app.messages[i].timestamp = app.put_txt("error"); }
         if app.messages[i].id != job.msg_id { continue; }
@@ -746,6 +772,7 @@ fn finish_stream(app: AppState&, index: i64, now_ms: i64, stopped: bool, exit_co
             app.messages[i].body = if detail.len > 0 { app.put_txt(str("Provider error: ",detail)) }
                 else { app.put_txt(str("Provider exited with code ",exit_code," and returned no text.")) };
         }
+        if !stopped && !failed && answer.len>0 { app.messages[i].sent_at_s=time_ns()/1000000000; }
         app.messages[i].timestamp = if stopped { app.put_txt("stopped") } else if failed { app.put_txt("error") } else { app.put_txt(str(elapsed,"s")) };
     }
     if !saved { show_toast(app,tr(app.zh_locale,"会话记录未写入磁盘","Could not save this turn to disk"),true,now_ms); }
@@ -1708,7 +1735,7 @@ fn launch_agent_continuation_step(app: AppState&, loop_idx: i64, now_ms: i64) ->
     true
 }
 
-fn process_stream_lines(app: AppState&, job: LiveAiStream&, chunk: const u8[:]) -> bool {
+fn process_stream_lines(app: AppState&, job: LiveAiStream&, chunk: const u8[:],now_ms:i64) -> bool {
     var updated = false;
     var start = 0;
     for i in chunk.len {
@@ -1719,10 +1746,10 @@ fn process_stream_lines(app: AppState&, job: LiveAiStream&, chunk: const u8[:]) 
         var thread: u8[>..] = []; var error_text: u8[>..] = [];
         let line_slice = job.line_buf.data[..job.line_buf.len];
         let _ = parse_sse_usage(job.backend, line_slice, job.in_tokens, job.out_tokens);
-        if job.backend < 6 { let _ = parse_sse_tool_calls(job.backend, job.session_id, line_slice); }
+        let tool=job.backend<6 && parse_sse_tool_calls(job.backend,job.session_id,line_slice);
         let parsed = parse_sse_line_delta(job.backend, line_slice, text, thought, thread, error_text);
         job.line_buf.len = 0;
-        if !parsed { continue; }
+        if !parsed && !tool { continue; }
         if thread.len > 0 {
             job.thread_id = app.put_txt(thread);
             let si = find_session_idx(app,job.session_id);
@@ -1733,17 +1760,21 @@ fn process_stream_lines(app: AppState&, job: LiveAiStream&, chunk: const u8[:]) 
             if job.err_buf.len < 8192 { stream_append(job.err_buf,error_text); }
         }
         if thought.len > 0 {
+            if job.reasoning_since_ms<0 { job.reasoning_since_ms=now_ms; }
             stream_append(job.thinking,thought);
             if job.think_id < 0 {
                 job.think_id = alloc_id(app);
                 app.messages.push(ChatMsg {
                     id: job.think_id, session_id: job.session_id, kar_turn: job.kar_turn,
                     kind: MsgKind.ReasoningFold, provider: backend_to_provider(job.backend),
-                    title: app.put_txt("Thinking..."), meta: app.put_txt("reasoning"),
                     timestamp: app.put_txt("now"), expanded: false, ..
                 });
             }
             updated = true;
+        }
+        if (text.len>0 || tool) && job.reasoning_since_ms>=0 {
+            stream_reasoning_end(job,now_ms);
+            updated=true;
         }
         if text.len > 0 && !(job.backend >= 6 && str_eq(job.answer.data[..job.answer.len],text)) {
             stream_append(job.answer,text);
@@ -1766,7 +1797,7 @@ fn poll_ai_stream(app: AppState&, now_ms: i64) -> bool {
         var dirty = false;
         if st > 0 && (st & 1) != 0 && !job.out_eof {
             var chunk: u8[>..] = [];
-            if proc_read_out(job.proc_id,chunk,16384) > 0 { dirty = process_stream_lines(app,job,chunk); }
+            if proc_read_out(job.proc_id,chunk,16384) > 0 { dirty = process_stream_lines(app,job,chunk,now_ms); }
             else { job.out_eof = true; }
         }
         if st > 0 && (st & 2) != 0 && !job.err_eof {
@@ -1776,7 +1807,7 @@ fn poll_ai_stream(app: AppState&, now_ms: i64) -> bool {
         }
         let done = job.out_eof && job.err_eof;
         if done || st < 0 || now_ms-job.started_ms > 180000 {
-            if job.line_buf.len > 0 { let _ = process_stream_lines(app,job,"\n"); }
+            if job.line_buf.len > 0 { let _ = process_stream_lines(app,job,"\n",now_ms); }
             if !done { let _ = proc_kill(job.proc_id,9); job.failed = true; }
             let code = proc_wait(job.proc_id);
             proc_close(job.proc_id);

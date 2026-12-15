@@ -7,7 +7,9 @@ import math;
 let SLASH_MENU: i64 = 9858;
 let ACT_SLASH_ITEM: i64 = 4720;
 let SLASH_ROW: i64 = 85500000;
-let SLASH_TOTAL: i64 = 19;
+let SLASH_TOTAL: i64 = 21;
+let SLASH_LINE:f32=32;
+let SLASH_INSET:f32=4;
 
 struct SlashMenu {
     open: bool = false,
@@ -45,6 +47,8 @@ fn slash_cmd_name(slot: i64) -> const u8[:] {
     if slot == 15 { return "/skills"; }
     if slot == 16 { return "/mcp"; }
     if slot == 17 { return "/search-chats"; }
+    if slot == 19 { return "/add-plugin"; }
+    if slot == 20 { return "/automate"; }
     "/web-errors"
 }
 
@@ -67,7 +71,15 @@ fn slash_cmd_desc(slot: i64, zh: bool) -> const u8[:] {
     if slot == 15 { return tr(zh, "列出项目与全局发现的 SKILL.md 技能包", "List discovered project and global SKILL.md skills"); }
     if slot == 16 { return tr(zh, "检查并刷新本地 stdio/HTTP MCP 工具服务器", "Inspect and refresh configured stdio/HTTP MCP servers"); }
     if slot == 17 { return tr(zh, "跨项目全文搜索本地 Kar 对话历史", "Full-text search across all local Kar chat transcripts"); }
+    if slot==19 { return tr(zh,"浏览插件和智能体技能","Browse plugins and agent skills"); }
+    if slot==20 { return tr(zh,"根据触发器或计划运行智能体。","Run an agent on a trigger or schedule."); }
     tr(zh, "采集内置浏览器 Console 报错、失败请求与 DOM 快照", "Collect browser console errors, failed network, and DOM")
+}
+
+fn slash_title(slot:i64) -> const u8[:] {
+    let labels=["Plan","Multitask","Code Review","Diff","Check","Test","Shell","Read","Grep","Git",
+        "Help","Goal","Compact","Fork","Merge","Skills","MCP","Search Chats","Web Errors","Add Plugin","Automate"];
+    labels[slot]
 }
 
 fn slash_cmd_arg_hint(slot: i64, zh: bool) -> const u8[:] {
@@ -127,8 +139,16 @@ fn slash_filter() {
         "goal objective budget 目标 预算", "compact summarize 压缩 上下文",
         "fork branch worktree 分叉 回合", "merge squash cherry-pick 合并 工作树",
         "skills skill.md 技能包", "mcp server tools 工具服务器",
-        "search chats history transcript 搜索 历史对话", "web errors console dom network 浏览器 报错"
+        "search chats history transcript 搜索 历史对话", "web errors console dom network 浏览器 报错",
+        "add plugin 插件 市场 自定义","automations 自动化 定时任务"
     ];
+    if q.len==0 {
+        // Promote the goal and plugin actions, then show the other available
+        // commands by display name. IDs remain stable across searches.
+        let order=[11,19,20,4,2,12,3,13,9,8,10,16,14,1,0,7,17,6,15,5,18];
+        for slot in order { slash_menu.rows[slash_menu.count]=slot; slash_menu.count++; }
+        return;
+    }
     for slot in 0..SLASH_TOTAL {
         let cmd = slash_cmd_name(slot)[1..];
         if q.len > 0 && !str_starts_with(cmd, q) { continue; }
@@ -153,7 +173,7 @@ fn slash_bounds(app: AppState&) -> kgpui::Rect {
     let a = slash_menu.anchor;
     let above = max(0.0, a.y - 16.0);
     let below = max(0.0, app.viewport_h - a.y - a.h - 16.0);
-    let desired: f32 = min(316.0, 34.0 + 36.0 * max(1, slash_menu.count));
+    let desired: f32 = min(320.0, 2*SLASH_INSET + SLASH_LINE * max(1, slash_menu.count));
     let up = if slash_menu.above { above >= desired || above >= below } else { below < desired && above > below };
     let h = min(desired, if up { above } else { below });
     let w = min(a.w, max(0.0, app.viewport_w - 16.0));
@@ -162,11 +182,11 @@ fn slash_bounds(app: AppState&) -> kgpui::Rect {
 }
 
 fn slash_reveal(h: f32) {
-    let list_h = max(0.0, h - 34.0);
-    let y: f32 = slash_menu.cursor * 36.0;
-    let first = max(0.0, y + 36.0 - list_h);
+    let list_h = max(0.0, h - 2*SLASH_INSET);
+    let y: f32 = slash_menu.cursor * SLASH_LINE;
+    let first = max(0.0, y + SLASH_LINE - list_h);
     slash_menu.scroll = clamp(slash_menu.scroll, min(y, first), y);
-    slash_menu.scroll = min(slash_menu.scroll, max(0.0, slash_menu.count * 36.0 - list_h));
+    slash_menu.scroll = min(slash_menu.scroll, max(0.0, slash_menu.count * SLASH_LINE - list_h));
 }
 
 fn slash_sync(app: AppState&, now: i64) -> bool {
@@ -199,6 +219,7 @@ fn slash_show(app: AppState&, now: i64) -> bool {
     slash_menu.revision = ed_composer.revision;
     slash_menu.caret = ed_composer.selection.cursor;
     slash_menu.scroll = 0;
+    slash_menu.count = 0;
     slash_filter();
     let _ = menu_step(slash_menu.motion, true, now, app.reduced_motion);
     true
@@ -219,6 +240,11 @@ fn slash_choose_dispatch(app: AppState&, row: i64, autocomplete_only: bool, now:
     if !slash_valid(app) { slash_close(app, now); return -1; }
     let slot = slash_menu.rows[row];
     let cmd = slash_cmd_name(slot);
+    if slot==19 || slot==20 {
+        editor_set(ED_COMPOSER,"");
+        slash_close(app,now);
+        return if slot==19 { ACT_NAV_CUSTOMIZE } else { ACT_NAV_AUTOMATIONS };
+    }
     if slash_needs_arg(slot) || autocomplete_only {
         let replacement: u8[>..] = if slash_needs_arg(slot) { str(cmd, " ") } else { str(cmd) };
         editor_set(ED_COMPOSER, replacement);
@@ -262,7 +288,7 @@ fn slash_dispatch(app: AppState&, act: i64, now: i64) -> i64 {
 fn slash_hit(tree: kgpui::Tree&, x: f32, y: f32) -> i64 {
     if !hit_element_bounds(tree, SLASH_MENU, x, y) { return -1; }
     let clip = element_rect(tree, SLASH_MENU);
-    if y < clip.y + 30.0 || y >= clip.y + clip.h - 4.0 { return -1; }
+    if y < clip.y + SLASH_INSET || y >= clip.y + clip.h - 4.0 { return -1; }
     for i in 0..slash_menu.count {
         if hit_element_bounds(tree, SLASH_ROW + slash_menu.rows[i], x, y) { return i; }
     }
@@ -299,9 +325,14 @@ fn slash_events(app: AppState&, tree: kgpui::Tree&, events: const gfx::Event[:],
             continue;
         }
         if e.kind == gfx::EVENT_MOUSE_WHEEL && e.y != 0 {
-            let list_h = max(0.0, slash_bounds(app).h - 34.0);
-            let limit = max(0.0, slash_menu.count * 36.0 - list_h);
-            slash_menu.scroll = clamp(slash_menu.scroll - 36.0 * e.y, 0.0, limit);
+            let list_h = max(0.0, slash_bounds(app).h - 2*SLASH_INSET);
+            let limit = max(0.0, slash_menu.count * SLASH_LINE - list_h);
+            slash_menu.scroll = clamp(slash_menu.scroll - SLASH_LINE * e.y, 0.0, limit);
+            if slash_menu.count>0 {
+                let first=(slash_menu.scroll/SLASH_LINE) as! i64;
+                let last=min(slash_menu.count-1,((slash_menu.scroll+list_h)/SLASH_LINE) as! i64-1);
+                slash_menu.cursor=clamp(slash_menu.cursor,first,max(first,last));
+            }
             continue;
         }
         if e.kind == gfx::EVENT_KEY && e.down && !ed_composer.composing {
@@ -339,57 +370,41 @@ fn build_slash_menu(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme
     if b.w < 120.0 || b.h < 40.0 { return; }
     let p = slash_menu.motion.value;
     let zh = app.zh_locale;
-    let amber = if th.dark { c_rgb(0xf69f16) } else { c_rgb(0xa75e00) };
-    let amber_bg = if th.dark { c_rgba(0xf69f16, 0.16) } else { c_rgba(0xa75e00, 0.12) };
-    let focus = if th.dark { c_rgba(0xf5f5f5, 0.08) } else { th.bg_hover };
+    let focus = if th.dark { c_rgb(0x303030) } else { th.bg_hover };
     var menu = kgpui::div(SLASH_MENU).absolute().left(b.x).top(b.y).w(b.w).h(b.h)
-        .flex_col().rounded(12).bg(th.popover).border_1().border_color(th.border)
+        .flex_col().rounded(12).bg(th.popover).border_1().border_color(if th.dark { c_rgb(0x393939) } else { th.border })
         .opacity(p).centered_scale(if app.reduced_motion { 1.0 } else { 0.98 + 0.02 * p })
-        .shadow_lg().track_pointer().accessible(kgpui::Role.ListBox);
+        .track_pointer().accessible(kgpui::Role.ListBox);
     menu.paint_only = !slash_menu.open;
     let _ = ui.container(parent, menu, "Skills & Commands") { u, box =>
-        let _ = u.container(box, kgpui::div(uid()).flex_row().items_center().justify_between().w_full().h(28).px(12)
-            .border_b_1().border_color(th.border_subtle).flex_shrink_0()) { v, hdr =>
-            let _ = el_nowrap(v, hdr, tr(zh, "技能与斜杠命令", "Skills & slash commands"), 12, th.ink_muted, 500);
-            if b.w >= 320.0 {
-                let _ = el_nowrap(v, hdr, tr(zh, "Tab 补全 · ↵ 执行", "Tab complete · ↵ Run"), 11, th.ink_faint, 400);
-            }
-        };
-        let list_w = b.w - 8.0;
-        let list_h = max(12.0, b.h - 32.0);
-        let _ = u.container(box, kgpui::div(uid()).relative().w(list_w).h(list_h).mx(4).mt(2).overflow_hidden()) { v, list =>
+        picker_shadow(u,box,th);
+        let list_w = b.w - 16.0;
+        let list_h = max(12.0, b.h - 2*SLASH_INSET);
+        slash_menu.scroll=clamp(slash_menu.scroll,0.0,max(0.0,slash_menu.count*SLASH_LINE-list_h));
+        let _ = u.container(box, kgpui::div(uid()).absolute().left(SLASH_INSET).top(SLASH_INSET).w(list_w).h(list_h).overflow_hidden()) { v, list =>
             if slash_menu.count == 0 {
-                let _ = v.container(list, kgpui::div(uid()).flex_row().items_center().w_full().h(34).px(8)) { a, line =>
+                let _ = v.container(list, kgpui::div(uid()).flex_row().items_center().w_full().h(SLASH_LINE).px(8)) { a, line =>
                     let _ = el_label_grow(a, line, tr(zh, "没有匹配的技能或命令", "No matching skills or commands"), 13, th.ink_muted);
                 };
             } else {
                 for i in 0..slash_menu.count {
-                    let y: f32 = i * 36.0 - slash_menu.scroll;
-                    if y + 36.0 <= 0 || y >= list_h { continue; }
+                    let y: f32 = i * SLASH_LINE - slash_menu.scroll;
+                    if y + SLASH_LINE <= 0 || y >= list_h { continue; }
                     let slot = slash_menu.rows[i];
                     let sel = i == slash_menu.cursor;
                     let cmd = slash_cmd_name(slot);
                     let desc = slash_cmd_desc(slot, zh);
-                    let arg = slash_cmd_arg_hint(slot, zh);
-                    var row_el = kgpui::div(SLASH_ROW + slot).absolute().left(0).top(y).w(list_w).h(34)
-                        .flex_row().items_center().min_w(0).gap(9).px(8).rounded(7)
-                        .bg(if sel { focus } else { rgba(0, 0, 0, 0) }).hover(focus).pressed(th.bg_active)
+                    var row_el = kgpui::div(SLASH_ROW + slot).absolute().left(0).top(y).w(list_w).h(SLASH_LINE)
+                        .flex_row().items_center().min_w(0).gap(8).px(8).rounded(6).overflow_hidden()
+                        .bg(if sel { focus } else { rgba(0, 0, 0, 0) }).pressed(th.bg_active)
                         .accessible(kgpui::Role.ListBoxOption).aria_selected(sel)
                         .aria_position_in_set(i + 1).aria_size_of_set(slash_menu.count);
                     if slash_menu.open { row_el = row_el.on_click(ACT_SLASH_ITEM + slot, false); }
                     let _ = v.container(list, row_el, str("Skill: ", cmd)) { a, row =>
-                        let _ = a.container(row, kgpui::div(uid()).w(20).h(20).rounded(5).bg(amber_bg)
-                            .flex_row().items_center().justify_center().flex_shrink_0()) { c, badge =>
-                            let _ = el_nowrap(c, badge, "/", 12, amber, 700);
-                        };
-                        let _ = el_nowrap(a, row, cmd[1..], 13, th.ink_primary, 600);
-                        if arg.len > 0 && b.w >= 300.0 {
-                            let _ = el_nowrap(a, row, arg, 12, amber, 500);
-                        }
-                        let _ = el_label_grow(a, row, desc, 13, th.ink_muted, 400);
-                        if sel && b.w >= 340.0 {
-                            let _ = el_kbd(a, row, if slash_needs_arg(slot) { "Tab" } else { "↵" }, th);
-                        }
+                        let _=el_icon(a,row,if slot==19 { ICON_PLUG } else { ICON_MODEL_CUBE },12,
+                            if slot==19 { th.ink_muted } else { th.ink_primary });
+                        let _=el_nowrap(a,row,slash_title(slot),14,th.ink_primary,418);
+                        let _=el_label_grow(a,row,desc,14,th.ink_muted,400);
                     };
                 }
             }

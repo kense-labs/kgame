@@ -286,6 +286,84 @@ fn check_type_and_omnibox(host:desktop::Host&,book:kwrok::FontBook&) {
     kwrok::out_line("PASS mixed weights, 3-tab palette bounds, horizontal scroll, escape and Cmd+Option+B Apps toggle");
 }
 
+fn check_worktree_agents(host:desktop::Host&,book:kwrok::FontBook&,state:kwrok::AppState&,tree:kgpui::Tree&,elements:kgpui::Elements&) {
+    let bounds=kgpui::Rect {0,0,state.viewport_w,state.viewport_h};
+    let fonts=kwrok::ui_fonts(book);
+    let down=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Down") as i32,down:true, ..};
+    let enter=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Return") as i32,down:true, ..};
+    assert_true(kwrok::tree_agent_label(state)=="选择智能体","unconfigured default shown as an agent");
+    let _=kwrok::handle_action(state,kwrok::ACT_CREATE_CYCLE_AGENT,1650);
+    let openai=state.tree_agent_base+1;
+    let codex=state.tree_agent_base+7;
+    assert_true(state.pick_rows.len==2 && state.pick_rows[0].action==1 && state.pick_rows[1].action==7 &&
+        kwrok::picker_text(state,state.pick_rows[0].label)=="GPT-4.1" &&
+        kwrok::picker_text(state,state.pick_rows[1].label)=="GPT-5.2 Codex","agent filter or display names");
+    let _=kwrok::step_motion(state.motion,kwrok::build_motion_targets(state,1651),1651);
+    assert_true(elements.render_elements(tree,host.state,bounds) { u =>
+        kwrok::build_root_ui(u,state);
+        let _=u.measure_fonts(fonts.faces,fonts.default_size,fonts.scale);
+    },"agent picker layout");
+    var highlights=0;
+    for rec in elements.records {
+        let el=rec.element;
+        if el.action!=openai && el.action!=codex { continue; }
+        assert_true(el.aria.selected==0 && !el.has_hover,"unconfigured agent checked or two highlight sources");
+        if el.background.first.alpha>0 { highlights++; }
+    }
+    let second=kwrok::element_rect(tree,kwrok::TREE_ITEM_NODE+codex);
+    assert_true(highlights==1 && second.h>40 && kwrok::element_rect(tree,kwrok::TREE_CHOICE_NODE).h<=89,"oversized agent picker");
+    let move=gfx::Event {kind:gfx::EVENT_MOUSE_MOTION,x:second.x+8,y:second.y+12, ..};
+    let _=kwrok::tree_dialog_events(state,tree,[move],1652);
+    assert_true(state.palette_selected==1,"pointer did not move the agent highlight");
+    let _=kwrok::tree_dialog_events(state,tree,[down,move],1653);
+    assert_true(state.palette_selected==0,"stationary pointer overrode keyboard navigation");
+    for i in 0..3 {
+        let q=if i==0 { "gpt-5.2-codex" } else if i==1 { "GPT-5.2 Codex" } else { "Codex CLI" };
+        kwrok::editor_set(kwrok::ED_SEARCH,q);
+        kwrok::tree_refresh_rows(state);
+        assert_true(state.pick_rows.len==1 && state.pick_rows[0].action==7 &&
+            !kwrok::ui_action(state,state.tree_agent_base+1,1654) && !kwrok::ui_action(state,codex,1654),
+            "agent ID, label, provider search or stale click");
+    }
+    state.provider_cfg.models[7]=kwrok::arena_empty();
+    assert_true(!kwrok::ui_action(state,state.tree_agent_base+7,1655) && kwrok::tree_choice_open(state),"stale unconfigured agent click");
+    state.runtimes[1].available=false;
+    let _=kwrok::handle_action(state,kwrok::TREE_CLEAR,1656);
+    assert_true(state.pick_rows.len==0 && !kwrok::tree_choose(state,0),"detected CLI without a model offered");
+    assert_true(elements.render_elements(tree,host.state,bounds) { u =>
+        kwrok::build_root_ui(u,state);
+        let _=u.measure_fonts(fonts.faces,fonts.default_size,fonts.scale);
+    },"empty agent picker layout");
+    var settings=false;
+    for rec in elements.records { if rec.element.action==kwrok::TREE_SETTINGS { settings=true; } }
+    assert_true(settings && kwrok::element_rect(tree,kwrok::TREE_CHOICE_NODE).h<=45,"empty picker lost settings or kept blank rows");
+    let _=kwrok::handle_action(state,kwrok::TREE_BACK,1657);
+    state.projects[0].is_git=true;
+    var branch:u8[>..]=[];
+    var path:u8[>..]=[];
+    assert_true(kwrok::tree_preview(state,branch,path).len==0,"local creation required a model");
+    kwrok::editor_set(kwrok::ED_CREATE_PROMPT,"Keep my initial message");
+    branch.clear(); path.clear();
+    assert_true(kwrok::str_contains_ci(kwrok::tree_preview(state,branch,path),"智能体"),"unconfigured initial send allowed");
+    let _=kwrok::handle_action(state,kwrok::ACT_CREATE_CYCLE_AGENT,1658);
+    assert_true(kwrok::ui_action(state,kwrok::TREE_SETTINGS,1659) && state.top_view==kwrok::TopView.Settings &&
+        state.settings_section==kwrok::SettingsSection.Providers,"missing provider settings");
+    state.runtimes[1].available=true;
+    assert_true(kwrok::handle_action(state,kwrok::ACT_CLOSE_MODALS,1660) && kwrok::tree_choice_open(state) &&
+        state.pick_rows.len==1 && kwrok::ed_create_name.text=="Feature" && kwrok::ed_create_prompt.text=="Keep my initial message",
+        "provider settings lost the worktree draft");
+    let _=kwrok::handle_shortcuts_and_events(state,host,tree,[enter],false,1661);
+    assert_true(!kwrok::tree_choice_open(state) && state.create_backend_id==1 && state.active_editor_id==kwrok::ED_CREATE_PROMPT &&
+        kwrok::tree_agent_label(state)=="GPT-4.1  ·  OpenAI" && !kwrok::ui_action(state,openai,1662),"agent selection, focus or stale click");
+    branch.clear(); path.clear();
+    assert_true(kwrok::tree_preview(state,branch,path).len==0,"configured agent did not enable sending");
+    state.projects[0].is_git=false;
+    state.sessions.push(kwrok::SessionInfo {id:91,worktree_id:71, ..});
+    kwrok::tree_keep_draft(state,71);
+    assert_true(state.txt(state.sessions[1].draft)=="Keep my initial message" &&
+        kwrok::ed_composer.text=="draft untouched","unsent prompt draft leaked to another chat");
+}
+
 fn check_chat_layout(host:desktop::Host&,book:kwrok::FontBook&) {
     var state=kwrok::AppState { .. };
     state.viewport_w=1240;
@@ -355,8 +433,9 @@ fn check_chat_layout(host:desktop::Host&,book:kwrok::FontBook&) {
     let enter=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Return") as i32,down:true, ..};
     let down=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Down") as i32,down:true, ..};
     let slash=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("/") as i32,down:true,mods:gfx::MOD_GUI, ..};
+    state.provider_cfg.models[7]=state.put_txt(kwrok::backend_default_model(7));
     assert_true(kwrok::handle_action(state,kwrok::ACT_TOGGLE_MODEL_MENU,1500),"open models");
-    assert_true(state.model_menu.owner==90 && state.model_menu.count==8 && state.model_menu.rows[1]==1,"model ordering");
+    assert_true(state.model_menu.owner==90 && state.model_menu.count==2 && state.model_menu.rows[0]==1 && state.model_menu.rows[1]==7,"model ordering");
     kwrok::editor_set(kwrok::ED_MODEL_FILTER,"cOdEx");
     kwrok::rebuild_model_rows(state);
     assert_true(state.model_menu.count==1 && state.model_menu.rows[0]==7,"search by provider");
@@ -436,9 +515,7 @@ fn check_chat_layout(host:desktop::Host&,book:kwrok::FontBook&) {
     let field=kwrok::element_rect(tree,9200+kwrok::ED_CREATE_PROMPT);
     assert_true(card.y>=8 && card.h>390 && card.y+card.h<state.viewport_h && field.h>=52 &&
         submit.y>field.y+field.h && submit.y+submit.h<card.y+card.h,"clipped expanded form");
-    let _=kwrok::handle_action(state,kwrok::ACT_CREATE_CYCLE_AGENT,1650);
-    let _=kwrok::handle_shortcuts_and_events(state,host,tree,[down,enter],false,1660);
-    assert_true(!kwrok::tree_choice_open(state) && state.create_backend_id==1 && state.active_editor_id==kwrok::ED_CREATE_PROMPT,"agent navigation");
+    check_worktree_agents(host,book,state,tree,elements);
     let _=kwrok::handle_action(state,kwrok::ACT_CREATE_CYCLE_PROJ,1670);
     let _=kwrok::handle_shortcuts_and_events(state,host,tree,[esc],false,1680);
     assert_true(state.create_modal_open && state.active_editor_id==kwrok::ED_CREATE_PROMPT && !state.palette_open,"escape dismissed parent");
@@ -670,7 +747,8 @@ fn test_panes() {
     var actions: i64[>..<]=[];
     for zh in [false,true] {
         assert_true(kwrok::macos_install_app_menus(menu,zh),"install native menus");
-        for command in [kwrok::ACT_APPS_TOGGLE,kwrok::ACT_NEW_KAR_SESSION,kwrok::ACT_NEW_TERMINAL,kwrok::ACT_WEB_NEW_TAB,kwrok::ACT_APPS_SELECT_BASE+4,
+        for command in [kwrok::ACT_EDIT_IN_IDE,kwrok::ACT_OPEN_CREATE_MODAL,kwrok::ACT_SPLIT_FOCUSED_DOWN,kwrok::ACT_SPLIT_FOCUSED_RIGHT,
+                        kwrok::ACT_APPS_TOGGLE,kwrok::ACT_NEW_KAR_SESSION,kwrok::ACT_NEW_TERMINAL,kwrok::ACT_WEB_NEW_TAB,kwrok::ACT_APPS_SELECT_BASE+4,
                         kwrok::ACT_CLOSE_CURRENT_TAB,kwrok::ACT_SAVE_CODE_FILE,kwrok::ACT_WEB_REOPEN,
                         kwrok::ACT_WEB_LOCATION,kwrok::ACT_WEB_RELOAD,kwrok::ACT_WEB_BACK,kwrok::ACT_WEB_FORWARD,
                         kwrok::ACT_TERM_RIGHT,kwrok::ACT_TERM_DOWN,kwrok::ACT_TOGGLE_FLOATING_TERM,

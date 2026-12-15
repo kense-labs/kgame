@@ -9,7 +9,7 @@ struct Span { start: i64, len: i64 }
 fn arena_empty() -> Span { Span { 0, 0 } }
 
 enum TopView { Workspace, Automations, Settings, Customize }
-enum AppsTab { Empty, Changes, Files, Terminal, Browser }
+enum AppsTab { Empty, Changes, Files, Terminal, Browser, Context }
 enum PaneKind { Chat, Terminal, Diff, Editor, Browser }
 enum SplitLayout { Single, SplitHorizontal, SplitVertical, Nested }
 enum ProviderKind { Anthropic, OpenAI, OpenRouter, DeepSeek, Gemini, Ollama, ClaudeCli, CodexCli, Shell }
@@ -20,7 +20,7 @@ enum CreateFromTab { Smart, GitHub, Branch, Name }
 enum DiffLineKind { Context, Added, Removed, Image, HunkHeader }
 enum SettingsSection { General, Appearance, Chat, Providers, Voice, Source, Terminal, Shortcuts }
 enum MsgKind { UserPrompt, ReasoningFold, AssistantText, ToolRow, ToolApproval, SetupHint, SystemNote }
-enum DragTarget { None, LeftSidebar, RightSidebar, PaneCut, TerminalCut, Picture, ReviewTree }
+enum DragTarget { None, LeftSidebar, RightSidebar, PaneCut, TerminalCut, Picture, ReviewTree, WebConsole }
 
 struct BranchSelection {
     project_id: i64 = -1,
@@ -34,6 +34,7 @@ struct ProjectInfo {
     path: Span,
     is_git: bool,
     collapsed: bool,
+    member_only:bool=false,
 }
 
 struct WorktreeInfo {
@@ -104,6 +105,7 @@ struct ChatMsg {
     kar_turn: i64 = 0, // >0 if tied to a persisted ~/.kar-k/k-v1 turn (enables Checkpoint Rollback!)
     kind: MsgKind = MsgKind.AssistantText,
     sent_at_s:i64=0,
+    reasoning_ms:i64= -1,
     provider: ProviderKind = ProviderKind.Anthropic,
     title: Span,
     body: Span,
@@ -204,6 +206,7 @@ struct DetectedRuntime {
     detail: Span,
     available: bool,
     bin_path: Span,
+    cli_status: CliStatus = CliStatus.None,
 }
 
 root struct AppState {
@@ -222,14 +225,21 @@ root struct AppState {
     chat: ChatPrefs = ChatPrefs {..},
     sidebar_open: bool = true,
     sidebar_width: f32 = 248.0,
-    sidebar_chat_filter: i64 = 0, // 0=All, 1=CurrentWorktree, 2=ActiveUnread, 3=Archived
+    sidebar_chat_filter: i64 = 0, // 0 all, 1 current tree (legacy), 2 active or unread, 3 archived, 4..7 individual statuses
     sidebar_show_projects: bool = true,
+    sidebar_show_time: bool = true,
+    sidebar_group: i64 = 0, // recent, project, worktree, flat
+    sidebar_oldest_first: bool = false,
+    sidebar_pull_filter: i64 = 0, // all, local PR branch, other branches
+    sidebar_environment: i64 = 0, // all, current, primary, linked worktree
+    sidebar_source: i64 = 0, // all, recorded automation, multitask, other
     sidebar_hover_session: i64 = -1,
     apps_panel_open: bool = false,
     apps_panel_width: f32 = 540.0,
     apps_fullscreen: bool = false,
     apps_tab: AppsTab = AppsTab.Empty,
-    apps_open_mask: i64 = 0, // bit 1=Changes, bit 2=Files, bit 3=Terminal, bit 4=Browser
+    context_panel:ContextPanel=ContextPanel {..},
+    apps_open_mask: i64 = 0, // Changes, Files, Terminal, Browser, Context (bits 1–5)
     apps_files_tree_open: bool = true,
     apps_changes_list_open: bool = true,
     apps_compact_list: bool = false, // Temporary list-only view in a narrow Apps panel.
@@ -305,9 +315,20 @@ root struct AppState {
     github_pending_token: u8[>..],
     github_device_code: u8[>..],
     github_reply: u8[>..],
+    project_sets:ProjectSet[>..<]=[],
+    project_members:Span[>..<]=[],
+    project_options:ProjectOption[>..<],
+    project_chosen:i64[>..<],
+    project_rows_visible:i64[>..<],
+    project_draft:ProjectDraft=ProjectDraft {..},
     create_modal_open: bool = false,
     create_selection: BranchSelection = BranchSelection { .. },
     tree_choice: TreeChoice = TreeChoice.Closed,
+    tree_agent_revision: u64 = 0,
+    tree_agent_base: i64 = ACT_CREATE_BACKEND_BASE,
+    tree_agent_count: i64 = 0,
+    tree_pointer: kgpui::Point = kgpui::Point { -1, -1 },
+    tree_in_settings: bool = false,
     create_return_field: i64 = ED_NONE,
     create_base: u8[>..],
     create_pr_draft:u8[>..],
@@ -332,6 +353,7 @@ root struct AppState {
     task_motion:TaskMotion=TaskMotion {..},
     checkouts:Checkout[>..<],
     pick_moved: bool = false,
+    pick_scroll: f32 = 0,
     pick_editor: i64 = 0,
     pick_replace_at: bool = false,
     pick_pty: bool = false,
@@ -402,6 +424,7 @@ root struct AppState {
     drag_start_x: f32 = 0.0,
     drag_start_y: f32 = 0.0,
     drag_start_val: f32 = 0.0,
+    sidebar_restore_width:f32=SIDEBAR_DEFAULT_W,
     viewport_w: f32 = 1440.0,
     viewport_h: f32 = 900.0,
 
@@ -499,6 +522,8 @@ root struct AppState {
     web_edit_target: bool = false,
     web_menu_generation: i64 = 0,
     web_enabled: bool = false,
+    web_split_width:f32=0,
+    web_split_ratio:f32=0,
     web_dirty: bool = false,
     web_editing: i64 = -1,
     web_check: i64 = 0,
@@ -589,28 +614,28 @@ fn provider_name(p: ProviderKind) -> const u8[:] {
 
 fn provider_icon(p: ProviderKind) -> i64 {
     match p {
-        Anthropic => ICON_CLAUDE,
+        Anthropic => ICON_ANTHROPIC,
         ClaudeCli => ICON_CLAUDE,
-        OpenAI => ICON_CODEX,
+        OpenAI => ICON_OPENAI,
         CodexCli => ICON_CODEX,
-        OpenRouter => ICON_SPARKLES,
-        DeepSeek => ICON_SPARKLES,
+        OpenRouter => ICON_OPENROUTER,
+        DeepSeek => ICON_DEEPSEEK,
         Gemini => ICON_GEMINI,
-        Ollama => ICON_TERMINAL,
+        Ollama => ICON_OLLAMA,
         Shell => ICON_TERMINAL,
     }
 }
 
 fn provider_color(p: ProviderKind, th: Theme) -> kgpui::Rgba {
     match p {
-        Anthropic => th.claude_accent,
+        Anthropic => th.ink_primary,
         ClaudeCli => th.claude_accent,
-        OpenAI => th.codex_accent_brand,
-        CodexCli => th.codex_accent_brand,
-        OpenRouter => th.opencode_accent,
-        DeepSeek => th.gemini_accent,
+        OpenAI => th.ink_primary,
+        CodexCli => if th.dark { c_rgb(0x81b9ff) } else { c_rgb(0x1769e8) },
+        OpenRouter => th.ink_primary,
+        DeepSeek => if th.dark { c_rgb(0x79a0ff) } else { c_rgb(0x4d6bfe) },
         Gemini => th.gemini_accent,
-        Ollama => th.ready,
+        Ollama => th.ink_primary,
         Shell => th.ink_muted,
     }
 }

@@ -11,6 +11,77 @@ import os;
 import kwrok from "..";
 
 fn check(ok:bool,why:const u8[:]) { if !ok { abort(why); } }
+
+fn task_control(els:kgpui::Elements&,tree:kgpui::Tree&,action:i64,width:f32) -> kgpui::Rect {
+    for target in tree.targets {
+        if !target.enabled || els.element_action(tree,target.id)!=action { continue; }
+        let b=target.bounds;
+        let hit=tree.hit_target(kgpui::Point {b.x+b.w/2,b.y+b.h/2});
+        check(b.x>=0 && b.x+b.w<=width && b.h>=24 && els.element_action(tree,hit)==action,
+            str("covered or clipped task action ",action," at ",width));
+        return b;
+    }
+    abort(str("missing task action ",action));
+}
+
+fn task_review_layout(app:kwrok::AppState&,width:f32) {
+    var tree=kgpui::Tree {..};
+    var state=kgpui::State {..};
+    var els=kgpui::Elements {..};
+    let th=kwrok::dark_theme();
+    kwrok::paint_clear();
+    kwrok::reset_frame_uids();
+    check(els.render_elements(tree,state,kgpui::Rect {0,0,width,720}) { u =>
+        let root=u.child(-1,kgpui::div(1).flex_col().size_full());
+        kwrok::task_review_panel(u,root,app,th,width,th.ink_secondary);
+        let _=u.measure_fonts(kwrok::live_book.ui_faces,14,2);
+    },"review panel layout");
+    let isolated=task_control(els,tree,kwrok::ACT_ISOLATE_TASKS,width);
+    let shared=task_control(els,tree,kwrok::ACT_SHARE_TASKS,width);
+    let edit=task_control(els,tree,kwrok::ACT_TASK_EDIT,width);
+    let start=task_control(els,tree,kwrok::ACT_TASK_START,width);
+    check(isolated.x+isolated.w<=shared.x && isolated.y==shared.y && start.y>shared.y+shared.h &&
+        edit.x+edit.w<=start.x && start.y+start.h<=720,"overlapping policy or launch controls");
+    check(kwrok::str_contains_ci(els.bytes,"alpha") && kwrok::str_contains_ci(els.bytes,"beta") &&
+        kwrok::str_contains_ci(els.bytes,"cancel me"),"review lost task text");
+}
+
+// A failed checkout stays before a later agent that requires approval.
+// The open, stop, cancel and recovery targets must remain distinct.
+fn task_group_layout(width:f32,zh:bool) {
+    var app=kwrok::AppState {..};
+    app.zh_locale=zh;
+    app.active_worktree_id=1;
+    app.worktrees.push(kwrok::WorktreeInfo {id:2,branch:app.put_txt("kwork/task-123456789012345-2"),..});
+    app.checkouts.push(kwrok::Checkout {id:20,group:10,prompt:app.put_txt("first"),
+        phase:kwrok::CheckoutPhase.Failed,reason:app.put_txt("The base commit changed before this worktree was created."),..});
+    app.checkouts.push(kwrok::Checkout {id:21,group:10,phase:kwrok::CheckoutPhase.Started,target:2,..});
+    app.checkouts.push(kwrok::Checkout {id:22,group:10,prompt:app.put_txt("third"),..});
+    app.sessions.push(kwrok::SessionInfo {id:30,worktree_id:2,title:app.put_txt("second task with a long title in a narrow conversation"),
+        status:kwrok::AgentStatus.NeedsYou,task_group:10,..});
+    app.streams.push(kwrok::LiveAiStream {session_id:30,kar_turn:1,..});
+    let msg=kwrok::ChatMsg {title:app.put_txt("Parallel tasks"),meta:app.put_txt("offline-test"),task_group:10,..};
+    var tree=kgpui::Tree {..};
+    var state=kgpui::State {..};
+    var els=kgpui::Elements {..};
+    kwrok::paint_clear();
+    kwrok::reset_frame_uids();
+    check(els.render_elements(tree,state,kgpui::Rect {0,0,width,680}) { u =>
+        let root=u.child(-1,kgpui::div(1).flex_col().size_full());
+        kwrok::task_group_rows(u,root,app,kwrok::active_theme(zh),msg,width);
+        let _=u.measure_fonts(kwrok::live_book.ui_faces,14,2);
+    },"task card layout");
+    let recover=task_control(els,tree,kwrok::ACT_RECOVER_CHECKOUT+20,width);
+    let open=task_control(els,tree,kwrok::ACT_SELECT_SESS_BASE+30,width);
+    let stop=task_control(els,tree,kwrok::ACT_STOP_TASK_BASE+30,width);
+    let cancel=task_control(els,tree,kwrok::ACT_CANCEL_CHECKOUT+22,width);
+    check(recover.y+recover.h<=open.y && open.y+open.h<=cancel.y && open.x+open.w<=stop.x &&
+        stop.y>=open.y && stop.y+stop.h<=open.y+open.h,"task status change reordered controls or covered stop");
+    check(kwrok::str_contains_ci(els.bytes,kwrok::tr(zh,"等待确认","Needs approval")) &&
+        kwrok::str_contains_ci(els.bytes,"Open task: second task") &&
+        kwrok::str_contains_ci(els.bytes,"Stop task: second task"),"task controls lost status or accessibility labels");
+}
+
 fn git(dir:const u8[:],args:const u8[:][:]) {
     var out:u8[>..]=[]; var err:u8[>..]=[];
     check(kwrok::run_cmd_sync(args,dir,out,err)==0,str("fixture Git: ",err));
@@ -87,6 +158,9 @@ fn main() {
     let argv=args();
     if argv.len>1 { agent(); return; }
     kwrok::init_editors();
+    kwrok::load_system_fonts(kwrok::live_book);
+    task_group_layout(248,false);
+    task_group_layout(608,true);
     var home:u8[>..]=[];
     var exe:u8[>..]=[];
     check(env("HOME",home) && realpath(argv[0],exe),"fixture environment");
@@ -120,6 +194,8 @@ fn main() {
     kwrok::editor_set(kwrok::ED_COMPOSER,"alpha\nbeta\ncancel me");
     check(kwrok::handle_action(app,kwrok::ACT_TASK_REVIEW,2) && app.task_preview.isolated && app.task_preview.count==3 &&
           app.task_preview.base.len==40 && app.worktrees.len==1 && app.checkouts.len==0,"review must not write worktrees");
+    task_review_layout(app,300);
+    task_review_layout(app,760);
     check(kwrok::handle_action(app,kwrok::ACT_SHARE_TASKS,3) && !app.task_preview.isolated &&
           kwrok::handle_action(app,kwrok::ACT_ISOLATE_TASKS,4) && app.task_preview.isolated,"scope selector");
     git(repo,["/usr/bin/git","-c","user.name=Fixture","-c","user.email=fixture@example.invalid","commit","--allow-empty","-qm","moved"]);

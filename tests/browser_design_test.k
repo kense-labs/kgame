@@ -195,9 +195,10 @@ fn main() {
     check(kwrok::web_new(app,0,"one.html",now()),"create browser");
     let tid=app.web_tabs[0].tab;
     wait_page("Red");
-    press(kwrok::web_button(0,kwrok::WEB_MORE));
-    press(kwrok::web_button(0,kwrok::WEB_ZOOM_IN));
-    press(kwrok::web_button(0,kwrok::WEB_MORE));
+    let zoom_key=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("=") as i32,mods:gfx::MOD_GUI,down:true,..};
+    check(kwrok::handle_shortcuts_and_events(app,host,tree,[zoom_key],false,now()) &&
+        app.web_tabs[0].zoom==110,"browser keyboard zoom before annotation");
+    mount();
     for n in 0..8 { tick(); }
     press(kwrok::web_button(0,kwrok::WEB_DESIGN));
     let abandoned=app.web_tabs[0].design.request;
@@ -234,6 +235,10 @@ fn main() {
     let saved=app.web_tabs[0].design.notes[0].area;
     drag(0.8,0.78,0.8,0.78);
     kwrok::editor_set(kwrok::ED_ADDRESS,"不要加入");
+    app.active_editor_id=kwrok::ED_COMPOSER;
+    check(!kwrok::web_design_event(app,tree,esc,now()) && app.web_tabs[0].design.editing &&
+        kwrok::ed_address.text=="不要加入","Escape in chat discarded a browser annotation");
+    app.active_editor_id=kwrok::ED_ADDRESS;
     check(kwrok::select_tab(app,chat,now()) && kwrok::ed_address.text.len==0 && kwrok::select_tab(app,tid,now()),"park active mark");
     mount();
     design(kwrok::DESIGN_FOCUS);
@@ -290,9 +295,13 @@ fn main() {
     check(app.attachments.len==0 && kwrok::ed_composer.text=="保留草稿" && kwrok::current_web(app)==0 &&
         kwrok::design_selected(app.web_tabs[0].design)==2,"partial handoff on attachment failure");
     app.file_serial=0;
+    app.web_tabs[0].probe.selector=app.put_txt("#other-selection");
+    app.web_tabs[0].probe.html=app.put_txt("<p>unselected-private-content</p>");
     design(kwrok::DESIGN_ATTACH);
     check(app.composer_session==9 && app.focused_group==0 && app.active_editor_id!=kwrok::ED_COMPOSER && app.attachments.len==2,"handoff destination");
     let draft=kwrok::ed_composer.text[..];
+    check(!kwrok::str_contains_ci(draft,"other-selection") && !kwrok::str_contains_ci(draft,"unselected-private-content") &&
+        !kwrok::str_contains_ci(draft,"## Browser Context"),"unselected page data leaked into notes");
     check(kwrok::str_starts_with(draft,"保留草稿") && kwrok::str_contains_ci(draft,"对齐标题") && kwrok::str_contains_ci(draft,"按钮改为蓝色") &&
           kwrok::str_contains_ci(draft,"one.html") && kwrok::str_contains_ci(draft,"two.html") && kwrok::str_contains_ci(draft,"110%") &&
           !kwrok::str_contains_ci(draft,"不要加入") && !kwrok::str_contains_ci(draft,"待删除") && !kwrok::str_contains_ci(draft,root),"wrong notes or source data");

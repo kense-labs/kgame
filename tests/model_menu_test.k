@@ -6,6 +6,7 @@ import gfx;
 import ui from "../vendor/ui";
 import std;
 import math;
+import os;
 import kwrok from "..";
 
 var app=kwrok::AppState {..};
@@ -81,7 +82,7 @@ fn reference_layout() {
     let ready=rect(72000000+kwrok::MODEL_ROW+1);
     check(body.y==list.y+46 && body.h==340 && auto_row.y==body.y+6 && auto_row.h==32,"fixed search and Auto");
     check(current.y==body.y+79 && current.h==32 && ready.y==current.y+32,"provider row pitch");
-    check(kwrok::model_count(app)==8 && app.model_menu.primary==3 && app.model_menu.rows[2]==7,"current and ready models first");
+    check(kwrok::model_count(app)==8 && app.model_menu.rows[0]==0 && app.model_menu.rows[7]==7,"configured models only");
     // The OpenRouter model ID plus provider name overflowed the panel at 2×.
     var provider=false;
     for i in elements.records.len {
@@ -155,6 +156,31 @@ fn run_at(y:f32) {
     check(app.model_menu.show_auto && app.model_menu.scroll==0 && kwrok::model_count(app)==8 && rect(search)==field,"clear did not reset results");
     kwrok::close_popovers(app);
 }
+fn tab_then_click() {
+    kwrok::begin_model_menu(app);
+    mount();
+    key("Right");
+    key("Tab");
+    let pencil=rect(kwrok::MODEL_GUTTER);
+    let other=rect(72000000+kwrok::MODEL_ROW+1);
+    kwrok::menu_pointer(app,tree,other.x+16,other.y+16);
+    mount();
+    check(rect(kwrok::MODEL_GUTTER)==pencil,"pointer crossed a row and moved the Tab editor");
+    let point=kgpui::Point {pencil.x+12,pencil.y+12};
+    let move=gfx::Event {kind:gfx::EVENT_MOUSE_MOTION,x:point.x,y:point.y,..};
+    let press=gfx::Event {kind:gfx::EVENT_MOUSE_BUTTON,down:true,button:gfx::MOUSE_LEFT,x:point.x,y:point.y,..};
+    let release=gfx::Event {kind:gfx::EVENT_MOUSE_BUTTON,down:false,button:gfx::MOUSE_LEFT,x:point.x,y:point.y,..};
+    for event in [move,press,release] {
+        check(kwrok::menu_events(app,tree,[event],1010),"editor mouse event");
+        mount();
+        check(tree.hit_target(point)==kwrok::MODEL_GUTTER && rect(kwrok::MODEL_GUTTER)==pencil,"editor turned into a provider selection");
+    }
+    action(elements.element_action(tree,tree.hit_target(point)));
+    check(app.model_menu.editing==0 && kwrok::ed_model_filter.text==kwrok::backend_default_model(0),"click edited another model");
+    key("Escape");
+    check(kwrok::element_rect(tree,kwrok::MODEL_GUTTER).w==0 && !kwrok::model_action(app,kwrok::MODEL_EDIT,1011),"stale edit after Back");
+    kwrok::close_popovers(app);
+}
 fn keyboard() {
     app.active_editor_id=kwrok::ED_COMPOSER;
     app.model_anchor=kgpui::Rect {646,481,140,28};
@@ -182,7 +208,7 @@ fn keyboard() {
     check(kwrok::ed_model_filter.text=="Codex" && kwrok::model_count(app)==1,"lost query on submenu return");
     key("Return");
     check(!app.model_menu_open && app.active_editor_id==kwrok::ED_COMPOSER &&
-        kwrok::chat_backend(app,90)==7 && kwrok::model_choice_label(app,90)==kwrok::backend_default_model(7),"wrong selection or focus");
+        kwrok::chat_backend(app,90)==7 && kwrok::model_choice_label(app,90)=="GPT-5.2 Codex" && kwrok::menu_model(app,90,7)=="gpt-5.2-codex","wrong selection or focus");
     check(kwrok::choose_model(app,90,0,"my-private-model",1040) &&
         kwrok::model_choice_label(app,90)=="my-private-model","Auto hid custom ID");
     kwrok::begin_model_menu(app);
@@ -190,24 +216,69 @@ fn keyboard() {
     key("Escape");
     check(!app.model_menu_open && app.active_editor_id==kwrok::ED_COMPOSER,"summary close");
 }
+fn configured_only() {
+    let names=["Claude Sonnet 4.5","GPT-4.1","Claude Sonnet 4","DeepSeek Chat","Gemini 2.5 Flash","Qwen2.5 Coder 7B","Claude Sonnet 4.5","GPT-5.2 Codex"];
+    for i in 0..8 {
+        check(kwrok::model_display_name(kwrok::backend_default_model(i))==names[i],"incorrect model display name");
+    }
+    check(kwrok::model_display_name("vendor/My-Deployment_v1")=="vendor/My-Deployment_v1","changed private deployment alias");
+    // Installed CLIs and an online local server without saved choices are not model configurations.
+    kwrok::begin_model_menu(app);
+    mount();
+    action(kwrok::MODEL_OPEN);
+    check(kwrok::model_count(app)==0 && !app.model_menu.show_auto && kwrok::model_in_view(app,0) &&
+        kwrok::element_rect(tree,72000000+kwrok::MODEL_ROW).w==0,"unconfigured menu exposed a default");
+    check(!kwrok::model_action(app,kwrok::MODEL_AUTO,1000) && !kwrok::model_action(app,kwrok::MODEL_ROW+7,1000),"hidden model accepted");
+    app.provider_cfg.models[7]=app.put_txt("gpt-5.2-codex");
+    app.runtimes[7].cli_status=kwrok::CliStatus.Pending;
+    kwrok::rebuild_model_rows(app);
+    check(kwrok::model_count(app)==0,"discovery exposed a model before verification");
+    app.runtimes[7].cli_status=kwrok::CliStatus.SignedIn;
+    kwrok::rebuild_model_rows(app);
+    mount();
+    check(kwrok::model_count(app)==1 && app.model_menu.rows[0]==7 && !app.model_menu.show_auto,"configured CLI missing or unrelated models exposed");
+    app.model_anchor.y=481;
+    mount();
+    let single=rect(kwrok::MODEL_CHOICES);
+    let summary=rect(kwrok::MODEL_POPOVER);
+    check(single.h==170 && single.y+single.h>=summary.y+71,"short list detached from trigger");
+    query("gpt-5.2 codex");
+    check(kwrok::model_count(app)==1 && app.model_menu.rows[0]==7,"display name search");
+    query("gpt-5.2-codex");
+    check(kwrok::model_count(app)==1,"raw model ID search");
+    app.provider_cfg.models[7]=kwrok::arena_empty();
+    check(!kwrok::model_action(app,kwrok::MODEL_ROW+7,1001) && !kwrok::model_action(app,kwrok::MODEL_EDIT+7,1002),"removed CLI remained selectable");
+    kwrok::rebuild_model_rows(app);
+    check(kwrok::model_count(app)==0,"removed model stayed in search");
+    kwrok::close_popovers(app);
+}
 fn setup_and_selection() {
+    app.runtimes[0].available=false;
+    app.runtimes[3].available=false;
     kwrok::begin_model_menu(app);
     mount();
     action(kwrok::MODEL_OPEN);
+    check(!app.model_menu.show_auto && !kwrok::model_visible(app,0) && kwrok::model_count(app)==6,"removed current provider was pinned");
     query("DeepSeek");
-    check(kwrok::model_action(app,kwrok::MODEL_ROW+3,1100) && !app.model_menu_open &&
-        app.top_view==kwrok::TopView.Settings && app.settings_section==kwrok::SettingsSection.Providers &&
-        kwrok::settings_location.target==kwrok::SET_MODELS+13,"offline model did not lead to provider setup");
-    check(kwrok::model_choice_label(app,90)=="my-private-model","setup changed the conversation model");
-    check(kwrok::settings_action(app,kwrok::SET_CLOSE,1101),"back from provider setup");
-    kwrok::begin_model_menu(app);
+    check(kwrok::model_count(app)==0 && !kwrok::model_action(app,kwrok::MODEL_ROW+3,1100) &&
+        !kwrok::model_action(app,kwrok::MODEL_EDIT+3,1100) && app.model_menu_open,"unconfigured provider exposed by search");
+    check(kwrok::menu_model(app,90,0)=="my-private-model","filter changed the conversation model");
+    app.runtimes[3].available=true;
+    kwrok::rebuild_model_rows(app);
     mount();
-    action(kwrok::MODEL_OPEN);
-    query("DeepSeek");
+    check(kwrok::model_count(app)==1 && app.model_menu.rows[0]==3,"new provider missing for unchanged search");
+    action(kwrok::MODEL_EDIT+3);
+    app.runtimes[3].available=false;
+    check(!kwrok::model_action(app,kwrok::MODEL_APPLY,1101),"applied stale provider");
+    kwrok::rebuild_model_rows(app);
+    check(app.model_menu.editing<0 && kwrok::model_count(app)==0 && kwrok::ed_model_filter.text=="DeepSeek","stale editor lost search");
+    app.runtimes[3].available=true;
+    kwrok::rebuild_model_rows(app);
+    mount();
     action(kwrok::MODEL_EDIT+3);
     kwrok::editor_set(kwrok::ED_MODEL_FILTER,"custom-id");
     check(kwrok::model_action(app,kwrok::MODEL_APPLY,1102) && kwrok::chat_backend(app,90)==3 &&
-        kwrok::model_choice_label(app,90)=="custom-id","could not save an offline model ID");
+        kwrok::model_choice_label(app,90)=="custom-id","could not save a configured model ID");
     kwrok::begin_model_menu(app);
     mount();
     action(kwrok::MODEL_OPEN);
@@ -231,7 +302,72 @@ fn setup_and_selection() {
     key("Down");
     key("Return");
     check(!app.model_menu_open && app.sessions[0].model_mode==2 &&
-        kwrok::model_choice_label(app,90)==kwrok::backend_default_model(0),"manual default selection lost its ID");
+        kwrok::model_choice_label(app,90)=="Claude Sonnet 4.5" && kwrok::menu_model(app,90,0)=="claude-sonnet-4-5","manual default selection lost its ID");
+}
+fn store_turn(store:const u8[:],cid:const u8[:],turn:i64,b:i64,id:const u8[:],thread:const u8[:]) {
+    let name=kwrok::backend_name(b);
+    check(kwrok::kar_reserve_turn(store,cid,"hello",name,"fixture",store,id,"")==turn &&
+        kwrok::kar_complete_turn(store,cid,turn,name,"fixture",store,id,thread,"hello","answer",""),"store offline turn");
+}
+fn reopen(store:const u8[:],b:i64,id:const u8[:],thread:const u8[:],mode:i64,label:const u8[:],configured:const u8[:] = "") {
+    var restored=kwrok::AppState {..};
+    restored.runtimes.push(kwrok::DetectedRuntime {backend_id:b,available:true,..});
+    restored.kar_store_dir=restored.put_txt(store);
+    restored.provider_cfg.active_model=restored.put_txt(configured);
+    let sid=kwrok::load_kar_chats_for_worktree(restored,70,store);
+    check(restored.sessions.len==1 && kwrok::chat_backend(restored,sid)==b &&
+        restored.txt(restored.sessions[0].model)==id && restored.txt(restored.sessions[0].kar_thread_id)==thread,
+        "model preference overwrote the recorded provider, ID or thread");
+    check(restored.sessions[0].model_mode==mode && kwrok::model_choice_label(restored,sid)==kwrok::model_display_name(label),"incorrect selection after reopening");
+    check(restored.sessions[0].permission==kwrok::PermissionMode.AskBeforeEdits,"model preference affected permissions");
+}
+fn persisted_selection() {
+    let store=kwrok::turn_private_dir();
+    check(store.len>0,"private model fixture");
+    defer { let _=delete_dir(store); }
+    let id=kwrok::backend_default_model(0);
+    var cid:u8[>..]=[];
+    check(kwrok::kar_create_chat(store,kwrok::backend_name(0),"fixture",store,id,cid),"create model fixture");
+    let dir=str(store,"/",cid);
+    let choice=str(dir,"/model.json");
+    defer {
+        for t in 0..7 { let _=delete_file(str(dir,"/",t)); }
+        let _=delete_file(choice);
+        let _=delete_file(str(dir,"/preferences.json"));
+        let _=delete_dir(dir);
+        let _=delete_file(str(store,"/latest"));
+    }
+    var source=kwrok::AppState {..};
+    source.kar_store_dir=source.put_txt(store);
+    let _=kwrok::load_kar_chats_for_worktree(source,70,store);
+    source.sessions[0].permission=kwrok::PermissionMode.AskBeforeEdits;
+    check(kwrok::save_chat_preferences(source,0),"save independent permissions");
+    source.sessions[0].permission=kwrok::PermissionMode.FullAccess;
+    source.sessions[0].model_mode=2;
+    check(kwrok::save_model_choice(source,0),"save explicit default");
+    reopen(store,0,id,"",2,id);
+    store_turn(store,cid,1,0,id,"one");
+    reopen(store,0,id,"one",2,id);
+    check(!kwrok::save_model_choice(source,0),"stale writer superseded a newer turn");
+    store_turn(store,cid,2,0,id,"two");
+    reopen(store,0,id,"two",2,id);
+    store_turn(store,cid,3,0,"alternate","three");
+    reopen(store,0,"alternate","three",0,"alternate");
+    store_turn(store,cid,4,0,id,"four");
+    reopen(store,0,id,"four",0,"Auto");
+    source.sessions[0].kar_turns=4;
+    source.sessions[0].model=source.put_txt("custom-default");
+    source.sessions[0].model_mode=1;
+    check(kwrok::save_model_choice(source,0),"save configured Auto");
+    store_turn(store,cid,5,0,"custom-default","five");
+    reopen(store,0,"custom-default","five",1,"Auto","custom-default");
+    reopen(store,0,"custom-default","five",1,"custom-default","new-default");
+    store_turn(store,cid,6,1,"custom-default","six");
+    reopen(store,1,"custom-default","six",0,"custom-default");
+    check(write_file(choice,"{\"turn\":7,\"backend\":0,\"model\":\"future\",\"mode\":2,\"resume\":false}"),"future choice");
+    reopen(store,1,"custom-default","six",0,"custom-default");
+    check(write_file(choice,"{\"turn\":6,\"backend\":0,\"model\":\"legacy\",\"resume\":false,\"permission\":\"full\"}"),"legacy choice");
+    reopen(store,0,"legacy","",0,"legacy");
 }
 fn main() {
     kwrok::load_system_fonts(book);
@@ -242,12 +378,21 @@ fn main() {
     app.worktrees.push(kwrok::WorktreeInfo {id:70,..});
     app.sessions.push(kwrok::SessionInfo {id:90,worktree_id:70,..});
     let _=kwrok::ensure_pane_tab(app,0,kwrok::PaneKind.Chat,"Chat",kwrok::ProviderKind.Anthropic,90,-1);
-    for b in 0..8 { app.runtimes.push(kwrok::DetectedRuntime {backend_id:b,available:b==1 || b==7,..}); }
+    for b in 0..8 { app.runtimes.push(kwrok::DetectedRuntime {backend_id:b,available:b>=5,..}); }
+    app.model_anchor=kgpui::Rect {420,241,140,28};
+    app.viewport_h=540;
+    configured_only();
+    for b in 0..8 {
+        app.runtimes[b].available=true;
+        if b>=5 { app.provider_cfg.models[b]=app.put_txt(kwrok::backend_default_model(b)); }
+    }
     reference_layout();
     run_at(241);
     run_at(297);
+    tab_then_click();
     keyboard();
     setup_and_selection();
+    persisted_selection();
     app.viewport_h=820;
     app.model_anchor=kgpui::Rect {420,380,140,28};
     kwrok::begin_model_menu(app);
@@ -257,5 +402,5 @@ fn main() {
         check(app.model_menu.side>0,"flipped when crossing the old height threshold");
     }
     check(app.streams.len==0 && app.messages.len==0,"a menu launched a model");
-    kwrok::out_line("PASS two-level model menu, Auto, provider setup, fixed search, scroll, editing, keyboard and resize");
+    kwrok::out_line("PASS two-level model menu, Auto, provider setup, fixed search, scroll, editing, keyboard, resize and persistence");
 }

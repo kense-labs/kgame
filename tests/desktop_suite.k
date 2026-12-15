@@ -41,6 +41,13 @@ fn prepare(dir:const u8[:],scene:const u8[:],port:i64) {
     let config=str(home,"/.kwrok");
     require(make_dir(dir) && chmod(dir,448) && make_dir(home) && make_dir(config) &&
             make_dir(str(home,"/.kar-k")) && make_dir(project),"create fixture");
+    // Model picker tests must not require an installed or logged-in CLI.
+    // Allow only a status check. No turn or sign-in can run through this stub.
+    if studio {
+        let bin=str(home,"/.local/bin");
+        let cli=str(bin,"/codex");
+        require(make_dir(str(home,"/.local")) && make_dir(bin) && write_file(cli,"#!/bin/sh\nif [ \"$1 $2\" = 'login status' ]; then exit 0; fi\nexit 1\n") && chmod(cli,448),"fixture CLI");
+    }
     let _=cmd(["/usr/bin/git","init","-q","-b","main"],project);
     let _=cmd(["/usr/bin/git","config","user.name","Local fixture"],project);
     let _=cmd(["/usr/bin/git","config","user.email","fixture@example.invalid"],project);
@@ -73,6 +80,12 @@ fn prepare(dir:const u8[:],scene:const u8[:],port:i64) {
     let providers=if port>0 {
         str("{\"active_backend\":1,\"active_model\":\"kwork-offline-e2e\",\"openai_key\":\"fixture-only\",",
             "\"endpoint_1\":\"http://127.0.0.1:",port,"/offline\",\"ollama_url\":\"http://127.0.0.1:1\"}")
+    } else if tree || scene=="automations" {
+        // Isolated menus expose exactly two configured providers. No real model requests.
+        str("{\"active_backend\":1,\"active_model\":\"gpt-4.1\",\"openai_key\":\"fixture-only\",",
+            if tree { "\"gemini_key\":\"fixture-only\",\"endpoint_4\":\"http://127.0.0.1:1/\"," }
+            else { "\"anthropic_key\":\"fixture-only\",\"endpoint_0\":\"http://127.0.0.1:1/\"," },
+            "\"endpoint_1\":\"http://127.0.0.1:1/\",\"ollama_url\":\"http://127.0.0.1:1\"}")
     } else { str("{\"active_backend\":7,\"active_model\":\"gpt-5.2-codex\",\"ollama_url\":\"http://127.0.0.1:1\"}") };
     require(write_file(str(config,"/providers.json"),providers),"fixture model");
 }
@@ -112,6 +125,7 @@ fn launch(tool:const u8[:],target:const u8[:],dir:const u8[:],studio:bool,w:i64,
     let bin=str(target,"/KworkReview.app/Contents/MacOS/Kwrok");
     var argv:u8[>..]=[];
     for a in ["/usr/bin/env",str("HOME=",home),str("KAR_CHAT_DIR=",home,"/.kar-k"),str("ZDOTDIR=",home),
+        str("CODEX_HOME=",home,"/.codex"),str("CLAUDE_CONFIG_DIR=",home,"/.claude"),"KWORK_MARKET_OFFLINE=1",
         "SDL_MAC_BACKGROUND_APP=1","GITHUB_TOKEN=","GH_TOKEN=","KWORK_GITHUB_CLIENT_ID=",
         "ANTHROPIC_API_KEY=","OPENAI_API_KEY=","OPENROUTER_API_KEY=","DEEPSEEK_API_KEY=","GEMINI_API_KEY=",
         "NO_PROXY=127.0.0.1,localhost",bin,"--size",str(w),str(h)] { kwrok::argv_push(argv,a); }

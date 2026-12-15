@@ -24,7 +24,7 @@ let PAINT_SEGMENT_PILL: i64 = 10;
 let PAINT_Hero_UNUSED: i64  = 11;
 let PAINT_HERO_EMBLEM: i64  = 11;
 let PAINT_SHIMMER_BAR: i64  = 12;
-let PAINT_TEXT_SHIMMER: i64 = 15;
+let PAINT_TEXT_SHIMMER: i64 = 19;
 
 struct PaintSlot {
     node_id: i64,
@@ -187,6 +187,7 @@ fn paint_custom_node(app: AppState&, book: FontBook&, th: Theme, scene: kgpui::S
     let mask = kgpui::intersection(node.mask, box);
     if mask.w <= 0 || mask.h <= 0 { return true; }
 
+    if slot.kind==PAINT_CONTEXT { paint_context_plot(app,th,scene,mask,box,slot); return true; }
     if slot.kind==PAINT_PICTURE { paint_picture(app,th,scene,mask,box,slot); return true; }
     if slot.kind==PAINT_GUTTER {
         if app.review.hover_action==slot.a || app.review.hover_action==slot.b {

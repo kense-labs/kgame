@@ -215,6 +215,7 @@ fn apply_scene_preset(app: AppState&, preset: const u8[:], now_ms: i64) {
     app.apps_fullscreen = false;
     app.apps_tab = AppsTab.Empty;
     app.apps_open_mask = 0;
+    app.context_panel=ContextPanel {..};
     app.split_layout = SplitLayout.Single;
     app.pane_tree = PaneTree { .. };
     app.focused_group = 0;
@@ -240,7 +241,7 @@ fn apply_scene_preset(app: AppState&, preset: const u8[:], now_ms: i64) {
         app.messages.clear();
         app.dark_mode = true;
         app.zh_locale = false;
-    } else if str_eq(preset, "chat_active") || str_eq(preset, "grok_chat") {
+    } else if str_eq(preset, "chat_active") || str_eq(preset, "grok_chat") || str_eq(preset,"context_usage") || str_eq(preset,"context_report") {
         let sid = active_session_id(app);
         app.messages.clear();
         app.messages.push(ChatMsg {
@@ -271,6 +272,12 @@ fn apply_scene_preset(app: AppState&, preset: const u8[:], now_ms: i64) {
             body: app.put_txt("工作台布局检查结果：\n\n1. **左侧栏** `248px`（`#1c1c1c`），仅保留原生图标、新建聊天/自动化/自定义导航与筛选按钮。\n2. **中央主画布** `#181818`，底部输入框圆角 `22px`，仅保留 `规划新想法 ⇧Tab` 与 `多任务`。\n3. **右侧 Apps 面板** 支持 `变更 / 文件 / 终端 / 浏览器` 与全屏切换。"),
             meta: Span { 0, 0 }, delta_add: 0, delta_del: 0, timestamp: app.put_txt("23:18"), expanded: false, approval_cmd: Span { 0, 0 }, approval_state: 0,
         });
+        if str_eq(preset,"context_usage") {
+            app.context_panel.data=context_usage(app,sid);
+            app.context_panel.preview=sid;
+        } else if str_eq(preset,"context_report") {
+            context_open_report(app,sid,7,now_ms);
+        }
     } else if str_eq(preset, "apps_empty") {
         app.apps_panel_open = true;
         app.apps_tab = AppsTab.Empty;
@@ -459,6 +466,10 @@ fn render_kwrok_frame(host: desktop::Host&, tree: kgpui::Tree&, ui_els: kgpui::E
                       scene: kgpui::Scene&, images: desktop::Images&, book: FontBook&,
                       app: AppState&, seconds: f64, font_scale: i64 = 1) -> bool {
     render_pixel_scale = max(1.0, host.pixel_scale);
+    if app.top_view==TopView.Customize { market_sync_search(app); }
+    if app.context_panel.preview>=0 && (app.context_panel.preview!=app.composer_session || app.top_view!=TopView.Workspace) {
+        app.context_panel.preview= -1;
+    }
     let fonts = ui_fonts(book, font_scale);
     sync_visible_group(app);
     if app.review.options>=0 {
@@ -526,6 +537,8 @@ fn render_kwrok_frame(host: desktop::Host&, tree: kgpui::Tree&, ui_els: kgpui::E
         }
     }
     workspace_reveal(tree);
+    project_reveal(app,tree);
+    context_reveal(app,tree);
     reveal_settings_row(app,tree);
     reveal_flow_item(app,tree);
     reveal_review(app,tree);
@@ -560,12 +573,14 @@ fn hit_element_bounds(tree: kgpui::Tree&, id: i64, x: f32, y: f32, pad_x: f32 = 
 fn ui_action(app:AppState&,act:i64,now:i64) -> bool {
     if jump_active(app) { return jump_action(app,act,now); }
     if jump_action_id(act) { return false; }
+    if act==ACT_EDIT_IN_IDE && grok_pop.kind!=GROK_POP_HEADER { return false; }
     if act>=ACT_SET_PERM_BASE && act<ACT_SET_PERM_BASE+3 && !app.permission_menu_open { return false; }
     handle_action(app,act,now)
 }
 fn open_popover_panel(app: AppState&) -> i64 {
     if app.palette_open || app.create_modal_open ||
        app.remove_target >= 0 || app.file_view.open { return 0; }
+    if web_more_open(app) { return WEB_MORE_PANEL; }
     if grok_pop_open() { return GROK_POP_NODE; }
     if composer_menu.open { return COMPOSER_MENU; }
     if slash_menu.open { return SLASH_MENU; }
@@ -579,6 +594,7 @@ fn open_popover_panel(app: AppState&) -> i64 {
 }
 
 fn open_popover_trigger(app: AppState&) -> i64 {
+    if web_more_open(app) { return WEB_MORE_BTN; }
     if grok_pop_open() {
         let k = grok_pop.kind;
         if k == GROK_POP_ACCOUNT { return SIDEBAR_TOOLS + 3; }
@@ -616,6 +632,8 @@ fn route_popover_handoff(app: AppState&, host: desktop::Host&, tree: kgpui::Tree
         if e.kind != gfx::EVENT_MOUSE_BUTTON || e.button != gfx::MOUSE_LEFT || !e.down { continue; }
         if hit_element_bounds(tree, panel, e.x, e.y) { return false; }
         if panel==MODEL_POPOVER && hit_element_bounds(tree,MODEL_CHOICES,e.x,e.y) { return false; }
+        if panel==GROK_POP_NODE && grok_pop.kind==GROK_POP_SIDEBAR &&
+           hit_element_bounds(tree,SIDEBAR_FLYOUT_NODE,e.x,e.y) { return false; }
         let trig = open_popover_trigger(app);
         if trig > 0 && hit_element_bounds(tree, trig, e.x, e.y) { return false; }
         var underlying_interactive = false;
@@ -647,6 +665,7 @@ fn active_choice_menu(app:AppState&) -> i64 {
     if app.github_login_open { return GITHUB_MODAL_NODE; }
     if jump_active(app) { return JUMP_PANEL; }
     if term_menu.key!=0 { return TERM_MENU_NODE; }
+    if web_more_open(app) { return WEB_MORE_PANEL; }
     if grok_pop_open() { return GROK_POP_NODE; }
     if app.file_view.open { return FILE_OVERLAY; }
     if mention_menu.open { return MENTION_MENU; }
@@ -718,6 +737,21 @@ fn published_press(actions:const AxBinding[:],id:i64,action:i64) -> bool {
     false
 }
 
+// Use the width under the pointer for motion. A temporarily clamped
+// sidebar must still reopen at the user's previous preferred width.
+fn drag_sidebar(app:AppState&,tree:kgpui::Tree&,x:f32) {
+    let dx=x-app.drag_start_x;
+    if app.drag_target==DragTarget.LeftSidebar {
+        let width=app.drag_start_val+dx;
+        app.sidebar_open=width>=SIDEBAR_MIN_W*0.5;
+        app.sidebar_width=if app.sidebar_open { clamp(width,SIDEBAR_MIN_W,sidebar_max_width(app)) }
+            else { app.sidebar_restore_width };
+    } else if app.drag_target==DragTarget.RightSidebar {
+        let max_r=apps_max_width(app.viewport_w,element_rect(tree,SIDEBAR_ROOT).w);
+        app.apps_panel_width=clamp(app.drag_start_val-dx,APPS_MIN_W,max(APPS_MIN_W,max_r));
+    }
+}
+
 fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui::Tree&,
                                events: const gfx::Event[:], had_action_click: bool, now_ms: i64) -> bool {
     if app.github_login_open { return github_login_events(app, tree, events, now_ms); }
@@ -727,8 +761,10 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
         }
         return false;
     }
+    if project_dialog_open(app) { return project_events(app,tree,events,now_ms); }
     if app.create_modal_open { return tree_dialog_events(app,tree,events,now_ms); }
     if jump_active(app) { return jump_events(app,tree,events,now_ms); }
+    if web_more_open(app) { return web_more_events(app,tree,events,now_ms); }
     if grok_pop_open() { return workspace_menu_events(app,tree,events,now_ms); }
     if app.file_view.open { return attachment_events(app,tree,events,now_ms); }
     if mention_menu.open { return mention_events(app,tree,events,now_ms); }
@@ -810,9 +846,20 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
                 continue;
             }
         }
-        if app.palette_open && e.kind == gfx::EVENT_MOUSE_WHEEL && e.y != 0 {
-            picker_move(app, if e.y > 0 { -1 } else { 1 });
-            dirty = true;
+        if app.palette_open && e.kind == gfx::EVENT_MOUSE_WHEEL {
+            if picker_pan(app,e.y) { dirty=true; }
+            continue;
+        }
+        if app.palette_open && e.kind==gfx::EVENT_MOUSE_MOTION && hit_element_bounds(tree,9329,e.x,e.y) {
+            let start=picker_start(app);
+            for i in start..min(app.pick_rows.len,start+picker_capacity(app)+1) {
+                if hit_element_bounds(tree,9330+i-start,e.x,e.y) && app.palette_selected!=i {
+                    app.palette_selected=i;
+                    app.pick_moved=true;
+                    dirty=true;
+                    break;
+                }
+            }
             continue;
         }
         if app.palette_open && e.kind == gfx::EVENT_MOUSE_BUTTON {
@@ -845,10 +892,17 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
                 app.review.tree_focus=false;
                 if start_picture_drag(app,tree,e.x,e.y,e.clicks) || start_review_resize(app,tree,e.x,e.y,e.clicks) {
                     dirty=true;
+                } else if divider_hit(app,tree,ID_DIV_WEB_CONSOLE,e.x,e.y) && current_web(app)>=0 {
+                    let page=app.web_tabs[current_web(app)];
+                    app.drag_target=DragTarget.WebConsole;
+                    app.drag_start_x=e.x;
+                    app.drag_start_val=element_rect(tree,WEB_CONSOLE_PANEL+page.tab).w;
+                    dirty=true;
                 } else if divider_hit(app,tree,ID_DIV_LEFT,e.x,e.y) {
                     app.drag_target = DragTarget.LeftSidebar;
                     app.drag_start_x = e.x;
                     app.drag_start_val = element_rect(tree,SIDEBAR_ROOT).w;
+                    app.sidebar_restore_width=clamp(app.sidebar_width,SIDEBAR_MIN_W,SIDEBAR_MAX_W);
                     dirty = true;
                 } else if divider_hit(app,tree,ID_DIV_RIGHT,e.x,e.y) {
                     app.drag_target = DragTarget.RightSidebar;
@@ -868,6 +922,8 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
                     }
                 }
             } else if app.drag_target != DragTarget.None {
+                // AppKit can coalesce the final motion into the release.
+                if e.x!=app.drag_start_x { drag_sidebar(app,tree,e.x); }
                 if app.drag_target!=DragTarget.Picture { let _ = save_default_state(app); }
                 app.drag_target = DragTarget.None;
                 dirty = true;
@@ -875,14 +931,16 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
         } else if e.kind == gfx::EVENT_MOUSE_MOTION && app.drag_target != DragTarget.None {
             let dx = e.x - app.drag_start_x;
             let dy = e.y - app.drag_start_y;
-            if app.drag_target == DragTarget.LeftSidebar {
-                let max_l = clamp(app.viewport_w * 0.26, SIDEBAR_MIN_W, SIDEBAR_MAX_W);
-                app.sidebar_width = clamp(app.drag_start_val + dx, SIDEBAR_MIN_W, max_l);
-                dirty = true;
-            } else if app.drag_target == DragTarget.RightSidebar {
-                let max_r = apps_max_width(app.viewport_w, element_rect(tree,SIDEBAR_ROOT).w);
-                app.apps_panel_width = clamp(app.drag_start_val - dx, APPS_MIN_W, max(APPS_MIN_W, max_r));
-                dirty = true;
+            if app.drag_target==DragTarget.LeftSidebar || app.drag_target==DragTarget.RightSidebar {
+                drag_sidebar(app,tree,e.x);
+                dirty=true;
+            } else if app.drag_target==DragTarget.WebConsole {
+                let i=current_web(app);
+                if i>=0 {
+                    let width=element_rect(tree,APPS_PANEL_NODE).w;
+                    app.web_tabs[i].console_width=web_console_width(width,app.drag_start_val-dx);
+                    dirty=true;
+                }
             } else if app.drag_target==DragTarget.Picture {
                 scrub_picture(app,e.x);
                 dirty=true;
@@ -966,9 +1024,19 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
                     if handle_action(app,ACT_CLOSE_MODALS,now_ms) { dirty=true; }
                     continue;
                 }
+                if !app.palette_open && app.context_panel.preview>=0 && !ed_composer.composing && !app.file_view.open &&
+                   app.active_editor_id==ED_COMPOSER && handle_action(app,CONTEXT_MINIMIZE,now_ms) { dirty=true; continue; }
                 if !app.palette_open && task_owner(app)>=0 && task_review_open(app,app.composer_session) {
                     if multitask_action(app,ACT_TASK_EDIT,now_ms) { dirty=true; }
                     continue;
+                }
+                let wi=current_web(app);
+                if wi>=0 && !app.palette_open && !app.create_modal_open {
+                    if web_responsive_field(app.active_editor_id) || app.web_tabs[wi].responsive.menu!=0 {
+                        dirty=web_responsive_action(app,WEB_RP_CANCEL,now_ms) || dirty;
+                        continue;
+                    }
+                    if web_cancel_clipboard_shot() { dirty=true; continue; }
                 }
                 if app.web_find>0 && current_web(app)>=0 && !app.palette_open && !app.create_modal_open {
                     let _=handle_action(app,ACT_FIND_CLOSE,now_ms); dirty=true; continue;
@@ -981,6 +1049,16 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
                 if handle_action(app, ACT_CLOSE_MODALS, now_ms) { dirty = true; }
                 continue;
             }
+            if cmd && !ctrl && !alt && !app.palette_open && !app.create_modal_open &&
+               (sc==gfx::scancode("=") || sc==gfx::scancode("-") || sc==gfx::scancode("0")) {
+                let wi=current_web(app);
+                if wi>=0 && !app.web_tabs[wi].design.active && !app.web_tabs[wi].responsive.active &&
+                   (app.active_editor_id==ED_NONE || app.active_editor_id==ED_ADDRESS || app.web_edit_target) {
+                    let act=if sc==gfx::scancode("=") { WEB_ZOOM_IN } else if sc==gfx::scancode("-") { WEB_ZOOM_OUT } else { WEB_RESET };
+                    dirty=web_action(app,web_button(app.focused_group,act),now_ms) || dirty;
+                    continue;
+                }
+            }
             if cmd && !ctrl && sc==gfx::scancode("T") {
                 let next=if alt { ACT_NEW_KAR_SESSION } else if (e.mods & gfx::MOD_SHIFT)!=0 { ACT_WEB_REOPEN } else { ACT_WEB_NEW_TAB };
                 if handle_action(app,next,now_ms) { dirty=true; }
@@ -990,8 +1068,8 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
                 if handle_action(app,ACT_CLOSE_CURRENT_TAB,now_ms) { dirty=true; }
                 continue;
             }
-            if cmd && !alt && !ctrl && sc==gfx::scancode("D") && active_terminal_key(app)>0 {
-                if handle_action(app,if (e.mods & gfx::MOD_SHIFT)!=0 { ACT_TERM_DOWN } else { ACT_TERM_RIGHT },now_ms) { dirty=true; }
+            if cmd && !alt && !ctrl && sc==gfx::scancode("D") {
+                if !e.repeat && handle_action(app,if (e.mods & gfx::MOD_SHIFT)!=0 { ACT_SPLIT_FOCUSED_DOWN } else { ACT_SPLIT_FOCUSED_RIGHT },now_ms) { dirty=true; }
                 continue;
             }
             if cmd && sc==gfx::scancode("F") {
@@ -1018,8 +1096,9 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
                 if handle_action(app, ACT_OPEN_PALETTE, now_ms) { dirty = true; }
                 continue;
             }
-            if cmd && sc == gfx::scancode("N") {
-                let next = if (e.mods & gfx::MOD_SHIFT) != 0 { ACT_OPEN_CREATE_MODAL } else { ACT_NEW_KAR_SESSION };
+            if cmd && !ctrl && sc==gfx::scancode("N") {
+                if e.repeat || (alt && (e.mods & gfx::MOD_SHIFT)!=0) { continue; }
+                let next=if alt { ACT_OPEN_CREATE_MODAL } else if (e.mods & gfx::MOD_SHIFT)!=0 { ACT_EDIT_IN_IDE } else { ACT_NEW_KAR_SESSION };
                 if handle_action(app, next, now_ms) { dirty = true; }
                 continue;
             }
@@ -1126,6 +1205,11 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
                     if text_events.len>0 { let _=editor_edit_events(ED_WEB_FIND,text_events); text_events.clear(); }
                     let _=handle_action(app,if (e.mods & gfx::MOD_SHIFT)!=0 { ACT_FIND_PREV } else { ACT_FIND_NEXT },now_ms);
                     dirty=true;
+                    continue;
+                }
+                if web_responsive_field(app.active_editor_id) {
+                    if text_events.len>0 { let _=editor_edit_events(app.active_editor_id,text_events); text_events.clear(); }
+                    dirty=web_responsive_action(app,WEB_RP_APPLY,now_ms) || dirty;
                     continue;
                 }
                 if app.active_editor_id==ED_ADDRESS {
@@ -1373,7 +1457,7 @@ fn run_headless_smoke() -> i32 {
     let fonts = ui_fonts(book);
     let _ = host.render_view(tree, ui_els, fonts) { draft => build_root_ui(draft, app); };
 
-    let scenes = ["build_dark", "build_light", "build_en", "chat_active", "apps_empty", "apps_changes", "apps_files", "apps_terminal", "apps_browser", "apps_fullscreen", "split_chat", "create_modal", "github_login", "github_signed_in", "settings", "settings_providers", "settings_appearance", "customize", "customize_mcps", "customize_skills", "customize_rules", "automations", "palette_all", "quick_open", "jump", "composer_long", "code_light", "editor_find", "review_all"];
+    let scenes = ["build_dark", "build_light", "build_en", "chat_active", "context_usage", "context_report", "apps_empty", "apps_changes", "apps_files", "apps_terminal", "apps_browser", "apps_fullscreen", "split_chat", "create_modal", "github_login", "github_signed_in", "settings", "settings_providers", "settings_appearance", "customize", "customize_mcps", "customize_skills", "customize_rules", "automations", "palette_all", "quick_open", "jump", "composer_long", "code_light", "editor_find", "review_all"];
     var dark_sum: i64 = 0;
     var light_sum: i64 = 0;
     var sem = kgpui::Semantics { .. };
@@ -1395,6 +1479,17 @@ fn run_headless_smoke() -> i32 {
         while i < px.len { sum += px[i]; i += 64; }
         if sum <= 0 { out_line(str("FAIL: blank framebuffer on ", s)); return 1; }
         if str_eq(s, "build_dark") { dark_sum = sum; }
+        if str_eq(s,"context_usage") {
+            let card=element_rect(tree,CONTEXT_CARD);
+            if card.w!=764 || card.h!=275 || element_rect(tree,CONTEXT_ROW+6).h!=26 {
+                out_line(str("FAIL: context geometry ",card.w," x ",card.h," last row ",element_rect(tree,CONTEXT_ROW+6).h));
+                return 1;
+            }
+        }
+        if str_eq(s,"context_report") && element_rect(tree,CONTEXT_REFRESH).w<=0 {
+            out_line("FAIL: missing context report controls");
+            return 1;
+        }
         if str_eq(s, "build_light") { light_sum = sum; }
         out_line(str("PASS smoke [", s, "]: ", ui_els.records.len, " elements, ", sem.nodes.len, " ax_nodes, luma_sample=", sum));
     }
@@ -1618,6 +1713,9 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
     defer release_documents(live_app);
     defer stop_checkouts(live_app);
     defer cancel_github_login(live_app);
+    defer project_github_cancel();
+    defer provider_login_stop();
+    defer stop_customize_market();
     defer cancel_git_monitor(live_app);
     defer stop_review(live_app);
     defer talk_release();
@@ -1693,14 +1791,22 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
 
         if web_responder(live_app,menu_host,now_ms) { need_rebuild=true; }
         if poll_web(live_app,now_ms) { need_rebuild=true; }
-        // Drain native macOS Menu Bar actions
-        var native_edits=true;
+        // Keep the whole dispatch batch with the window that owned the
+        // keyboard, even when Cmd-W closes the preview during this frame.
+        let preview_keys=document_preview_focused();
+        var native_edits = !preview_keys;
         menu_acts.clear();
         if menu_host.drain(menu_acts) > 0 {
             for act in menu_acts {
+                if preview_keys {
+                    if act==ACT_CLOSE_CURRENT_TAB { close_document_preview(); }
+                    continue;
+                }
                 if macos_edit_action(act) { continue; }
                 native_edits=false;
-                if ui_action(live_app, act, now_ms) { need_rebuild = true; }
+                if act==ACT_EDIT_IN_IDE {
+                    if handle_action(live_app,act,now_ms) { need_rebuild=true; }
+                } else if ui_action(live_app, act, now_ms) { need_rebuild = true; }
             }
         }
         if live_app.zh_locale != last_menu_zh {
@@ -1725,8 +1831,9 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
                     },
                     Focus => {
                         if live_app.github_login_open { continue; }
-                        if nid >= 9201 && nid <= 9200+ED_CUSTOMIZE_RULES {
+                        if ((nid >= 9201 && nid <= 9200+ED_CUSTOMIZE_RULES) || web_responsive_field(nid-9200)) {
                             if !tree_field_visible(live_app,nid-9200) || live_app.remove_target>=0 || live_app.permission_menu_open || (live_app.model_menu_open!=(nid==9217)) { continue; }
+                            if web_responsive_field(nid-9200) { web_rp_focus(live_app,current_web(live_app),nid-9200); }
                             live_app.active_editor_id = nid - 9200;
                             live_app.pty_focused = false;
                         }
@@ -1735,10 +1842,11 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
                     },
                     Value => {
                         if live_app.github_login_open { continue; }
-                        if nid >= 9201 && nid <= 9200+ED_CUSTOMIZE_RULES && req.start >= 0 && req.end >= req.start && req.end <= ax_bytes.len {
+                        if ((nid >= 9201 && nid <= 9200+ED_CUSTOMIZE_RULES) || web_responsive_field(nid-9200)) && req.start >= 0 && req.end >= req.start && req.end <= ax_bytes.len {
                             let ed_id = nid - 9200;
                             let val = ax_bytes[req.start..req.end];
                             if !tree_field_visible(live_app,ed_id) || live_app.remove_target>=0 || live_app.permission_menu_open || (live_app.model_menu_open!=(ed_id==ED_MODEL_FILTER)) { continue; }
+                            if web_responsive_field(ed_id) { web_rp_focus(live_app,current_web(live_app),ed_id); }
                             editor_set(ed_id, val);
                             if ed_id == ED_CUSTOMIZE_RULES { live_app.customize_rules_dirty = true; }
                             if live_app.flow.invalid==ed_id { live_app.flow.invalid=ED_NONE; }
@@ -1759,7 +1867,11 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
 
         let raw_events = gfx::events();
         var active_events: gfx::Event[>..<] = [];
-        if ime_ok && ime.collect(raw_events) {
+        if preview_keys {
+            for e in raw_events {
+                if e.kind!=gfx::EVENT_KEY && e.kind!=gfx::EVENT_TEXT { active_events.push(e); }
+            }
+        } else if ime_ok && ime.collect(raw_events) {
             active_events.append(ime.events);
         } else {
             active_events.append(raw_events);
@@ -1795,6 +1907,10 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
                 if e.kind!=gfx::EVENT_KEY && e.kind!=gfx::EVENT_TEXT && (e.kind!=gfx::EVENT_MOUSE_WHEEL || choice==FILE_OVERLAY) { pointer_events.push(e); }
             }
             let _=live_host.route_frame(live_tree,[],pointer_events);
+        } else if live_app.palette_open && active_events.len>0 {
+            var routed:gfx::Event[>..<]=[];
+            for e in active_events { if e.kind!=gfx::EVENT_MOUSE_WHEEL { routed.push(e); } }
+            let _=live_host.route_frame(live_tree,[],routed);
         } else if inline_runs.len>0 && active_events.len>0 {
             var routed:gfx::Event[>..<]=[];
             for e in active_events { if !inline_route(live_app,e) { routed.push(e); } }
@@ -1851,6 +1967,9 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
         for e in active_events { if e.kind == gfx::EVENT_FOCUS_LOST { lost_focus = true; } }
         if autosave_documents(live_app,now_ms,lost_focus) { need_rebuild = true; }
         if poll_github_login(live_app,now_ms) { need_rebuild=true; }
+        if poll_project_dialog(live_app,now_ms) { need_rebuild=true; }
+        if provider_login_tick(live_app,now_ms) { need_rebuild=true; }
+        if poll_customize_market(live_app,now_ms) { need_rebuild=true; }
         if poll_git_refresh(live_app,now_ms) { need_rebuild=true; }
         if poll_review(live_app) { need_rebuild=true; }
         if poll_pictures(live_app,live_images) { need_rebuild=true; }
@@ -1902,6 +2021,7 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
         let toggle_was=live_app.chat.submit_motion.thumb;
         if toggle_step(live_app.chat.submit_motion,live_app.submit_with_mod,now_ms,live_app.reduced_motion) ||
             toggle_was!=live_app.chat.submit_motion.thumb { need_rebuild=true; }
+        if web_more_tick(live_app,now_ms) { need_rebuild=true; }
         if composer_menu_tick(live_app,now_ms) { need_rebuild=true; }
         if model_menu_tick(live_app,now_ms) { need_rebuild=true; }
         if grok_pop_tick(live_app,now_ms) { need_rebuild=true; }
@@ -1936,7 +2056,7 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
             let _=ime.position_area(live_host.viewport,composer_ime_rect);
         }
         // Publish crisp macOS Accessibility snapshot once layout settles (or immediately on non-animated changes)!
-        if ax_dirty && ((!spring_active && (!live_app.file_view.open || live_app.file_view.motion.value>=0.99) &&
+        if ax_dirty && ((!web_divider_drag(live_app) && !spring_active && (!live_app.file_view.open || live_app.file_view.motion.value>=0.99) &&
             (!grok_pop_open() || grok_pop.motion.value>=0.99) && (!mention_menu.open || mention_menu.motion.value>=0.99) &&
             (!slash_menu.open || slash_menu.motion.value>=0.99) &&
             (!composer_menu.open || composer_menu.motion.value>=0.99) && (!talk.settings || talk.options.value>=0.99)) || ax_host.root==0) {

@@ -67,6 +67,10 @@ fn check_mcp_page(app:kwrok::AppState&,els:kgpui::Elements&,tree:kgpui::Tree&,st
         !app.mcp_servers[1].enabled && app.mcp_servers[0].tool_count==2 && app.customize_mcps==before,
         "MCP search must not run, enable or refresh a server");
     route(app,tree,[shortcut("Left")],438);
+    check(kwrok::composer_menu.mcp && kwrok::ed_search.text=="local 2" && kwrok::ed_search.selection.cursor==6,
+        "Left in MCP search must edit the query");
+    kwrok::editor_set(kwrok::ED_SEARCH,"");
+    route(app,tree,[shortcut("Left")],438);
     check(!kwrok::composer_menu.mcp && kwrok::ed_search.text=="MCP" && kwrok::ed_search.selection==selection &&
         app.active_editor_id==kwrok::ED_SEARCH,"return to parent query and selection");
     route(app,tree,[enter],438);
@@ -84,8 +88,88 @@ fn check_mcp_page(app:kwrok::AppState&,els:kgpui::Elements&,tree:kgpui::Tree&,st
     app.viewport_h=820;
     kwrok::composer_menu.anchor=anchor;
     route(app,tree,[shortcut("Tab"),enter],438);
-    check(app.top_view==kwrok::TopView.Customize && app.customize_tab==1 && !kwrok::composer_menu.open &&
+    check(app.top_view==kwrok::TopView.Customize && app.customize_tab==1 && kwrok::market.managing && !kwrok::composer_menu.open &&
         kwrok::ed_composer.text=="保留草稿","explicit keyboard Manage navigation");
+    check(kwrok::handle_action(app,kwrok::ACT_NAV_WORKSPACE,439),"return from MCP management");
+    open_menu(app,440);
+    check(kwrok::handle_action(app,mcp,441) && kwrok::handle_action(app,kwrok::ACT_COMPOSER_MANAGE_MCP,442) &&
+        app.top_view==kwrok::TopView.Customize && app.customize_tab==1 && kwrok::market.managing &&
+        kwrok::ed_composer.text=="保留草稿","pointer Manage must have the same destination");
+}
+fn match_action(app:kwrok::AppState&,query:const u8[:]) -> i64 {
+    kwrok::editor_set(kwrok::ED_SEARCH,query);
+    let _=kwrok::composer_menu_tick(app,1500);
+    check(kwrok::composer_menu.count==1 && kwrok::composer_match_action(kwrok::composer_menu.rows[0]),query);
+    kwrok::composer_menu.rows[0]
+}
+fn search_workspace() {
+    let root=kwrok::turn_private_dir();
+    check(root.len>0,"search fixture");
+    let path=str(root,"/说明 orbit.k");
+    defer { let _=delete_file(path); let _=delete_dir(root); }
+    check(write_file(path,"not part of the menu"),"fixture file");
+    var app=kwrok::AppState {..};
+    app.viewport_w=1000;
+    app.viewport_h=820;
+    app.active_worktree_id=71;
+    app.active_editor_id=kwrok::ED_COMPOSER;
+    app.reduced_motion=true;
+    app.worktrees.push(kwrok::WorktreeInfo {id:71,path:app.put_txt(root),..});
+    app.sessions.push(kwrok::SessionInfo {id:81,worktree_id:71,title:app.put_txt("First thread"),..});
+    app.sessions.push(kwrok::SessionInfo {id:82,worktree_id:71,draft:app.put_txt("other draft"),title:app.put_txt("Atlas notes"),..});
+    app.sessions.push(kwrok::SessionInfo {id:83,worktree_id:72,title:app.put_txt("Atlas elsewhere"),..});
+    app.sessions.push(kwrok::SessionInfo {id:84,worktree_id:71,title:app.put_txt("Atlas old"),archived:true,..});
+    app.skills.push(kwrok::SkillEntry {name:app.put_txt("orbit-review"),path:app.put_txt(str(root,"/.agents/skills/review/SKILL.md")),..});
+    app.skills.push(kwrok::SkillEntry {name:app.put_txt("orbit-off"),scope:1,enabled:false,..});
+    app.skills.push(kwrok::SkillEntry {name:app.put_txt("orbit-foreign"),path:app.put_txt(str(root,"-other/.agents/skills/review/SKILL.md")),..});
+    let _=kwrok::ensure_pane_tab(app,0,kwrok::PaneKind.Chat,"First",kwrok::ProviderKind.Anthropic,81,-1);
+    kwrok::editor_set(kwrok::ED_COMPOSER,"前 后");
+    let _=kwrok::ed_composer.select_range(2,2);
+    kwrok::composer_menu.anchor=kgpui::Rect {120,100,608,108};
+    var tree=kgpui::Tree {..};
+    var state=kgpui::State {..};
+    var els=kgpui::Elements {..};
+    open_menu(app,1200);
+    let old=match_action(app,"@说明");
+    layout(app,els,tree,state);
+    let box=kwrok::element_rect(tree,old);
+    check(box.h==32 && els.element_action(tree,tree.hit_target(kgpui::Point {box.x+12,box.y+16}))==old &&
+        !kwrok::str_contains_ci(els.bytes,"not part of the menu"),"file search row or file contents");
+    let chat=match_action(app,"atlas");
+    check(!kwrok::handle_action(app,old,1500) && kwrok::ed_composer.text=="前 后","stale file press");
+    app.sessions[1].archived=true;
+    check(!kwrok::handle_action(app,chat,1500) && app.composer_session==81,"archived chat selected");
+    app.sessions[1].archived=false;
+    let file=match_action(app,"ORBIT.K");
+    check(file!=old && kwrok::handle_action(app,file,1500) && !kwrok::composer_menu.open &&
+        kwrok::ed_composer.text=="前 @\"说明 orbit.k\" 后" && kwrok::inline_runs.len==1 && app.attachments.len==0,
+        "file reference did not insert at the original caret");
+    let selection=kwrok::ed_composer.selection;
+    open_menu(app,1510);
+    let _=match_action(app,"atlas");
+    route(app,tree,[shortcut("Return")],1520);
+    check(app.composer_session==82 && kwrok::ed_composer.text=="other draft" && !kwrok::composer_menu.open,"chat selection");
+    open_menu(app,1530);
+    let back=match_action(app,"first thread");
+    check(kwrok::handle_action(app,back,1540) && kwrok::ed_composer.text=="前 @\"说明 orbit.k\" 后" &&
+        kwrok::ed_composer.selection==selection,"chat switch lost a draft or selection");
+    open_menu(app,1550);
+    let skill=match_action(app,"技能");
+    app.skills[0].enabled=false;
+    check(!kwrok::handle_action(app,skill,1560),"disabled skill selected");
+    app.skills[0].enabled=true;
+    check(kwrok::handle_action(app,skill,1570) && kwrok::ed_composer.text=="前 @\"说明 orbit.k\" 后","skill overwrote an existing draft");
+    kwrok::editor_set(kwrok::ED_COMPOSER,"");
+    open_menu(app,1580);
+    let _=match_action(app,"orbit-review");
+    route(app,tree,[shortcut("Return")],1590);
+    check(kwrok::ed_composer.text=="/skill orbit-review" && app.active_editor_id==kwrok::ED_COMPOSER &&
+        app.streams.len==0 && app.messages.len==0 && !kwrok::composer_menu.open,"skill must only prepare a command");
+    open_menu(app,1600);
+    let stale=match_action(app,"orbit.k");
+    app.index_owner=72;
+    check(!kwrok::handle_action(app,stale,1610) && kwrok::ed_composer.text=="/skill orbit-review","foreign index reference");
+    kwrok::close_popovers(app);
 }
 fn main() {
     kwrok::init_editors();
@@ -256,5 +340,6 @@ fn main() {
     open_menu(app,1100);
     route(app,tree,[gfx::Event {kind:gfx::EVENT_FOCUS_LOST,..}],1130);
     check(!kwrok::composer_menu.open,"dismiss on focus loss");
+    search_workspace();
     write_stdout("PASS composer menu placement, animation, AX filtering, pointer, keyboard, actions and ownership\n");
 }

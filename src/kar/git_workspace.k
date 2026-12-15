@@ -174,7 +174,7 @@ fn git_branch_for_dir(dir: const u8[:], out: u8[>..]&) -> bool {
 fn git_dirty_count(dir: const u8[:]) -> i64 {
     var out: u8[>..] = [];
     var err: u8[>..] = [];
-    let code = run_cmd_sync(["/usr/bin/git", "status", "--porcelain=v1", "-z", "--no-renames", "-uall", "--", "."], dir, out, err, 1500);
+    let code = run_cmd_sync(["/usr/bin/git", "--no-optional-locks", "status", "--porcelain=v1", "-z", "--no-renames", "-uall", "--", "."], dir, out, err, 1500);
     if code != 0 { return 0; }
     var count: i64 = 0;
     var start = 0;
@@ -220,7 +220,7 @@ fn git_refresh_changes(app: AppState&, dir: const u8[:]) {
     cancel_git_monitor(app);
     var out: u8[>..] = [];
     var err: u8[>..] = [];
-    let code = run_cmd_sync(["/usr/bin/git","status","--porcelain=v1","-z","--no-renames","-uall","--","."],root,out,err,4000);
+    let code = run_cmd_sync(["/usr/bin/git","--no-optional-locks","status","--porcelain=v1","-z","--no-renames","-uall","--","."],root,out,err,4000);
     if code != 0 { apply_git_status(app,"","",""); return; }
     // Both streams use NUL termination. Exact keys keep files like a.k and ba.k distinct.
     var unstaged: u8[>..] = [];
@@ -543,17 +543,25 @@ fn load_kar_chats_for_worktree(app: AppState&, wt_id: i64, wt_path: const u8[:])
                 if latest_backend<0 { latest_backend=app.provider_cfg.active_backend; }
                 latest_model.append(if mod0.len>0 { mod0 } else { configured_model(app,latest_backend) });
 
-                // Load persisted turns 1..last_t into real ChatMsg records
+                // Track the first uninterrupted turn using the final provider
+                // and model while loading history. Gaps invalidate older labels.
+                var model_since:i64=1;
                 for t in 1..last_t + 1 {
                     var tp: u8[>..] = []; var ta: u8[>..] = []; var tst: u8[>..] = []; var tth: u8[>..] = [];
                     var tmod: u8[>..] = []; var trt: u8[>..] = []; var tcwd: u8[>..] = []; var ttl: u8[>..] = [];
-                    if !kar_read_turn(cdir, t, tp, ta, tst, tth, tmod, trt, tcwd, ttl) { continue; }
+                    if !kar_read_turn(cdir, t, tp, ta, tst, tth, tmod, trt, tcwd, ttl) {
+                        model_since=t+1;
+                        continue;
+                    }
                     if title_buf.len == 0 && tp.len > 0 {
                         let lim = utf8_limit(tp, 38);
                         title_buf.append(tp[..lim]);
                     }
                     latest_thread.clear();
                     let recorded=stored_backend(trt);
+                    if recorded<0 || tmod.len==0 || (tst!="completed" && tst!="acknowledged") {
+                        model_since=t+1;
+                    } else if recorded!=latest_backend || !str_eq(tmod,latest_model) { model_since=t; }
                     if recorded>=0 {
                         if recorded!=latest_backend {
                             latest_backend=recorded;
@@ -597,7 +605,7 @@ fn load_kar_chats_for_worktree(app: AppState&, wt_id: i64, wt_path: const u8[:])
                     age: app.put_txt("new"), last_activity_s: max(0,activity),
                     status: AgentStatus.Ready, permission: PermissionMode.FullAccess, worked_secs: 0, unread: false,
                 });
-                restore_model_choice(app,app.sessions.len-1,cdir);
+                restore_model_choice(app,app.sessions.len-1,cdir,model_since);
                 restore_chat_preferences(app,app.sessions.len-1,cdir);
                 if listed { restore_chat_listing(app,app.sessions.len-1,cdir); }
                 load_session_usage(app, app.sessions.len - 1);
@@ -647,8 +655,10 @@ fn add_or_activate_project(app: AppState&, raw_path: const u8[:], now_ms: i64, s
     if dir.len == 0 || !is_dir(dir) { return -1; }
 
     // Already open? Just switch to its primary worktree!
-    for p in app.projects {
+    for i in app.projects.len {
+        let p=app.projects[i];
         if same_directory(app.txt(p.path),dir) {
+            app.projects[i].member_only=false;
             app.active_project_id = p.id;
             for w in app.worktrees {
                 if w.project_id == p.id {
@@ -757,6 +767,9 @@ fn switch_active_worktree(app: AppState&, wt_id: i64, now_ms: i64, spawn_live_pt
     cancel_tab_drag(app);
     close_popovers(app);
     if wt_id != app.active_worktree_id {
+        app.context_panel=ContextPanel {..};
+        app.apps_open_mask &= ~(1<<5);
+        if app.apps_tab==AppsTab.Context { app.apps_tab=AppsTab.Empty; }
         switch_commit_draft(app, widx);
         if record_visit {
             if find_worktree_idx(app,app.active_worktree_id)>=0 { push_worktree_visit(app.wt_back,app.active_worktree_id); }
@@ -836,6 +849,7 @@ fn hydrate_real_workspace(app: AppState&, now_ms: i64, spawn_live_pty: bool) {
     detect_real_providers(app);
     sync_provider_editors(app);
 
+    load_project_sets(app);
     // Load saved real project directories from ~/.kwrok/projects.json
     var saved: u8[>..] = [];
     var loaded_any = false;
@@ -1188,8 +1202,13 @@ fn scan_workspace_files(app: AppState&, dir: const u8[:]) {
             if i < names.len && names[i] != '\n' { continue; }
             let name = names[start..i];
             start = i+1;
-            if !index_name_ok(name) { continue; }
+            // Only the Files tree can expose an ordinary Word document.
+            // Its stem must still pass every personal-name and UTF-8 check.
+            let indexed = index_name_ok(name);
+            if !indexed && (name.len<=5 || !str_contains_ci(name[name.len-5..],".docx") ||
+                            !index_name_ok(name[..name.len-5])) { continue; }
             let kind = stat_kind(str(dir,"/",parent,name),false);
+            if !indexed && kind!=1 { continue; }
             if kind != 1 && kind != 2 { continue; }
             if kind == 2 && !index_dir_ok(name) { continue; }
             let rel = Span { app.tree_bytes.len, parent.len+name.len };

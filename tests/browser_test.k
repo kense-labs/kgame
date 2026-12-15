@@ -5,6 +5,9 @@ import kgpui.macos_ime;
 import gfx;
 import ui from "../vendor/ui";
 import kwrok from "..";
+import browser_options_fixture;
+import browser_console_fixture;
+import browser_responsive_fixture;
 import net;
 import std;
 import os;
@@ -22,7 +25,7 @@ fn page_server(listener:i64) {
     let _=net::read_some(client,req,2048);
     let second=kwrok::str_starts_with(req,"GET /two");
     let html=str("<!doctype html><meta charset='utf-8'><title>",if second { "Second Page" } else { "Local Project" },
-        "</title><style>body{font:15px -apple-system;margin:0;padding:36px;background:#f4f6f2;color:#202e28}nav{border-bottom:1px solid #cfd7ce;padding-bottom:16px}small{float:right;color:#497055}h1{font-size:34px;margin:48px 0 12px}p{color:#556759;line-height:1.6}a{display:inline-block;padding:10px 17px;background:#245e45;color:white;text-decoration:none;border-radius:20px}li{padding:17px 0;border-bottom:1px solid #d5ded4}ul{list-style:none;padding:0;margin-top:40px}</style>",
+        "</title><script>console.log('browser-local-log');console.warn('browser-warning');</script><style>body{font:15px -apple-system;margin:0;padding:36px;background:#f4f6f2;color:#202e28}nav{border-bottom:1px solid #cfd7ce;padding-bottom:16px}small{float:right;color:#497055}h1{font-size:34px;margin:48px 0 12px}p{color:#556759;line-height:1.6}a{display:inline-block;padding:10px 17px;background:#245e45;color:white;text-decoration:none;border-radius:20px}li{padding:17px 0;border-bottom:1px solid #d5ded4}ul{list-style:none;padding:0;margin-top:40px}</style>",
         "<nav><b>Kwork</b><small>Local preview</small></nav><h1>",if second { "Browser checks" } else { "Project overview" },
         "</h1><p>Local workspace · WebKit</p><a href='/two'>Open details →</a><ul><li>Navigation<small>Back / Forward</small></li><li>Workspace<small>Local</small></li><li>Preview<small>HTML</small></li></ul>");
     let _=net::write_all(client,str("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ",html.len,"\r\nConnection: close\r\n\r\n",html));
@@ -43,6 +46,7 @@ fn wait_page(app:kwrok::AppState&, listener:i64, tid:i64, expected:const u8[:]) 
 }
 
 fn main() {
+    browser_options_fixture::test_web_options();
     var host=desktop::Host { .. };
     var images=desktop::Images { .. };
     check(host.open("Kwork browser test",1180,720,false,true),"hidden native host");
@@ -67,6 +71,8 @@ fn main() {
     check(write_file(file,"<!doctype html><title>HTML Preview</title><h1>local</h1>"),"fixture html");
     defer delete_file(file);
     kwrok::init_editors();
+    browser_console_fixture::test_web_console();
+    browser_responsive_fixture::test_web_responsive();
     app.viewport_w=1180;
     app.viewport_h=720;
     app.active_worktree_id=7;
@@ -106,11 +112,43 @@ fn main() {
     check(kwrok::handle_action(app,kwrok::ACT_BROWSER,1),"open browser in Right Apps Panel");
     let tid=app.web_tabs[0].tab;
     check(tid>0 && app.apps_panel_open && app.apps_tab==kwrok::AppsTab.Browser && app.active_editor_id==kwrok::ED_ADDRESS,"apps panel browser address");
+    // Reference browser toolbar and proportional split at two window widths.
+    // Render between each resize event, before any navigation or web load.
+    var elements=kgpui::Elements { .. };
+    let fonts=kwrok::ui_fonts(book,scale);
+    app.sidebar_open=true;
+    app.sidebar_width=343;
+    app.apps_panel_width=540;
+    for w in [1879,1720,1600,1490,1540,1680,1879] {
+        app.viewport_w=w;
+        kwrok::settle_viewport(app,200);
+        let vp=kgpui::Rect {0,0,app.viewport_w,720};
+        check(elements.render_elements(tree,host.state,vp) { u =>
+            kwrok::build_root_ui(u,app);
+            let _=u.measure_fonts(fonts.faces,fonts.default_size,fonts.scale);
+        },"browser responsive layout");
+        let pane=kwrok::element_rect(tree,kwrok::APPS_PANEL_NODE);
+        let address=kwrok::element_rect(tree,9200+kwrok::ED_ADDRESS);
+        check(abs(pane.w-(app.viewport_w-343.0)*0.5)<1 && abs(address.w-pane.w+148)<0.6 &&
+            abs(address.x-pane.x-104)<0.6 && address.h==32,
+            str("browser toolbar at ",w," pane=",pane.w," address=",address.x-pane.x,",",address.w,"x",address.h));
+    }
+    app.apps_panel_width=260;
+    kwrok::settle_viewport(app,230);
+    app.viewport_w=900;
+    kwrok::settle_viewport(app,240);
+    check(kwrok::compute_effective_layout(app).right_w==kwrok::APPS_MIN_W,"shrink put address bar below minimum");
+    app.viewport_w=1879;
+    kwrok::settle_viewport(app,250);
+    check(kwrok::compute_effective_layout(app).right_w==260,"lost browser split after hitting minimum");
+    kwrok::out_line("PASS browser toolbar and split during seven intermediate window sizes and minimum-width recovery");
+    app.viewport_w=1180;
+    app.sidebar_open=false;
+    app.apps_panel_width=560;
+    kwrok::settle_viewport(app,300);
     kwrok::editor_set(kwrok::ED_ADDRESS,str(base,"/one"));
     let enter=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Return") as i32,down:true, ..};
     check(kwrok::handle_shortcuts_and_events(app,host,tree,[enter],false,2),"submit URL");
-    var elements=kgpui::Elements { .. };
-    let fonts=kwrok::ui_fonts(book,scale);
     for pass in 0..9 {
         let _=kwrok::step_motion(app.motion,kwrok::build_motion_targets(app,500+pass*100),500+pass*100);
         check(host.render_view(tree,elements,fonts) { draft => kwrok::build_root_ui(draft,app); },"layout");
@@ -121,8 +159,129 @@ fn main() {
             wait_page(app,listener,tid,"Local Project");
             let frame=macos::ax_rect(macos::system.msg,view,macos::selector("frame"));
             let slot=kwrok::element_rect(tree,kwrok::WEB_NODE+tid);
-            check(frame.x>480 && frame.w>380 && abs(frame.x-slot.x)<1 && abs(frame.h-slot.h)<1,"bad frame");
-            kwrok::out_line("PASS native WebKit embedded at KGPUI split bounds and HTTP response title");
+            check(frame.x>480 && frame.w>380 && abs(frame.x-slot.x)<1 && abs(frame.h-slot.h)<1,str("bad frame ",frame.x," ",frame.w," ",frame.h," vs ",slot.x," ",slot.w," ",slot.h));
+            kwrok::show_toast(app,"Saved",false,510);
+            app.motion.cur_toast=1;
+            kwrok::layout_web(app,tree);
+            check(app.web_tabs[0].visible && !kwrok::web_flag(view,"isHidden"),"toast suspended native web input");
+            app.motion.cur_toast=0;
+            app.toast_until_ms=0;
+            kwrok::out_line("PASS native WebKit embedded at KGPUI split bounds, live through notifications");
+            let divider=kwrok::element_rect(tree,kwrok::ID_DIV_RIGHT);
+            let x=divider.x+divider.w+2;
+            let y=slot.y+slot.h/2;
+            let hit=macos::selector("hitTest:");
+            let msg=macos::system.msg;
+            let center=macos::NativePoint {frame.x+frame.w/2,frame.y+frame.h/2};
+            check(kwrok::divider_hit(app,tree,kwrok::ID_DIV_RIGHT,x,y) &&
+                kwrok::web_hit_native(msg,view,hit,macos::NativePoint {x,center.y})==0 &&
+                kwrok::web_hit_native(msg,view,hit,center)!=0,"web page intercepted divider margin");
+            let down=gfx::Event {kind:gfx::EVENT_MOUSE_BUTTON,down:true,button:gfx::MOUSE_LEFT,clicks:1,x:x,y:y,..};
+            check(kwrok::handle_shortcuts_and_events(app,host,tree,[down],false,510) &&
+                app.drag_target==kwrok::DragTarget.RightSidebar,"begin native web split resize");
+            app.reduced_motion=false;
+            var now=510;
+            for dx in [18,44,86,120,72,17,-20,-64,-108,-60,-20,0] {
+                now+=12;
+                let move=gfx::Event {kind:gfx::EVENT_MOUSE_MOTION,x:x+dx,y:y,..};
+                check(kwrok::handle_shortcuts_and_events(app,host,tree,[move],false,now),"drag");
+                let _=kwrok::step_motion(app.motion,kwrok::build_motion_targets(app,now),now);
+                check(host.render_view(tree,elements,fonts) { u => kwrok::build_root_ui(u,app); },"mid-drag layout");
+                kwrok::layout_web(app,tree);
+                let f=macos::ax_rect(msg,view,macos::selector("frame"));
+                let area=kwrok::element_rect(tree,kwrok::WEB_NODE+tid);
+                check(!kwrok::web_flag(view,"isHidden") && app.web_tabs[0].view==view && app.web_tabs[0].visible &&
+                    abs(f.x-area.x)<1 && abs(f.w-area.w)<1 && abs(f.w-frame.w+dx)<1 &&
+                    kwrok::web_hit_native(msg,view,hit,macos::NativePoint {f.x+f.w/2,f.y+f.h/2})==0,
+                    str("web resize lag or snapshot dx=",dx," frame=",f.w," pane=",area.w," hidden=",kwrok::web_flag(view,"isHidden")));
+            }
+            let up=gfx::Event {kind:gfx::EVENT_MOUSE_BUTTON,down:false,button:gfx::MOUSE_LEFT,x:x,y:y,..};
+            check(kwrok::handle_shortcuts_and_events(app,host,tree,[up],false,now+1) &&
+                app.drag_target==kwrok::DragTarget.None,"end native drag");
+            kwrok::layout_web(app,tree);
+            check(kwrok::web_hit_native(msg,view,hit,center)!=0 && !kwrok::web_flag(view,"isHidden"),"web click not restored");
+            app.reduced_motion=true;
+            kwrok::out_line("PASS 12 live WKWebView divider frames, mouse capture and release");
+            let hostname,tail=kwrok::web_address_parts("https://cursor.com/cn/changelog");
+            check(hostname=="cursor.com" && tail=="/cn/changelog","address host and path");
+            let local_host,query=kwrok::web_address_parts("http://[::1]:3000?query=1");
+            check(local_host=="[::1]:3000" && query=="?query=1","IPv6, port, search");
+            let unsafe_host,unsafe_path=kwrok::web_address_parts("https://example.org@other.example/x");
+            check(unsafe_host.len==0 && unsafe_path.len==0,"reject ambiguous URL");
+            let chrome=kwrok::element_rect(tree,kwrok::WEB_TOOLBAR);
+            let hostname_box=kwrok::element_rect(tree,kwrok::WEB_HOST_LABEL);
+            let suffix_box=kwrok::element_rect(tree,kwrok::WEB_PATH_LABEL);
+            let annot=kwrok::element_rect(tree,kwrok::WEB_ANNOTATE_BTN);
+            let phone=kwrok::element_rect(tree,kwrok::WEB_RESPONSIVE_BTN);
+            let console=kwrok::element_rect(tree,kwrok::WEB_CONSOLE_BTN);
+            let more=kwrok::element_rect(tree,kwrok::WEB_MORE_BTN);
+            check(chrome.h==46 && abs(hostname_box.x-chrome.x-112)<1 && hostname_box.w>50 &&
+                abs(suffix_box.x-hostname_box.x-hostname_box.w+2)<1 &&
+                annot.w==62 && annot.h==24 && phone.w==28 && console.w==28 &&
+                abs(more.x-chrome.x-chrome.w+40)<1 && abs(phone.x-console.x+32)<1 &&
+                abs(console.x-more.x+32)<1 && abs(annot.x-phone.x+75)<0.6,
+                str("toolbar positions ",chrome.w," ",hostname_box.x-chrome.x," ",hostname_box.w," ",suffix_box.x-hostname_box.x," ",annot.w," ",phone.x-annot.x," ",more.x-chrome.x));
+            let history_len=app.web_history.len;
+            check(kwrok::handle_action(app,kwrok::web_button(0,kwrok::WEB_MORE),now),"more options");
+            check(host.render_view(tree,elements,fonts) { u => kwrok::build_root_ui(u,app); },"options menu");
+            kwrok::layout_web(app,tree);
+            let options=kwrok::element_rect(tree,kwrok::WEB_MORE_PANEL);
+            check(options.w==220 && options.h==230 && !app.web_tabs[0].visible &&
+                kwrok::element_rect(tree,kwrok::WEB_NODE+tid).h==slot.h,"options should overlay, never displace the page");
+            let down_key=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Down") as i32,down:true,..};
+            let esc=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Escape") as i32,down:true,..};
+            check(kwrok::handle_shortcuts_and_events(app,host,tree,[down_key,down_key,down_key,down_key,enter],false,now) &&
+                app.web_tabs[0].clear_choice==kwrok::WEB_CLEAR_HISTORY && app.web_history.len==history_len,
+                "history requires confirmation");
+            check(kwrok::handle_shortcuts_and_events(app,host,tree,[esc],false,now) &&
+                !kwrok::web_more_open(app) && app.web_history.len==history_len &&
+                !kwrok::handle_action(app,kwrok::web_button(0,kwrok::WEB_CONFIRM),now),"cancel clear and ignore stale action");
+            kwrok::layout_web(app,tree);
+            check(kwrok::handle_action(app,kwrok::web_button(0,kwrok::WEB_RESPONSIVE),now) &&
+                kwrok::handle_action(app,kwrok::WEB_RP_PHONE,now),"enable phone preview");
+            check(host.render_view(tree,elements,fonts) { u => kwrok::build_root_ui(u,app); },"phone layout");
+            kwrok::layout_web(app,tree);
+            let scaled=macos::ax_rect(msg,view,macos::selector("frame"));
+            let scale_now=macos::ax_double_value(msg,view,macos::selector("pageZoom"));
+            check(app.web_tabs[0].visible && abs(scaled.w/scale_now-390)<2 && abs(scaled.h/scale_now-844)<2 &&
+                kwrok::element_rect(tree,kwrok::WEB_RP_BAR).h==44,str("phone dimensions ",scaled.w," ",scaled.h," ",scale_now));
+            check(kwrok::handle_action(app,kwrok::web_button(0,kwrok::WEB_RESPONSIVE),now),"leave phone preview");
+            check(kwrok::handle_action(app,kwrok::web_button(0,kwrok::WEB_CONSOLE),now),"show console");
+            check(host.render_view(tree,elements,fonts) { u => kwrok::build_root_ui(u,app); },"stacked console");
+            kwrok::layout_web(app,tree);
+            check(kwrok::element_rect(tree,kwrok::WEB_CONSOLE_PANEL+tid).h==160 &&
+                abs(macos::ax_double_value(msg,view,macos::selector("pageZoom"))-1)<0.01,"console height or zoom not restored");
+            for k in 0..150 {
+                kwrok::macos_idle_pump_runloop(0.015);
+                let _=kwrok::poll_web(app,clock_ns()/1000000);
+                let _=kwrok::web_drain(app,images);
+                // Warnings from diagnostics can arrive before the complete console.
+                if app.web_tabs[0].probe.console_rev>0 { break; }
+            }
+            check(kwrok::str_contains_ci(app.txt(app.web_tabs[0].probe.console_text),"browser-local-log") &&
+                kwrok::str_contains_ci(app.txt(app.web_tabs[0].probe.console_text),"browser-warning"),str("live page console rev=",app.web_tabs[0].probe.console_rev,
+                " rows=",app.txt(app.web_tabs[0].probe.console_text)));
+            check(kwrok::handle_action(app,kwrok::web_button(0,kwrok::WEB_CONSOLE_CLEAR),now) &&
+                app.web_tabs[0].probe.console_text.len==0,"clear live console");
+            app.apps_panel_width=730;
+            kwrok::settle_viewport(app,now);
+            check(host.render_view(tree,elements,fonts) { u => kwrok::build_root_ui(u,app); },"side console");
+            kwrok::layout_web(app,tree);
+            let sep=kwrok::element_rect(tree,kwrok::ID_DIV_WEB_CONSOLE);
+            let prior=kwrok::element_rect(tree,kwrok::WEB_NODE+tid);
+            check(sep.h>200 && kwrok::web_hit_native(msg,view,hit,macos::NativePoint {sep.x-2,center.y})==0,"console margin");
+            let grab=gfx::Event {kind:gfx::EVENT_MOUSE_BUTTON,down:true,button:gfx::MOUSE_LEFT,clicks:1,x:sep.x-2,y:y,..};
+            let shift=gfx::Event {kind:gfx::EVENT_MOUSE_MOTION,x:sep.x+38,y:y,..};
+            check(kwrok::handle_shortcuts_and_events(app,host,tree,[grab,shift],false,now) &&
+                app.drag_target==kwrok::DragTarget.WebConsole,"drag console");
+            check(host.render_view(tree,elements,fonts) { u => kwrok::build_root_ui(u,app); },"console resized");
+            kwrok::layout_web(app,tree);
+            check(abs(macos::ax_rect(msg,view,macos::selector("frame")).w-prior.w-40)<1 && app.web_tabs[0].visible,"live console drag");
+            let _=kwrok::handle_shortcuts_and_events(app,host,tree,[up],false,now);
+            check(kwrok::handle_action(app,kwrok::web_button(0,kwrok::WEB_CONSOLE),now),"hide console");
+            app.apps_panel_width=560;
+            kwrok::settle_viewport(app,now);
+            kwrok::out_line("PASS loaded toolbar geometry, menu confirmation/cancel, 390x844 preview, live console output and divider");
             let _=kwrok::web_navigate(app,0,str(base,"/two?private=omit#anchor"),10);
         } else if pass==1 {
             wait_page(app,listener,tid,"Second Page");

@@ -346,7 +346,8 @@ fn macos_install_app_menus(menu_host: macos::MenuHost&, zh: bool) -> bool {
     let m_file = bar.add_menu(-1, tr(zh, "文件", "File"));
     let _ = bar.add_menu_action(m_file, tr(zh, "打开本地文件夹...", "Open Folder..."), ACT_OPEN_FOLDER, "o", cmd);
     let _ = bar.add_menu_action(m_file, tr(zh, "新建聊天", "New Chat"), ACT_NEW_KAR_SESSION, "n", cmd);
-    let _ = bar.add_menu_action(m_file, tr(zh, "新建 Git Worktree...", "New Worktree..."), ACT_OPEN_CREATE_MODAL, "n", cmd_shift);
+    let _ = bar.add_menu_action(m_file, tr(zh, "新建 Git Worktree...", "New Worktree..."), ACT_OPEN_CREATE_MODAL, "n", cmd_alt);
+    let _ = bar.add_menu_action(m_file, tr(zh, "在 IDE 中编辑", "Edit in IDE"), ACT_EDIT_IN_IDE, "n", cmd_shift);
     let _ = bar.add_menu_action(m_file, tr(zh, "新建网页或打开终端", "New Browser Tab or Open Terminal"), ACT_WEB_NEW_TAB, "t", cmd);
     let _ = bar.add_menu_action(m_file, tr(zh, "关闭当前标签", "Close Current Tab"), ACT_CLOSE_CURRENT_TAB, "w", cmd);
     let _ = bar.add_separator(m_file);
@@ -379,8 +380,8 @@ fn macos_install_app_menus(menu_host: macos::MenuHost&, zh: bool) -> bool {
     let _ = bar.add_menu_action(m_view, tr(zh, "显示 / 隐藏侧边栏", "Show / Hide Sidebar"), ACT_TOGGLE_SIDEBAR, "b", cmd);
     let _ = bar.add_menu_action(m_view, tr(zh, "显示 / 隐藏应用面板", "Show / Hide Apps"), ACT_APPS_TOGGLE, "b", cmd_alt);
     let _ = bar.add_separator(m_view);
-    let _ = bar.add_menu_action(m_view, tr(zh, "向右分屏", "Split Right"), ACT_SPLIT_RIGHT, "", kgpui::MenuOptions { .. });
-    let _ = bar.add_menu_action(m_view, tr(zh, "向下分屏", "Split Down"), ACT_SPLIT_DOWN, "", kgpui::MenuOptions { .. });
+    let _ = bar.add_menu_action(m_view, tr(zh, "向右拆分", "Split Right"), ACT_SPLIT_FOCUSED_RIGHT, "d", cmd);
+    let _ = bar.add_menu_action(m_view, tr(zh, "向下拆分", "Split Down"), ACT_SPLIT_FOCUSED_DOWN, "d", cmd_shift);
     let _ = bar.add_menu_action(m_view, tr(zh, "合并到相邻面板", "Merge into Adjacent Pane"), ACT_JOIN_PANE, "", kgpui::MenuOptions { .. });
     let _ = bar.add_separator(m_view);
     let _ = bar.add_menu_action(m_view, tr(zh, "单栏聚焦视图", "Single Pane"), ACT_SPLIT_SINGLE, "1", cmd);
@@ -399,11 +400,15 @@ fn macos_install_app_menus(menu_host: macos::MenuHost&, zh: bool) -> bool {
     let _=bar.add_menu_action(browser,tr(zh,"前进","Forward"),ACT_WEB_FORWARD,"]",cmd);
     let _=bar.add_menu_action(browser,tr(zh,"刷新网页或工作区","Reload Page or Workspace"),ACT_WEB_RELOAD,"r",cmd);
     let _=bar.add_menu_action(browser,tr(zh,"强制刷新","Reload from Origin"),ACT_WEB_HARD,"r",cmd_shift);
+    let _=bar.add_separator(browser);
+    let _=bar.add_menu_action(browser,tr(zh,"放大网页","Zoom In"),web_button(0,WEB_ZOOM_IN),"=",cmd);
+    let _=bar.add_menu_action(browser,tr(zh,"缩小网页","Zoom Out"),web_button(0,WEB_ZOOM_OUT),"-",cmd);
+    let _=bar.add_menu_action(browser,tr(zh,"实际大小","Actual Size"),web_button(0,WEB_RESET),"0",cmd);
     // Terminal Menu
     let m_term = bar.add_menu(-1, tr(zh, "终端", "Terminal"));
     let _ = bar.add_menu_action(m_term,tr(zh,"新建终端标签页","New Terminal Tab"),ACT_NEW_TERMINAL,"",kgpui::MenuOptions { .. });
-    let _ = bar.add_menu_action(m_term,tr(zh,"终端向右分屏","Split Terminal Right"),ACT_TERM_RIGHT,"d",cmd);
-    let _ = bar.add_menu_action(m_term,tr(zh,"终端向下分屏","Split Terminal Down"),ACT_TERM_DOWN,"d",cmd_shift);
+    let _ = bar.add_menu_action(m_term,tr(zh,"终端向右分屏","Split Terminal Right"),ACT_TERM_RIGHT,"",kgpui::MenuOptions {..});
+    let _ = bar.add_menu_action(m_term,tr(zh,"终端向下分屏","Split Terminal Down"),ACT_TERM_DOWN,"",kgpui::MenuOptions {..});
     let _ = bar.add_menu_action(m_term, tr(zh, "切换底部悬浮 PTY 终端", "Toggle Floating PTY Drawer"), ACT_TOGGLE_FLOATING_TERM, "a", cmd_alt);
     let _ = bar.add_menu_action(m_term, tr(zh, "清空终端屏幕", "Clear Terminal"), ACT_CLEAR_TERM, "", kgpui::MenuOptions { .. });
     let _ = bar.add_menu_action(m_term, tr(zh, "重启交互式 zsh 会话", "Restart Interactive zsh"), ACT_RESTART_PTY, "", kgpui::MenuOptions { .. });

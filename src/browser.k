@@ -1,5 +1,6 @@
 namespace kwrok;
 import src.browser_design;
+import src.browser_options;
 import kgpui;
 import kgpui.macos;
 import std;
@@ -43,6 +44,16 @@ let WEB_VP_768:i64=162;
 let WEB_VP_1280:i64=163;
 let WEB_PROBE_SEND:i64=164;
 let WEB_PROBE_REFRESH:i64=165;
+let WEB_CONSOLE:i64=166;
+let WEB_RESPONSIVE:i64=167;
+let WEB_COPY_URL:i64=168;
+let WEB_CAPTURE:i64=169;
+let WEB_CLEAR_HISTORY:i64=170;
+let WEB_CLEAR_COOKIES:i64=171;
+let WEB_CLEAR_CACHE:i64=172;
+let WEB_CONSOLE_CLEAR:i64=173;
+let WEB_CONFIRM:i64=174;
+let WEB_CANCEL_CLEAR:i64=175;
 
 struct WebProfile { owner:i64, store:u64 }
 struct WebLink {
@@ -67,9 +78,19 @@ struct WebTab {
     zoom:i64=100,
     viewport_preset:i64=0,
     more:bool=false,
+    more_motion:MenuMotion=MenuMotion {..},
+    more_index:i64= -1,
+    clear_choice:i64=0,
+    console_open:bool=false,
+    console_width:f32=0,
+    responsive:WebResponsive=WebResponsive {..},
+    applied_scale:f32=1,
     found:i64=0,
     find_serial:i64=0,
     shot_serial:i64=0,
+    snapshot_due:i64=0,
+    frame_w:f32=0,
+    frame_h:f32=0,
     snapshot:i64=0,
     design:WebDesign=WebDesign {..},
     probe:WebProbeState=WebProbeState {..},
@@ -194,6 +215,7 @@ fn web_visit(app:AppState&, i:i64) {
 }
 
 fn web_park(app:AppState&) {
+    web_responsive_park(app);
     let i=web_index(app,app.web_editing);
     if i>=0 && app.web_tabs[i].design.editing {
         // A note borrows the browser text field, never the URL or its history.
@@ -238,6 +260,7 @@ fn web_navigate(app:AppState&, i:i64, text:const u8[:], now:i64) -> bool {
     if app.web_tabs[i].design.active && !web_design_leave(app,i,now) { return true; }
     web_park(app);
     app.web_find= -1;
+    web_probe_reset(app.web_tabs[i]);
     app.web_tabs[i].url=app.put_txt(dest);
     app.web_tabs[i].draft=app.web_tabs[i].url;
     app.web_tabs[i].failed=false;
@@ -264,6 +287,7 @@ fn web_new(app:AppState&, group:i64, url:const u8[:], now:i64) -> bool {
 fn web_close(app:AppState&, tid:i64, remember:bool) {
     let i=web_index(app,tid);
     if i<0 { return; }
+    if web_rp_owner==tid { web_rp_release(app); }
     if app.web_editing==tid { web_park(app); }
     let page=app.web_tabs[i];
     let ti=find_tab_idx(app,tid);
@@ -274,7 +298,10 @@ fn web_close(app:AppState&, tid:i64, remember:bool) {
         }
         app.web_closed.push(WebLink {owner:page.owner,url:page.url,group:app.tabs[ti].group, ..});
     }
-    if app.web_find==tid { app.web_find= -1; }
+    if app.web_find==tid {
+        app.web_find= -1;
+        if app.active_editor_id==ED_WEB_FIND { app.active_editor_id=ED_NONE; }
+    }
     web_design_release(app,i);
     if page.snapshot>0 { app.web_retired.push(WEB_NODE+tid); }
     web_dispose(page.view);
@@ -363,6 +390,12 @@ fn web_action(app:AppState&, action:i64, now:i64) -> bool {
     }
     let i=current_web(app);
     if i<0 { return false; }
+    if (cmd>=WEB_COPY_URL && cmd<=WEB_CLEAR_CACHE) || cmd==WEB_CONFIRM || cmd==WEB_CANCEL_CLEAR {
+        return web_more_action(app,i,cmd,now);
+    }
+    let zoom=cmd==WEB_RESET || cmd==WEB_ZOOM_IN || cmd==WEB_ZOOM_OUT;
+    if zoom && (app.web_tabs[i].design.active || app.web_tabs[i].responsive.active || app.file_view.open) { return false; }
+    if cmd!=WEB_MORE && !zoom { web_more_close(app.web_tabs[i]); }
     if cmd==WEB_DESIGN { return web_design_start(app,i,now); }
     if app.web_tabs[i].design.active {
         if cmd==WEB_GO { return web_design_save(app,i,now); }
@@ -401,7 +434,19 @@ fn web_action(app:AppState&, action:i64, now:i64) -> bool {
         let _ = web_eval_js(app.web_tabs[i], WEB_PROBE_DIAG, web_probe_collect_diag_js());
         return web_probe_send_to_draft(app, i, true, true, now);
     }
-    if cmd==WEB_PROBE_REFRESH {
+    if cmd==WEB_RESPONSIVE { web_responsive_toggle(app,i); return true; }
+    if cmd==WEB_CONSOLE_CLEAR { web_console_clear(app,i); return true; }
+    if cmd==WEB_CONSOLE {
+        web_cancel_edit(app);
+        app.web_tabs[i].console_open=!app.web_tabs[i].console_open;
+        app.web_dirty=true;
+        if !app.web_tabs[i].console_open { return true; }
+    }
+    if cmd==WEB_PROBE_REFRESH || cmd==WEB_CONSOLE {
+        if app.web_tabs[i].console_open {
+            app.web_tabs[i].probe.console_due_ms=0;
+            web_console_tick(app.web_tabs[i],now);
+        }
         let _ = web_eval_js(app.web_tabs[i], WEB_PROBE_DIAG, web_probe_collect_diag_js());
         return true;
     }
@@ -416,7 +461,17 @@ fn web_action(app:AppState&, action:i64, now:i64) -> bool {
         return web_navigate(app,i,app.txt(app.web_history[n].url),now);
     }
     web_cancel_edit(app);
-    if cmd==WEB_MORE { app.web_tabs[i].more=!app.web_tabs[i].more; return true; }
+    if cmd==WEB_MORE {
+        let open=!app.web_tabs[i].more;
+        close_popovers(app);
+        if open {
+            let _=web_cancel_clipboard_shot();
+            // The overlay hides the native view on this frame. An asynchronous
+            // capture here can return a blank frame and replace a valid image.
+            app.web_tabs[i].more=true;
+        }
+        return true;
+    }
     if app.web_tabs[i].failed && (cmd==WEB_RELOAD || cmd==WEB_HARD) {
         return web_navigate(app,i,app.txt(app.web_tabs[i].url),now);
     }

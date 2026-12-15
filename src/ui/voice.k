@@ -123,7 +123,7 @@ fn talk_panel(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,max_width:f3
                 let _=a.container(card,kgpui::div(uid()).flex_row().items_center().w_full().h(24).gap(8)) { b,row =>
                     let _=el_icon(b,row,ICON_WAVE,16,th.ink_primary);
                     let _=el_label_grow(b,row,tr(zh,"语音聊天","Voice chat"),14,th.ink_primary,500);
-                    if !talk_exit.joined { let _=el_nowrap(b,row,app.txt(talk_exit.model),13,th.ink_muted); }
+                    if !talk_exit.joined { let _=el_nowrap(b,row,model_display_name(app.txt(talk_exit.model)),13,th.ink_muted); }
                 };
             };
             return;
@@ -143,7 +143,7 @@ fn talk_panel_body(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
                 else if talk.joined { tr(zh,"已静音","Muted") } else { tr(zh,"语音聊天","Voice chat") };
             let _=el_label_grow(v,title,name,14,th.ink_primary,500);
             if talk.joined { let _=el_nowrap(v,title,talk_clock(now,talk.started),13,th.ink_muted,500); }
-            else if talk.voice_model.len>0 { let _=el_text(v,title,app.txt(talk.voice_model),13,th.ink_muted); }
+            else if talk.voice_model.len>0 { let _=el_text(v,title,model_display_name(app.txt(talk.voice_model)),13,th.ink_muted); }
         };
         if !talk.joined && !talk.transcript {
             let _=el_text(u,card,tr(zh,"在本机识别语音。点发送后，文字会交给当前模型，回复将自动朗读。","Speech stays on this Mac. Send shares the text with this model. Replies are read aloud."),13,th.ink_muted,400,false);

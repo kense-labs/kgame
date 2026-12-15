@@ -36,7 +36,7 @@ fn build_tab_bar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, e
     let zh = app.zh_locale;
     let home = eff.groups == 1 && is_home_empty(app, sid);
     // The title button contributes the remaining 6pt to the 16pt text inset.
-    let pl_inset: f32 = if traffic_inset { 88.0 } else if home { 12.0 } else { 10.0 };
+    let pl_inset: f32 = max(if group==0 { title_content_left(app,eff) } else { 0.0 },if home { 12.0 } else { 10.0 });
     let menu_action=if group==app.focused_group { ACT_HEADER_CHAT_MENU } else { ACT_HEADER_PANE+group };
     let menu_open = grok_pop.kind == GROK_POP_HEADER && grok_pop.group == group;
 
@@ -48,10 +48,6 @@ fn build_tab_bar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, e
     let _ = ui.container(parent, bar) { u, b =>
         // Left: sidebar reopen (when collapsed) + Active Chat title & environment badge (empty on Home!)
         let _ = u.container(b, kgpui::div(uid()).flex_row().items_center().gap(6).flex_1().min_w(0).overflow_hidden()) { u2, left =>
-            if group == 0 && eff.left_w < 4.0 {
-                let _ = el_icon_btn(u2, left, ICON_SIDEBAR_LEFT, th, ACT_TOGGLE_SIDEBAR, false, 28, 14, "Toggle Left Sidebar", TAB_TOOLS + 0);
-                let _ = el_icon_btn(u2, left, ICON_SEARCH, th, ACT_OPEN_PALETTE, false, 28, 14, "Search", TAB_TOOLS + 5);
-            }
             if !home {
                 let si = find_session_idx(app, sid);
                 let wi = if si >= 0 { find_worktree_idx(app, app.sessions[si].worktree_id) } else { find_worktree_idx(app, app.active_worktree_id) };
@@ -153,11 +149,12 @@ fn composer_hint_label(app: AppState&, action: i64) -> const u8[:] {
     if action == ACT_APPS_LAUNCHER { return tr(zh,"打开应用","Open App"); }
     if action == ACT_APPS_TOGGLE_FILES_TREE { return tr(zh,"切换文件树","Toggle File Tree"); }
     if action == ACT_APPS_TOGGLE_CHANGES_LIST { return tr(zh,"切换变更列表","Toggle Changes List"); }
-    if action > ACT_APPS_CLOSE_BASE && action <= ACT_APPS_CLOSE_BASE + 4 { return tr(zh,"关闭标签页","Close Tab"); }
+    if action > ACT_APPS_CLOSE_BASE && action <= ACT_APPS_CLOSE_BASE + 5 { return tr(zh,"关闭标签页","Close Tab"); }
     if action == ACT_APPS_SELECT_BASE + 1 { return tr(zh,"变更","Changes"); }
     if action == ACT_APPS_SELECT_BASE + 2 { return tr(zh,"文件","Files"); }
     if action == ACT_APPS_SELECT_BASE + 3 { return tr(zh,"终端","Terminal"); }
     if action == ACT_APPS_SELECT_BASE + 4 { return tr(zh,"浏览器","Browser"); }
+    if action == ACT_APPS_SELECT_BASE+5 || (action>=CONTEXT_TOGGLE && action<CONTEXT_TOGGLE+PANE_LIMIT) { return tr(zh,"上下文用量","Context usage"); }
     if action == ACT_HEADER_CHAT_MENU { return tr(zh, "聊天操作", "Chat actions"); }
     if action == ACT_GROK_PROJECT { return tr(zh, "选择项目或工作区", "Choose workspace"); }
     if action == ACT_GROK_ENV { return tr(zh, "运行环境", "Run environment"); }

@@ -7,7 +7,7 @@ TEST_ENV = env -u ANTHROPIC_API_KEY -u OPENAI_API_KEY -u OPENROUTER_API_KEY -u D
 	-u KAR_CHAT_DIR -u GITHUB_TOKEN -u GH_TOKEN -u KWORK_GITHUB_CLIENT_ID -u LINEAR_API_KEY \
 	-u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR -u GIT_OBJECT_DIRECTORY \
 	-u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS \
-	GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+	GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null KWORK_MARKET_OFFLINE=1
 
 .PHONY: check build run smoke test $(TESTS) cli-test desktop-test desktop-driver screenshots app install clean
 
@@ -39,6 +39,10 @@ test: $(TESTS)
 $(TESTS): %: target/%
 	@echo "RUN $@"
 	$(call run_isolated,./$<)
+
+target/github_auth_test: tests/kstudio_fixture.k tests/project_store_fixture.k tests/project_github_fixture.k tests/project_dialog_fixture.k
+target/inspector_test: tests/apps_launcher_fixture.k tests/context_usage_fixture.k
+target/browser_test: $(wildcard tests/browser_*fixture.k)
 
 $(addprefix target/,$(TESTS)): target/%: tests/%.k $(K_SOURCES) $(K)
 	mkdir -p target

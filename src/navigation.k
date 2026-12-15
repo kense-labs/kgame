@@ -219,7 +219,12 @@ fn settings_results(app:AppState&, query:const u8[:]) {
             settings_offer(app,q,page,row.id,row.cn,row.en,str(row.aliases," ",row.ax),desc,state);
         }
         if page.id==SET_GENERAL {
-            settings_offer(app,q,page,SET_GENERAL+1,"账号与本地环境","Account & Environment","profile local mac 账号");
+            // Scoped settings search reveals the account card without invoking
+            // sign-in, refresh or sign-out. The global palette has live commands.
+            let account=if app.picker==Picker.Settings {
+                "profile local mac 账号 账户 使用 GitHub 登录 退出登录 刷新资料 sign in with GitHub sign out login logout refresh"
+            } else { "profile local mac 账号" };
+            settings_offer(app,q,page,SET_GENERAL+1,"账号与本地环境","Account & Environment",account);
             settings_offer(app,q,page,SET_GENERAL+2,"本地会话目录","Local Session Storage","folder path location 位置 路径");
             settings_offer(app,q,page,SET_GENERAL+3,"已打开项目与工作树","Projects & Worktrees","repository repositories 仓库");
         }
@@ -301,7 +306,7 @@ fn picker_refresh(app: AppState&, keep: bool = false) {
     if keep && app.palette_selected >= 0 && app.palette_selected < app.pick_rows.len {
         old = app.pick_rows[app.palette_selected].action;
     }
-    if !keep { app.pick_moved = false; }
+    if !keep { app.pick_moved = false; app.pick_scroll=0; }
     app.pick_rows.clear();
     app.pick_bytes.clear();
     app.pick_revision = ed_search.revision;
@@ -313,6 +318,7 @@ fn picker_refresh(app: AppState&, keep: bool = false) {
         return;
     }
     if mode==Picker.ReviewRecipient {
+        app.pick_scroll=0;
         review_recipients(app,q);
         rank_picks(app);
         app.palette_selected=if app.pick_rows.len>0 { 0 } else { -1 };
@@ -345,7 +351,7 @@ fn picker_refresh(app: AppState&, keep: bool = false) {
             tr(zh,"设置","Settings"),
         ];
         let keys = [
-            "⌘N","⌘O","⇧⌘N","⌘⌥B","Apps","Apps","Apps","Apps","⌘⌥A","","",
+            "⌘N","⌘O","⌥⌘N","⌘⌥B","Apps","Apps","Apps","Apps","⌘⌥A","","",
             "⌘1","⌘2","⌘3","Dark / Light","中文 / English","Motion","⌘P","⌘J","⌘,",
         ];
         let acts = [
@@ -371,8 +377,9 @@ fn picker_refresh(app: AppState&, keep: bool = false) {
             offer_pick(app, q, tr(zh, "使用 GitHub 登录", "Sign in with GitHub"), "GitHub", ICON_GITHUB, ACT_GH_OPEN_LOGIN, 7);
         }
         if app.top_view==TopView.Workspace {
-            offer_pick(app,q,tr(zh,"向右分屏","Split right"),"Pane",ICON_SPLIT_H,ACT_SPLIT_RIGHT,5);
-            offer_pick(app,q,tr(zh,"向下分屏","Split down"),"Pane",ICON_SPLIT_V,ACT_SPLIT_DOWN,5);
+            offer_pick(app,q,tr(zh,"在 IDE 中编辑","Edit in IDE"),"KStudio  ⇧⌘N",ICON_EXTERNAL_LINK,ACT_EDIT_IN_IDE,5);
+            offer_pick(app,q,tr(zh,"向右拆分","Split right"),"⌘D",ICON_SPLIT_H,ACT_SPLIT_RIGHT,5);
+            offer_pick(app,q,tr(zh,"向下拆分","Split down"),"⇧⌘D",ICON_SPLIT_V,ACT_SPLIT_DOWN,5);
             if current_tree(app).count>0 { offer_pick(app,q,tr(zh,"合并到相邻面板","Merge into adjacent pane"),"Pane",ICON_KANBAN,ACT_JOIN_PANE,5); }
         }
     }
@@ -412,6 +419,23 @@ fn picker_refresh(app: AppState&, keep: bool = false) {
     if old >= 0 {
         for i in app.pick_rows.len { if app.pick_rows[i].action == old { app.palette_selected = i; break; } }
     }
+    app.pick_scroll=clamp(app.pick_scroll,0.0,picker_limit(app));
+}
+
+// Keyboard navigation wraps and reveals the selected item. A trackpad
+// pans a clipped viewport in points, including fractional momentum events.
+fn picker_limit(app:AppState&) -> f32 {
+    max(0,app.pick_rows.len-picker_capacity(app))*36.0
+}
+fn picker_pan(app:AppState&,delta:f32) -> bool {
+    let pos=clamp(app.pick_scroll-delta*36.0,0.0,picker_limit(app));
+    if pos==app.pick_scroll { return false; }
+    app.pick_scroll=pos;
+    app.pick_moved=true;
+    let first=picker_start(app);
+    let inset=if pos>first*36.0 { 1 } else { 0 };
+    app.palette_selected=clamp(app.palette_selected,first+inset,first+picker_capacity(app)-1);
+    true
 }
 
 fn picker_move(app: AppState&, delta: i64) {
@@ -419,6 +443,10 @@ fn picker_move(app: AppState&, delta: i64) {
     if count > 0 {
         app.pick_moved = true;
         app.palette_selected = (app.palette_selected + count + delta) % count;
+        if app.picker!=Picker.Jump {
+            let top:f32=app.palette_selected*36.0;
+            app.pick_scroll=clamp(app.pick_scroll,max(0.0,top-(picker_capacity(app)-1)*36.0),min(top,picker_limit(app)));
+        }
     }
 }
 
@@ -462,8 +490,7 @@ fn picker_capacity(app: AppState&) -> i64 {
 }
 fn picker_start(app: AppState&) -> i64 {
     if app.picker==Picker.Jump { return jump_start(app); }
-    let cap = picker_capacity(app);
-    clamp(app.palette_selected - cap/2, 0, max(0,app.pick_rows.len - cap))
+    (clamp(app.pick_scroll,0.0,picker_limit(app))/36.0) as! i64
 }
 fn utf8_limit(text: const u8[:], limit: i64) -> i64 {
     var end = min(limit, text.len);
@@ -472,8 +499,12 @@ fn utf8_limit(text: const u8[:], limit: i64) -> i64 {
 }
 
 fn open_document(app: AppState&, path: const u8[:], line: i64, column: i64, now_ms: i64) -> bool {
-    let dir = str(active_worktree_dir(app));
     let rel = str(path);
+    if native_preview_format(rel) {
+        let opened=preview_local_document(app,rel,now_ms) { full,owner => show_document_preview(full,owner) };
+        return opened;
+    }
+    let dir = str(active_worktree_dir(app));
     let image=picture_path(rel);
     if !(if image { document_path_ok(dir,rel) } else { load_file_into_code_editor(app, dir, rel) }) {
         show_toast(app, tr(app.zh_locale, "无法打开文件，请检查文件类型、大小和路径", "Cannot open this file. Check its type, size and path."), true, now_ms);

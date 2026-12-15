@@ -394,12 +394,15 @@ fn load_provider_config(app: AppState&, cfg: ProviderConfig&) {
 fn save_project_paths(app: AppState&) -> bool {
     var out: u8[>..] = [];
     out.append("[\n");
-    for i in app.projects.len {
+    var first=true;
+    for proj in app.projects {
+        if proj.member_only { continue; }
+        if !first { out.append(",\n"); }
+        first=false;
         out.append("  ");
-        json::format_string(out, app.txt(app.projects[i].path));
-        if i + 1 < app.projects.len { out.push(','); }
-        out.push('\n');
+        json::format_string(out,app.txt(proj.path));
     }
+    if !first { out.push('\n'); }
     out.append("]\n");
     write_file_atomic(kwrok_projects_path(), out)
 }

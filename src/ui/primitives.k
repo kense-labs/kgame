@@ -220,7 +220,7 @@ fn el_editor_box(ui: kgpui::Elements&, parent: i64, ed_id: i64, app: AppState&, 
     el.cursor = kgpui::CursorStyle.IBeam;
     el = el.on_click(if ed_id==ED_CUSTOMIZE_RULES { ACT_FOCUS_CUSTOMIZE_RULES } else if ed_id>=ED_FLOW_NAME && ed_id<=ED_FLOW_FILTER { FLOW_FOCUS+ed_id-ED_FLOW_NAME } else { ACT_FOCUS_ED_BASE + ed_id });
     if bdr.alpha > 0.01 { el = el.border_1().border_color(bdr); }
-    let idx = ui.child(parent, el, "", if ed_id == ED_GITHUB_TOKEN && app.github_job.client_setup { "GitHub OAuth Client ID" } else { editor_ax_name(ed_id) });
+    let idx = ui.child(parent, el, "", if ed_id == ED_GITHUB_TOKEN && app.github_job.client_setup { "GitHub OAuth Client ID" } else if ed_id==ED_SEARCH && project_dialog_open(app) { "Search repositories" } else { editor_ax_name(ed_id) });
     var cur_val: u8[>..] = [];
     if ed_id != ED_API_KEY && ed_id != ED_GITHUB_TOKEN { editor_text_copy(ed_id, cur_val); }
     if idx >= 0 {

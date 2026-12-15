@@ -5,6 +5,10 @@ import ffi;
 import gfx;
 import ui from "../vendor/ui";
 import kwrok from "..";
+import kstudio_fixture;
+import project_store_fixture;
+import project_github_fixture;
+import project_dialog_fixture;
 import net;
 import os;
 import std;
@@ -317,6 +321,11 @@ fn check_popover_rows(tree: kgpui::Tree&, els: kgpui::Elements&) {
     }
 }
 
+fn github_pick_index(app: kwrok::AppState&, action: i64) -> i64 {
+    for i in app.pick_rows.len { if app.pick_rows[i].action == action { return i; } }
+    -1
+}
+
 fn main() {
     var arg0: u8[>..] = [];
     var arg1: u8[>..] = [];
@@ -330,6 +339,10 @@ fn main() {
         exit(rc as i32);
     }
 
+    kstudio_fixture::test_kstudio();
+    check(project_store_fixture::test_project_store(),"project group creation, restoration and member switch");
+    project_github_fixture::test_project_github();
+    project_dialog_fixture::test_project_dialog();
     var tmp_root: u8[>..] = [];
     if !temp_dir(tmp_root) || tmp_root.len == 0 { tmp_root.append("/tmp"); }
     let sandbox = str(tmp_root, "/kwork-gh-auth-test-", getpid(), "-", time_ns());
@@ -527,13 +540,20 @@ fn main() {
     check_popover_rows(tree, els);
     kwrok::grok_pop_hide(app, 970);
 
-    //    (c) Header `...` menu includes Fork chat with zero clipped rows
+    //    (c) The header menu exposes two split commands and Edit in IDE.
     check(kwrok::handle_action(app, kwrok::ACT_HEADER_CHAT_MENU, 980) && kwrok::grok_pop.kind == kwrok::GROK_POP_HEADER,
           "open header menu");
     let _ = kwrok::grok_pop_tick(app, 1100);
     mount(app, tree, els, state, scene, book);
     check_popover_rows(tree, els);
+    let panel=kwrok::element_rect(tree,kwrok::GROK_POP_NODE);
+    let ide=kwrok::element_rect(tree,kwrok::WORKSPACE_ROW+kwrok::ACT_EDIT_IN_IDE);
+    check(panel.w==220 && panel.h==121 && ide.h==32 && ide.y-panel.y==83 &&
+          kwrok::workspace_rows.len==3 && kwrok::workspace_rows[0]==kwrok::ACT_SPLIT_DOWN &&
+          kwrok::workspace_rows[1]==kwrok::ACT_SPLIT_RIGHT && kwrok::workspace_rows[2]==kwrok::ACT_EDIT_IN_IDE,
+          "workspace menu dimensions, divider and action order");
     kwrok::grok_pop_hide(app, 1110);
+    check(!kwrok::ui_action(app,kwrok::ACT_EDIT_IN_IDE,1111),"discard delayed IDE press");
 
     //    (d) Command Palette Tab/Shift+Tab cycles tabs even with search query text
     check(kwrok::handle_action(app, kwrok::ACT_OPEN_PALETTE, 1120) && app.palette_open && app.palette_tab == 0, "open palette");
@@ -591,11 +611,23 @@ fn main() {
           kwrok::str_eq(app.txt(app.github_account.login), "leondev"), "device token verified against /user");
     check(app.github_account.expires_at > time_ns() / 1000000000 && app.github_device_code.len == 0 &&
           app.github_pending_token.len == 0 && app.github_reply.len == 0, "temporary credentials cleared after OAuth");
+    app.sidebar_open = true;
+    app.motion.cur_sidebar_w = 248.0;
+    check(kwrok::handle_action(app, kwrok::ACT_GROK_ACCOUNT, 23500), "open account menu before token expiry");
+    let _ = kwrok::grok_pop_tick(app, 23700);
+    kwrok::grok_pop.cursor = kwrok::workspace_row_index(kwrok::ACT_GH_SIGN_OUT);
+    check(kwrok::grok_pop.cursor >= 0, "missing sign-out row before expiry");
     app.github_account.expires_at = time_ns() / 1000000000 - 1;
     check(kwrok::poll_github_login(app, 24000) && !app.github_account.signed_in && saved_key == 0,
           "expired access token removed");
-
-    check(kwrok::handle_action(app, kwrok::ACT_GH_OPEN_LOGIN, 25000), "open after expiration");
+    mount(app, tree, els, state, scene, book);
+    check_popover_rows(tree, els);
+    check(kwrok::grok_pop.kind == kwrok::GROK_POP_ACCOUNT && kwrok::grok_pop.cursor < 0 &&
+          kwrok::workspace_row_index(kwrok::ACT_GH_OPEN_LOGIN) >= 0 &&
+          kwrok::workspace_row_index(kwrok::ACT_GH_SIGN_OUT) < 0 &&
+          !kwrok::ui_action(app, kwrok::ACT_GH_SIGN_OUT, 24010), "expired menu kept a stale sign-out action");
+    check(kwrok::ui_action(app, kwrok::ACT_GH_OPEN_LOGIN, 25000) && app.github_login_open,
+          "sign-in must work without reopening the expired account menu");
     check(kwrok::handle_action(app, kwrok::ACT_GH_DEVICE, 25001), "request code before denial");
     complete_login(app, 25010);
     check(kwrok::poll_github_login(app, 30010), "poll after denial");
@@ -630,9 +662,18 @@ fn main() {
     complete_login(app, 933010);
     check(app.github_account.signed_in && saved_key != 0 && app.toast_is_warning, "transient failure retains existing session");
     check(kwrok::handle_action(app, kwrok::ACT_GH_REFRESH, 934000), "refresh revoked token");
+    kwrok::picker_open(app, kwrok::Picker.All);
+    kwrok::editor_set(kwrok::ED_SEARCH, "GitHub");
+    kwrok::picker_refresh(app);
+    app.palette_selected = github_pick_index(app, kwrok::ACT_GH_SIGN_OUT);
+    check(app.palette_selected >= 0, "missing sign-out command during refresh");
     complete_login(app, 934010);
     check(!app.github_account.signed_in && saved_key == 0 && app.forge_cfg.github_token.len == 0,
           "profile 401 invalidates local session and forge token");
+    check(app.palette_open && kwrok::ed_search.text == "GitHub" && app.palette_selected < 0 &&
+          github_pick_index(app, kwrok::ACT_GH_SIGN_OUT) < 0 && github_pick_index(app, kwrok::ACT_GH_OPEN_LOGIN) >= 0,
+          "revoked account left a stale command or transferred its keyboard selection");
+    kwrok::picker_close(app);
 
     let path = kwrok::github_auth_path();
     let legacy = "{\"version\":1,\"login\":\"legacy\",\"token\":\"ghp_legacy_fixture\"}";

@@ -98,6 +98,17 @@ fn pick_branch(app:kwrok::AppState&,name:const u8[:],now:i64) {
         str("select branch ",name));
 }
 
+fn check_footer_control(tree:kgpui::Tree&,els:kgpui::Elements&,state:kgpui::State&,id:i64,label:const u8[:],detail:const u8[:]) {
+    var ax=kgpui::Semantics {..};
+    check(els.describe_elements(tree,state,ax),"follow-up semantics");
+    for n in ax.nodes {
+        if n.id!=id { continue; }
+        check(ax.bytes[n.name..n.value]==label && ax.bytes[n.end..n.help_end]==detail,"wrong follow-up picker label");
+        return;
+    }
+    abort("missing follow-up picker");
+}
+
 fn check_branch_picker(book:kwrok::FontBook&) {
     var home:u8[>..]=[];
     check(env("HOME",home) && home.len>0,"missing test HOME");
@@ -178,9 +189,28 @@ fn check_branch_picker(book:kwrok::FontBook&) {
     let enter=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Return") as i32,down:true,..};
     check(kwrok::workspace_menu_events(app,tree,[enter],3210) && app.active_worktree_id==2 &&
         app.worktrees.len==2 && kwrok::ed_composer.text=="keep this draft","switch back lost the draft or duplicated a checkout");
-    check(kwrok::handle_action(app,kwrok::ACT_GROK_BRANCH,3220),"reopen current branch");
-    check(kwrok::ui_action(app,kwrok::workspace_rows[0],3230) && !kwrok::grok_pop_open() &&
-        app.active_worktree_id==2 && kwrok::ed_composer.text=="keep this draft","reselecting current branch reset draft");
+    app.messages.push(kwrok::ChatMsg {id:31,session_id:3,kind:kwrok::MsgKind.UserPrompt,body:app.put_txt("Earlier turn"),..});
+    mount(app,tree,els,state,scene,book);
+    check_footer_control(tree,els,state,kwrok::COMPOSER_BRANCH_BTN,"Choose branch","main");
+    click(app,tree,els,state,kwrok::COMPOSER_BRANCH_BTN,3220);
+    let _=kwrok::grok_pop_tick(app,3225);
+    mount(app,tree,els,state,scene,book);
+    check(kwrok::grok_pop.kind==kwrok::GROK_POP_BRANCH &&
+        kwrok::grok_pop.anchor==kwrok::element_rect(tree,kwrok::COMPOSER_BRANCH_BTN) &&
+        kwrok::picker_branch_name(kwrok::workspace_rows[0]-kwrok::branch_picker.base)=="main","follow-up opened the wrong picker");
+    click(app,tree,els,state,kwrok::WORKSPACE_ROW+kwrok::workspace_rows[0],3230);
+    check(!kwrok::grok_pop_open() && app.active_worktree_id==2 && app.composer_session==3 &&
+        kwrok::ed_composer.text=="keep this draft","reselecting current branch reset the follow-up draft");
+
+    app.projects[0].is_git=false;
+    mount(app,tree,els,state,scene,book);
+    check(kwrok::element_rect(tree,kwrok::COMPOSER_BRANCH_BTN).w==0,"plain folder exposed branch actions");
+    check_footer_control(tree,els,state,kwrok::COMPOSER_PROJECT_BTN,"Choose workspace",app.txt(name));
+    click(app,tree,els,state,kwrok::COMPOSER_PROJECT_BTN,3235);
+    check(kwrok::grok_pop.kind==kwrok::GROK_POP_PROJECT && kwrok::ed_composer.text=="keep this draft",
+        "plain folder did not open the workspace picker");
+    kwrok::grok_pop_hide(app,3236);
+    app.projects[0].is_git=true;
     check(kwrok::handle_action(app,kwrok::ACT_GROK_BRANCH,3240),"open branch before deletion");
     kwrok::editor_set(kwrok::ED_SEARCH,"feature/9");
     let _=kwrok::grok_pop_tick(app,3250);
@@ -233,6 +263,55 @@ fn check_branch_picker(book:kwrok::FontBook&) {
         "renamed selection could not create a new branch or widened chat permissions");
 }
 
+fn check_sidebar_facets() {
+    var app=kwrok::AppState {..};
+    app.active_worktree_id=1;
+    app.projects.push(kwrok::ProjectInfo {id:1,name:app.put_txt("Project"),..});
+    app.worktrees.push(kwrok::WorktreeInfo {id:1,project_id:1,name:app.put_txt("Primary"),branch:app.put_txt("main"),is_primary:true,..});
+    app.worktrees.push(kwrok::WorktreeInfo {id:2,project_id:1,name:app.put_txt("Review"),branch:app.put_txt("review/pr-42"),..});
+    let chat=app.put_txt("run-chat");
+    app.sessions.push(kwrok::SessionInfo {id:1,worktree_id:1,last_activity_s:100,..});
+    app.sessions.push(kwrok::SessionInfo {id:2,worktree_id:2,kar_chat_id:chat,last_activity_s:400,status:kwrok::AgentStatus.Error,..});
+    app.sessions.push(kwrok::SessionInfo {id:3,worktree_id:2,last_activity_s:200,task_group:77,..});
+    app.flow_runs.push(kwrok::FlowRun {id:4,chat:chat,..});
+    var rows:kwrok::SidebarEntry[>..<]=[];
+    app.sidebar_group=1;
+    kwrok::sidebar_entries(app,-1,rows);
+    check(rows.len==3 && rows[0].index==1 && kwrok::sidebar_section(app,rows[0],0,0,0,true)=="Project",
+        "group by project should merge worktrees");
+    app.sidebar_group=2;
+    app.sidebar_oldest_first=true;
+    kwrok::sidebar_entries(app,-1,rows);
+    check(rows.len==3 && rows[0].index==0 && rows[1].index==2 && rows[2].index==1 &&
+        kwrok::sidebar_section(app,rows[1],0,0,0,true)=="Review","oldest first within worktree groups");
+    app.sidebar_pull_filter=1;
+    app.sidebar_environment=3;
+    app.sidebar_source=1;
+    app.sidebar_chat_filter=7;
+    app.sidebar_show_time=false;
+    var prefs=kwrok::AppState {..};
+    check(kwrok::apply_state_json(prefs,kwrok::serialize_state_json(app)) && prefs.sidebar_group==2 && prefs.sidebar_oldest_first &&
+        !prefs.sidebar_show_time && prefs.sidebar_chat_filter==7 && prefs.sidebar_pull_filter==1 &&
+        prefs.sidebar_environment==3 && prefs.sidebar_source==1,"lost sidebar preferences");
+    kwrok::sidebar_entries(app,-1,rows);
+    check(rows.len==1 && rows[0].index==1 && !kwrok::sidebar_local_pr("review/pr-12-notes") &&
+        !kwrok::sidebar_local_pr("pr-42"),"filter real local PR branch and automation record");
+    app.sidebar_chat_filter=0;
+    app.sidebar_source=2;
+    kwrok::sidebar_entries(app,-1,rows);
+    check(rows.len==1 && rows[0].index==2,"multitask provenance");
+    app.sidebar_environment=2;
+    kwrok::sidebar_entries(app,-1,rows);
+    check(rows.len==0,"filters must intersect");
+    app.sidebar_environment=0;
+    app.sidebar_pull_filter=0;
+    app.sidebar_source=0;
+    app.sidebar_group=3;
+    app.sessions[1].pinned=true;
+    kwrok::sidebar_entries(app,-1,rows);
+    check(rows.len==3 && rows[0].index==1 && rows[1].index==0,"pinned conversations remain first");
+}
+
 fn main() {
     kwrok::init_editors();
     var app = kwrok::AppState { .. };
@@ -273,10 +352,17 @@ fn main() {
     check(kwrok::grok_pop.motion.value == 1.0, "account menu settled");
     mount(app, tree, els, state, scene, book);
     let acc_r = kwrok::element_rect(tree, kwrok::GROK_POP_NODE);
-    check(acc_r.w==319 && acc_r.h==166 && acc_r.x==12 && acc_r.y>=8 && acc_r.y+acc_r.h==app.viewport_h-56,
+    check(acc_r.w==kwrok::element_rect(tree,kwrok::SIDEBAR_ROOT).w-24 && acc_r.h==166 && acc_r.x==12 && acc_r.y>=8 && acc_r.y+acc_r.h==app.viewport_h-56,
         "account menu bounds");
     check_rows(tree,els);
     check(acc_r.y+acc_r.h+14==kwrok::grok_pop.anchor.y,"account menu detached");
+    for width in [343,227,210,400,233] {
+        app.motion.cur_sidebar_w=width;
+        mount(app,tree,els,state,scene,book);
+        let resize=kwrok::element_rect(tree,kwrok::ACCOUNT_MENU_NODE);
+        check(resize.w==width-24 && resize.x==12 && resize.h==166,"account popover crossed sidebar boundary");
+        check_rows(tree,els);
+    }
     let root_actions=[kwrok::ACT_GROK_OPEN_SETTINGS,kwrok::ACT_GROK_PROVIDERS,kwrok::ACT_GROK_HELP,kwrok::ACT_GH_OPEN_LOGIN];
     let row_top=[6,51,83,128];
     check(kwrok::workspace_rows.len==root_actions.len,"unexpected main account entries");
@@ -340,19 +426,43 @@ fn main() {
     check(kwrok::handle_action(app,kwrok::ACT_NAV_WORKSPACE,360) && kwrok::ed_composer.text=="untouched","settings lost the draft");
 
     // 2. Customize Sidebar menu: filters + show projects + mark all read
+    check_sidebar_facets();
     check(kwrok::handle_action(app, kwrok::ACT_GROK_SIDEBAR, 400), "open customize sidebar");
     check(kwrok::grok_pop.kind == kwrok::GROK_POP_SIDEBAR, "sidebar menu active");
-    let _ = kwrok::grok_pop_tick(app, 620);
+    let _ = kwrok::grok_pop_tick(app, 500);
     mount(app, tree, els, state, scene, book);
     let sb_r = kwrok::element_rect(tree, kwrok::GROK_POP_NODE);
-    check(sb_r.w == 240.0 && sb_r.x >= 8.0 && sb_r.y >= 8.0, "sidebar menu bounds");
+    check(sb_r.w==220 && sb_r.h==354 && sb_r.x>=8 && sb_r.y>=8 && kwrok::workspace_rows.len==9,"sidebar menu bounds");
     check_rows(tree,els);
-    check(sb_r.y+sb_r.h+6==kwrok::grok_pop.anchor.y,"sidebar popup detached");
+    check(sb_r.y+sb_r.h+4==kwrok::grok_pop.anchor.y,"sidebar popup detached");
+    let sb_group=kwrok::element_rect(tree,kwrok::WORKSPACE_ROW+kwrok::ACT_SB_GROUP);
+    let sb_show=kwrok::element_rect(tree,kwrok::WORKSPACE_ROW+kwrok::ACT_SB_SHOW);
+    let sb_status=kwrok::element_rect(tree,kwrok::WORKSPACE_ROW+kwrok::ACT_SB_STATUS);
+    check(sb_group.x==sb_r.x+6 && sb_group.y==sb_r.y+6 && sb_group.w==208 && sb_group.h==32 &&
+        sb_status.y==sb_r.y+143,"sidebar row inset or filter section height");
+    let sb_move=gfx::Event {kind:gfx::EVENT_MOUSE_MOTION,x:sb_show.x+16,y:sb_show.y+12,..};
+    check(kwrok::workspace_menu_events(app,tree,[sb_move],501) && kwrok::sidebar_menu.page==0 &&
+        !kwrok::ui_action(app,kwrok::ACT_GROK_TOGGLE_PROJECTS,502),"stale submenu action before hover");
+    let _=kwrok::grok_pop_tick(app,622);
+    mount(app,tree,els,state,scene,book);
+    let sb_child=kwrok::element_rect(tree,kwrok::SIDEBAR_FLYOUT_NODE);
+    check(kwrok::sidebar_menu.page==kwrok::ACT_SB_SHOW && sb_child.x==sb_r.x+sb_r.w-4 &&
+        sb_child.y==sb_show.y-6 && sb_child.h==76 && sb_child.x+sb_child.w<=app.viewport_w-8,
+        "show flyout placement");
+    let sb_right=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Right") as i32,down:true,..};
+    check(kwrok::workspace_menu_events(app,tree,[close_help],623) && kwrok::workspace_row_selected(kwrok::ACT_SB_SHOW) &&
+        !kwrok::ui_action(app,kwrok::ACT_SB_TIME,624),"left arrow or stale child action");
+    check(kwrok::workspace_menu_events(app,tree,[sb_right,enter],625) && !app.sidebar_show_projects &&
+        kwrok::sidebar_menu.page==kwrok::ACT_SB_SHOW,"keyboard child selection");
+    click(app,tree,els,state,kwrok::WORKSPACE_ROW+kwrok::ACT_SB_TIME,626);
+    check(!app.sidebar_show_time,"toggle sidebar time by mouse");
+    check(kwrok::handle_action(app,kwrok::ACT_SB_TIME,627) && app.sidebar_show_time,"toggle sidebar time on");
 
-    check(kwrok::handle_action(app, kwrok::ACT_GROK_TOGGLE_PROJECTS, 630) && !app.sidebar_show_projects, "toggle projects off");
     var restored=kwrok::AppState {..};
     check(kwrok::apply_state_json(restored,kwrok::serialize_state_json(app)) && !restored.sidebar_show_projects,"project visibility lost");
     check(kwrok::handle_action(app, kwrok::ACT_GROK_TOGGLE_PROJECTS, 640) && app.sidebar_show_projects, "toggle projects on");
+    check(kwrok::handle_action(app,kwrok::ACT_SB_ENV,645) && !kwrok::ui_action(app,kwrok::ACT_GROK_TOGGLE_PROJECTS,646),
+        "switch from an open flyout and reject its old controls");
     check(kwrok::handle_action(app, kwrok::ACT_GROK_FILTER_WT, 650) && app.sidebar_chat_filter == 1 && !kwrok::grok_pop_open(), "filter current worktree");
     check(kwrok::apply_state_json(restored,kwrok::serialize_state_json(app)) && restored.sidebar_chat_filter==1,"filter lost");
     app.sessions[0].unread=true;
@@ -363,6 +473,7 @@ fn main() {
     app.sessions[1].archived=true;
     check(kwrok::handle_action(app, kwrok::ACT_GROK_SIDEBAR, 685), "reopen for unread filter");
     let _=kwrok::grok_pop_tick(app, 689);
+    check(kwrok::handle_action(app,kwrok::ACT_SB_STATUS,689),"open status submenu");
     check(kwrok::handle_action(app, kwrok::ACT_GROK_FILTER_UNREAD, 690) && app.sidebar_chat_filter == 2, "filter unread");
     mount(app, tree, els, state, scene, book);
     check(kwrok::element_rect(tree, kwrok::SIDEBAR_SESSION_NODE+20).h > 0 &&

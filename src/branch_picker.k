@@ -80,6 +80,7 @@ fn open_worktree_form(app:AppState&,initial_name:const u8[:],tab:CreateFromTab,p
     cancel_tab_drag(app);
     close_popovers(app);
     app.palette_open=false;
+    app.project_draft.active=false;
     app.create_modal_open=true;
     app.create_selection=BranchSelection {..};
     app.create_advanced_open=false;

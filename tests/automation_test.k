@@ -15,6 +15,8 @@ extern fn duplicate_flow_fd(fd:i32) -> i32 = "dup";
 fn main() {
     kwrok::init_editors();
     test_form();
+    test_provider_choices();
+    test_flow_library();
     let root=str("/tmp/kwrok_flow_",time_ns(),"_",getpid());
     let repo=str(root,"/repo");
     let file=str(root,"/automations.json");
@@ -69,6 +71,7 @@ fn main() {
     let exe=str(root,"/fixture");
     check_flow(write_file(exe,"#!/bin/sh\n[ \"$3\" = fake ] && [ \"$6\" = summary ] || exit 2\nprintf '%s\\n' '{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"offline-result\"}}'\n") && chmod(exe,448),"offline fixture");
     app.runtimes.push(kwrok::DetectedRuntime {backend_id:7,available:true,bin_path:app.put_txt(exe),..});
+    app.provider_cfg.models[7]=app.put_txt("fake");
     app.flows[0].kind=kwrok::FLOW_AGENT;
     app.flows[0].backend=7;
     app.flows[0].model=app.put_txt("fake");
@@ -213,4 +216,177 @@ fn test_form() {
     check_flow(kwrok::flow_events(app,tree,[down,esc],0) && app.flow.draft.weekday==1 && app.flow.menu==0 && app.flow.editing,"dismiss menu");
     check_flow(kwrok::flow_events(app,tree,[esc],0) && !app.flow.editing && app.active_editor_id==kwrok::ED_NONE,"escape editor");
     write_stdout("PASS form focus, keyboard navigation, menu dismissal and worktree selection\n");
+}
+
+fn test_provider_choices() {
+    var app=kwrok::AppState {reduced_motion:true,top_view:kwrok::TopView.Automations,viewport_w:820,viewport_h:720,..};
+    var tree=kgpui::Tree {..};
+    var els=kgpui::Elements {..};
+    var state=kgpui::State {..};
+    let enter=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Return") as i32,down:true,..};
+    let up=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Up") as i32,down:true,..};
+    let down=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Down") as i32,down:true,..};
+    let choose=kwrok::FLOW_MODEL_CHOOSE;
+    let menu=kwrok::FLOW_PROVIDER;
+    app.runtimes.push(kwrok::DetectedRuntime {backend_id:0,available:false,..});
+    app.runtimes.push(kwrok::DetectedRuntime {backend_id:1,available:false,..});
+    app.runtimes.push(kwrok::DetectedRuntime {backend_id:3,available:false,..});
+    app.runtimes.push(kwrok::DetectedRuntime {backend_id:7,available:true,..});
+    check_flow(kwrok::flow_action(app,kwrok::FLOW_TEMPLATE+kwrok::FLOW_AGENT,0) && app.flow.draft.model.len==0,
+        "unconfigured default or inferred CLI model");
+    check_flow(kwrok::flow_action(app,kwrok::FLOW_SAVE,1) && app.flow.invalid==menu && app.flow_reveal==9511 &&
+        app.flow.editing && app.flows.len==0,"missing model must block confirmation");
+    check_flow(kwrok::flow_action(app,menu,2) && kwrok::flow_options(app)==0 && kwrok::flow_selected(app)== -1 &&
+        kwrok::flow_events(app,tree,[enter],3) && app.top_view==kwrok::TopView.Settings &&
+        app.settings_section==kwrok::SettingsSection.Providers,"empty list sends Enter to model settings");
+    check_flow(kwrok::settings_action(app,kwrok::SET_CLOSE,4) && app.top_view==kwrok::TopView.Automations &&
+        app.flow.editing && kwrok::ed_flow_prompt.text.len>0,"setup lost automation draft");
+
+    app.runtimes[1].available=true;
+    app.runtimes[2].available=true;
+    app.flow.anchor=kgpui::Rect {100,200,350,36};
+    app.motion.cur_flow_pop=1;
+    check_flow(kwrok::flow_action(app,menu,5) && kwrok::flow_options(app)==2 && kwrok::flow_selected(app)== -1 &&
+        !kwrok::handle_action(app,choose+7,5) && !kwrok::handle_action(app,kwrok::FLOW_CHOOSE,5),
+        "sparse provider list accepted a hidden backend or positional action");
+    kwrok::paint_clear();
+    kwrok::reset_frame_uids();
+    let vp=kgpui::Rect {0,0,app.viewport_w,app.viewport_h};
+    check_flow(els.render_elements(tree,state,vp) { u =>
+        let root=u.child(-1,kgpui::div(1).size_full());
+        kwrok::flow_menu(u,root,app,kwrok::dark_theme());
+        let _=u.measure_elements() { text,size => kgpui::Size { text.len*7,20 } };
+    },"mount automation providers");
+    var highlights=0;
+    for rec in els.records {
+        let el=rec.element;
+        if el.action!=choose+1 && el.action!=choose+3 { continue; }
+        check_flow(el.aria.selected==0 && !el.has_hover,"duplicate highlights or false checkmark");
+        if el.background.first.alpha>0 { highlights++; }
+    }
+    check_flow(highlights==1 && kwrok::str_contains_ci(els.bytes,"DeepSeek Chat") &&
+        !kwrok::str_contains_ci(els.bytes,"deepseek-chat") && !kwrok::str_contains_ci(els.bytes,"Anthropic") &&
+        !kwrok::str_contains_ci(els.bytes,"Codex CLI"),"provider labels or menu highlight");
+    let row=kwrok::element_rect(tree,kwrok::flow_option_id(menu,3));
+    let move=gfx::Event {kind:gfx::EVENT_MOUSE_MOTION,x:row.x+12,y:row.y+16,..};
+    let click=els.element_action(tree,tree.hit_target(kgpui::Point {move.x,move.y}));
+    check_flow(row.h==52 && click==choose+3 && kwrok::flow_events(app,tree,[move],6) && app.flow.cursor==1,
+        "pointer should target actual backend");
+    check_flow(kwrok::flow_events(app,tree,[up,move,enter],7) && app.flow.draft.backend==1 &&
+        app.txt(app.flow.draft.model)=="gpt-4.1" && app.flow.invalid==kwrok::ED_NONE,
+        "stationary pointer overrode keyboard or display label replaced ID");
+    check_flow(kwrok::flow_action(app,menu,8) && kwrok::flow_selected(app)==0 && kwrok::handle_action(app,click,8) &&
+        app.flow.draft.backend==3 && app.txt(app.flow.draft.model)=="deepseek-chat","select sparse provider by click");
+    kwrok::editor_set(kwrok::ED_FLOW_FILTER,"DeepSeek Chat");
+    check_flow(kwrok::flow_matches(app,app.flow.draft),"find automation by model label");
+    kwrok::flow_clear_filter(app);
+
+    check_flow(kwrok::flow_action(app,menu,9) && app.flow.cursor==1,"reopen selected provider");
+    app.runtimes[2].available=false;
+    app.provider_cfg.models[7]=app.put_txt("local-model");
+    let _=kwrok::handle_action(app,click,10);
+    check_flow(app.flow.menu==0 && app.flow.draft.backend==3 && app.txt(app.flow.draft.model)=="deepseek-chat" &&
+        kwrok::flow_action(app,kwrok::FLOW_SAVE,11) && app.flow.invalid==menu,"removed provider rerouted or saved");
+    check_flow(kwrok::flow_action(app,menu,12) && kwrok::flow_selected(app)== -1 &&
+        kwrok::flow_events(app,tree,[down,enter],12) && app.flow.draft.backend==7 && app.txt(app.flow.draft.model)=="local-model",
+        "explicit CLI choice lost original ID");
+    let _=kwrok::flow_action(app,menu,13);
+    app.provider_cfg.models[7]=app.put_txt("different-model");
+    let _=kwrok::flow_events(app,tree,[enter],14);
+    check_flow(app.flow.menu==0 && app.txt(app.flow.draft.model)=="local-model" && kwrok::flow_selected(app)== -1,
+        "provider model changed while choosing");
+    let _=kwrok::flow_action(app,kwrok::FLOW_BACK,15);
+    app.top_view=kwrok::TopView.Customize;
+    app.customize_tab=3;
+    kwrok::paint_clear();
+    kwrok::reset_frame_uids();
+    check_flow(els.render_elements(tree,state,vp) { u =>
+        let root=u.child(-1,kgpui::div(1).flex_col().size_full());
+        kwrok::build_customize_subagents(u,root,app,kwrok::dark_theme());
+        let _=u.measure_elements() { text,size => kgpui::Size { text.len*7,20 } };
+    },"mount provider management");
+    var setup=0;
+    for rec in els.records {
+        if rec.element.action==kwrok::SET_MODELS+13 { setup=rec.element.action; }
+    }
+    let use_backend=kwrok::ACT_CUSTOMIZE_USE_BACKEND_BASE;
+    check_flow(kwrok::customize_dispatch(app,use_backend+1,16)==kwrok::ACT_SET_BACKEND_BASE+1 &&
+        kwrok::customize_dispatch(app,use_backend+3,16)<0 && !kwrok::str_contains_ci(els.bytes,"claude-sonnet-4-5") &&
+        setup!=0 && kwrok::handle_action(app,setup,16) && kwrok::settings_location.target==setup &&
+        app.top_view==kwrok::TopView.Settings && app.provider_cfg.active_backend==0,
+        "configure unready provider without changing default");
+    let _=kwrok::settings_action(app,kwrok::SET_CLOSE,17);
+    write_stdout("PASS filtered automation models, selection, stale actions and provider setup\n");
+}
+
+fn layout_flow_list(app:kwrok::AppState&,tree:kgpui::Tree&,els:kgpui::Elements&,state:kgpui::State&,width:f32) {
+    let vp=kgpui::Rect {0,0,width,app.viewport_h};
+    let eff=kwrok::EffectiveLayout {center_w:width,..};
+    kwrok::paint_clear();
+    kwrok::reset_frame_uids();
+    check_flow(els.render_elements(tree,state,vp) { u =>
+        let root=u.child(-1,kgpui::div(1).flex_col().size_full());
+        kwrok::build_automations_page(u,root,app,kwrok::dark_theme(),eff);
+        let _=u.measure_elements() { text,size => kgpui::Size { text.len*4,20 } };
+    },"automation library layout");
+}
+fn test_flow_library() {
+    var app=kwrok::AppState {..};
+    app.top_view=kwrok::TopView.Automations;
+    app.viewport_w=1600;
+    app.viewport_h=800;
+    app.reduced_motion=true;
+    app.zh_locale=true;
+    var tree=kgpui::Tree {..};
+    var els=kgpui::Elements {..};
+    var state=kgpui::State {..};
+    let name=app.put_txt("每日巡检");
+    let dir=app.put_txt("/fixture");
+    app.flows.push(kwrok::Automation {id:11,name:name,dir:dir,..});
+    app.flow_runs.push(kwrok::FlowRun {id:11,stamp:202612150905,name:name,dir:dir,ok:true,..});
+    layout_flow_list(app,tree,els,state,1600);
+    let body=kwrok::element_rect(tree,9555);
+    let create=kwrok::element_rect(tree,9554);
+    let first=kwrok::element_rect(tree,70820000);
+    let third=kwrok::element_rect(tree,70820002);
+    let fourth=kwrok::element_rect(tree,70820003);
+    let toolbar=kwrok::element_rect(tree,9557);
+    check_flow(body.w==1056 && body.x==272 && body.y==108 && create.w==92 && create.h==28 &&
+        create.x+create.w==body.x+body.w-8,"automation title margins and primary action");
+    check_flow(first.w>=344 && first.w<=346 && first.y==third.y && fourth.x==first.x && fourth.y>=first.y+first.h &&
+        toolbar.y>fourth.y+fourth.h && toolbar.h==28 && kwrok::element_rect(tree,9558).w==160,
+        "desktop three-column grid, tabs and search");
+    let click=els.element_action(tree,tree.hit_target(kgpui::Point {fourth.x+fourth.w-36,fourth.y+24}));
+    check_flow(click==kwrok::FLOW_TEMPLATE+kwrok::FLOW_TEST_PLAN && kwrok::handle_action(app,click,1) &&
+        app.flow.editing && app.flow.draft.kind==kwrok::FLOW_AGENT && !app.flow.draft.enabled &&
+        kwrok::ed_flow_name.text=="测试建议" && kwrok::str_contains_ci(kwrok::ed_flow_prompt.text,"请勿修改文件") &&
+        app.flows.len==1 && app.flow_runs.len==1 && app.sessions.len==0,"template opens a paused draft without executing");
+    let _=kwrok::handle_action(app,kwrok::FLOW_BACK,2);
+    app.viewport_w=820;
+    app.viewport_h=540;
+    layout_flow_list(app,tree,els,state,606);
+    let run=kwrok::element_rect(tree,70801000);
+    check_flow(kwrok::element_rect(tree,70820000).h==0 && run.h>0 && run.y+run.h<540 &&
+        els.element_action(tree,70803000)==kwrok::FLOW_DETAIL && els.element_action(tree,9562)==kwrok::FLOW_SHOW_FILTERS,
+        "compact task, recent result and filter controls");
+    check_flow(kwrok::handle_action(app,kwrok::FLOW_SHOW_FILTERS,3) && kwrok::handle_action(app,kwrok::FLOW_FILTER+1,4) &&
+        !kwrok::flow_matches(app,app.flows[0]),"active status filter");
+    kwrok::editor_set(kwrok::ED_FLOW_FILTER,"not present");
+    check_flow(kwrok::handle_action(app,kwrok::FLOW_CLEAR_QUERY,5) && app.flow_filter==1 && kwrok::ed_flow_filter.text.len==0,
+        "clearing search should preserve a status filter");
+    check_flow(kwrok::handle_action(app,kwrok::FLOW_EXPLORE,6) && app.active_editor_id==kwrok::ED_NONE &&
+        !kwrok::handle_action(app,kwrok::FLOW_RUN,7) && !kwrok::handle_action(app,kwrok::FLOW_TOGGLE,7),
+        "explore rejects hidden task actions");
+    layout_flow_list(app,tree,els,state,606);
+    check_flow(els.element_action(tree,70804002)==kwrok::ACT_QUICK_SLASH_BASE+2 &&
+        els.element_action(tree,70820001)==kwrok::FLOW_TEMPLATE+1 && els.element_action(tree,70801000)==0,
+        "explore has local commands and templates");
+    check_flow(kwrok::handle_action(app,kwrok::FLOW_SHOW_HISTORY,8) && !app.flow.explore && app.flow_reveal==9559 &&
+        app.flow_filter==1 && kwrok::handle_action(app,kwrok::FLOW_CLEAR,9) && kwrok::flow_matches(app,app.flows[0]),
+        "history returns to My automations and filters can be reset");
+    app.flow.readonly=true;
+    check_flow(!kwrok::handle_action(app,kwrok::FLOW_TEMPLATE+kwrok::FLOW_TEST_PLAN,10) &&
+        kwrok::handle_action(app,kwrok::FLOW_SHOW_TEMPLATES,11) && kwrok::flow_templates_visible(app),"read-only template guards");
+    kwrok::flow_clear_filter(app);
+    write_stdout("PASS automation library, draft-only templates, compact controls, search and history\n");
 }

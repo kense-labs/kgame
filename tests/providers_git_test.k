@@ -214,6 +214,7 @@ fn test_review(repo:const u8[:],store:const u8[:]) {
     assert_true(write_file(exe,"#!/bin/sh\n[ \"$2\" = --model ] && [ \"$3\" = fixture ] || exit 7\nfor prompt in \"$@\"; do :; done\nprintf '%s' \"$prompt\" > review-received\nprintf '{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"done\"}}\\n'\n") && chmod(exe,448),"review fixture");
     app.runtimes.clear();
     app.runtimes.push(kwrok::DetectedRuntime { backend_id:7,available:true,bin_path:app.put_txt(exe), ..});
+    app.provider_cfg.models[7]=app.put_txt("fixture");
     let test_sid=kwrok::alloc_id(app);
     app.sessions.push(kwrok::SessionInfo {id:test_sid,worktree_id:app.active_worktree_id,provider:kwrok::ProviderKind.CodexCli,model:app.put_txt("fixture"),title:app.put_txt("Local Review"), ..});
     assert_true(kwrok::handle_action(app,kwrok::ACT_DIFF_SEND_ALL_NOTES,19) && app.review_batch.len==2,"open batch");
@@ -276,6 +277,69 @@ fn test_chat_preferences(store:const u8[:]) {
             restored.messages[restored.messages.len-1].kind==kwrok::MsgKind.SystemNote,"plan mode bypass");
     }
     kwrok::out_line("PASS plan mode persists across restarts and blocks local commands and stale approvals");
+}
+
+fn finish_cli_check(app:kwrok::AppState&) {
+    for i in 0..300 {
+        let _=kwrok::provider_login_tick(app,1000+10*i);
+        if !kwrok::provider_login_busy() { return; }
+        sleep_ms(10);
+    }
+    abort("CLI status did not settle");
+}
+
+fn test_cli_login(store:const u8[:]) {
+    let dir=str(store,"/CLI fixture 认证");
+    assert_true(make_dir(dir),"CLI fixture directory");
+    defer kwrok::provider_login_stop();
+    let fake=str("#!/bin/sh\n",
+        "[ \"$PWD\" = / ] || exit 4\n",
+        "printf 'private-cli-output' >&2\n",
+        "printf 'private-cli-output'\n",
+        "case \"$0:$*\" in\n",
+        "  */claude:auth\\ status|*/codex:login\\ status) [ -f \"$0.signed\" ] ;;\n",
+        "  */claude:auth\\ login|*/codex:login) [ -f \"$0.skip\" ] || : > \"$0.signed\" ;;\n",
+        "  *) exit 5 ;;\nesac\n");
+    var svg=kgpui::SvgPath {..};
+    for b in 0..8 {
+        let icon=kwrok::provider_icon(kwrok::backend_to_provider(b));
+        assert_true(kwrok::icon_stroke(icon)==0 && svg.svg_path(kwrok::icon_svg_path(icon),4),"invalid provider mark");
+        for j in 0..b {
+            assert_true(icon!=kwrok::provider_icon(kwrok::backend_to_provider(j)),"duplicate provider mark");
+        }
+    }
+    for b in 6..8 {
+        let exe=str(dir,"/",if b==6 { "claude" } else { "codex" });
+        assert_true(write_file(exe,fake) && chmod(exe,448) && kwrok::provider_cli_valid(b,exe) &&
+            !kwrok::provider_cli_valid(b,"./codex"),"invalid CLI discovery");
+        var app=kwrok::AppState { .. };
+        app.github_account.signed_in=true;
+        app.runtimes.push(kwrok::DetectedRuntime {backend_id:b,bin_path:app.put_txt(exe),cli_status:kwrok::CliStatus.Pending,..});
+        let login=kwrok::CLI_LOGIN+b;
+        assert_true(!kwrok::ui_action(app,login,100) && !kwrok::provider_login_tick(app,101),"silent login outside settings");
+        app.top_view=kwrok::TopView.Settings;
+        app.settings_section=kwrok::SettingsSection.Providers;
+        finish_cli_check(app);
+        assert_true(!kwrok::backend_is_ready(app,b) && app.runtimes[0].cli_status==kwrok::CliStatus.SignedOut,
+            "installed CLI was reported as signed in");
+        assert_true(write_file(str(exe,".skip"),"") && kwrok::ui_action(app,login,200) &&
+            !kwrok::ui_action(app,login,201),"duplicate CLI authorization");
+        finish_cli_check(app);
+        assert_true(!kwrok::backend_is_ready(app,b),"login success without status confirmation");
+        assert_true(delete_file(str(exe,".skip")) && kwrok::ui_action(app,login,300),"start CLI browser login");
+        finish_cli_check(app);
+        assert_true(kwrok::model_configured(app,b) && app.provider_cfg.active_backend==0 &&
+            app.runtimes[0].cli_status==kwrok::CliStatus.SignedIn &&
+            !kwrok::ui_action(app,login,400) && app.github_account.signed_in &&
+            !kwrok::str_contains_ci(app.arena_bytes,"private-cli-output"),"CLI leaked output or changed GitHub login");
+        assert_true(delete_file(str(exe,".signed")) && kwrok::ui_action(app,kwrok::CLI_CHECK+b,500),"refresh CLI login");
+        finish_cli_check(app);
+        assert_true(!kwrok::backend_is_ready(app,b) && kwrok::ui_action(app,login,600) &&
+            kwrok::ui_action(app,kwrok::CLI_CANCEL+b,601),"sign-out or cancel");
+        finish_cli_check(app);
+        assert_true(!kwrok::provider_login_busy(),"cancel left a running CLI");
+    }
+    kwrok::out_line("PASS provider marks and offline Claude/Codex login, verification, cancellation and refresh");
 }
 
 fn test_cli_model_args(store:const u8[:]) {
@@ -677,6 +741,7 @@ fn main() {
 
     test_concurrent(kar_tmp);
     test_model_restore(kar_tmp);
+    test_cli_login(kar_tmp);
     test_cli_model_args(kar_tmp);
     test_chat_preferences(kar_tmp);
     // Cleanup temp repo, kar dir & worktrees folder

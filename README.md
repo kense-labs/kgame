@@ -34,7 +34,7 @@ Use **New Project** in the sidebar to create a named Kar chat. Under **Workspace
 
 In a new chat, click the project name to choose a workspace or the Git branch name to search local branches. Selecting a branch opens its existing worktree or creates an isolated worktree, keeping edits in the original directory. Press ⌘, to open settings and Esc to go back.
 
-Click the model name, then hover over or select **Model** to search configured models by provider, display name or ID. Auto uses the default provider’s model. Requests use the original ID behind the display name. Use ↑/↓ and Return to select, Esc to go back and ⌘↵ to edit the ID for this chat.
+Click the model name, then hover over or select **Model** to search configured models by provider, display name or ID. Auto uses the default provider’s model. If you have no saved default and the current provider is unavailable, an empty chat can use the only CLI you enabled once it passes the sign-in check. Changing the default preserves existing conversations and drafts. Requests use the original ID behind the display name. Use ↑/↓ and Return to select, Esc to go back and ⌘↵ to edit the ID for this chat.
 
 **More models** opens model settings. Start browser sign-in for the installed Claude Code, Codex or Grok Build CLI. If you signed in from Terminal, click **Enable** to choose a model. Kwork rechecks sign-in on launch. To change the default, select the provider and save. CLI authorization is separate from GitHub sign-in. The provider determines model access.
 
@@ -95,7 +95,7 @@ Type `@` to filter workspace files, or choose **+ → Mention file**. Select a f
 
 Use **+ → Attach** to select one or more files in the macOS file picker. To search the repository, type **Attach project file** in the **+** menu. You can also drop files on the composer. Paste an image with ⌘V. Click a thumbnail to preview it, use the arrow keys to switch attachments and press Esc to close. A message accepts up to eight files totaling 12 MiB. Text files must be UTF-8 and at most 128 KiB each. Images use the first frame, scaled down if necessary and converted to PNG. If image support is unknown, choose a vision model. Attachments are unavailable for multitask, voice calls and slash commands.
 
-Drafts, attachments and unsaved edits stay in memory between tabs. Kar does not restore attachments on restart. A provider or CLI may retain content you send.
+Drafts, attachments and unsaved edits stay in memory between tabs. Kar does not restore attachments on restart. If an attachment is missing when you retry a response, the composer restores your instructions and asks you to attach the file again. If a browser screenshot fails to load, add an image or remove that annotation before sending. A provider or CLI may retain content you send.
 
 `/read` previews up to 2,200 bytes of a regular text file inside the current worktree. Local commands and their results stay visible in chat and are excluded from subsequent HTTP chat requests.
 
@@ -127,6 +127,10 @@ Choose **Multitask** on a new chat or type `/multitask`. Enter up to eight tasks
 Tasks run in separate Kar chats and share a worktree by default. To avoid conflicting edits, choose a separate worktree for each task in the preview. Background CLI tasks that require interactive approval start in read-only mode when they cannot prompt. Open each chat or stop its first turn from the group card. Child chats persist across restarts. The group card and mode last for the current app session.
 
 **Plan an idea** starts a planning draft. Click **Plan** to focus the editor or × to exit. Planning blocks local shell and build commands and requests read-only tools from supported CLI providers. Manage the saved session policy under **This Mac**. If you selected **Plan only**, it continues to block commands and batch launches after you close the draft tag.
+
+## Workspace rules
+
+Open **Customize → Rules** to edit the current worktree’s rules. Switching worktrees preserves each draft and selection. **Save** writes to `.kwrok/rules.md` under the active worktree. Choose **Discard changes** and confirm to reload the file. Unsaved drafts clear when you quit.
 
 ## Automations
 

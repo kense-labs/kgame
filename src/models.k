@@ -12,7 +12,8 @@ let CODEX_MODEL_LIMIT:i64=48;
 let MODEL_GROK_46:i64=BACKEND_COUNT;
 let MODEL_GROK_45:i64=MODEL_GROK_46+1;
 let MODEL_CODEX_FIRST:i64=MODEL_GROK_45+1;
-let MODEL_SLOT_COUNT:i64=MODEL_CODEX_FIRST+CODEX_MODEL_LIMIT;
+let MODEL_SAVED_FIRST:i64=MODEL_CODEX_FIRST+CODEX_MODEL_LIMIT;
+let MODEL_SLOT_COUNT:i64=MODEL_SAVED_FIRST+BACKEND_COUNT;
 
 // Keep provider and catalogue targets distinct from the worktree dialogue.
 let MODEL_ROW:i64=24000;
@@ -57,6 +58,7 @@ struct ModelMenu {
     previous:i64=ED_NONE,
     query_revision:i64= -1,
     rows:i64[MODEL_SLOT_COUNT]=[0;MODEL_SLOT_COUNT],
+    defaults:Span[BACKEND_COUNT]=[Span {0,0};BACKEND_COUNT],
     catalog_revision:i64= -1,
     unfiltered:i64=0,
     count:i64=0,
@@ -420,12 +422,14 @@ fn model_label(app:AppState&,b:i64,id:const u8[:]) -> u8[>..] {
 
 fn model_slot_backend(slot:i64) -> i64 {
     if slot<0 || slot>=MODEL_SLOT_COUNT { return -1; }
+    if slot>=MODEL_SAVED_FIRST { return slot-MODEL_SAVED_FIRST; }
     if slot>=MODEL_CODEX_FIRST { return 7; }
     if slot>=BACKEND_COUNT { return GROK_BACKEND; }
     slot
 }
 fn model_slot_id(app:AppState&,sid:i64,slot:i64) -> const u8[:] {
-    if slot<0 { return ""; }
+    if slot<0 || slot>=MODEL_SLOT_COUNT { return ""; }
+    if slot>=MODEL_SAVED_FIRST { return configured_model(app,slot-MODEL_SAVED_FIRST); }
     if slot<BACKEND_COUNT {
         let id=menu_model(app,sid,slot);
         return if usable_model_id(app,slot,id) { id } else { configured_model(app,slot) };
@@ -440,6 +444,13 @@ fn model_add_option(app:AppState&,sid:i64,slot:i64,q:const u8[:]) {
     let b=model_slot_backend(slot);
     let id=model_slot_id(app,sid,slot);
     if id.len==0 || (slot>=BACKEND_COUNT && id==model_slot_id(app,sid,b)) { return; }
+    // The chat override occupies the provider's first row. Keep its saved
+    // default searchable, without duplicating a Grok or Codex catalogue row.
+    if slot>=MODEL_SAVED_FIRST {
+        let first=if b==7 { MODEL_CODEX_FIRST } else { MODEL_GROK_46 };
+        let count=if b==7 { app.codex_models.count } else if b==GROK_BACKEND { 2 } else { 0 };
+        for k in count { if id==model_slot_id(app,sid,first+k) { return; } }
+    }
     app.model_menu.unfiltered++;
     if q.len>0 && !str_contains_ci(backend_name(b),q) && !str_contains_ci(id,q) &&
        !str_contains_ci(model_label(app,b,id),q) { return; }
@@ -488,7 +499,12 @@ fn rebuild_model_rows(app:AppState&) {
         app.model_menu.choices=true;
     }
     var mask:i64=0;
-    for i in 0..BACKEND_COUNT { if model_configured(app,i) { mask |= 1 << i; } }
+    var changed=false;
+    for i in 0..BACKEND_COUNT {
+        if !model_configured(app,i) { continue; }
+        mask |= 1 << i;
+        if app.model_menu.defaults[i]!=default_model_span(app,i) { changed=true; }
+    }
     if app.model_menu.editing>=0 {
         if (mask & (1 << app.model_menu.editing))!=0 { return; }
         app.model_menu.editing= -1;
@@ -496,7 +512,7 @@ fn rebuild_model_rows(app:AppState&) {
         model_saved_filter.clear();
     }
     let automatic=auto_model_backend(app);
-    if app.model_menu.query_revision==ed_model_filter.revision && app.model_menu.configured==mask &&
+    if !changed && app.model_menu.query_revision==ed_model_filter.revision && app.model_menu.configured==mask &&
        app.model_menu.auto_backend==automatic &&
        app.model_menu.catalog_revision==app.codex_models.revision { return; }
     app.model_menu.configured=mask;
@@ -521,7 +537,9 @@ fn rebuild_model_rows(app:AppState&) {
     for j in 0..BACKEND_COUNT+1 {
         let i=if j==0 { b } else { j-1 };
         if (j>0 && i==b) || (mask & (1 << i))==0 { continue; }
+        app.model_menu.defaults[i]=default_model_span(app,i);
         model_add_option(app,sid,i,q);
+        if i==b { model_add_option(app,sid,MODEL_SAVED_FIRST+i,q); }
         if i==GROK_BACKEND {
             model_add_option(app,sid,MODEL_GROK_46,q);
             model_add_option(app,sid,MODEL_GROK_45,q);
@@ -629,10 +647,13 @@ fn model_in_view(app:AppState&,i:i64) -> bool {
     let m=app.model_menu;
     m.choices && m.editing<0 && model_row_in_bounds(model_list(app),m,i)
 }
+fn model_options_current(app:AppState&,b:i64) -> bool {
+    model_configured(app,b) && app.model_menu.query_revision==ed_model_filter.revision &&
+        app.model_menu.defaults[b]==default_model_span(app,b) &&
+        app.model_menu.catalog_revision==app.codex_models.revision
+}
 fn model_visible(app:AppState&,slot:i64) -> bool {
-    let b=model_slot_backend(slot);
-    if !model_configured(app,b) || app.model_menu.query_revision!=ed_model_filter.revision ||
-        app.model_menu.catalog_revision!=app.codex_models.revision { return false; }
+    if !model_options_current(app,model_slot_backend(slot)) { return false; }
     for i in app.model_menu.count {
         if app.model_menu.rows[i]==slot { return model_in_view(app,i); }
     }
@@ -703,7 +724,7 @@ fn model_action(app:AppState&,act:i64,now:i64) -> bool {
     }
     if act==MODEL_MORE && model_in_view(app,m.count) { return settings_action(app,SET_MODELS,now); }
     if act==MODEL_AUTO && model_in_view(app,-1) {
-        if m.auto_backend!=auto_model_backend(app) { return false; }
+        if m.auto_backend!=auto_model_backend(app) || !model_options_current(app,m.auto_backend) { return false; }
         return model_pick(app,m.auto_backend,true,now);
     }
     if act==MODEL_BACK && m.editing>=0 {

@@ -118,6 +118,8 @@ fn codex_choices(path:const u8[:]) {
         app.txt(app.sessions[0].model)=="alias-b" && kwrok::model_choice_label(app,90)=="Model Bravo",
         "Codex display name must search and resolve to the actual slug");
     open_picker(app,"astra");
+    require(app.model_menu.count==1 && app.model_menu.rows[0]==kwrok::MODEL_CODEX_FIRST,
+        "chat override duplicated the configured Codex catalogue entry");
     require(write_file(path,"{\"models\":[{\"slug\":\"private\",\"visibility\":\"hide\"}]}") &&
         kwrok::codex_catalog_refresh(app,path) && app.codex_models.count==0 &&
         !kwrok::model_configured(app,7) && !kwrok::model_action(app,kwrok::MODEL_ROW+kwrok::MODEL_CODEX_FIRST,24),

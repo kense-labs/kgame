@@ -309,6 +309,50 @@ fn setup_and_selection() {
     check(!app.model_menu_open && app.sessions[0].model_mode==2 &&
         kwrok::model_choice_label(app,90)=="Claude Sonnet 4.5" && kwrok::menu_model(app,90,0)=="claude-sonnet-4-5","manual default selection lost its ID");
 }
+fn saved_model_with_chat_override() {
+    let saved=app.provider_cfg.models[6];
+    let automatic=app.provider_cfg.active_model;
+    app.provider_cfg.models[6]=app.put_txt("claude-StudioName");
+    check(kwrok::choose_model(app,90,6,"claude-WorkOnly",1120),"choose per-chat CLI model");
+    app.sessions[0].kar_thread_id=app.put_txt("same-thread");
+    kwrok::begin_model_menu(app);
+    mount();
+    action(kwrok::MODEL_OPEN);
+    query("workonly");
+    check(kwrok::model_count(app)==1 && app.model_menu.rows[0]==6,"chat override disappeared from search");
+    query("studioname");
+    let slot=kwrok::MODEL_SAVED_FIRST+6;
+    let choose=kwrok::MODEL_ROW+slot;
+    check(kwrok::model_count(app)==1 && app.model_menu.rows[0]==slot &&
+        kwrok::model_slot_id(app,90,slot)=="claude-StudioName","chat override hid the configured model");
+    let row=rect(72000000+choose);
+    check(elements.element_action(tree,tree.hit_target(kgpui::Point {row.x+10,row.y+16}))==choose,
+        "configured model has no independent click target");
+    app.runtimes[6].cli_status=kwrok::CliStatus.SignedOut;
+    check(!kwrok::model_action(app,choose,1121),"signed-out configured choice accepted");
+    app.runtimes[6].cli_status=kwrok::CliStatus.SignedIn;
+    app.provider_cfg.models[6]=kwrok::arena_empty();
+    check(!kwrok::model_action(app,choose,1122),"removed configured choice accepted");
+    app.provider_cfg.models[6]=app.put_txt("claude-NewDefault");
+    check(!kwrok::model_action(app,choose,1123),"old result selected a replacement ID");
+    kwrok::rebuild_model_rows(app);
+    check(kwrok::model_count(app)==0 && kwrok::menu_model(app,90,6)=="claude-WorkOnly",
+        "unchanged query kept a stale result or changed the current model");
+    query("newdefault");
+    key("Return");
+    check(!app.model_menu_open && kwrok::chat_backend(app,90)==6 && app.sessions[0].model_mode==2 &&
+        app.txt(app.sessions[0].kar_thread_id)=="same-thread" && kwrok::model_choice_label(app,90)=="claude-NewDefault",
+        "return to configured ID changed the provider, casing or thread");
+    kwrok::begin_model_menu(app);
+    mount();
+    action(kwrok::MODEL_OPEN);
+    app.provider_cfg.active_model=app.put_txt("claude-Changed");
+    check(!kwrok::model_action(app,kwrok::MODEL_AUTO,1124),"Auto accepted a changed default before redraw");
+    app.provider_cfg.active_model=automatic;
+    check(kwrok::model_action(app,kwrok::MODEL_AUTO,1125) && kwrok::chat_backend(app,90)==0 &&
+        app.sessions[0].kar_thread_id.len==0,"Auto retained a thread from a different provider");
+    app.provider_cfg.models[6]=saved;
+}
 fn store_turn(store:const u8[:],cid:const u8[:],turn:i64,b:i64,id:const u8[:],thread:const u8[:]) {
     let name=kwrok::backend_name(b);
     check(kwrok::kar_reserve_turn(store,cid,"hello",name,"fixture",store,id,"")==turn &&
@@ -466,6 +510,7 @@ fn main() {
     tab_then_click();
     keyboard();
     setup_and_selection();
+    saved_model_with_chat_override();
     persisted_selection();
     app.viewport_h=820;
     app.model_anchor=kgpui::Rect {420,380,140,28};

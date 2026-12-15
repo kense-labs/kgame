@@ -32,7 +32,20 @@ fn check_shortcuts(els:kgpui::Elements&,tree:kgpui::Tree&) {
             if rec.parent<0 || els.records[rec.parent].element.id!=id { continue; }
             let text=els.bytes[rec.text..rec.name];
             if text==names[i] { found=tree.nodes[j].bounds.x==bounds.x+29 && rec.element.alignment==kgpui::TextAlign.Left; }
-            if text=="+35" { counted=tree.nodes[j].bounds.x==bounds.x+63; }
+            if els.bytes[rec.name..rec.end]=="+35" {
+                let box=tree.nodes[j].bounds;
+                check(box.x==bounds.x+63 && box.w==25.5 && rec.element.semantic_role==kgpui::Role.Label,
+                    "working location total bounds and accessible name");
+                var digits:u8[>..]=[];
+                for k in j+1..els.records.len {
+                    let cell=els.records[k];
+                    if cell.parent!=j { break; }
+                    let size=tree.nodes[k].bounds;
+                    check(size.x==box.x+digits.len*8.5 && size.w==8.5,"tabular working location counts");
+                    digits.append(els.bytes[cell.text..cell.name]);
+                }
+                counted=digits=="+35";
+            }
         }
         check(found && (i!=1 || counted),str("shortcut label or count inset ",i));
     }
@@ -73,7 +86,7 @@ fn main() {
         kwrok::market_brand_icon("AgentMail")==kwrok::ICON_AGENT_MAIL &&
         kwrok::icon_svg_path(kwrok::ICON_ADAPTION)!=kwrok::icon_svg_path(kwrok::ICON_AGENT_MAIL),
         "marketplace marks must have separate glyphs");
-    check(kwrok::ICON_COUNT == 152 && kwrok::ICON_PROJECT_BOX==137 && kwrok::ICON_PROJECT_FOLDERS==138 &&
+    check(kwrok::ICON_COUNT == 153 && kwrok::ICON_RAIL_TERMINAL!=kwrok::ICON_WEB_CONSOLE && kwrok::ICON_PROJECT_BOX==137 && kwrok::ICON_PROJECT_FOLDERS==138 &&
         kwrok::ICON_CANVAS==139 && kwrok::ICON_RAIL_EXPAND==143 && kwrok::ICON_SETTINGS_AGENT==148 &&
         kwrok::ICON_WEB_ADJUST==149 && kwrok::icon_stroke(kwrok::ICON_WEB_ADJUST)>0 &&
         kwrok::icon_svg_path(kwrok::ICON_WEB_ADJUST)!=kwrok::icon_svg_path(kwrok::ICON_SLIDERS),

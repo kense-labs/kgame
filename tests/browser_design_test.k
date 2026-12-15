@@ -50,7 +50,9 @@ fn action_rect(action:i64) -> kgpui::Rect {
         let b=t.bounds;
         if els.element_action(tree,tree.hit_target(kgpui::Point {b.x+b.w/2,b.y+b.h/2}))==action { return b; }
     }
-    abort(str("missing or obscured control ",action));
+    let page=app.web_tabs[0];
+    abort(str("missing or obscured control ",action,", group=",app.focused_group,", design=",page.design.active,
+        ", visible=",page.visible,", loading=",page.loading,", pending=",page.pending,", dirty=",app.web_dirty));
 }
 fn press(action:i64) {
     let b=action_rect(action);
@@ -104,6 +106,61 @@ fn save_note(text:const u8[:]) {
     kwrok::editor_set(kwrok::ED_ADDRESS,text);
     mount();
     design(kwrok::DESIGN_SAVE);
+}
+fn await_element(tag:const u8[:]) {
+    for i in 0..160 { tick(); if app.web_tabs[0].design.lookup==0 { break; } }
+    mount();
+    let d=app.web_tabs[0].design;
+    check(d.lookup==0 && d.editing && app.txt(d.draft.tag)==tag,"wrong DOM element or late inspection");
+}
+fn check_design_interaction() {
+    let initial=capture(0);
+    let bar=kwrok::element_rect(tree,kwrok::WEB_TOOLBAR);
+    let frame=kwrok::element_rect(tree,kwrok::design_button(0,61));
+    let mobile=action_rect(kwrok::web_button(0,kwrok::WEB_RESPONSIVE));
+    let console=action_rect(kwrok::web_button(0,kwrok::WEB_CONSOLE));
+    let more=action_rect(kwrok::web_button(0,kwrok::WEB_MORE));
+    check(abs(bar.h-46)<1 && frame.w>=bar.w-2 && frame.h>bar.h+100 &&
+        mobile.x<console.x && console.x<more.x,"annotation toolbar geometry");
+    var space=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Space") as i32,down:true,..};
+    check(kwrok::web_design_event(app,tree,space,now()),"Space did not activate page");
+    mount();
+    check(app.web_tabs[0].visible && app.web_tabs[0].design.interact,"webpage stayed frozen");
+    space.down=false;
+    check(kwrok::web_design_event(app,tree,space,now()),"Space release did not recapture");
+    mount();
+    for i in 0..350 { tick(); if app.web_tabs[0].design.request==0 { break; } }
+    mount();
+    let page=app.web_tabs[0];
+    check(!page.visible && !page.design.interact && page.design.latest>=0 &&
+        page.design.frames[page.design.latest].serial>initial,"Space returned a stale viewport");
+    drag(0.50,0.50,0.50,0.50);
+    await_element("div");
+    let input=kwrok::element_rect(tree,kwrok::design_button(0,60));
+    let view=image_rect();
+    let rect=app.web_tabs[0].design.draft.area;
+    check(app.txt(app.web_tabs[0].design.draft.detail)=="div .mx-auto" &&
+        abs(input.w-320)<1 && abs(input.h-42)<1 && input.y>=view.y && input.x>=view.x &&
+        input.x+input.w<=view.x+view.w+1,"element badge or floating editor geometry");
+    let up=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Up") as i32,down:true,..};
+    check(kwrok::web_design_event(app,tree,up,now()),"Up did not select parent");
+    await_element("section");
+    check(app.web_tabs[0].design.draft.area.w>rect.w,"parent did not expand the crop");
+    design(kwrok::DESIGN_OPTIONS);
+    design(kwrok::DESIGN_CHILD);
+    await_element("div");
+    space.down=true;
+    kwrok::editor_set(kwrok::ED_ADDRESS,"保留内容");
+    check(!kwrok::web_design_event(app,tree,space,now()) && !kwrok::web_design_event(app,tree,up,now()),
+        "selection shortcuts took over text editing");
+    design(kwrok::DESIGN_CANCEL);
+    design(kwrok::DESIGN_EXIT);
+    // layout_web unhides the native view after the toolbar is built. The
+    // desktop loop consumes web_dirty and rebuilds the controls next frame.
+    check(app.web_dirty && kwrok::web_design_ready(app.web_tabs[0]) && kwrok::poll_web(app,now()),
+        "exit failed to restore the page or request a toolbar redraw");
+    mount();
+    kwrok::out_line("PASS DOM selection, floating note, parent/child controls, Space and toolbar restoration");
 }
 fn color_at(f:kwrok::DesignFrame,channel:i64) -> i64 { f.rgba[((f.h/2)*f.w+f.w/4)*4+channel] }
 fn check_geometry() {
@@ -165,7 +222,7 @@ fn main() {
     check(make_dir(root),"fixture directory");
     defer delete_dir(root);
     let one=str(root,"/one.html"); let two=str(root,"/two.html");
-    check(write_file(one,"<!doctype html><meta charset='utf-8'><title>Red</title><style>body{margin:0;background:#cf3227}div{margin-top:175vh;height:150vh;background:#249b43;display:grid;place-items:center}span{position:absolute;left:25vw;top:24vh;color:white}</style><span>Test region</span><div>LowerTarget</div>"),"fixture A");
+    check(write_file(one,"<!doctype html><meta charset='utf-8'><title>Red</title><style>body{margin:0;background:#cf3227}body>div{margin-top:175vh;height:150vh;background:#249b43;display:grid;place-items:center}span{position:absolute;left:25vw;top:24vh;color:white}section{position:absolute;inset:10vh 10vw}section div{position:absolute;inset:15%}</style><span>Test region</span><section><div class='mx-auto'></div></section><div>LowerTarget</div>"),"fixture A");
     defer delete_file(one);
     check(write_file(two,"<!doctype html><title>Blue</title><body style='background:#2242d2'>"),"fixture B");
     defer delete_file(two);
@@ -200,6 +257,7 @@ fn main() {
         app.web_tabs[0].zoom==110,"browser keyboard zoom before annotation");
     mount();
     for n in 0..8 { tick(); }
+    check_design_interaction();
     press(kwrok::web_button(0,kwrok::WEB_DESIGN));
     let abandoned=app.web_tabs[0].design.request;
     design(kwrok::DESIGN_EXIT);
@@ -279,6 +337,7 @@ fn main() {
     design(kwrok::DESIGN_QUEUE);
     design(kwrok::DESIGN_PICK);
     check(kwrok::element_rect(tree,kwrok::design_asset(first)).w>100 && kwrok::ed_address.text=="对齐标题","review did not restore original image");
+    design(kwrok::DESIGN_OPTIONS);
     design(kwrok::DESIGN_CANCEL);
     drag(0.1,0.2,0.25,0.39);
     save_note("按钮改为蓝色");

@@ -199,6 +199,8 @@ fn sidebar_motion() {
     var app=kwrok::AppState {..}; setup(app,false,1);
     var tree=kgpui::Tree {..}; var els=kgpui::Elements {..}; var st=kgpui::State {..}; var sem=kgpui::Semantics {..};
     mount(app,tree,els,st,sem,1200,401);
+    drag_divider(app,tree,kwrok::ID_DIV_LEFT,40,-40);
+    check(app.sidebar_width==248 && app.motion.cur_sidebar_w==248,"coalesced release lost left origin");
     drag_divider(app,tree,kwrok::ID_DIV_LEFT,210,40);
     check(app.sidebar_width==498 && app.sidebar_open,"arbitrary 26 percent sidebar cap");
     mount(app,tree,els,st,sem,1200,704);
@@ -208,6 +210,8 @@ fn sidebar_motion() {
     app.apps_panel_open=true;
     mount(app,tree,els,st,sem,900,730);
     check(kwrok::element_rect(tree,kwrok::SIDEBAR_ROOT).w<498,"expected a clamped sidebar");
+    drag_divider(app,tree,kwrok::ID_DIV_LEFT,-24,24);
+    check(app.sidebar_width==498 && app.sidebar_open,"return to clamped origin replaced preferred width");
     drag_divider(app,tree,kwrok::ID_DIV_LEFT,-200,-100);
     check(!app.sidebar_open && app.sidebar_width==498,"collapsed sidebar forgot preferred unclamped width");
     app.sidebar_open=true;
@@ -265,6 +269,20 @@ fn shared_right_divider() {
     kwrok::settle_viewport(app,810);
     let original=kwrok::compute_effective_layout(app).right_w;
     check(original==676,"browser did not split available area equally");
+    var tree=kgpui::Tree {..}; var els=kgpui::Elements {..}; var st=kgpui::State {..}; var sem=kgpui::Semantics {..};
+    for first in [kwrok::AppsTab.Empty,kwrok::AppsTab.Files] {
+        var fresh=kwrok::AppState {..}; setup(fresh,true,1);
+        fresh.apps_panel_width=540;
+        fresh.apps_tab=first;
+        mount(fresh,tree,els,st,sem,1600,800);
+        let before=kwrok::compute_effective_layout(fresh).right_w;
+        drag_divider(fresh,tree,kwrok::ID_DIV_RIGHT,48,-48);
+        check(fresh.apps_panel_width==540 && kwrok::compute_effective_layout(fresh).right_w==before,"coalesced release lost right origin");
+        fresh.apps_tab=kwrok::AppsTab.Browser;
+        check(kwrok::compute_effective_layout(fresh).right_w==before,"opening browser moved an existing divider");
+        drag_divider(fresh,tree,kwrok::ID_DIV_RIGHT,35,17);
+        check(kwrok::compute_effective_layout(fresh).right_w==before-52,"right release one frame late");
+    }
     for tab in [kwrok::AppsTab.Empty,kwrok::AppsTab.Files,kwrok::AppsTab.Browser] {
         app.apps_tab=tab;
         check(kwrok::compute_effective_layout(app).right_w==original,"switching apps moved the divider");

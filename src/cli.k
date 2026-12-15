@@ -88,7 +88,18 @@ fn run_cli(start_idx: i64) -> i32 {
 
     var app = AppState { .. };
     init_editors();
+    let check_models=cmd=="providers" || cmd=="agents" || (cmd=="orch" && arg1=="spawn");
+    if check_models { let _=load_default_state(app); }
     hydrate_real_workspace(app, 0, false);
+    if check_models {
+        // Headless commands do not have the desktop's per-frame login poll.
+        // Only verify configured CLIs. Never start an interactive login.
+        let _=provider_login_tick(app,clock_ns()/1000000);
+        while provider_login_busy() {
+            sleep_ms(15);
+            let _=provider_login_tick(app,clock_ns()/1000000);
+        }
+    }
     let now_ms = time_ns() / 1000000;
     let act_dir = str(active_worktree_dir(app));
 
@@ -255,8 +266,26 @@ fn run_cli(start_idx: i64) -> i32 {
         }
         if str_eq(sub, "spawn") && arg2.len > 0 && arg4.len > 0 {
             let rid = parse_i64_prefix(arg2);
+            let backend=app.provider_cfg.active_backend;
+            let model=str(configured_model(app,backend));
+            if !model_configured(app,backend) || !usable_model_id(app,backend,model) || trim_slice(arg4).len==0 {
+                out_line("{\"ok\":false,\"worker_id\":-1,\"error\":\"Choose an available model and provide a task.\"}");
+                return 1;
+            }
             var wid: i64 = -1;
-            let ok = orch_spawn_worker(app, rid, arg3, arg4, app.provider_cfg.active_backend, app.txt(app.provider_cfg.active_model), now_ms, wid);
+            var ok=orch_spawn_worker(app,rid,arg3,arg4,backend,model,now_ms,wid);
+            if ok {
+                // The child pipes belong to this process. Drain them and
+                // persist the report before another CLI process reads it.
+                let wi=app.orch_workers.len-1;
+                let sid=app.orch_workers[wi].session_id;
+                while stream_index(app,sid)>=0 {
+                    let _=poll_ai_stream(app,time_ns()/1000000);
+                    if stream_index(app,sid)>=0 { sleep_ms(12); }
+                }
+                let _=orch_sync_workers(app,time_ns()/1000000);
+                ok=app.orch_workers[wi].phase==OrchPhase.Completed && save_orchestrations(app);
+            }
             out_line(str("{\"ok\":", if ok { "true" } else { "false" }, ",\"worker_id\":", wid, "}"));
             return if ok { 0 } else { 1 };
         }

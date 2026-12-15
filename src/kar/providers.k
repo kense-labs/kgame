@@ -7,6 +7,8 @@ import math;
 import kgpui;
 import ffi;
 import src.kar.provider_login;
+import src.kar.codex_stream;
+import src.kar.messages_cli;
 
 // Real Pure-K Multi-Provider Streaming AI & Agentic Tool Engine:
 // - Direct HTTPS/SSE streaming via macOS `/usr/bin/curl -sS -N --no-buffer -K <cfg>` (keys never in argv!)
@@ -34,10 +36,10 @@ fn stream_append(buf: StreamBuffer&, chunk: const u8[:]) {
 // The current session can tighten the ceiling while a response is in flight.
 struct TurnPolicy {
     mode:DraftMode=DraftMode.Normal, planning:bool=false, permission:PermissionMode=PermissionMode.FullAccess,
-    background:bool=false,
 }
 fn turn_policy(s:SessionInfo) -> TurnPolicy {
-    TurnPolicy {s.draft_mode,active_plan(s),local_permission(s),s.task_group>=0}
+    let permission=if s.canvas_pending { PermissionMode.PlanOnly } else { local_permission(s) };
+    TurnPolicy {s.draft_mode,active_plan(s),permission}
 }
 fn turn_permission(p:TurnPolicy,s:SessionInfo) -> PermissionMode {
     let current=local_permission(s);
@@ -74,6 +76,8 @@ struct LiveAiStream {
     in_tokens: i64 = 0,
     out_tokens: i64 = 0,
     policy:TurnPolicy,
+    codex:CodexConnection=CodexConnection {..},
+    messages_cli:CliMessages=CliMessages {..},
 }
 
 fn stream_index(app: AppState&, sid: i64) -> i64 {
@@ -178,16 +182,11 @@ fn detect_real_providers(app: AppState&) {
     if provider_login_busy() { provider_login_stop(); }
     app.runtimes.clear();
 
-    var claude_bin: u8[>..] = [];
-    let has_claude = provider_cli_find(6, claude_bin);
-    var codex_bin: u8[>..] = [];
-    let has_codex = provider_cli_find(7, codex_bin);
-
     var ollama_model: u8[>..] = [];
     let ollama_ok = probe_ollama_models(app.txt(app.provider_cfg.ollama_url), ollama_model);
     app.provider_cfg.ollama_online = ollama_ok;
 
-    // 0..7 real runtimes
+    // API and local runtimes
     app.runtimes.push(DetectedRuntime {
         backend_id: 0, name: app.put_txt("Anthropic API"),
         detail: app.put_txt(if app.provider_cfg.anthropic_key.len > 0 { "API key configured" } else { "Set ANTHROPIC_API_KEY" }),
@@ -223,18 +222,16 @@ fn detect_real_providers(app: AppState&) {
         detail: app.put_txt(ollama_detail),
         available: ollama_ok, bin_path: app.provider_cfg.ollama_url,
     });
-    app.runtimes.push(DetectedRuntime {
-        backend_id: 6, name: app.put_txt("Claude Code CLI"),
-        detail: app.put_txt(if has_claude { claude_bin } else { "Not installed in PATH" }),
-        available: has_claude, bin_path: app.put_txt(claude_bin),
-        cli_status: if has_claude { CliStatus.Pending } else { CliStatus.None },
-    });
-    app.runtimes.push(DetectedRuntime {
-        backend_id: 7, name: app.put_txt("Codex CLI"),
-        detail: app.put_txt(if has_codex { codex_bin } else { "Not installed in PATH" }),
-        available: has_codex, bin_path: app.put_txt(codex_bin),
-        cli_status: if has_codex { CliStatus.Pending } else { CliStatus.None },
-    });
+    for b in 6..BACKEND_COUNT {
+        var bin:u8[>..]=[];
+        let installed=provider_cli_find(b,bin);
+        app.runtimes.push(DetectedRuntime {
+            backend_id:b, name:app.put_txt(if b==6 { "Claude Code CLI" } else { backend_name(b) }),
+            detail:app.put_txt(if installed { bin } else { "Not installed in PATH" }),
+            available:false, bin_path:app.put_txt(bin),
+            cli_status:if installed { CliStatus.Pending } else { CliStatus.None },
+        });
+    }
 
     // Only pick a first-run default before the user has made a choice.
     if !app.provider_cfg.chosen && !backend_is_ready(app, app.provider_cfg.active_backend) {
@@ -293,7 +290,7 @@ fn chat_model_span(app: AppState&, sid: i64) -> Span {
 
 fn set_chat_backend(app: AppState&, sid: i64, b: i64) -> bool {
     let si = find_session_idx(app,sid);
-    if si < 0 || b < 0 || b > 7 || session_running(app,sid) { return false; }
+    if si < 0 || b < 0 || b >= BACKEND_COUNT || session_running(app,sid) { return false; }
     if app.sessions[si].provider != backend_to_provider(b) { app.sessions[si].kar_thread_id = arena_empty(); }
     app.sessions[si].provider = backend_to_provider(b);
     app.sessions[si].model_mode = 0;
@@ -618,6 +615,9 @@ fn build_turn_payload(app:AppState&,backend:i64,session_id:i64,model:const u8[:]
 }
 
 fn cleanup_stream(app: AppState&, job: LiveAiStream) {
+    if job.codex.fd>=0 { let _=kar_c_close(job.codex.fd); }
+    stream_bytes.free_slice(job.codex.input.data);
+    stream_bytes.free_slice(job.codex.pending.data);
     if job.turn_dir.len>0 { turn_cleanup(app.txt(job.turn_dir)); }
     stream_bytes.free_slice(job.line_buf.data);
     stream_bytes.free_slice(job.err_buf.data);
@@ -627,6 +627,16 @@ fn cleanup_stream(app: AppState&, job: LiveAiStream) {
 
 // Only the interval between observed reasoning and the next answer/tool
 // delta is measurable. Batched events and interrupted phases have no clock.
+fn stream_reasoning_start(app:AppState&,job:LiveAiStream&,now:i64) {
+    if job.reasoning_since_ms<0 { job.reasoning_since_ms=now; }
+    if job.think_id>=0 { return; }
+    job.think_id=alloc_id(app);
+    app.messages.push(ChatMsg {
+        id:job.think_id, session_id:job.session_id, kar_turn:job.kar_turn,
+        kind:MsgKind.ReasoningFold, provider:backend_to_provider(job.backend),
+        timestamp:app.put_txt("now"), expanded:false, ..
+    });
+}
 fn stream_reasoning_end(job:LiveAiStream&,now_ms:i64) {
     if job.reasoning_since_ms<0 { return; }
     let delta=now_ms-job.reasoning_since_ms;
@@ -635,7 +645,7 @@ fn stream_reasoning_end(job:LiveAiStream&,now_ms:i64) {
     job.reasoning_since_ms= -1;
 }
 fn store_stream_reasoning(app:AppState&,job:LiveAiStream) {
-    if job.think_id<0 || job.thinking.len==0 { return; }
+    if job.think_id<0 { return; }
     for i in app.messages.len {
         let m=app.messages[i];
         if m.id!=job.think_id || m.session_id!=job.session_id || m.kind!=MsgKind.ReasoningFold { continue; }
@@ -671,6 +681,9 @@ fn finish_stream(app: AppState&, index: i64, now_ms: i64, stopped: bool, exit_co
             for i in app.messages.len {
                 if app.messages[i].id == job.msg_id {
                     if answer.len > 0 { app.messages[i].body = app.put_txt(answer); }
+                    // This prose precedes a tool exchange. Only the final
+                    // response for the reserved turn can become a canvas.
+                    app.messages[i].canvas=false;
                     app.messages[i].timestamp = app.put_txt(str("step ", app.agent_loops[li].step + 1));
                     break;
                 }
@@ -752,11 +765,14 @@ fn finish_stream(app: AppState&, index: i64, now_ms: i64, stopped: bool, exit_co
                 app.txt(app.sessions[sidx].title), now_ms);
         }
     }
+    let canvas_done=saved && !stopped && !failed &&
+        canvas_result(app.txt(job.prompt_text),answer,"completed",tools_meta);
     // Other sessions can prune their history while this process is running.
     for i in app.messages.len {
         if app.messages[i].session_id == job.session_id && app.messages[i].kar_turn == job.kar_turn &&
            app.messages[i].kind == MsgKind.UserPrompt && (stopped || failed) { app.messages[i].timestamp = app.put_txt("error"); }
         if app.messages[i].id != job.msg_id { continue; }
+        app.messages[i].canvas=canvas_done;
         if answer.len > 0 { app.messages[i].body = app.put_txt(answer); }
         else if stopped { app.messages[i].body = app.put_txt(tr(app.zh_locale,"已停止生成","Stopped generating")); }
         else if invalid_tools {
@@ -781,6 +797,12 @@ fn finish_stream(app: AppState&, index: i64, now_ms: i64, stopped: bool, exit_co
     let last = app.streams.len - 1;
     if index != last { app.streams[index] = app.streams[last]; }
     let _ = app.streams.pop();
+    // Leave a different tab, worktree, document or active search untouched.
+    // A finished canvas remains available in its own worktree's list.
+    if canvas_done && model_owner(app)==job.session_id && app.apps_panel_open && app.apps_tab==AppsTab.Canvas &&
+       app.canvas.message<0 && !app.canvas.library && app.active_editor_id!=ED_CANVAS {
+        let _=canvas_select(app,job.msg_id);
+    }
 }
 
 fn stop_live_ai_stream(app: AppState&, sid: i64, now_ms: i64) {
@@ -1408,6 +1430,7 @@ fn stream_launch_error(app: AppState&, job: LiveAiStream, mi: i64, si: i64, deta
         }
     }
     app.messages[mi].timestamp = error_stamp;
+    app.messages[mi].canvas=false;
     app.messages[mi].body = app.put_txt(detail);
     app.sessions[si].status = AgentStatus.Error;
     if app.sessions[si].task_group >= 0 && job.kar_turn == 1 {
@@ -1483,7 +1506,7 @@ fn run_turn_direct(app: AppState&, session_id: i64, prompt: const u8[:], cwd_pat
     let chosen_model = chat_model_span(app,session_id);
     let model_str = if files.len>0 { str(menu_model(app,session_id,backend)) }
         else if chosen_model.len > 0 { str(app.txt(chosen_model)) } else { str(backend_default_model(backend)) };
-    if backend>=6 && !model_id_ok(model_str) {
+    if backend>=6 && !usable_model_id(app,backend,model_str) {
         discard_unsent_prompt(app,session_id,clean_prompt);
         show_toast(app,tr(app.zh_locale,"请检查模型 ID","Check the model ID"),true,now_ms);
         return false;
@@ -1527,7 +1550,7 @@ fn run_turn_direct(app: AppState&, session_id: i64, prompt: const u8[:], cwd_pat
         kind: MsgKind.AssistantText, provider: prov,
         title: arena_empty(), body: arena_empty(), meta: app.sessions[sidx].model,
         delta_add: 0, delta_del: 0, timestamp: app.put_txt("streaming"), expanded: true,
-        approval_cmd: arena_empty(), approval_state: 0,
+        approval_cmd: arena_empty(), approval_state: 0, canvas:canvas_end(clean_prompt)>0,
     });
     app.sessions[sidx].status = AgentStatus.Working;
 
@@ -1542,8 +1565,13 @@ fn run_turn_direct(app: AppState&, session_id: i64, prompt: const u8[:], cwd_pat
     var argv: u8[>..] = [];
     // A custom chat store may be inside the repository. Never stage
     // credentials or HTTP request bodies alongside chat records.
-    let private_dir=if backend<6 || files.len>0 { turn_private_dir() } else { str("") };
-    if backend<6 || files.len>0 {
+    // Modern Codex clients expose incremental events over local stdio.
+    // Keep exec for older clients without a catalog. Never replay a failed
+    // turn on a second transport, since tools might already have run.
+    let rpc=backend==7 && app.codex_models.count>0;
+    let private_input=backend<6 || files.len>0 || rpc || backend==GROK_BACKEND;
+    let private_dir=if private_input { turn_private_dir() } else { str("") };
+    if private_input {
         if private_dir.len==0 {
             stream_launch_error(app,job,msg_idx,sidx,"Could not create private request storage.");
             return false;
@@ -1552,6 +1580,20 @@ fn run_turn_direct(app: AppState&, session_id: i64, prompt: const u8[:], cwd_pat
         job.has_attachments=files.len>0;
     }
     if backend>=6 {
+        // Finder does not inherit the interactive shell PATH. Use the same
+        // interpreter lookup as the status check, keeping the caller's tools.
+        var inherited:u8[>..]=[];
+        var path=provider_cli_path(bin_str);
+        if env("PATH",inherited) && inherited.len>0 { path.push(':'); path.append(inherited); }
+        argv_push(argv,"/usr/bin/env");
+        argv_push(argv,path);
+    }
+    if rpc {
+        if !codex_start(job,argv,private_dir,bin_str,clean_prompt,files,data) {
+            stream_launch_error(app,job,msg_idx,sidx,"Could not prepare the Codex connection.");
+            return false;
+        }
+    } else if backend>=6 {
         if !turn_cli_argv(argv,private_dir,backend,bin_str,model_str,thread_str,clean_prompt,files,data,
                           job.policy) {
             stream_launch_error(app,job,msg_idx,sidx,"Could not prepare attachments for the CLI.");
@@ -1653,7 +1695,7 @@ fn launch_agent_continuation_step(app: AppState&, loop_idx: i64, now_ms: i64) ->
         id: alloc_id(app), session_id: lp.session_id, kar_turn: lp.kar_turn,
         kind: MsgKind.AssistantText, provider: prov,
         title: arena_empty(), body: arena_empty(), meta: lp.model_name,
-        timestamp: app.put_txt("streaming"), expanded: true, ..
+        timestamp: app.put_txt("streaming"), expanded: true, canvas:canvas_end(app.txt(lp.prompt_text))>0, ..
     });
     app.sessions[si].status = AgentStatus.Working;
 
@@ -1747,7 +1789,17 @@ fn process_stream_lines(app: AppState&, job: LiveAiStream&, chunk: const u8[:],n
         let line_slice = job.line_buf.data[..job.line_buf.len];
         let _ = parse_sse_usage(job.backend, line_slice, job.in_tokens, job.out_tokens);
         let tool=job.backend<6 && parse_sse_tool_calls(job.backend,job.session_id,line_slice);
-        let parsed = parse_sse_line_delta(job.backend, line_slice, text, thought, thread, error_text);
+        var parsed=false;
+        if job.codex.active || job.backend==6 || job.backend==GROK_BACKEND {
+            var nodes:json::Node[>..]=[];
+            var decoded:u8[>..]=[];
+            let root,err=json::parse(line_slice,nodes,decoded);
+            if err.len==0 && root {
+                parsed=if job.codex.active { codex_event(app,job,root,text,thread,now_ms) }
+                    else { cli_message_line(app,job,root,text,thread,error_text,now_ms) };
+                if parsed { updated=true; }
+            }
+        } else { parsed=parse_sse_line_delta(job.backend,line_slice,text,thought,thread,error_text); }
         job.line_buf.len = 0;
         if !parsed && !tool { continue; }
         if thread.len > 0 {
@@ -1760,23 +1812,15 @@ fn process_stream_lines(app: AppState&, job: LiveAiStream&, chunk: const u8[:],n
             if job.err_buf.len < 8192 { stream_append(job.err_buf,error_text); }
         }
         if thought.len > 0 {
-            if job.reasoning_since_ms<0 { job.reasoning_since_ms=now_ms; }
+            stream_reasoning_start(app,job,now_ms);
             stream_append(job.thinking,thought);
-            if job.think_id < 0 {
-                job.think_id = alloc_id(app);
-                app.messages.push(ChatMsg {
-                    id: job.think_id, session_id: job.session_id, kar_turn: job.kar_turn,
-                    kind: MsgKind.ReasoningFold, provider: backend_to_provider(job.backend),
-                    timestamp: app.put_txt("now"), expanded: false, ..
-                });
-            }
             updated = true;
         }
         if (text.len>0 || tool) && job.reasoning_since_ms>=0 {
             stream_reasoning_end(job,now_ms);
             updated=true;
         }
-        if text.len > 0 && !(job.backend >= 6 && str_eq(job.answer.data[..job.answer.len],text)) {
+        if text.len > 0 {
             stream_append(job.answer,text);
             updated = true;
         }
@@ -1793,6 +1837,7 @@ fn poll_ai_stream(app: AppState&, now_ms: i64) -> bool {
     while i > 0 {
         i--;
         var job = app.streams[i];
+        if job.codex.active { codex_flush(job.codex); }
         let st = proc_poll(job.proc_id,0);
         var dirty = false;
         if st > 0 && (st & 1) != 0 && !job.out_eof {
@@ -1805,10 +1850,13 @@ fn poll_ai_stream(app: AppState&, now_ms: i64) -> bool {
             if proc_read_err(job.proc_id,error_bytes,8192) <= 0 { job.err_eof = true; }
             else if job.err_buf.len < 8192 { stream_append(job.err_buf,error_bytes); }
         }
-        let done = job.out_eof && job.err_eof;
+        // Clients can close both pipes before exiting. Waiting at EOF alone
+        // would stall every other chat and suspend the timeout on the UI thread.
+        let done = job.out_eof && job.err_eof && (st&4)!=0;
         if done || st < 0 || now_ms-job.started_ms > 180000 {
             if job.line_buf.len > 0 { let _ = process_stream_lines(app,job,"\n",now_ms); }
-            if !done { let _ = proc_kill(job.proc_id,9); job.failed = true; }
+            if job.codex.active && !job.codex.completed { job.failed=true; }
+            if !done || st<0 { let _ = proc_kill(job.proc_id,9); job.failed = true; }
             let code = proc_wait(job.proc_id);
             proc_close(job.proc_id);
             app.streams[i] = job;

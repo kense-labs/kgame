@@ -14,7 +14,8 @@ fn composer_inset(width:f32) -> f32 {
 // Measure the draft before sending moves the attachment tiles into the feed.
 fn welcome_extra_height(app:AppState&,sid:i64,group:i64,pane_w:f32,limit:f32=608) -> f32 {
     let voice:f32=if group!=app.focused_group || talk.owner!=sid { 0.0 }
-        else { (if talk.call { if talk.transcript { 142.0+clamp(app.viewport_h*0.16,108.0,160.0) } else { 138.0 } } else { 0.0 })+
+        else { (if talk.call { if talk.transcript { 142.0+clamp(app.viewport_h*0.16,108.0,160.0) }
+            else if talk.joined { 82.0 } else { 138.0 } } else { 0.0 })+
             (if talk.error<0 { 48.0 } else { 0.0 }) };
     let width=min(limit,pane_w-composer_inset(pane_w)*2);
     voice+attachment_height(app,sid,width,group)
@@ -24,6 +25,22 @@ fn welcome_fits(h:f32,editor_h:f32,extra:f32) -> bool {
 }
 fn composer_field(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,group:i64,si:i64,h:f32,ph:const u8[:]) {
     let focused=app.focused_group==group;
+    if si>=0 && app.sessions[si].canvas_pending {
+        let _=ui.container(parent,kgpui::div(uid()).flex_row().w_full().min_w(0).h(h).gap(2).overflow_hidden()) { u,line =>
+            let action=if focused { CANVAS_REMOVE } else { ACT_FOCUS_GROUP_BASE+group };
+            let _=u.child(line,kgpui::div(uid()).h(24).px(3).rounded(5).flex_shrink_0()
+                .hover(th.bg_hover).pressed(th.bg_active).on_click(action)
+                .text_size(15).line_height(22).text_color(if th.dark { c_rgb(0x71aeff) } else { c_rgb(0x1268c4) }),"Canvas");
+            let _=u.container(line,kgpui::div(uid()).flex_1().min_w(0).overflow_hidden()) { v,area =>
+                composer_input(v,area,app,th,group,si,h,tr(app.zh_locale,"描述画布内容","Describe your canvas"));
+            };
+        };
+        return;
+    }
+    composer_input(ui,parent,app,th,group,si,h,ph);
+}
+fn composer_input(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,group:i64,si:i64,h:f32,ph:const u8[:]) {
+    let focused=app.focused_group==group;
     if focused && !talk_input_locked() {
         let _=el_editor_box(ui,parent,ED_COMPOSER,app,th,ph,h,15,rgba(0,0,0,0),false);
         return;
@@ -31,8 +48,19 @@ fn composer_field(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,group:i6
     let text=if focused && heard.len>0 { heard[..] } else if focused { ed_composer.text[..] }
         else if si>=0 { app.txt(app.sessions[si].draft) } else { "" };
     let el=kgpui::div(uid()).flex_row().w_full().min_w(0).h(h).px(3).py(1).overflow_hidden();
-    let _=ui.container(parent,el_maybe_click(el,if focused { 0 } else { ACT_FOCUS_GROUP_BASE+group })) { u,row =>
+    let _=ui.container(parent,if focused { el } else { el_maybe_click(el,ACT_FOCUS_GROUP_BASE+group) }) { u,row =>
         let _=el_label_grow(u,row,if text.len>0 { text } else { ph },15,if text.len>0 { th.ink_primary } else { th.ink_muted });
+    };
+}
+
+fn composer_plus(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,group:i64,action:i64) {
+    let open=app.focused_group==group && composer_menu.open;
+    let _=ui.container(parent,kgpui::div(COMPOSER_PLUS+group).flex_row().items_center().justify_center()
+        .w(28).h(28).rounded_full().flex_shrink_0()
+        .bg(if open { th.pill_hover } else { th.pill_bg })
+        .hover(th.pill_hover).pressed(th.pill_pressed).aria_expanded(open)
+        .on_click(action),"Composer actions") { u,btn =>
+        let _=el_icon(u,btn,ICON_PLUS,14,if open { th.ink_primary } else { th.ink_muted });
     };
 }
 
@@ -43,6 +71,7 @@ fn build_composer(ui:kgpui::Elements&,root:i64,app:AppState&,th:Theme,group:i64,
     let focused=app.focused_group==group;
     let recording=focused && talk.owner==sid && talk_listening();
     let call=focused && talk.owner==sid && talk.call;
+    let call_ready=recording && call && talk.phase==SPEECH_LISTENING && heard.len==0;
     let running=session_running(app,sid);
     let compact=pane_w<460;
     let inset=composer_inset(pane_w);
@@ -65,7 +94,7 @@ fn build_composer(ui:kgpui::Elements&,root:i64,app:AppState&,th:Theme,group:i64,
     let focus=if focused { app.motion.cur_composer_focus } else { 0.0 };
     let edge=if th.dark { lerp_rgba(c_rgb(0x393939),c_rgb(0x3a3a3a),focus) } else { lerp_rgba(th.border,th.border_strong,0.62*focus) };
     let ph=if recording && talk.phase==SPEECH_PENDING { tr(zh,"等待授权…","Waiting for permission…") }
-        else if recording { tr(zh,"正在听…","Listening…") } else if multi { tr(zh,"协调任务","Coordinate tasks") }
+        else if recording && !call_ready { tr(zh,"正在听…","Listening…") } else if multi { tr(zh,"协调任务","Coordinate tasks") }
         else if ask { tr(zh,"提问","Ask a question") }
         else if debug { tr(zh,"调试问题","Debug an issue") }
         else if plan { tr(zh,"规划更改","Plan changes") } else if !entry { tr(zh,"发送后续消息","Send a follow-up") }
@@ -97,20 +126,14 @@ fn build_composer(ui:kgpui::Elements&,root:i64,app:AppState&,th:Theme,group:i64,
                 }
             }
             if attached { let _=v.child(inner,kgpui::div(uid()).h(8).flex_shrink_0()); }
-            if recording { voice_recording(v,inner,app,th); return; }
+            if recording && !call_ready { voice_recording(v,inner,app,th); return; }
             // The action circles sit 8pt inside the outer edge. Keep the
             // text inset and the attachment grid independent of this row.
             let _=v.container(inner,kgpui::div(uid()).flex_row().items_center().justify_between().self_stretch()
                 .mx(-1).min_w(0).gap(4).overflow_hidden()) { r,foot =>
                 let _=r.container(foot,kgpui::div(uid()).flex_row().items_center().gap(4).flex_shrink_0()) { u6,left =>
-                    let plus_open = focused && composer_menu.open;
-                    let _=u6.container(left,kgpui::div(COMPOSER_PLUS+group).flex_row().items_center().justify_center()
-                        .w(28).h(28).rounded_full().flex_shrink_0()
-                        .bg(if plus_open { th.pill_hover } else { th.pill_bg })
-                        .hover(th.pill_hover).pressed(th.pill_pressed).aria_expanded(plus_open)
-                        .on_click(if focused { ACT_COMPOSER_MENU } else { ACT_COMPOSER_PANE+group }),"Composer actions") { u7,pb =>
-                        let _=el_icon(u7,pb,ICON_PLUS,14,if plus_open { th.ink_primary } else { th.ink_muted });
-                    };
+                    composer_plus(u6,left,app,th,group,if call_ready { DICTATE_MORE }
+                        else if focused { ACT_COMPOSER_MENU } else { ACT_COMPOSER_PANE+group });
                     if tag {
                         let color=if multi { purple } else { mode_color };
                         // A draft label restores focus. Only its trailing × removes the mode.
@@ -166,7 +189,7 @@ fn build_composer(ui:kgpui::Elements&,root:i64,app:AppState&,th:Theme,group:i64,
                             let _=el_icon(b,mic,ICON_MIC,14,th.ink_secondary);
                         };
                     }
-                    let typed=if attached { !pending } else if focused { trim_slice(ed_composer.text).len>0 } else { si>=0 && app.sessions[si].draft.len>0 };
+                    let typed=if recording { false } else if attached { !pending } else if focused { trim_slice(ed_composer.text).len>0 } else { si>=0 && app.sessions[si].draft.len>0 };
                     if running {
                         let _=el_circle_btn(a,right,ICON_STOP,28,th.accent_bg,th.accent_hover,th.pill_bg,ACT_STOP_SESSION_BASE+sid,"Stop Streaming");
                     } else if !typed && !attached && !multi && !call {

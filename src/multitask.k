@@ -34,6 +34,7 @@ fn task_mode(app:AppState&,si:i64,on:bool,now:i64) {
     let from=task_mix(app,s.id,s.multitask,now);
     app.task_motion=TaskMotion {s.id,now,from,on};
     if on {
+        app.sessions[si].canvas_pending=false;
         app.sessions[si].planning=false;
         app.sessions[si].draft_mode=DraftMode.Normal;
     }
@@ -73,7 +74,7 @@ fn task_blocker(app:AppState&,p:TaskPreview) -> const u8[:] {
     if p.isolated && checkout_count(app)+p.count>32 {
         return tr(zh,"请等候当前工作树创建完成。","Wait for the current worktrees to finish setting up.");
     }
-    if !backend_is_ready(app,p.backend) || !model_id_ok(app.txt(p.model)) {
+    if !backend_is_ready(app,p.backend) || !usable_model_id(app,p.backend,app.txt(p.model)) {
         return tr(zh,"模型暂不可用，请返回编辑并选择可用模型。","Model unavailable. Return to the editor and choose a configured model.");
     }
     if app.kar_store_dir.len==0 { return tr(zh,"无法保存独立对话。","Chat storage is unavailable."); }
@@ -84,7 +85,7 @@ fn task_review(app:AppState&,si:i64,now:i64) -> bool {
     let s=app.sessions[si];
     if !s.multitask || ed_composer.composing || session_running(app,s.id) { return false; }
     let b=chat_backend(app,s.id);
-    if b<0 || b>=8 { return false; }
+    if b<0 || b>=BACKEND_COUNT { return false; }
     var p=TaskPreview {owner:s.id,worktree:s.worktree_id,revision:ed_composer.revision,backend:b,permission:s.permission,..};
     let text=ed_composer.text[..];
     var start=0;

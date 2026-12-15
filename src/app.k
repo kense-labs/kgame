@@ -744,11 +744,23 @@ fn drag_sidebar(app:AppState&,tree:kgpui::Tree&,x:f32) {
     if app.drag_target==DragTarget.LeftSidebar {
         let width=app.drag_start_val+dx;
         app.sidebar_open=width>=SIDEBAR_MIN_W*0.5;
-        app.sidebar_width=if app.sidebar_open { clamp(width,SIDEBAR_MIN_W,sidebar_max_width(app)) }
+        app.sidebar_width=if dx==0 { app.sidebar_restore_width }
+            else if app.sidebar_open { clamp(width,SIDEBAR_MIN_W,sidebar_max_width(app)) }
             else { app.sidebar_restore_width };
     } else if app.drag_target==DragTarget.RightSidebar {
-        let max_r=apps_max_width(app.viewport_w,element_rect(tree,SIDEBAR_ROOT).w);
+        if dx==0 {
+            app.apps_panel_width=app.sidebar_restore_width;
+            app.web_split_ratio=app.apps_restore_ratio;
+            app.web_split_width=if app.apps_restore_ratio>0 { app.apps_panel_width } else { 0.0 };
+            return;
+        }
+        let left=element_rect(tree,SIDEBAR_ROOT).w;
+        let max_r=apps_max_width(app.viewport_w,left);
         app.apps_panel_width=clamp(app.drag_start_val-dx,APPS_MIN_W,max(APPS_MIN_W,max_r));
+        // A coalesced release may land exactly on a cached width. Preserve
+        // the split under the pointer even when no layout ran in between.
+        app.web_split_width=app.apps_panel_width;
+        app.web_split_ratio=app.apps_panel_width/max(1.0,app.viewport_w-left);
     }
 }
 
@@ -908,6 +920,8 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
                     app.drag_target = DragTarget.RightSidebar;
                     app.drag_start_x = e.x;
                     app.drag_start_val = element_rect(tree,APPS_PANEL_NODE).w;
+                    app.sidebar_restore_width=app.apps_panel_width;
+                    app.apps_restore_ratio=app.web_split_ratio;
                     dirty = true;
                 } else if start_cut_resize(app,tree,e.x,e.y,e.clicks) || start_shell_resize(app,tree,e.x,e.y,e.clicks) {
                     dirty=true;
@@ -923,7 +937,15 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
                 }
             } else if app.drag_target != DragTarget.None {
                 // AppKit can coalesce the final motion into the release.
-                if e.x!=app.drag_start_x { drag_sidebar(app,tree,e.x); }
+                drag_sidebar(app,tree,e.x);
+                if app.drag_target==DragTarget.LeftSidebar {
+                    let w=if app.sidebar_open { app.sidebar_width } else { 0.0 };
+                    let _=app.motion.sidebar_w.follow(w,0,now_ms,true);
+                    app.motion.cur_sidebar_w=w;
+                } else if app.drag_target==DragTarget.RightSidebar {
+                    let _=app.motion.right_w.follow(app.apps_panel_width,0,now_ms,true);
+                    app.motion.cur_right_w=app.apps_panel_width;
+                }
                 if app.drag_target!=DragTarget.Picture { let _ = save_default_state(app); }
                 app.drag_target = DragTarget.None;
                 dirty = true;
@@ -964,6 +986,10 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
                    !ed_composer.composing && !e.repeat && ed_composer.text.len==0 && text_events.len==0 &&
                    sc==gfx::scancode("Backspace") {
                     let si=find_session_idx(app,app.composer_session);
+                    if si>=0 && app.sessions[si].canvas_pending {
+                        if handle_action(app,CANVAS_REMOVE,now_ms) { dirty=true; }
+                        continue;
+                    }
                     if si>=0 && app.sessions[si].multitask {
                         if handle_action(app,ACT_TASK_EXIT,now_ms) { dirty=true; }
                         continue;
@@ -1020,6 +1046,14 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
             }
             // Global macOS Command shortcuts
             if sc == gfx::scancode("Escape") {
+                if app.active_editor_id==ED_CANVAS && app.top_view==TopView.Workspace && !app.palette_open && !app.create_modal_open {
+                    if !ed_canvas.composing {
+                        if ed_canvas.text.len>0 { editor_set(ED_CANVAS,""); }
+                        else { app.active_editor_id=ED_NONE; }
+                        dirty=true;
+                    }
+                    continue;
+                }
                 if app.top_view==TopView.Settings {
                     if handle_action(app,ACT_CLOSE_MODALS,now_ms) { dirty=true; }
                     continue;
@@ -1225,6 +1259,15 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
                     }
                     let act = if app.active_editor_id==ED_REPLACE { ACT_REPLACE_ONE } else if (e.mods & gfx::MOD_SHIFT)!=0 { ACT_FIND_PREV } else { ACT_FIND_NEXT };
                     if handle_action(app,act,now_ms) { dirty=true; }
+                    continue;
+                }
+                if app.active_editor_id==ED_CANVAS {
+                    let composing=ed_canvas.composing;
+                    if text_events.len>0 {
+                        if editor_edit_events(ED_CANVAS,text_events) { dirty=true; }
+                        text_events.clear();
+                    }
+                    if !composing && !e.repeat && canvas_first(app) { dirty=true; }
                     continue;
                 }
                 if app.active_editor_id == ED_CODE && app.editor_doc >= 0 && !ed_code.composing && !cmd && !ctrl {
@@ -1960,6 +2003,8 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
             picker_refresh(live_app, live_app.pick_moved);
             need_rebuild = true;
         }
+        if live_app.top_view==TopView.Settings && settings_current_page(live_app).id==SET_INTELLIGENCE &&
+           index_step(live_app) { need_rebuild=true; }
         // Real non-blocking POSIX PTY + Streaming AI + Companion polling!
         if web_drain(live_app,live_images) { need_rebuild=true; }
         if poll_workspace(live_app,now_ms) { need_rebuild = true; }
@@ -1968,7 +2013,11 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
         if autosave_documents(live_app,now_ms,lost_focus) { need_rebuild = true; }
         if poll_github_login(live_app,now_ms) { need_rebuild=true; }
         if poll_project_dialog(live_app,now_ms) { need_rebuild=true; }
+        let prior_clis=live_app.enabled_clis;
         if provider_login_tick(live_app,now_ms) { need_rebuild=true; }
+        if prior_clis!=live_app.enabled_clis && init_preset.len==0 && !save_default_state(live_app) {
+            show_toast(live_app,tr(live_app.zh_locale,"CLI 仅在本次运行中启用","CLI enabled for this session only"),true,now_ms);
+        }
         if poll_customize_market(live_app,now_ms) { need_rebuild=true; }
         if poll_git_refresh(live_app,now_ms) { need_rebuild=true; }
         if poll_review(live_app) { need_rebuild=true; }

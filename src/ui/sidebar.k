@@ -200,7 +200,7 @@ fn sidebar_chat(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, s:
         } else if app.sidebar_show_time && s.age.len>0 && app.txt(s.age)!="new" && app.txt(s.age)!="now" {
             let _ = el_nowrap(u,row,app.txt(s.age),13,th.ink_muted,418);
         }
-        let _ = u.aria_description(row, str(app.txt(wt.name), " · ", model_display_name(app.txt(s.model))));
+        let _ = u.aria_description(row, str(app.txt(wt.name), " · ", model_label(app,provider_to_backend(s.provider),app.txt(s.model))));
     };
 }
 

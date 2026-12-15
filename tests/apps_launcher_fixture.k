@@ -13,6 +13,8 @@ fn launcher_layout(width:f32, height:f32, cols:i64, tile_h:f32, with_tabs:bool) 
     app.apps_tab=kwrok::AppsTab.Empty;
     app.zh_locale=!with_tabs;
     if with_tabs { app.apps_open_mask=(1<<2)|(1<<4); }
+    let crowded=with_tabs && width==220;
+    if crowded { app.apps_open_mask=(1<<7)-2; }
     var els=kgpui::Elements {..};
     var tree=kgpui::Tree {..};
     var state=kgpui::State {..};
@@ -25,10 +27,10 @@ fn launcher_layout(width:f32, height:f32, cols:i64, tile_h:f32, with_tabs:bool) 
         let _=u.measure_fonts(kwrok::live_book.ui_faces,14,2);
     },"mount launcher");
     let header:f32=if with_tabs && width<340 { 68 } else { 44 };
-    let rows=if cols==1 { 4 } else { 2 };
+    let slots=[2,1,3,4,6];
+    let rows=(slots.len+cols-1)/cols;
     let left=(width-(132*cols-12))/2;
     let top=(height+header-(tile_h+12)*rows+12)/2;
-    let slots=[2,1,3,4];
     for j in slots.len {
         let slot=slots[j];
         let tile=kwrok::element_rect(tree,kwrok::APPS_LAUNCH_NODE+slot);
@@ -41,6 +43,19 @@ fn launcher_layout(width:f32, height:f32, cols:i64, tile_h:f32, with_tabs:bool) 
     if with_tabs {
         let tab=kwrok::element_rect(tree,kwrok::APPS_TAB_NODE+2);
         require(tab.w>0 && tab.y+tab.h<=header,"launcher must retain the open tabs");
+    }
+    if crowded {
+        require(kwrok::apps_tab_count(app)==6 && kwrok::apps_slot_tab(5)==kwrok::AppsTab.Context &&
+            kwrok::apps_slot_tab(6)==kwrok::AppsTab.Canvas,"canvas displaced the context report");
+        for slot in 1..7 {
+            let close=kwrok::element_rect(tree,kwrok::APPS_CLOSE_NODE+slot);
+            let hit=tree.hit_target(kgpui::Point {close.x+8,close.y+8});
+            require(close.w==16 && close.x+close.w<=width && els.element_action(tree,hit)==kwrok::ACT_APPS_CLOSE_BASE+slot,
+                "six open app tabs clipped a close action");
+        }
+        require(kwrok::apps_panel_dispatch(app,kwrok::ACT_APPS_SELECT_BASE+6,10) && app.apps_tab==kwrok::AppsTab.Canvas &&
+            kwrok::apps_panel_dispatch(app,kwrok::ACT_APPS_CLOSE_BASE+6,11) && app.apps_tab==kwrok::AppsTab.Context &&
+            kwrok::apps_tab_count(app)==5,"canvas selection, close or adjacent tab restoration");
     }
 }
 
@@ -121,7 +136,7 @@ fn test_apps_launcher() {
     launcher_layout(768,1168,3,96,false);
     launcher_layout(408,540,3,96,true);
     launcher_layout(276,540,2,96,true);
-    launcher_layout(220,480,1,88,true);
+    launcher_layout(220,480,1,68,true);
     browser_close();
     compact_focus();
 }

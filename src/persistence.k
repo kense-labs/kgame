@@ -339,6 +339,7 @@ fn serialize_state_json(app: AppState&) -> u8[>..] {
     out.append("  \"version\": 7,\n");
     out.append("  \"dark_mode\": "); json::format_bool(out, app.dark_mode); out.append(",\n");
     out.append("  \"zh_locale\": "); json::format_bool(out, app.zh_locale); out.append(",\n");
+    out.append("  \"enabled_clis\": "); json::format_int(out,app.enabled_clis); out.append(",\n");
     out.append("  \"submit_with_mod\": "); json::format_bool(out,app.submit_with_mod); out.append(",\n");
     out.append("  \"voice_language\": "); json::format_int(out,app.chat.language); out.append(",\n");
     out.append("  \"voice_speed\": "); json::format_int(out,app.chat.speed); out.append(",\n");
@@ -384,6 +385,8 @@ fn apply_state_json(app: AppState&, raw: const u8[:]) -> bool {
     if ok_dm { app.dark_mode = dm; }
     let zh, ok_zh = json::as_bool(json::member(root, "zh_locale"));
     if ok_zh { app.zh_locale = zh; }
+    let enabled,has_enabled=json::as_i64(json::member(root,"enabled_clis"));
+    if has_enabled && enabled>=0 && enabled<8 { app.enabled_clis=enabled; }
     let modified,has_modified=json::as_bool(json::member(root,"submit_with_mod"));
     let language,has_language=json::as_i64(json::member(root,"voice_language"));
     let speed,has_speed=json::as_i64(json::member(root,"voice_speed"));

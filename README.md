@@ -14,7 +14,11 @@ Packaging accepts an explicit `KSTUDIO_APP` or looks for a matching release unde
 
 ## Navigation and editing
 
-A new chat opens with the composer centered. Use **⋯** to split a pane down or right. Choose **Edit in IDE** or press ⇧⌘N to open the active worktree in the bundled KStudio window. After switching projects or branches, the command opens the newly selected directory. On wide windows, open Files, Changes, Terminal, Browser or Side chat directly from the conversation. Switch the sidebar with ⌘B and the Apps panel with ⌘⌥B. Scrolling up pauses automatic following while replies arrive.
+A new chat opens with the composer centered. Use **⋯** to split a pane down or right. Choose **Edit in IDE** or press ⇧⌘N to open the active worktree in the bundled KStudio window. After switching projects or branches, the command opens the newly selected directory. On wide windows, open Files, Changes, Terminal, Browser, Canvas or Side chat directly from the conversation. Switch the sidebar with ⌘B and the Apps panel with ⌘⌥B. Scrolling up pauses automatic following while replies arrive.
+
+**New canvas** adds a Canvas label to your current draft. Click the label to cancel it. When you send a topic, Kwork asks the selected model for a Markdown document. You can search completed canvases from chats in this worktree, preview them in read-only mode and return to the original chat.
+
+In Settings, open **General** for editor, terminal and keyboard preferences, or **Chat** for voice controls. **Code Intelligence** lets you refresh the local file index and open project settings. **Plans & Usage** totals the tokens for loaded chats in this worktree, including estimates. Check your provider for billing and quota information.
 
 **Fork chat here** copies the conversation through the selected reply. Removing turns from the chat UI keeps workspace files intact. An explicit `/rollback` command can also restore files from a checkpoint.
 
@@ -32,7 +36,7 @@ In a new chat, click the project name to choose a workspace or the Git branch na
 
 Click the model name, then hover over or select **Model** to search configured models by provider, display name or ID. Auto uses the default provider’s model. Requests use the original ID behind the display name. Use ↑/↓ and Return to select, Esc to go back and ⌘↵ to edit the ID for this chat.
 
-**More models** opens model settings. Start browser sign-in for Claude Code CLI or Codex CLI here. After authorization, select the provider and save to keep its default model. CLI authorization is separate from GitHub sign-in. The provider determines model access.
+**More models** opens model settings. Start browser sign-in for the installed Claude Code, Codex or Grok Build CLI. If you signed in from Terminal, click **Enable** to choose a model. Kwork rechecks sign-in on launch. To change the default, select the provider and save. CLI authorization is separate from GitHub sign-in. The provider determines model access.
 
 **Customize** searches the bundled marketplace catalog offline. Cursor entries link to their official listings. For supported xAI skills, preview a specific revision of `SKILL.md` from GitHub. After reviewing it, you can install the document under `~/.kwrok/skills/`. Additional scripts, dependencies and connections require separate setup.
 
@@ -97,7 +101,7 @@ Drafts, attachments and unsaved edits stay in memory between tabs. Kar does not 
 
 The editor opens regular UTF-8 files up to 4 MiB inside the workspace. It highlights common source formats and supports literal in-file searches with optional ASCII case matching. Replace All can be undone in one step.
 
-Autosave runs after 1.2 seconds of inactivity or when leaving the editor. Settings → Appearance lets you disable autosave or enable a final newline on save. The editor preserves LF or CRLF. External changes reload clean buffers. If local edits conflict with changes on disk, saving pauses so you can compare versions, keep editing, reload or overwrite. Resolve conflicts and save any remaining edits before quitting.
+Autosave runs after 1.2 seconds of inactivity or when leaving the editor. Settings → General → Editor & Terminal lets you disable autosave or enable a final newline on save. The editor preserves LF or CRLF. External changes reload clean buffers. If local edits conflict with changes on disk, saving pauses so you can compare versions, keep editing, reload or overwrite. Resolve conflicts and save any remaining edits before quitting.
 
 Files uses natural sorting and watches the active worktree root, expanded directories and open files for changes. Search performs a case-insensitive literal search using Git and includes untracked files that pass its ignore rules. Changes, files, search results and long diffs have page controls. The branch in the status bar opens the local changes page.
 
@@ -111,7 +115,7 @@ Each worktree keeps its own commit message and selection until Kwork closes. Com
 Click the diff icon beside **Changes** or choose **View all** from a file diff. Staged and working-tree edits to the same path appear separately. Click a header to fold it, a filename to open the working copy, the expand icon for a single-file diff, or the globe to preview saved HTML in a right split.
 
 - Use F7 and Shift+F7 to navigate changes. Drag the file-tree divider or click it and use the arrow keys. Shift increases the step. Double-click resets the width.
-- The actions menu controls side-by-side layout, line numbers, whitespace, context folding and word wrap. Wrap shares a preference with Appearance. Narrow panes temporarily use one column. Lines above 16 KiB scroll horizontally.
+- The actions menu controls side-by-side layout, line numbers, whitespace, context folding and word wrap. Wrap shares a preference with Source Control. Narrow panes temporarily use one column. Lines above 16 KiB scroll horizontally.
 - Click a line to select it. Press C or click the plus in its gutter to add a note. Command-click opens the working copy at that line. Return saves, Shift+Return inserts a newline and Escape cancels. **Send notes** opens a recipient picker. The combined view includes unresolved notes on all changed files in this worktree. Single-file review includes only the active file. Sent notes stay in the batch until resolved. Saved notes are stored locally per worktree and restored after restart.
 - Combined view loads eight files at a time, with 36 patch lines per section page. Single-file mode shows 160 lines per page. Combined patches over 16 MiB or past the loading deadline show an error. Untracked text previews support UTF-8 up to 4 MiB.
 - Compare images using Split, Swipe or Overlay. Double-click the divider or opacity slider to reset. Staged images compare HEAD with the index. Unstaged images compare the index with the working copy. Image tabs are read-only. Previews accept files up to 16 MiB and show the first frame.
@@ -134,7 +138,7 @@ Open **Automations**, choose a template or **New automation**, and select a work
 ## Architecture (100% Pure K)
 - **`src/kar/store.k`** — Crash-safe `kar.k` persistence engine (`~/.kar-k/k-v1/chat-<id>/0,1,2...`), POSIX `flock`, exponential+binary `kar_last_turn`, atomic `pending -> completed / acknowledged`, turn checkpoint rollback, and `~/.kwrok/providers.json` + `~/.kwrok/projects.json`.
 - **`src/kar/pty.k`, `src/kar/terminals.k` and `src/terminal_splits.k`** manage independent macOS `forkpty` sessions, nonblocking I/O, grid resizing, keyboard input and 2,048 lines of scrollback. Basic ANSI sequences work. Full-screen terminal applications have limited support.
-- **`src/kar/providers.k`** — Real HTTPS/SSE & NDJSON streaming AI engine (Anthropic Messages, OpenAI, OpenRouter, DeepSeek with `reasoning_content`, Google Gemini, local Ollama auto-probe) + local Agent CLI discovery (`claude`, `codex`) + built-in offline pure-K workspace tools (`/sh`, `/read`, `/grep`, `/git`, `/diff`, `/check`, `/rollback`, `/help`) honoring `Full access` / `Ask before edits` / `Plan only`.
+- **`src/kar/providers.k`** — Real HTTPS/SSE & NDJSON streaming AI engine (Anthropic Messages, OpenAI, OpenRouter, DeepSeek with `reasoning_content`, Google Gemini, local Ollama auto-probe) + local Agent CLI discovery (`claude`, `codex`, `grok`) + built-in offline pure-K workspace tools (`/sh`, `/read`, `/grep`, `/git`, `/diff`, `/check`, `/rollback`, `/help`) honoring `Full access` / `Ask before edits` / `Plan only`.
 - **`src/kar/git_workspace.k`** — Real multi-repo Git engine (`git worktree list --porcelain`, `worktree add/remove`, `status`/`diff`/`stage`/`commit`, `git grep` search, live editable Code Editor with `⌘S` save-to-disk, `lsof` listening ports, local Companion TCP HTTP server).
 - **`src/macos_native.k`** — True native macOS AppKit chrome via KGPUI v1.0.0 `macos` FFI: `NSWindowStyleMaskFullSizeContentView` unified 44pt titlebar with integrated traffic lights, synced Dark/Light `NSAppearance`, native Application Menu Bar (`MenuHost`), native `NSOpenPanel` folder picker (`⌘O`), and smooth window dragging.
 - **`src/ui/*.k` + `src/motion.k`** — Responsive breakpoints (`820×540` to `4K 3840×2160`), combined diffs with inline notes, and KGPUI v1.0.0 critically-damped springs.

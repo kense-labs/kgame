@@ -213,7 +213,11 @@ fn cli_fixture() {
     let planning=!resume || attached;
     if attached { read_stdin(input); }
     if claude {
-        let p=if planning { 7 } else { 3 };
+        let p=7;
+        if !planning {
+            check(argv[3]=="--permission-mode" && argv[4]=="plan" && argv[5]=="--tools" &&
+                argv[6]=="Read,Glob,Grep","Claude resume must preserve the edit-confirmation boundary");
+        }
         if planning {
             check(argv[3]=="--permission-mode" && argv[4]=="plan" && argv[5]=="--append-system-prompt" &&
                 argv[6]==plan,"Claude plan settings");
@@ -227,8 +231,8 @@ fn cli_fixture() {
         check(count(input,plan)==0,"Claude duplicated system prompt");
     } else {
         check(argv[1]=="exec" && argv[model+1]=="gpt-4.1","Codex exec/model");
-        if planning { check(argv[2]=="--sandbox" && argv[3]=="read-only","Codex must set sandbox before resume"); }
-        else { check(argv[2]=="resume" && model==3,"Codex retained mode after exit"); }
+        check(argv[2]=="--sandbox" && argv[3]=="read-only","Codex must stay read-only until edits are approved");
+        if !planning { check(argv[4]=="resume" && model==5,"Codex retained mode instructions after exit"); }
         if resume { check(argv[model-1]=="resume","Codex resume"); }
         if !attached { input.append(argv[argv.len-1]); }
         else { check(argv[argv.len-1]=="-" && count(input,"Attached files")==1,"Codex stdin"); }

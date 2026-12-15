@@ -236,6 +236,80 @@ fn send_tests(app:kwrok::AppState&) {
     }
     kwrok::out_line("PASS slash protection, explicit send intent and changed, unavailable or busy destinations");
 }
+fn voice_geometry(app:kwrok::AppState&,call:bool,width:f32) {
+    listen(app,call);
+    kwrok::heard.clear();
+    app.reduced_motion=true;
+    app.zh_locale=true;
+    app.viewport_w=width;
+    app.viewport_h=720;
+    app.motion.now_ms=3100;
+    kwrok::talk.started=1100;
+    kwrok::talk.recording=100;
+    var tree=kgpui::Tree {..};
+    var state=kgpui::State {..};
+    var els=kgpui::Elements {..};
+    let th=kwrok::dark_theme();
+    for pass in 0..2 {
+        kwrok::reset_frame_uids();
+        kwrok::paint_clear();
+        check(els.render_elements(tree,state,kgpui::Rect {0,0,width,720}) { u =>
+            let root=u.child(-1,kgpui::div(1).size_full().flex_col().justify_end());
+            kwrok::build_composer(u,root,app,th,0,41,width,true,true,1,57,0);
+            kwrok::voice_options_menu(u,root,app,th);
+        },"voice layout failed");
+        let box=kwrok::element_rect(tree,kwrok::COMPOSER_BOX);
+        let meter=kwrok::element_rect(tree,kwrok::VOICE_WAVEFORM);
+        let plus=kwrok::element_rect(tree,kwrok::COMPOSER_PLUS);
+        check(meter.w>0 && plus.w==28 && els.element_action(tree,kwrok::COMPOSER_PLUS)==kwrok::DICTATE_MORE,
+            "missing live meter or composer actions");
+        if !call {
+            let cancel=kwrok::element_rect(tree,9830);
+            let keep=kwrok::element_rect(tree,9831);
+            let send=kwrok::element_rect(tree,9832);
+            check(cancel.x>=meter.x+meter.w && keep.x-cancel.x==36 && send.x-keep.x==36 &&
+                send.x+send.w==box.x+box.w-8 && send.w==28 && plus.x==box.x+8,
+                "dictation control sizes or insets");
+            break;
+        }
+        let panel=kwrok::element_rect(tree,kwrok::VOICE_PANEL);
+        let settings=kwrok::element_rect(tree,kwrok::VOICE_SETTINGS_BUTTON);
+        let end=kwrok::element_rect(tree,9834);
+        check(panel.w==box.w && panel.h==70 && box.y==panel.y+82 && (width<640 || panel.w==608) &&
+            settings.w==32 && end.x-settings.x==80 && end.x+32==panel.x+panel.w-10 &&
+            meter.x+meter.w<=settings.x-48,"voice panel spacing");
+        if pass==0 {
+            check(kwrok::talk_action(app,kwrok::VOICE_SETTINGS,3100),"open call settings while listening");
+            kwrok::talk.option_anchor=settings;
+            kwrok::talk.options.value=1;
+        } else {
+            let menu=kwrok::element_rect(tree,kwrok::VOICE_OPTIONS);
+            check(menu.w==200 && menu.h==108 && menu.y+108==settings.y-4 &&
+                kwrok::element_rect(tree,9842).h==32,"voice settings dimensions");
+            for i in 0..3 {
+                let cmd=kwrok::VOICE_MENU_VOICE+i;
+                check(els.element_action(tree,9842+i)==cmd && kwrok::talk_menu_action(app,cmd,3200) &&
+                    kwrok::talk.submenu==cmd && kwrok::talk_menu_action(app,kwrok::VOICE_MENU_BACK,3300) &&
+                    kwrok::talk.phase==kwrok::SPEECH_LISTENING,"in-call menu unavailable or interrupted capture");
+            }
+        }
+    }
+}
+
+fn voice_ui_tests(app:kwrok::AppState&) {
+    check(kwrok::talk_clock(2300,300)=="0:02" && kwrok::talk_clock(65000,0)=="1:05","voice clock format");
+    kwrok::editor_set(kwrok::ED_COMPOSER,"");
+    for w in [320,800] {
+        voice_geometry(app,true,w);
+        voice_geometry(app,false,w);
+    }
+    app.window_focused=true;
+    check(kwrok::talk_action(app,kwrok::DICTATE_MORE,3400) && !kwrok::composer_menu.open &&
+        !commit(app,"kept") && kwrok::ed_composer.text=="kept" && kwrok::composer_menu.open,
+        "plus did not wait for the final draft before opening the menu");
+    kwrok::composer_menu_close(app);
+    kwrok::out_line("PASS in-call options, dictation controls, compact geometry and safe draft handoff");
+}
 fn main() {
     var app=kwrok::AppState {..};
     setup(app);
@@ -245,6 +319,7 @@ fn main() {
     focus_tests(app);
     send_tests(app);
     reply_tests(app);
+    voice_ui_tests(app);
     kwrok::talk_release();
     check(!kwrok::speech_api.loaded && !kwrok::voice_cached && app.messages.len==0 && app.streams.len==0,
         "voice regression must stay in memory");

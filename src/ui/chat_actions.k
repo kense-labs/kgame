@@ -60,7 +60,12 @@ fn chat_body(app:AppState&,m:ChatMsg,ji:i64) -> const u8[:] {
     if ji>=0 && app.streams[ji].think_id==m.id {
         return chat_live_prefix(app.streams[ji].thinking.data[..app.streams[ji].thinking.len]);
     }
-    app.txt(m.body)
+    let body=app.txt(m.body);
+    if m.kind==MsgKind.UserPrompt {
+        let end=canvas_end(body);
+        if end>0 { return body[..end]; }
+    }
+    body
 }
 
 // Rebind a pane independently. Identical controls retain their identities

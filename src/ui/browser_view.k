@@ -34,84 +34,96 @@ fn web_history_rows(ui:kgpui::Elements&, parent:i64, app:AppState&, th:Theme, gr
 fn design_toolbar(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,p:WebTab,g:i64,width:f32) {
     let d=p.design;
     let zh=app.zh_locale;
-    let n=design_selected(d);
-    let narrow=width<470;
-    let bar=kgpui::div(uid()).flex_row().items_center().gap(5).px(8).w_full().h(44).flex_shrink_0().overflow_hidden()
-        .bg(c_rgba(0x3a96dd,if th.dark { 0.18 } else { 0.14 })).border_b_1().border_color(c_rgba(0x3a96dd,0.22))
-        .accessible(kgpui::Role.Toolbar);
+    let blue=if th.dark { c_rgb(0x3a96dd) } else { c_rgb(0x1478bd) };
+    let bar=kgpui::div(WEB_TOOLBAR).flex_row().items_center().gap(4).pl(8).pr(12).w_full().h(46).flex_shrink_0()
+        .overflow_hidden().bg(if th.dark { c_rgb(0x1b2c39) } else { c_rgb(0xe8f4ff) })
+        .border_b_1().border_color(blue.with_alpha(0.22)).accessible(kgpui::Role.Toolbar);
     let _=ui.container(parent,bar,"Design Mode") { u,row =>
-        if narrow {
-            let _=el_icon_btn(u,row,ICON_CLOSE,th,design_button(g,DESIGN_EXIT),false,26,14,"Exit Design Mode");
-        } else {
-            let _=el_pill_btn(u,row,tr(zh,"退出","Exit"),ICON_CLOSE,th,design_button(g,DESIGN_EXIT),false,false,26,"Exit Design Mode");
-        }
-        if d.editing {
-            let f=d.frames[d.draft.frame];
-            let c=design_crop(f,d.draft.area);
-            let prefix=if d.edit_index<0 { str(tr(zh,"新批注","New note")) } else {
-                str(if d.draft.frame!=d.latest { tr(zh,"原快照 ","Earlier capture ") } else { "" },"#",d.draft.number)
-            };
-            let _=el_label_grow(u,row,str(prefix," · ",c.w,"×",c.h," px · ",f.zoom,"% · ",design_location(app,f)),FS_SMALL,th.ink_primary,500);
-            if !narrow { let _=el_nowrap(u,row,tr(zh,"拖动选区或边角调整","Drag to move or resize"),FS_XS,th.ink_secondary); }
-        } else {
-            let help=if d.request>0 { tr(zh,"正在截取…","Capturing…") }
-                else if d.latest<0 { tr(zh,"批注","Notes") }
-                else if d.queue { tr(zh,"勾选要加入的批注","Choose notes") }
-                else if narrow && d.count>0 { tr(zh,"框选区域","Select area") }
-                else { tr(zh,"点击定位或拖动框选","Click a point or drag a region") };
-            let _=el_label_grow(u,row,help,FS_SMALL,th.ink_primary,500);
-            if d.count>0 {
-                let _=el_pill_btn(u,row,str(tr(zh,"队列 ","Queue "),d.count),if narrow { 0 } else { ICON_CHEVRON_DOWN },
-                    th,design_button(g,DESIGN_QUEUE),false,d.queue,26,"Design notes");
-                let _=el_pill_btn(u,row,str(tr(zh,"加入草稿 ","Add to draft "),n),if narrow { 0 } else { ICON_MSG_SQUARE },
-                    th,if n>0 { design_button(g,DESIGN_ATTACH) } else { 0 },n>0,false,26,"Add selected notes and crops to chat draft");
+        let _=u.container(row,kgpui::div(uid()).size(26).flex_shrink_0().flex_row().items_center().justify_center()
+            .rounded(6).hover(th.bg_hover).pressed(th.bg_active).on_click(design_button(g,DESIGN_EXIT)),"Exit Design Mode") { v,x =>
+            let _=el_icon(v,x,ICON_CLOSE,14,blue);
+        };
+        let help=if d.request>0 { tr(zh,"正在截取…","Capturing…") }
+            else if d.interact { tr(zh,"松开空格键继续批注","Release Space to annotate") }
+            else if d.queue { tr(zh,"勾选要加入的批注","Choose notes") }
+            else if width<425 { tr(zh,"点击或拖动以选择","Click or drag to select") }
+            else { tr(zh,"点击或拖动以选择 · 按住空格键以使用页面 · 按↑↓调整","Click or drag to select · Hold Space to use the page · ↑↓ to adjust") };
+        let _=el_label_grow(u,row,help,14,blue,500);
+        if d.count>0 && !d.editing && !d.interact {
+            let n=design_selected(d);
+            let _=el_pill_btn(u,row,str(d.count),ICON_CHEVRON_DOWN,th,design_button(g,DESIGN_QUEUE),false,d.queue,26,"Design notes");
+            if !d.queue && d.latest>=0 && d.request==0 && d.count<DESIGN_LIMIT {
+                let _=el_icon_btn(u,row,ICON_EXPAND_FILE,th,design_button(g,DESIGN_VIEWPORT),false,26,14,"Annotate full viewport");
             }
+            let _=el_icon_btn(u,row,ICON_MSG_SQUARE,th,if n>0 { design_button(g,DESIGN_ATTACH) } else { 0 },
+                false,26,15,"Add selected notes and crops to chat draft");
         }
+        if width>=360 {
+            let _=u.child(row,kgpui::div(uid()).w(1).h(28).ml(2.5).mr(1.5).bg(th.border_subtle).flex_shrink_0());
+            let _=el_icon_btn(u,row,ICON_MOBILE,th,web_button(g,WEB_RESPONSIVE),p.responsive.active,28,14.5,"Responsive design mode",WEB_RESPONSIVE_BTN);
+            let _=el_icon_btn(u,row,ICON_WEB_CONSOLE,th,web_button(g,WEB_CONSOLE),p.console_open,28,15,
+                if p.console_open { "Hide console" } else { "Show console" },WEB_CONSOLE_BTN);
+        }
+        let _=el_icon_btn(u,row,ICON_MORE_H,th,web_button(g,WEB_MORE),false,28,14,"Browser options",WEB_MORE_BTN);
     };
 }
 
-fn design_footer(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,p:WebTab,g:i64,width:f32) {
-    let zh=app.zh_locale;
+fn design_floating_editor(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,p:WebTab,g:i64,w:f32,h:f32) {
     let d=p.design;
-    let _=ui.container(parent,kgpui::div(uid()).flex_row().items_center().w_full().h(44).px(8).gap(5)
-        .flex_shrink_0().border_t_1().border_color(th.border_subtle).overflow_hidden()) { u,row =>
-        if d.editing {
-            let bound=app.web_editing==p.tab && app.focused_group==g;
-            let hint=tr(zh,"描述希望修改的地方…","Describe the change…");
-            let text=if bound { ed_address.text[..] } else { app.txt(d.draft.text) };
+    let a=d.draft.area;
+    let zh=app.zh_locale;
+    let bound=app.web_editing==p.tab && app.focused_group==g;
+    let hint=tr(zh,"描述更改","Describe changes");
+    let text=if bound { ed_address.text[..] } else { app.txt(d.draft.text) };
+    let tag=if d.draft.tag.len>0 { app.txt(d.draft.tag) } else { tr(zh,"区域","Area") };
+    let width=min(320.0,max(1.0,w-12));
+    let x=clamp((a.x+a.w)*w-width,6.0,max(6.0,w-width-6));
+    let above=a.y*h-59;
+    let y=clamp(if above>=5 { above } else { (a.y+a.h)*h+12 },5.0,max(5.0,h-47));
+    let bg=if th.dark { c_rgb(0x1d1d1d) } else { th.popover };
+    let card=kgpui::div(design_button(g,60)).absolute().left(x).top(y).w(width).h(42)
+        .flex_row().items_center().pl(13).pr(6).rounded(14).bg(bg).outline(c_rgba(0x3a96dd,0.35),1).track_pointer();
+    let _=ui.container(parent,el_safe_shadow(card,width,42,5,12,-2,0.24),"Design note editor") { u,row =>
+        let _=u.container(row,kgpui::div(uid()).h(20).px(8).max_w(82).flex_row().items_center().rounded(4)
+            .bg(if th.dark { c_rgb(0x272f39) } else { c_rgb(0xe7f2ff) })) { v,badge =>
+            let _=el_text(v,badge,tag,13,if th.dark { c_rgb(0x73b4ff) } else { c_rgb(0x0961ab) });
+        };
+        let _=u.container(row,kgpui::div(uid()).flex_1().min_w(0).ml(-4).overflow_hidden()) { v,field =>
             if bound {
-                let _=u.container(row,kgpui::div(uid()).flex_1().min_w(0).overflow_hidden()) { v,field =>
-                    let input=el_editor_box(v,field,ED_ADDRESS,app,th,hint,30,FS_SMALL,th.bg_composer);
-                    let _=v.aria_label(input,"Design note");
-                };
+                let input=el_editor_box(v,field,ED_ADDRESS,app,th,hint,32,15,rgba(0,0,0,0),false);
+                let _=v.aria_label(input,"Design note");
             } else {
-                let _=u.container(row,kgpui::div(uid()).flex_row().items_center().flex_1().min_w(0).h(30).px(10)
-                    .bg(th.bg_composer).rounded(R_MD).outline(th.border,1).on_click(design_button(g,DESIGN_FOCUS)),"Edit design note") { v,field =>
-                    let _=el_label_grow(v,field,if text.len>0 { text } else { hint },FS_SMALL,th.ink_secondary);
+                let _=v.container(field,kgpui::div(uid()).flex_row().items_center().w_full().h(32).px(10)
+                    .on_click(design_button(g,DESIGN_FOCUS)),"Edit design note") { z,input =>
+                    let _=el_label_grow(z,input,if text.len>0 { text } else { hint },14,th.ink_secondary);
                 };
             }
-            if d.edit_index>=0 {
-                let _=el_icon_btn(u,row,ICON_TRASH,th,design_button(g,DESIGN_DELETE+d.edit_index),false,24,13,"Delete design note");
-            }
-            let _=el_pill_btn(u,row,tr(zh,"取消","Cancel"),0,th,design_button(g,DESIGN_CANCEL),false,false,26,"Cancel design note");
-            let ok=trim_slice(text).len>0 && (!bound || !ed_address.composing);
-            let _=el_pill_btn(u,row,tr(zh,"保存","Save"),if width>=410 { ICON_CHECK } else { 0 },
-                th,if ok { design_button(g,DESIGN_SAVE) } else { 0 },ok,false,26,"Save design note");
-        } else {
-            if d.count>0 {
-                let si=design_target(app,p.tab);
-                let message=if si<0 { str(tr(zh,"请先在本工作树打开对话","Open a chat in this worktree first")) } else {
-                    str(tr(zh,"裁剪图和批注 → ","Crops and notes → "),app.txt(app.sessions[si].title),tr(zh," · 仅草稿"," · draft only"))
-                };
-                let _=el_icon(u,row,ICON_PAPERCLIP,14,th.ink_secondary);
-                let _=el_label_grow(u,row,message,FS_SM,th.ink_secondary);
-            } else {
-                let _=el_label_grow(u,row,tr(zh,"冻结视口 · 退出后可滚动网页","Frozen viewport · exit to scroll"),FS_SM,th.ink_secondary);
-            }
-            if !d.queue && d.latest>=0 && d.request==0 && d.count<DESIGN_LIMIT {
-                let _=el_pill_btn(u,row,tr(zh,"整幅","Full view"),ICON_EXPAND_FILE,th,design_button(g,DESIGN_VIEWPORT),false,false,24,"Annotate full viewport");
-            }
+        };
+        if trim_slice(text).len>0 && (!bound || !ed_address.composing) {
+            let _=el_icon_btn(u,row,ICON_CHECK,th,design_button(g,DESIGN_SAVE),false,25,15,"Save design note");
         }
+        let _=el_icon_btn(u,row,ICON_SLIDERS,th,design_button(g,DESIGN_OPTIONS),d.options,28,13,"Adjust selection");
+    };
+    if !d.options { return; }
+    let top=if y+88<=h { y+46 } else { max(2.0,y-46) };
+    let panel=kgpui::div(uid()).absolute().left(x).top(top).w(width).h(40).px(8).flex_row().gap(5)
+        .items_center().rounded(11).bg(bg).outline(th.border,1).shadow_sm().track_pointer();
+    let _=ui.container(parent,panel,"Selection options") { u,row =>
+        let live=d.draft.frame==d.latest && p.view!=0 && !p.loading && !p.pending && !p.failed;
+        let manual=d.draft.tag.len==0;
+        let higher=if manual { a.y>0 } else { live && d.depth<15 };
+        let lower=if manual { a.y+a.h<1 } else { live && d.depth>0 };
+        let _=el_icon_btn(u,row,ICON_ARROW_UP,th,if higher { design_button(g,DESIGN_PARENT) } else { 0 },false,25,14,"Adjust selection up");
+        let _=el_icon_btn(u,row,ICON_ARROW_DOWN,th,if lower { design_button(g,DESIGN_CHILD) } else { 0 },false,25,14,"Adjust selection down");
+        if a.w<1 || a.h<1 {
+            let _=el_icon_btn(u,row,ICON_EXPAND_FILE,th,design_button(g,DESIGN_VIEWPORT),false,25,14,"Annotate full viewport");
+        }
+        let crop=design_crop(d.frames[d.draft.frame],a);
+        let _=el_label_grow(u,row,str(crop.w,"×",crop.h),12,th.ink_secondary);
+        if d.edit_index>=0 {
+            let _=el_icon_btn(u,row,ICON_TRASH,th,design_button(g,DESIGN_DELETE+d.edit_index),false,24,13,"Delete design note");
+        }
+        let _=el_pill_btn(u,row,tr(zh,"取消","Cancel"),0,th,design_button(g,DESIGN_CANCEL),false,false,26,"Cancel design note");
     };
 }
 
@@ -157,19 +169,26 @@ fn design_queue(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,d:WebDesig
     };
 }
 
-fn design_selection(ui:kgpui::Elements&,parent:i64,g:i64,d:WebDesign,w:f32,h:f32) {
-    let a=d.draft.area;
+fn design_selection(ui:kgpui::Elements&,parent:i64,app:AppState&,g:i64,d:WebDesign,w:f32,h:f32) {
+    let hovering=!d.editing && d.drag.mode==0;
+    let a=if hovering { d.hover } else { d.draft.area };
     let x=a.x*w; let y=a.y*h; let sw=a.w*w; let sh=a.h*h;
     if sw<1 || sh<1 { return; }
-    for r in [kgpui::Rect {0,0,w,y},kgpui::Rect {0,y+sh,w,h-y-sh},kgpui::Rect {0,y,x,sh},kgpui::Rect {x+sw,y,w-x-sw,sh}] {
-        if r.w>0 && r.h>0 { let _=ui.child(parent,kgpui::div(uid()).absolute().left(r.x).top(r.y).w(r.w).h(r.h).bg(c_rgba(0x0f1720,0.24))); }
-    }
     let blue=c_rgb(0x3a96dd);
     var frame=kgpui::div(design_button(g,50)).absolute().left(x).top(y).w(sw).h(sh).track_pointer()
-        .outline(blue,2,if d.drag.mode==DESIGN_DRAW { kgpui::BorderStyle.Dashed } else { kgpui::BorderStyle.Solid });
-    frame.cursor=if d.drag.mode==DESIGN_DRAW { kgpui::CursorStyle.Crosshair } else { kgpui::CursorStyle.Move };
+        .bg(blue.with_alpha(0.10)).outline(blue,2,if d.drag.mode==DESIGN_DRAW { kgpui::BorderStyle.Dashed } else { kgpui::BorderStyle.Solid });
+    frame.cursor=if hovering || d.drag.mode==DESIGN_DRAW { kgpui::CursorStyle.Crosshair } else { kgpui::CursorStyle.Move };
     let _=ui.child(parent,frame);
-    if d.drag.mode==DESIGN_DRAW { return; }
+    if d.drag.mode!=0 { return; }
+    let desc=if hovering { d.caption } else { d.draft.detail };
+    if desc.len>0 {
+        let _=ui.container(parent,kgpui::div(uid()).absolute().right(max(0.0,w-x-sw)).top(max(0.0,y-23))
+            .h(20).px(7).max_w(min(w,195.0)).flex_row().items_center().rounded(5).bg(c_rgb(0x2d6d9b))) { v,pill =>
+            let _=el_text(v,pill,app.txt(desc),11,c_rgb(0xd6e9fb),600);
+        };
+        return;
+    }
+    if hovering { return; }
     for j in 0..9 {
         if j==4 { continue; }
         let left=clamp(x+sw*(j%3)/2-3,0.0,w-6);
@@ -182,7 +201,8 @@ fn design_selection(ui:kgpui::Elements&,parent:i64,g:i64,d:WebDesign,w:f32,h:f32
     }
 }
 
-fn design_image(ui:kgpui::Elements&,parent:i64,app:AppState&,d:WebDesign,g:i64,room_w:f32,room_h:f32) {
+fn design_image(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,page:WebTab,g:i64,room_w:f32,room_h:f32) {
+    let d=page.design;
     let k=design_frame(d);
     let f=d.frames[k];
     let scale=min(max(1.0,room_w-4.0)/f.w,max(1.0,room_h-4.0)/f.h);
@@ -193,8 +213,9 @@ fn design_image(ui:kgpui::Elements&,parent:i64,app:AppState&,d:WebDesign,g:i64,r
     let _=paint_index.insert(id,paint_slots.len);
     paint_slots.push(PaintSlot {node_id:id,kind:PAINT_WEB,a:f.serial,..});
     let _=ui.container(parent,frame,"Frozen viewport: click or drag to annotate") { u,surface =>
-        if d.editing || d.drag.mode!=0 { design_selection(u,surface,g,d,w,h); }
-        else if !d.queue {
+        if !d.queue && (d.editing || d.drag.mode!=0 || d.hover.w>0) { design_selection(u,surface,app,g,d,w,h); }
+        if d.editing && d.drag.mode==0 { design_floating_editor(u,surface,app,th,page,g,w,h); }
+        if !d.editing && d.drag.mode==0 && !d.queue {
             for j in d.count {
                 let n=d.notes[j];
                 if n.frame!=k { continue; }
@@ -219,20 +240,21 @@ fn design_image(ui:kgpui::Elements&,parent:i64,app:AppState&,d:WebDesign,g:i64,r
 fn build_web_design(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,page:WebTab,g:i64,w:f32) {
     let d=page.design;
     let k=design_frame(d);
-    let h=max(1.0,app.viewport_h-apps_header_height(w,apps_tab_count(app))-88);
-    let body=kgpui::div(uid()).flex_col().flex_1().w_full().h_full().min_h(0).min_w(0).overflow_hidden().bg(th.bg_canvas);
+    let h=max(1.0,app.viewport_h-apps_header_height(w,apps_tab_count(app))-46);
+    let body=kgpui::div(uid()).relative().flex_col().flex_1().w_full().h_full().min_h(0).min_w(0).overflow_hidden().bg(th.bg_canvas);
     let _=ui.container(parent,body) { u,box =>
         design_toolbar(u,box,app,th,page,g,w);
         let stage=kgpui::div(WEB_NODE+page.tab).relative().flex_col().flex_1().w_full().min_h(0).min_w(0)
-            .items_center().justify_center().overflow_hidden().bg(th.editor_surface).outline(c_rgba(0x3a96dd,0.65),2);
+            .items_center().justify_center().overflow_hidden().bg(th.editor_surface);
         let _=u.container(box,stage) { v,area =>
-            if k>=0 && d.frames[k].rgba.len>0 { design_image(v,area,app,d,g,w,h); }
+            if k>=0 && d.frames[k].rgba.len>0 { design_image(v,area,app,th,page,g,w,h); }
             else if d.request>0 { let _=el_spinner(v,area,18,th.codex_accent); }
             else if d.cache_full { let _=el_text(v,area,tr(app.zh_locale,"快照缓存已满，请先删除旧批注","Snapshot cache full. Remove older notes."),FS_SMALL,th.ink_secondary); }
             else { let _=el_text(v,area,tr(app.zh_locale,"快照不可用，请退出后重试","Snapshot unavailable. Exit and retry."),FS_SMALL,th.ink_secondary); }
             if d.queue { design_queue(v,area,app,th,d,g,w,h); }
         };
-        design_footer(u,box,app,th,page,g,w);
+        let _=u.child(box,kgpui::div(design_button(g,61)).absolute().top(0).left(0).size_full()
+            .border_2().border_color(c_rgb(0x3a96dd)).rounded(7).rounded_br(16));
     };
 }
 

@@ -88,6 +88,49 @@ fn test_browser_probe(app: kwrok::AppState&, repo: const u8[:]) {
     kwrok::out_line("PASS Capability 4: WKWebView JS probe (DOM/CSS/Console/Network), draft attach & agent browser tools");
 }
 
+// Stop a worker from its own chat. The test uses a real Kar reservation
+// and an in-memory partial response, without starting a provider process.
+fn test_orch_child_stop(app: kwrok::AppState&, index: i64) {
+    let worker = app.orch_workers[index];
+    let sid = worker.session_id;
+    let si = kwrok::find_session_idx(app, sid);
+    assert_true(si >= 0 && worker.phase == kwrok::OrchPhase.Queued, "expected an offline worker");
+    let runtime = kwrok::backend_name(worker.backend);
+    let turn = kwrok::kar_reserve_turn(app.txt(app.kar_store_dir), app.txt(worker.kar_chat_id),
+        app.txt(worker.prompt), runtime, "", app.txt(worker.worktree_path), app.txt(worker.model), "");
+    assert_true(turn == 1, "reserve delegated turn");
+    let mid = kwrok::alloc_id(app);
+    app.messages.push(kwrok::ChatMsg { id: mid, session_id: sid, kar_turn: turn,
+        kind: kwrok::MsgKind.AssistantText, timestamp: app.put_txt("streaming"), .. });
+    var job = kwrok::LiveAiStream { backend: worker.backend, session_id: sid, msg_id: mid, kar_turn: turn,
+        chat_id: worker.kar_chat_id, runtime_name: app.put_txt(runtime), cwd_path: worker.worktree_path,
+        model_name: worker.model, prompt_text: worker.prompt, .. };
+    var partial: u8[>..] = [];
+    for _ in 0..534 { partial.append("测"); }
+    kwrok::stream_append(job.answer, partial);
+    app.streams.push(job);
+    app.sessions[si].status = kwrok::AgentStatus.Working;
+    app.orch_workers[index].phase = kwrok::OrchPhase.Running;
+    assert_true(!kwrok::orch_sync_workers(app, 3322), "active worker settled prematurely");
+    kwrok::stop_live_ai_stream(app, sid, 3323);
+    assert_true(app.sessions[si].task_finished && app.sessions[si].task_status == kwrok::AgentStatus.Idle,
+        "individual stop did not end the delegated turn");
+    let before = app.messages.len;
+    assert_true(kwrok::orch_sync_workers(app, 3324) &&
+        app.orch_workers[index].phase == kwrok::OrchPhase.Cancelled && app.messages.len == before + 1,
+        "individually stopped worker reported as completed");
+    let note = app.messages[before];
+    assert_true(note.session_id == worker.parent_sid && contains(app.txt(note.body), "(cancelled)") &&
+        kgpui::valid_utf8(app.txt(note.body)) && contains(app.txt(note.body), partial[..318]),
+        "parent report lost the cancellation or split a character at 320 bytes");
+    app.orch_runs.clear();
+    app.orch_workers.clear();
+    kwrok::load_orchestrations(app);
+    assert_true(app.orch_workers.len > index && app.orch_workers[index].phase == kwrok::OrchPhase.Cancelled &&
+        app.txt(app.orch_workers[index].summary) == partial[..1599],
+        "cancelled worker and UTF-8 summary did not survive reload");
+}
+
 fn test_orchestrator(app: kwrok::AppState&, repo: const u8[:]) {
     let pid = app.active_project_id;
     let pwt = app.active_worktree_id;
@@ -145,7 +188,10 @@ fn test_orchestrator(app: kwrok::AppState&, repo: const u8[:]) {
     assert_true(kwrok::orch_cancel_run(app, rid, 3300), "orch_cancel_run");
     assert_true(app.orch_runs[0].completed && app.orch_workers[0].phase == kwrok::OrchPhase.Cancelled, "run marked Cancelled");
     let i=app.messages.len;
-    assert_true(kwrok::run_turn_impl(app,psid,"/orch investigate",repo,3310,0,[],"") &&
+    // One ASCII byte shifts the 42- and 120-byte boundaries into a CJK character.
+    var prompt = str("x");
+    for _ in 0..40 { prompt.append("审"); }
+    assert_true(kwrok::run_turn_impl(app,psid,str("/orch ",prompt),repo,3310,0,[],"") &&
         app.messages[i].kind==kwrok::MsgKind.ToolApproval && app.worktrees.len==worktrees+2 && app.orch_runs.len==1,
         "slash delegation must pause before worktree creation");
     let approval=app.messages[i].id;
@@ -154,7 +200,12 @@ fn test_orchestrator(app: kwrok::AppState&, repo: const u8[:]) {
         app.sessions[before+2].permission==kwrok::PermissionMode.AskBeforeEdits &&
         app.sessions[0].permission==kwrok::PermissionMode.AskBeforeEdits &&
         !kwrok::agent_loop_handle_approval(app,approval,true,false,3321),"one delegation must not elevate or run twice");
-    let _=kwrok::orch_cancel_run(app,app.orch_runs[1].id,3330);
+    assert_true(app.orch_runs.len == 2 && app.txt(app.orch_runs[1].objective) == prompt[..118] &&
+        app.txt(app.sessions[before+2].title) == str("[worker] ",prompt[..40]),
+        "worker objective or title split a character at the byte limit");
+    assert_true(contains(app.txt(app.messages[app.messages.len-1].body),"\"status\":\"queued\"") &&
+        app.txt(app.sessions[before+2].draft)==prompt,"offline worker did not preserve its queued prompt");
+    test_orch_child_stop(app, 2);
     app.sessions[0].permission=kwrok::PermissionMode.FullAccess;
     app.sessions[0].draft_mode=kwrok::DraftMode.Normal;
     // Switch back to primary worktree for subsequent tests

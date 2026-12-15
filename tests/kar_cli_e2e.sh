@@ -300,3 +300,44 @@ for mode in standard squash cherry-pick; do
 done
 run_kar_cli worktree list | grep -F "path=$secondary" >/dev/null
 echo 'PASS standard, squash and cherry-pick conflicts preserve both trees, source branch and index'
+
+# Run the configured Codex adapter from an isolated CLI process. Its status
+# and final answer must survive process exit without a desktop event loop.
+mkdir -p "$HOME/.local/bin"
+cat > "$HOME/.local/bin/codex" <<'STUB'
+#!/bin/sh
+set -eu
+if [ "$1 $2" = 'login status' ]; then test ! -f "$HOME/.signed-out";exit;fi
+test "$1" = exec
+case "$*" in *KW_ORCH_ONLY*) ;; *) exit 21;; esac
+printf '%s\n' '{"type":"thread.started","thread_id":"test-worker"}'
+sleep 0.1
+printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"KW_ORCH_DONE"}}'
+STUB
+chmod 700 "$HOME/.local/bin/codex"
+printf '{"active_backend":7,"active_model":"fixture","ollama_url":"file://%s/no-model"}\n' \
+    "$sandbox" > "$HOME/.kwrok/providers.json"
+run_kar_cli providers --json > "$sandbox/providers.json"
+rid=$(run_kar_cli orch create 'isolated workers' | fixture_exec python3 -I -c 'import sys,json;print(json.load(sys.stdin)["run_id"])')
+run_kar_cli orch spawn "$rid" writer KW_ORCH_ONLY > "$sandbox/spawn.json"
+run_kar_cli orch status "$rid" > "$sandbox/result.json"
+fixture_exec python3 -I - "$sandbox" <<'PY'
+import json, sys
+from pathlib import Path
+root=Path(sys.argv[1])
+providers=json.loads((root/'providers.json').read_text())['providers']
+result=json.loads((root/'result.json').read_text())['runs'][0]
+worker=result['workers'][0]
+assert result['completed'] and worker['phase']=='completed',worker['phase']
+assert worker['summary']=='KW_ORCH_DONE' and worker['role']=='writer'
+assert any(p['id']==7 and p['available'] for p in providers)
+turn=json.loads((root/'Kar/k-v1'/worker['kar_chat_id']/'1').read_text())
+assert turn['thread']=='test-worker' and turn['status']=='completed' and turn['answer']==worker['summary']
+PY
+run_kar_cli orch collect "$rid" | grep -F KW_ORCH_DONE >/dev/null
+echo 'PASS configured CLI worker completes and reports to a fresh process'
+touch "$HOME/.signed-out"
+before_count=$(git worktree list --porcelain | grep -c '^worktree ')
+if run_kar_cli orch spawn "$rid" writer KW_ORCH_ONLY > "$sandbox/rejected.json"; then exit 1; fi
+[[ $(git worktree list --porcelain | grep -c '^worktree ') = "$before_count" ]]
+echo 'PASS signed-out CLI cannot create an orphaned checkout'

@@ -249,7 +249,7 @@ fn orch_spawn_worker(app: AppState&, run_id: i64, role: const u8[:], prompt: con
 
     let eff_model = if model.len > 0 { str(model) } else { str(backend_default_model(backend)) };
     let sid = alloc_id(app);
-    let title = str("[", eff_role, "] ", prompt[..min(prompt.len, 42)]);
+    let title = str("[", eff_role, "] ", prompt[..utf8_limit(prompt, 42)]);
     app.sessions.push(SessionInfo {
         id: sid,
         worktree_id: wt_id,
@@ -282,6 +282,7 @@ fn orch_spawn_worker(app: AppState&, run_id: i64, role: const u8[:], prompt: con
         }
     }
 
+    if phase==OrchPhase.Queued { app.sessions[sidx].draft=app.put_txt(prompt); }
     app.orch_workers.push(OrchWorker {
         id: wid,
         run_id: run_id,
@@ -308,21 +309,34 @@ fn orch_spawn_worker(app: AppState&, run_id: i64, role: const u8[:], prompt: con
 fn orch_sync_workers(app: AppState&, now_ms: i64) -> bool {
     var changed = false;
     for i in app.orch_workers.len {
-        if app.orch_workers[i].phase != OrchPhase.Running { continue; }
+        let phase=app.orch_workers[i].phase;
+        if phase!=OrchPhase.Running && phase!=OrchPhase.Queued { continue; }
         let sid = app.orch_workers[i].session_id;
-        if session_running(app, sid) || agent_loop_idx(app, sid) >= 0 { continue; }
         let si = find_session_idx(app, sid);
-        let ok = si >= 0 && app.sessions[si].status != AgentStatus.Error;
-        app.orch_workers[i].phase = if ok { OrchPhase.Completed } else { OrchPhase.Failed };
+        // An offline worker waits for an explicit first send in its chat.
+        if phase==OrchPhase.Queued {
+            if si<0 || (!app.sessions[si].task_finished && !session_running(app,sid)) { continue; }
+            app.orch_workers[i].phase=OrchPhase.Running;
+            changed=true;
+        }
+        // The delegated turn owns the outcome, even if the user has already
+        // sent a follow-up in this worker's chat before the next poll.
+        let finished = si >= 0 && app.sessions[si].task_finished;
+        if !finished && session_running(app, sid) { continue; }
+        let status = if finished { app.sessions[si].task_status }
+            else if si >= 0 { app.sessions[si].status } else { AgentStatus.Error };
+        app.orch_workers[i].phase = if status == AgentStatus.Idle { OrchPhase.Cancelled }
+            else if status == AgentStatus.Ready { OrchPhase.Completed } else { OrchPhase.Failed };
         app.orch_workers[i].finished_ms = now_ms;
         // Collect last assistant message as summary
         var last_ans: u8[>..] = [];
         var mi = app.messages.len;
         while mi > 0 {
             mi--;
-            if app.messages[mi].session_id == sid && app.messages[mi].kind == MsgKind.AssistantText {
+            if app.messages[mi].session_id == sid && app.messages[mi].kind == MsgKind.AssistantText &&
+               (!finished || app.messages[mi].kar_turn == 1) {
                 let b = app.txt(app.messages[mi].body);
-                last_ans.append(b[..min(b.len, 1600)]);
+                last_ans.append(b[..utf8_limit(b, 1600)]);
                 break;
             }
         }
@@ -359,12 +373,12 @@ fn orch_sync_workers(app: AppState&, now_ms: i64) -> bool {
                 app.messages.push(ChatMsg {
                     id: alloc_id(app), session_id: psid, kar_turn: 0, kind: MsgKind.SystemNote,
                     provider: ProviderKind.Shell,
-                    title: app.put_txt(tr(app.zh_locale, "编排子任务汇总完成", "Orchestration workers completed")),
+                    title: app.put_txt(tr(app.zh_locale, "编排子任务汇总", "Orchestration summary")),
                     body: app.put_txt(rep), meta: app.put_txt(str("orch #", rid)),
                     timestamp: app.put_txt("now"), expanded: true, ..
                 });
             }
-            notify_attention(app, tr(app.zh_locale, "并行编排任务完成", "Orchestration run complete"),
+            notify_attention(app, tr(app.zh_locale, "并行编排任务已结束", "Orchestration run ended"),
                 app.txt(app.orch_runs[ri].objective), now_ms);
             changed = true;
         }
@@ -403,7 +417,7 @@ fn orch_collect_report(app: AppState&, run_id: i64, out: u8[>..]&) {
             if w.diff_stat.len > 0 { out.append(str("  Git: `", app.txt(w.diff_stat), "`\n")); }
             if w.summary.len > 0 {
                 let s = app.txt(w.summary);
-                out.append("  Summary: "); out.append(s[..min(s.len, 320)]); out.push('\n');
+                out.append("  Summary: "); out.append(s[..utf8_limit(s, 320)]); out.push('\n');
             }
         }
         return;
@@ -463,7 +477,7 @@ fn orch_agent_tool_spawn(app: AppState&, parent_sid: i64, cwd_path: const u8[:],
         if r.parent_session_id == parent_sid && !r.completed { run_id = r.id; break; }
     }
     if run_id < 0 {
-        run_id = orch_create_run(app, proj_id, wt_id, parent_sid, prompt[..min(prompt.len, 120)], now_ms);
+        run_id = orch_create_run(app, proj_id, wt_id, parent_sid, prompt[..utf8_limit(prompt, 120)], now_ms);
     }
     let bk = chat_backend(app, parent_sid);
     let model = str(menu_model(app, parent_sid, bk));
@@ -472,6 +486,8 @@ fn orch_agent_tool_spawn(app: AppState&, parent_sid: i64, cwd_path: const u8[:],
         out.append("error: failed to spawn orchestrated worker");
         return false;
     }
-    out.append(str("{\"run_id\":", run_id, ",\"worker_id\":", wid, ",\"status\":\"spawned\"}"));
-    true
+    let phase=app.orch_workers[app.orch_workers.len-1].phase;
+    let status=if phase==OrchPhase.Running { "spawned" } else { orch_phase_str(phase) };
+    out.append(str("{\"run_id\":", run_id, ",\"worker_id\":", wid, ",\"status\":\"",status,"\"}"));
+    phase==OrchPhase.Running
 }

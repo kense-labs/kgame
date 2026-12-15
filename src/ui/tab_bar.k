@@ -154,6 +154,7 @@ fn composer_hint_label(app: AppState&, action: i64) -> const u8[:] {
     if action == ACT_APPS_SELECT_BASE + 2 { return tr(zh,"文件","Files"); }
     if action == ACT_APPS_SELECT_BASE + 3 { return tr(zh,"终端","Terminal"); }
     if action == ACT_APPS_SELECT_BASE + 4 { return tr(zh,"浏览器","Browser"); }
+    if action == ACT_APPS_SELECT_BASE+6 { return tr(zh,"画布","Canvas"); }
     if action == ACT_APPS_SELECT_BASE+5 || (action>=CONTEXT_TOGGLE && action<CONTEXT_TOGGLE+PANE_LIMIT) { return tr(zh,"上下文用量","Context usage"); }
     if action == ACT_HEADER_CHAT_MENU { return tr(zh, "聊天操作", "Chat actions"); }
     if action == ACT_GROK_PROJECT { return tr(zh, "选择项目或工作区", "Choose workspace"); }

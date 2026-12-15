@@ -155,6 +155,157 @@ fn check_layout(app:kwrok::AppState&,width:f32) {
         }
     }
 }
+fn mount_canvas(app:kwrok::AppState&) {
+    app.viewport_w=960;
+    app.viewport_h=740;
+    let bounds=kgpui::Rect {0,0,360,740};
+    let eff=kwrok::EffectiveLayout {right_w:360,..};
+    kwrok::reset_frame_uids();
+    kwrok::paint_clear();
+    check(elements.render_elements(tree,state,bounds) { u =>
+        let root=u.child(-1,kgpui::div(1).size_full());
+        kwrok::build_apps_panel(u,root,app,kwrok::dark_theme(),eff);
+        check(u.measure_fonts(kwrok::live_book.ui_faces,14,kwrok::live_font_scale),"canvas font measurement");
+    },"canvas panel layout");
+    check(elements.describe_elements(tree,state,ax),"canvas panel semantics");
+}
+fn canvas_hit(id:i64) -> i64 {
+    let r=kwrok::element_rect(tree,id);
+    check(r.w>0 && r.h>0 && r.x>=0 && r.x+r.w<=360 && r.y>=0 && r.y+r.h<=740,"canvas control clipped");
+    elements.element_action(tree,tree.hit_target(kgpui::Point {r.x+r.w/2,r.y+r.h/2}))
+}
+fn exercise_canvas() {
+    var app=kwrok::AppState {..};
+    app.reduced_motion=true;
+    app.active_worktree_id=1;
+    app.worktrees.push(kwrok::WorktreeInfo {id:1,..});
+    app.worktrees.push(kwrok::WorktreeInfo {id:2,..});
+    app.sessions.push(kwrok::SessionInfo {id:11,worktree_id:1,..});
+    app.sessions.push(kwrok::SessionInfo {id:12,worktree_id:1,draft:app.put_txt("second draft"),title:app.put_txt("Second"),..});
+    app.sessions.push(kwrok::SessionInfo {id:13,worktree_id:2,..});
+    app.sessions.push(kwrok::SessionInfo {id:14,worktree_id:1,archived:true,..});
+    let _=kwrok::ensure_pane_tab(app,0,kwrok::PaneKind.Chat,"First",kwrok::ProviderKind.OpenAI,11,-1);
+    let draft="保留草稿";
+    kwrok::editor_set(kwrok::ED_COMPOSER,draft);
+    let open=kwrok::ACT_APPS_SELECT_BASE+6;
+    check(kwrok::handle_action(app,open,10) && app.apps_tab==kwrok::AppsTab.Canvas,"open canvas panel");
+    mount_canvas(app);
+    let create=canvas_hit(kwrok::CANVAS_CREATE);
+    check(create==kwrok::CANVAS_NEW && kwrok::str_contains_ci(ax.bytes,"New canvas") &&
+        kwrok::handle_action(app,create,11) && app.sessions[0].canvas_pending &&
+        kwrok::turn_policy(app.sessions[0]).permission==kwrok::PermissionMode.PlanOnly &&
+        !app.sessions[1].canvas_pending && app.active_editor_id==kwrok::ED_COMPOSER &&
+        kwrok::ed_composer.text==draft && kwrok::CANVAS_PROMPT.len>0 &&
+        !kwrok::str_contains_ci(kwrok::ed_composer.text,kwrok::CANVAS_PROMPT) &&
+        app.messages.len==0 && app.streams.len==0,"new canvas changed or submitted a draft");
+    mount(app,800,640);
+    var remove=0;
+    for i in elements.records.len {
+        if elements.records[i].element.action!=kwrok::CANVAS_REMOVE { continue; }
+        let r=tree.nodes[i].bounds;
+        remove=elements.element_action(tree,tree.hit_target(kgpui::Point {r.x+r.w/2,r.y+r.h/2}));
+    }
+    check(remove==kwrok::CANVAS_REMOVE && kwrok::handle_action(app,remove,12) && !app.sessions[0].canvas_pending &&
+        !kwrok::handle_action(app,remove,12) && kwrok::ed_composer.text==draft && app.messages.len==0,
+        "canvas chip not clickable, duplicate cancellation or lost draft");
+    let request=kwrok::canvas_request(draft,true);
+    check(kwrok::canvas_user_text(kwrok::canvas_request(draft,false))==draft &&
+        !kwrok::canvas_result(str(kwrok::CANVAS_PROMPT,draft),"regular reply","completed",""),"canvas marker collision");
+    check(kwrok::canvas_result(request,"content","completed","") && kwrok::canvas_user_text(request)==draft &&
+        !kwrok::canvas_result(draft,"plain","completed","") && !kwrok::canvas_result(request,"  ","completed","") &&
+        !kwrok::canvas_result(request,"partial","pending","") && !kwrok::canvas_result(request,"partial","completed","stopped_by_user") &&
+        !kwrok::canvas_result(request,"error","completed","provider_error"),"non-canvas or incomplete turn turned into a document");
+
+    // Include interleaved conversations, a plain response, an archived
+    // chat and another worktree. Only explicit canvases may appear.
+    app.messages.push(kwrok::ChatMsg {id:71,session_id:12,sent_at_s:200,body:app.put_txt("# Launch plan\n\nUnique detail"),canvas:true,..});
+    app.messages.push(kwrok::ChatMsg {id:72,session_id:11,sent_at_s:220,body:app.put_txt("plain response"),..});
+    app.messages.push(kwrok::ChatMsg {id:73,session_id:13,sent_at_s:230,body:app.put_txt("Other tree"),canvas:true,..});
+    app.messages.push(kwrok::ChatMsg {id:74,session_id:14,sent_at_s:240,body:app.put_txt("Archived note"),canvas:true,..});
+    for i in 0..10 {
+        app.messages.push(kwrok::ChatMsg {id:80+i,session_id:11,sent_at_s:100+i,body:app.put_txt(str("Outline ",i)),canvas:true,..});
+    }
+    check(kwrok::handle_action(app,open,13),"reopen canvas");
+    mount_canvas(app);
+    let row=kwrok::CANVAS_OPEN;
+    var rows:kwrok::CanvasEntry[>..<]=[];
+    kwrok::canvas_rows(app,rows);
+    check(rows.len==10 && app.messages[rows[0].index].id==71 && canvas_hit(row+71)==row+71 &&
+        kwrok::str_contains_ci(ax.bytes,"Open canvas: Launch plan") && !kwrok::str_contains_ci(ax.bytes,"Other tree") &&
+        !kwrok::handle_action(app,row+80,14),"recent canvas ordering, heading or hidden entry");
+    check(kwrok::handle_action(app,kwrok::CANVAS_LIST,15) && app.canvas.library,"open all canvases");
+    kwrok::canvas_rows(app,rows);
+    check(rows.len==11 && app.messages[rows[10].index].id==80 && !kwrok::handle_action(app,row+72,16) &&
+        !kwrok::handle_action(app,row+73,17) && !kwrok::handle_action(app,row+74,18),"canvas list exposed an unrelated message");
+    mount_canvas(app);
+    kwrok::editor_set(kwrok::ED_SEARCH,"palette draft");
+    let search=canvas_hit(kwrok::CANVAS_SEARCH);
+    check(search==kwrok::ACT_FOCUS_ED_BASE+kwrok::ED_CANVAS && kwrok::handle_action(app,search,19) &&
+        app.active_editor_id==kwrok::ED_CANVAS,"canvas search focus");
+    kwrok::editor_set(kwrok::ED_CANVAS,"no matching document");
+    check(!kwrok::canvas_first(app) && !kwrok::handle_action(app,row+71,20),"stale search row still opened");
+    kwrok::editor_set(kwrok::ED_CANVAS,"  UNIQUE DETAIL  ");
+    mount_canvas(app);
+    check(canvas_hit(row+71)==row+71 && !kwrok::handle_action(app,row+89,21) &&
+        kwrok::canvas_first(app) && app.canvas.message==71 && kwrok::ed_search.text=="palette draft" &&
+        kwrok::ed_composer.text==draft,"search did not isolate editor state or match the canvas body");
+    mount_canvas(app);
+    check(kwrok::element_rect(tree,kwrok::CANVAS_DOCUMENT).h>0 && kwrok::str_contains_ci(ax.bytes,"Open canvas conversation") &&
+        kwrok::handle_action(app,kwrok::CANVAS_CHAT,22) && kwrok::active_session_id(app)==12 &&
+        app.composer_session==12 && kwrok::ed_composer.text=="second draft" && app.txt(app.sessions[0].draft)==draft,
+        "opening a canvas conversation lost a draft or selected the wrong chat");
+    check(kwrok::handle_action(app,open,23) && kwrok::handle_action(app,kwrok::CANVAS_LIST,24),"return to the canvas list");
+    kwrok::editor_set(kwrok::ED_CANVAS,"launch plan");
+    check(kwrok::handle_action(app,row+71,25),"open the filtered canvas by its exact ID");
+    app.active_worktree_id=2;
+    check(!kwrok::handle_action(app,kwrok::CANVAS_CHAT,26) && !kwrok::handle_action(app,row+71,27) &&
+        app.active_worktree_id==2 && app.canvas.message<0 && kwrok::ed_canvas.text.len==0,"stale canvas crossed worktrees");
+    mount_canvas(app);
+    check(canvas_hit(row+73)==row+73 && !kwrok::str_contains_ci(ax.bytes,"Launch plan") &&
+        kwrok::canvas_first(app) && app.canvas.message==73 && app.streams.len==0,"new worktree canvas list");
+    kwrok::editor_set(kwrok::ED_SEARCH,"");
+    kwrok::editor_set(kwrok::ED_COMPOSER,"");
+    kwrok::out_line("PASS canvas creation, cancellation, drafts, filtering, history and worktree isolation");
+}
+
+fn exercise_web_note(app:kwrok::AppState&) {
+    app.zh_locale=true;
+    let header="Web design notes\n#1 · example.invalid · design-1-1.png\nx=1, y=2 · 100%\ndiv: ";
+    let text="你好";
+    let raw=str(header,text);
+    app.messages.push(kwrok::ChatMsg {id:34,session_id:11,kar_turn:1,kind:kwrok::MsgKind.UserPrompt,
+        sent_at_s:time_ns()/1000000000,body:app.put_txt(raw),..});
+    app.attachments.push(kwrok::Attachment {token:44,sid:11,worktree:1,label:app.put_txt("design-1-1.png"),
+        image:true,ready:true,w:64,h:64,note_header:app.put_txt(header),note_tag:app.put_txt("div"),note_text:app.put_txt(text),..});
+    kwrok::attachment_sent(app,11,34);
+    mount(app,800,640);
+    let cp=action(kwrok::ChatOp.CopyMessage,34);
+    let bubble=kwrok::element_rect(tree,kwrok::CHAT_PROMPT_NODE+cp);
+    let thumb=kwrok::element_rect(tree,kwrok::ATTACHMENT_THUMB+44);
+    check(cp>0 && bubble.h==82 && thumb.w==32 && thumb.h==32 && thumb.x==bubble.x+12 && thumb.y==bubble.y+12,
+        "sent browser note must retain the 32pt preview and 12pt inset");
+    check(frame_contains("刚刚") && frame_contains("你好") && !frame_contains("example.invalid") &&
+        kwrok::str_contains_ci(ax.bytes,"Web annotation: div: 你好") && app.txt(app.messages[0].body)==raw,
+        "note caption, prompt context or persistent send time");
+    let hit=tree.hit_target(kgpui::Point {thumb.x+16,thumb.y+16});
+    check(elements.element_action(tree,hit)==kwrok::ATTACHMENT_ACTION+44,"note crop cannot be previewed");
+    let mixed=str("before\n\n",raw,"\n\nafter");
+    app.messages[0].body=app.put_txt(mixed);
+    app.attachments[0].message= -1;
+    kwrok::attachment_sent(app,11,34);
+    mount(app,320,640);
+    check(frame_contains("before") && frame_contains("after") && frame_contains("你好") &&
+        !frame_contains("example.invalid"),"mixed annotation lost user text");
+    app.attachments[0].message= -1;
+    app.attachments[0].note_start= -1;
+    app.messages[0].body=app.put_txt("user edited this note");
+    kwrok::attachment_sent(app,11,34);
+    mount(app,320,640);
+    check(frame_contains("user edited this note") && !frame_contains("你好") && !frame_contains("刚刚"),
+        "edited prompt replaced by stale annotation");
+    app.attachments.clear();
+    app.messages.clear();
+}
 fn exercise_prompt_hover(app:kwrok::AppState&) {
     app.zh_locale=true;
     app.messages.push(kwrok::ChatMsg {id:31,session_id:11,kar_turn:1,kind:kwrok::MsgKind.UserPrompt,
@@ -206,6 +357,82 @@ fn exercise_prompt_hover(app:kwrok::AppState&) {
     check(frame_contains("2h") && frame_contains("已停止"),"hover did not reveal earlier completion time");
     kwrok::live_host.state.hover=0;
     app.messages.clear();
+}
+
+fn has_chat_sweep(label:const u8[:]) -> bool {
+    for slot in kwrok::paint_slots {
+        if slot.kind==kwrok::PAINT_TEXT_SHIMMER && slot.val==15 &&
+            kwrok::str_eq(kwrok::paint_strings[slot.text_start..slot.text_start+slot.text_len],label) { return true; }
+    }
+    false
+}
+fn exercise_pending(app:kwrok::AppState&) {
+    let focused=app.window_focused;
+    app.window_focused=true;
+    app.messages.push(kwrok::ChatMsg {id:41,session_id:11,kar_turn:1,kind:kwrok::MsgKind.AssistantText,
+        timestamp:app.put_txt("streaming"),..});
+    app.streams.push(kwrok::LiveAiStream {session_id:11,msg_id:41,kar_turn:1,started_ms:100,..});
+    mount(app,800,640);
+    check(label_style("正在规划下一步",15,418) && !has_chat_sweep("正在规划下一步") &&
+        !frame_contains("思考中") && action(kwrok::ChatOp.CopyMessage,41)==0,
+        "initial wait must be a static, non-copyable status with reduced motion");
+    app.reduced_motion=false;
+    app.zh_locale=false;
+    mount(app,320,640);
+    check(has_chat_sweep("Planning next steps") && !frame_contains("Thinking"),"localized pending sweep");
+    app.window_focused=false;
+    mount(app,320,640);
+    check(label_style("Planning next steps",15,418) && !has_chat_sweep("Planning next steps"),
+        "unfocused window kept the pending animation running");
+    app.window_focused=true;
+    app.zh_locale=true;
+    app.messages.push(kwrok::ChatMsg {id:42,session_id:11,kar_turn:1,kind:kwrok::MsgKind.ReasoningFold,..});
+    app.streams[0].think_id=42;
+    app.streams[0].reasoning_since_ms=200;
+    mount(app,800,640);
+    var broad=false;
+    for slot in kwrok::paint_slots {
+        if slot.kind==kwrok::PAINT_TEXT_SHIMMER && slot.val==15 && slot.val2>=150 { broad=true; }
+    }
+    check(broad && has_chat_sweep("思考中") && !frame_contains("正在规划下一步") &&
+        action(kwrok::ChatOp.ToggleDetail,42)==0 && !kwrok::str_contains_ci(ax.bytes,"Toggle Reasoning"),
+        "duration-only reasoning created a second placeholder or empty fold");
+    app.reduced_motion=true;
+    mount(app,800,640);
+    check(label_style("思考中",15,418) && !has_chat_sweep("思考中"),"reduced motion still swept the reasoning label");
+    kwrok::stream_reasoning_end(app.streams[0],475);
+    kwrok::stream_append(app.streams[0].answer,"收到");
+    mount(app,800,640);
+    check(frame_contains("思考了") && frame_contains("片刻") && frame_contains("收到") &&
+        !frame_contains("思考中") && !frame_contains("生成中") &&
+        action(kwrok::ChatOp.ToggleDetail,42)==0 && action(kwrok::ChatOp.CopyMessage,42)==0,
+        "measured reasoning without a summary must remain a status");
+    var status=kgpui::Rect {..};
+    var reply=kgpui::Rect {..};
+    for i in elements.records.len {
+        let role=elements.records[i].element.semantic_role;
+        if role==kgpui::Role.Status { status=tree.nodes[i].bounds; }
+        if role==kgpui::Role.Paragraph { reply=tree.nodes[i].bounds; }
+    }
+    check(status.h==20 && reply.h==24 && abs(status.x-reply.x)<0.5 &&
+        abs(reply.y+reply.h/2-status.y-status.h/2-38)<0.5,"reasoning and reply line alignment");
+    app.streams[0].reasoning_ms= -1;
+    mount(app,800,640);
+    check(frame_contains("收到") && !frame_contains("思考过程") && !frame_contains("思考了"),
+        "empty reasoning event left a title with no duration or content");
+    kwrok::stream_append(app.streams[0].thinking,"public summary");
+    mount(app,800,640);
+    check(frame_contains("思考过程") && !frame_contains("public summary") &&
+        action(kwrok::ChatOp.ToggleDetail,42)>0,"public summary did not start collapsed");
+    press(app,kwrok::ChatOp.ToggleDetail,42);
+    mount(app,800,640);
+    check(frame_contains("public summary") && copy_to_memory(app,click(kwrok::ChatOp.CopyMessage,42)) &&
+        copied=="public summary","expanded public summary was not readable and copyable");
+    kwrok::stream_bytes.free_slice(app.streams[0].thinking.data);
+    kwrok::stream_bytes.free_slice(app.streams[0].answer.data);
+    let _=app.streams.pop();
+    app.messages.clear();
+    app.window_focused=focused;
 }
 
 fn exercise_reasoning_clock(app:kwrok::AppState&) {
@@ -356,6 +583,21 @@ fn exercise_stream(app:kwrok::AppState&) {
     app.streams.push(job);
     let bytes=app.arena_bytes.len;
     mount(app,320,5600);
+    let live_copy=action(kwrok::ChatOp.CopyMessage,9000034);
+    let button=tree.ids.get(kwrok::CHAT_CONTROL+live_copy);
+    guard button else { abort("live copy missing"); }
+    let idle=tree.nodes[button].bounds;
+    check(elements.records[button].element.alpha==0 && idle.w==24 && !frame_contains("Generating") &&
+        kwrok::str_contains_ci(ax.bytes,"Copy message"),"streaming controls must stay accessible while hidden");
+    kwrok::live_host.state.focus=kwrok::CHAT_CONTROL+live_copy;
+    mount(app,320,5600);
+    let focused=tree.ids.get(kwrok::CHAT_CONTROL+live_copy);
+    guard focused else { abort("focused live copy missing"); }
+    check(elements.records[focused].element.alpha==1 && tree.nodes[focused].bounds==idle &&
+        frame_contains("Generating"),"keyboard focus did not reveal the live toolbar in place");
+    kwrok::live_host.state.focus=0;
+    kwrok::live_host.state.hover=kwrok::CHAT_REPLY_NODE+live_copy;
+    mount(app,320,5600);
     let nodes=elements.records.len;
     check(frame_contains("**open") && frame_contains("`tick") && !frame_contains("汉") &&
         action(kwrok::ChatOp.AskRollback,21)==0 && frame_contains("Generating"),"incomplete Markdown or scalar");
@@ -375,6 +617,7 @@ fn exercise_stream(app:kwrok::AppState&) {
     check(copy_to_memory(app,msg) && copied==app.streams[0].answer.data[..app.streams[0].answer.len],"live answer copy");
     check(copy_to_memory(app,click(kwrok::ChatOp.CopyCode,9000034)) && kwrok::str_contains_ci(copied,"n95") &&
         !kwrok::str_contains_ci(copied,"```") && !kwrok::str_contains_ci(copied,"final-text"),"live code copy");
+    kwrok::live_host.state.hover=0;
     let last=app.messages.len-1;
     app.messages[last].body=app.put_txt(app.streams[0].answer.data[..app.streams[0].answer.len]);
     app.messages[last].timestamp=app.put_txt("stopped");
@@ -499,6 +742,7 @@ fn main() {
     kwrok::init_editors();
     kwrok::load_system_fonts(kwrok::live_book);
     kwrok::live_font_scale=2;
+    exercise_canvas();
     var app=kwrok::AppState {..};
     app.reduced_motion=true;
     app.active_worktree_id=1;
@@ -507,7 +751,9 @@ fn main() {
     app.sessions.push(kwrok::SessionInfo {id:11,worktree_id:1,kar_chat_id:app.put_txt(cid),kar_turns:1,..});
     app.sessions.push(kwrok::SessionInfo {id:12,worktree_id:1,..});
     let _=kwrok::ensure_pane_tab(app,0,kwrok::PaneKind.Chat,"Conversation",kwrok::ProviderKind.OpenAI,11,-1);
+    exercise_web_note(app);
     exercise_prompt_hover(app);
+    exercise_pending(app);
     exercise_reasoning_clock(app);
     app.messages.push(kwrok::ChatMsg {id:21,session_id:11,kar_turn:1,kind:kwrok::MsgKind.UserPrompt,body:app.put_txt(prompt),expanded:true,..});
     app.messages.push(kwrok::ChatMsg {id:22,session_id:11,kar_turn:1,kind:kwrok::MsgKind.AssistantText,body:app.put_txt(answer),..});

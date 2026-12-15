@@ -5,7 +5,7 @@ import std;
 
 // Checkout and provider execution have separate lifetimes. Never fall back
 // to a shared cwd when a requested worktree cannot be created.
-enum CheckoutPhase { Queued, Creating, Cancelled, Failed, Started, Recovered }
+enum CheckoutPhase { Queued, Creating, SettingUp, Cancelled, Failed, Started, Recovered }
 struct Checkout {
     id:i64, group:i64, parent:i64, source:i64, project:i64,
     base:Span, branch:Span, path:Span, prompt:Span,
@@ -13,6 +13,7 @@ struct Checkout {
     phase:CheckoutPhase=CheckoutPhase.Queued,
     target:i64= -1, pid:i64= -1, started:i64=0,
     out_done:bool=false,err_done:bool=false,cancel:bool=false,reason:Span,
+    setup:Span,setup_at:i64=0,setup_step:i64=0,
 }
 
 let ACT_ISOLATE_TASKS:i64=4500;
@@ -42,7 +43,7 @@ fn prepare_task_scope(app:AppState&,p:TaskPreview&) {
 }
 
 fn checkout_pending(job:Checkout) -> bool {
-    job.phase==CheckoutPhase.Queued || job.phase==CheckoutPhase.Creating
+    job.phase==CheckoutPhase.Queued || job.phase==CheckoutPhase.Creating || job.phase==CheckoutPhase.SettingUp
 }
 fn checkout_count(app:AppState&) -> i64 {
     var count=0;
@@ -91,7 +92,13 @@ fn checkout_current(app:AppState&,job:Checkout) -> bool {
         backend_is_ready(app,job.backend) && chat_backend(app,s.id)==job.backend &&
         menu_model(app,s.id,job.backend)==app.txt(job.model) && task_endpoint(app,job.backend)==app.txt(job.endpoint)
 }
+fn checkout_clear_setup(app:AppState&,i:i64) {
+    let script=app.checkouts[i].setup;
+    for n in script.len { app.arena_bytes[script.start+n]=0; }
+    app.checkouts[i].setup=Span {0,0};
+}
 fn checkout_failed(app:AppState&,i:i64,why:const u8[:]) {
+    checkout_clear_setup(app,i);
     app.checkouts[i].phase=CheckoutPhase.Failed;
     app.checkouts[i].reason=app.put_txt(why);
 }
@@ -141,11 +148,55 @@ fn finish_checkout(app:AppState&,i:i64,now:i64) {
     // Copying files and running setup commands are part of starting the
     // task. A cancelled or stale checkout keeps only what Git created.
     let pi=find_project_idx(app,job.project);
-    if pi>=0 {
-        var setup_log: u8[>..] = [];
-        let _ = worktree_run_setup_hooks(app.txt(app.projects[pi].path), dir, setup_log);
+    var setup_log:u8[>..]=[];
+    var commands:u8[>..]=[];
+    if pi<0 || !worktree_prepare_hooks(app.txt(app.projects[pi].path),dir,setup_log,commands,true) {
+        checkout_failed(app,i,tr(zh,"工作树初始化失败，任务未发送","Worktree setup failed. Task not sent."));
+        return;
     }
-    let p=TaskPreview {owner:job.parent,worktree:id,backend:job.backend,model:job.model,endpoint:job.endpoint,permission:job.permission,..};
+    app.checkouts[i].setup=app.put_txt(commands);
+    checkout_next_setup(app,i,now);
+}
+
+fn checkout_next_setup(app:AppState&,i:i64,now:i64) {
+    let job=app.checkouts[i];
+    let zh=app.zh_locale;
+    let wi=find_worktree_idx(app,job.target);
+    if wi<0 || app.worktrees[wi].project_id!=job.project || !checkout_current(app,job) {
+        checkout_failed(app,i,tr(zh,"任务配置已变更，未发送","Task settings changed. Not sent."));
+        return;
+    }
+    let dir=str(app.txt(app.worktrees[wi].path));
+    var actual:u8[>..]=[];
+    if stat_kind(dir,false)!=2 || !realpath(app.txt(job.path),actual) || dir!=actual {
+        checkout_failed(app,i,tr(zh,"工作树路径已变更，未发送","Worktree path changed. Task not sent."));
+        return;
+    }
+    if job.setup_at<job.setup.len {
+        let commands=app.txt(job.setup);
+        var end=job.setup_at;
+        while end<commands.len && commands[end]!=0 { end++; }
+        var argv:u8[>..]=[];
+        argv_push(argv,"/bin/sh");
+        argv_push(argv,"-c");
+        argv_push(argv,commands[job.setup_at..end]);
+        argv_finish(argv);
+        let pid=proc_spawn_ex(argv,dir,"",true,"",true,true);
+        if pid<0 {
+            checkout_failed(app,i,tr(zh,"无法启动初始化命令，任务未发送","Cannot start setup command. Task not sent."));
+            return;
+        }
+        app.checkouts[i].phase=CheckoutPhase.SettingUp;
+        app.checkouts[i].setup_at=end+1;
+        app.checkouts[i].setup_step++;
+        app.checkouts[i].pid=pid;
+        app.checkouts[i].started=now;
+        app.checkouts[i].out_done=false;
+        app.checkouts[i].err_done=false;
+        return;
+    }
+    checkout_clear_setup(app,i);
+    let p=TaskPreview {owner:job.parent,worktree:job.target,backend:job.backend,model:job.model,endpoint:job.endpoint,permission:job.permission,..};
     let prompt=str(app.txt(job.prompt));
     if !launch_task(app,p,job.group,prompt,dir,now) {
         checkout_failed(app,i,tr(zh,"工作树已保留，任务未启动","Checkout kept. Task not started."));
@@ -153,9 +204,56 @@ fn finish_checkout(app:AppState&,i:i64,now:i64) {
     }
     app.checkouts[i].phase=CheckoutPhase.Started;
 }
+
+// A hook can close both streams before exiting. Only a process-exit event
+// permits a blocking reap. Discard output so logs or tokens never enter chat.
+fn poll_checkout_setup(app:AppState&,i:i64,now:i64) -> bool {
+    let job=app.checkouts[i];
+    let pid=job.pid;
+    let timeout=now-job.started>=30000;
+    if job.cancel || timeout { let _=proc_kill(pid,9); }
+    var discard:u8[>..]=[];
+    for _ in 0..4 {
+        let flags=proc_poll(pid,0);
+        if flags<0 {
+            let _=proc_kill(pid,9);
+            proc_close(pid);
+            app.checkouts[i].pid= -1;
+            checkout_failed(app,i,tr(app.zh_locale,"初始化进程异常，任务未发送","Setup process failed. Task not sent."));
+            return true;
+        }
+        if (flags&4)!=0 {
+            let code=proc_wait(pid);
+            proc_close(pid);
+            app.checkouts[i].pid= -1;
+            if job.cancel {
+                checkout_clear_setup(app,i);
+                app.checkouts[i].phase=CheckoutPhase.Cancelled;
+            } else if timeout {
+                checkout_failed(app,i,tr(app.zh_locale,"初始化超时，任务未发送","Setup timed out. Task not sent."));
+            } else if code!=0 {
+                let why=if app.zh_locale { str("第 ",job.setup_step," 条初始化命令失败（",code,"），任务未发送") }
+                    else { str("Setup command ",job.setup_step," failed (exit ",code,"). Task not sent.") };
+                checkout_failed(app,i,why);
+            } else { checkout_next_setup(app,i,now); }
+            return true;
+        }
+        if flags==0 { break; }
+        if !app.checkouts[i].out_done && (flags&1)!=0 {
+            app.checkouts[i].out_done=proc_read_out(pid,discard,65536)<=0;
+            discard.clear();
+        }
+        if !app.checkouts[i].err_done && (flags&2)!=0 {
+            app.checkouts[i].err_done=proc_read_err(pid,discard,65536)<=0;
+            discard.clear();
+        }
+    }
+    false
+}
 fn poll_checkout(app:AppState&,i:i64,now:i64) -> bool {
     let pid=app.checkouts[i].pid;
     if pid<0 { return false; }
+    if app.checkouts[i].phase==CheckoutPhase.SettingUp { return poll_checkout_setup(app,i,now); }
     let timeout=now-app.checkouts[i].started>120000;
     if timeout { let _=proc_kill(pid,15); }
     for _ in 0..4 {
@@ -186,13 +284,14 @@ fn poll_checkout(app:AppState&,i:i64,now:i64) -> bool {
     true
 }
 
-// Serialize Git writers. Each completed checkout starts its own independent
-// Kar stream immediately; model execution does not occupy this queue.
+// Serialize Git writers and setup, including transitions between commands.
+// Model execution does not occupy this queue.
 fn poll_checkouts(app:AppState&,now:i64) -> bool {
     var changed=false;
     for i in app.checkouts.len {
         if app.checkouts[i].pid<0 { continue; }
         if !poll_checkout(app,i,now) { return false; }
+        if app.checkouts[i].pid>=0 { return true; }
         changed=true;
     }
     for i in app.checkouts.len {
@@ -203,12 +302,14 @@ fn poll_checkouts(app:AppState&,now:i64) -> bool {
     changed
 }
 fn stop_checkouts(app:AppState&) {
-    for j in app.checkouts {
+    for i in app.checkouts.len {
+        let j=app.checkouts[i];
         if j.pid>=0 {
-            let _=proc_kill(j.pid,15);
+            let _=proc_kill(j.pid,if j.phase==CheckoutPhase.SettingUp { 9 } else { 15 });
             let _=proc_wait(j.pid);
             proc_close(j.pid);
         }
+        checkout_clear_setup(app,i);
     }
     app.checkouts.clear();
 }

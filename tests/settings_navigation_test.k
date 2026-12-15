@@ -86,7 +86,16 @@ fn search(app:kwrok::AppState&,q:const u8[:],expected:i64) {
     check(actual==expected,str("wrong best result for ",q," expected ",expected," got ",actual));
     if app.picker==kwrok::Picker.Settings {
         for r in app.pick_rows {
-            check(kwrok::settings_valid_target(app,r.action),"settings result would mutate state or open a hidden control");
+            // Documentation opens the bundled README. It is the only
+            // explicit link in Settings search, never a mutable preference.
+            if r.action==kwrok::SET_GUIDE {
+                check(expected==kwrok::SET_GUIDE && r.icon==kwrok::ICON_BOOK &&
+                    kwrok::picker_text(app,r.label)==kwrok::tr(app.zh_locale,"文档","Documentation") &&
+                    kwrok::picker_text(app,r.detail)==kwrok::settings_group(app.zh_locale,2),
+                    "unexpected documentation result");
+            } else {
+                check(kwrok::settings_valid_target(app,r.action),"settings result would mutate state or open a hidden control");
+            }
         }
     }
 }
@@ -121,15 +130,30 @@ fn layout_sweep(app:kwrok::AppState&) {
                 check(back.bounds.x>=76 && node("Settings: Agents").id==0,"compact title bar");
                 click(app,"Settings categories");
                 check(target(app,"Settings: Appearance").aria.selected==1,"compact selected section");
-                for page in kwrok::settings_pages { let _=target(app,page.ax); }
+                for page in kwrok::settings_pages {
+                    if kwrok::settings_parent(page.id)==page.id { let _=target(app,page.ax); }
+                }
+                let _=target(app,"Settings: Documentation");
                 click(app,"Settings: Appearance");
             } else {
                 let nav=target(app,"Settings: Appearance");
                 check(nav.aria.selected==1 && nav.bounds.h==32 && nav.bounds.w>=200,"sidebar selection and density");
-                for page in kwrok::settings_pages { let _=target(app,page.ax); }
+                for page in kwrok::settings_pages {
+                    if kwrok::settings_parent(page.id)==page.id { let _=target(app,page.ax); }
+                }
+                let _=target(app,"Settings: Documentation");
             }
             if width==1280 {
                 check(panel.w==1200 && panel.h==800 && search.bounds.w==216,"settings dimensions");
+                let ids=[kwrok::SET_GENERAL,kwrok::SET_APPEARANCE,kwrok::SET_CHAT,kwrok::SET_CONVERSATIONS,
+                    kwrok::SET_MODELS,kwrok::SET_REMOTE,kwrok::SET_SOURCE,kwrok::SET_INTELLIGENCE,
+                    kwrok::SET_USAGE,kwrok::SET_BETA,kwrok::SET_GUIDE];
+                let offsets=[50,83,127,160,193,226,259,292,336,369,402];
+                for i in ids.len {
+                    let r=kwrok::element_rect(tree,ids[i]);
+                    check(r.x==search.bounds.x-4 && r.y==search.bounds.y+offsets[i] && r.w==224 && r.h==32,
+                        str("settings rail row ",i," ",r.x,",",r.y," at ",search.bounds.x,",",search.bounds.y));
+                }
                 check(back.bounds.w==28 && back.bounds.h==28 && back.bounds.x>panel.x+1150,"close button position");
             }
         }
@@ -137,6 +161,16 @@ fn layout_sweep(app:kwrok::AppState&) {
     click(app,"Settings: General");
     let account=kwrok::element_rect(tree,kwrok::SET_GENERAL+1);
     check(account.w==678 && account.h==52,"account card geometry");
+    click(app,"View keyboard shortcuts");
+    check(kwrok::settings_current_page(app).id==kwrok::SET_KEYS,"keyboard link");
+    click(app,"Settings: Plans & Usage");
+    let _=target(app,"Usage model settings");
+    click(app,"Settings: Beta");
+    let _=target(app,"Beta CLI settings");
+    click(app,"Beta remote settings");
+    check(kwrok::settings_current_page(app).id==kwrok::SET_REMOTE,"remote link");
+    check(kwrok::settings_document_path("/Apps/Kwork.app/Contents/MacOS/Kwrok",true)=="/Apps/Kwork.app/Contents/Resources/README.zh.md" &&
+          kwrok::settings_document_path("/tmp/work/kwrok",false).len==0,"documentation destination");
     click(app,"Settings: Remote Control");
     let _=target(app,"Toggle Mobile Companion");
     click(app,"Settings: Chat");
@@ -182,6 +216,8 @@ fn settings_search(app:kwrok::AppState&) {
     mount(app);
     check(kwrok::picker_start(app)+kwrok::picker_capacity(app)==app.pick_rows.len,"momentum missed settings bottom");
     kwrok::out_line("PASS settings trackpad fractional movement and bottom clamp");
+    search(app,"文档",kwrok::SET_GUIDE);
+    search(app,"documentation",kwrok::SET_GUIDE);
     search(app,"no-such-setting-000",-1);
     check(!kwrok::ui_action(app,kwrok::ACT_PICK_ROW,now),"empty results executed");
     search(app,"GitHub",kwrok::SET_GENERAL+1);
@@ -253,7 +289,7 @@ fn models_and_projects(app:kwrok::AppState&,repo:const u8[:]) {
     app.viewport_w=1280;
     app.viewport_h=940;
     app.zh_locale=false;
-    for b in 0..8 {
+    for b in 0..kwrok::BACKEND_COUNT {
         app.runtimes.push(kwrok::DetectedRuntime {backend_id:b,name:app.put_txt(kwrok::backend_name(b)),..});
     }
     mount(app);
@@ -266,13 +302,13 @@ fn models_and_projects(app:kwrok::AppState&,repo:const u8[:]) {
     var rows=0;
     for rec in els.records {
         let item=rec.element;
-        if item.id<kwrok::SET_MODELS+10 || item.id>=kwrok::SET_MODELS+18 { continue; }
+        if item.id<kwrok::SET_MODELS+10 || item.id>=kwrok::SET_MODELS+10+kwrok::BACKEND_COUNT { continue; }
         let bounds=kwrok::element_rect(tree,item.id);
         check(item.has_hover && item.corners.top_left>=12 && item.corners.bottom_right>=12 &&
             bounds.x>=providers.x+4 && bounds.x+bounds.w<=providers.x+providers.w-4,"provider highlight overflow");
         rows++;
     }
-    check(rows==8 && !kwrok::ui_action(app,kwrok::CLI_LOGIN+7,now),"missing provider rows or missing binary accepted");
+    check(rows==kwrok::BACKEND_COUNT && !kwrok::ui_action(app,kwrok::CLI_LOGIN+7,now),"missing provider rows or missing binary accepted");
     click(app,"Search Settings");
     search(app,"api key",kwrok::SET_MODELS+1);
     choose_first(app);
@@ -287,6 +323,7 @@ fn models_and_projects(app:kwrok::AppState&,repo:const u8[:]) {
     check(app.provider_cfg.active_backend==0 && kwrok::ed_api_key.text=="never-index-this-fixture","search selected a provider or erased edits");
     click(app,"Select Provider: Anthropic");
     check(kwrok::ed_api_key.text=="never-index-this-fixture","active provider click erased draft");
+    click(app,"Settings: General");
     click(app,"Settings: Editor & Terminal");
     check(app.active_editor_id==kwrok::ED_NONE && target(app,"Open Terminal").id>0,"hidden editor retained focus");
     click(app,"Settings: AI Providers");
@@ -297,6 +334,12 @@ fn models_and_projects(app:kwrok::AppState&,repo:const u8[:]) {
     click(app,"Discard changes");
     check(kwrok::ed_api_key.text.len==0 && !node("Test Live Stream").enabled,"test enabled without configuration");
     let original=app.active_worktree_id;
+    click(app,"Settings: Code Intelligence");
+    click(app,"Refresh file index");
+    check(app.index_owner==original && app.index_dirs.len>0,"rebuild local worktree index");
+    while kwrok::index_step(app) {}
+    mount(app);
+    check(app.index_next==app.index_dirs.len && app.index_owner==original,"index did not complete");
     click(app,"Settings Project: Other");
     check(app.active_worktree_id==original && node(str("Open worktree: ",repo)).id==0,"project row opened global board");
     key(app,"K",true);

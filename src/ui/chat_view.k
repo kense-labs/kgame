@@ -1,10 +1,85 @@
 namespace kwrok;
 import kgpui;
 import std;
+import math;
 import src.ui.chat_actions;
 import src.ui.chat_text;
 import src.ui.chat_content;
 import src.ui.chat_markdown;
+
+// A browser note is presentation metadata on the sent crop. Keep the
+// original message for context, copy, retry and rollback. Plain text on
+// either side of each generated block still uses the ordinary chat layout.
+struct ChatNoteLine {
+    first:i64, end:i64, tag:Span, text:Span, tag_width:f32,
+}
+fn chat_prompt_layout(app:AppState&,o:ChatOwner,body:const u8[:],width:f32,
+                      notes:ChatNoteLine[>..<]&) -> i64,f32 {
+    let style=ChatStyle {size:15,flow:ChatFlow.Literal,..};
+    var cursor=0;
+    var rows=0;
+    var widest:f32=0;
+    for f in app.attachments {
+        if f.message!=o.message || f.sid!=o.session || f.worktree!=o.tree || !f.image ||
+           f.note_start<cursor || f.note_size<=0 || f.note_start+f.note_size>body.len || f.note_text.len==0 { continue; }
+        let prior=trim_slice(body[cursor..f.note_start]);
+        if prior.len>0 {
+            let n,w=chat_literal_lines(o.group,prior,width,style);
+            rows+=n;
+            widest=max(widest,w);
+        }
+        let tag=app.txt(f.note_tag);
+        let text=app.txt(f.note_text);
+        let first=chat_layouts[o.group].count;
+        var tag_width:f32=0;
+        if tag.len>0 {
+            let name=chat_layout_line(o.group,tag,512,style);
+            tag_width=min(ceil(name.width),max(0.0,(width-20)*0.45));
+        }
+        let caption=if tag.len>0 { str(": ",text) } else { str(text) };
+        let n,w=chat_literal_lines(o.group,caption,max(8.0,width-20-tag_width),style);
+        rows+=n;
+        widest=max(widest,w+20+tag_width);
+        notes.push(ChatNoteLine {first,chat_layouts[o.group].count,f.note_tag,f.note_text,tag_width});
+        cursor=f.note_start+f.note_size;
+    }
+    if notes.len==0 {
+        let n,w=chat_literal_lines(o.group,body,width,style);
+        return n,w;
+    }
+    let tail=trim_slice(body[cursor..]);
+    if tail.len>0 {
+        let n,w=chat_literal_lines(o.group,tail,width,style);
+        rows+=n;
+        widest=max(widest,w);
+    }
+    return rows,widest;
+}
+fn chat_note_row(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner,n:ChatNoteLine,left:i64) -> i64 {
+    let tag=app.txt(n.tag);
+    let ink=if th.dark { c_rgb(0x71aeff) } else { th.codex_accent };
+    let label=str("Web annotation: ",tag,if tag.len>0 { ": " } else { "" },app.txt(n.text));
+    let first=n.first+(if tag.len>0 { 1 } else { 0 });
+    var used=0;
+    let _=ui.container(parent,kgpui::div(uid()).flex_row().items_start().w_full().min_w(0).flex_shrink_0()
+        .accessible(kgpui::Role.Group),label) { u,row =>
+        let _=u.container(row,kgpui::div(uid()).flex_row().items_center().w(20).h(24).flex_shrink_0()) { v,slot =>
+            let _=el_icon(v,slot,ICON_WEB_ANNOTATE,16,ink);
+        };
+        if n.tag_width>0 {
+            let _=u.child(row,kgpui::div(uid()).w(n.tag_width).h(24).flex_shrink_0().text_color(ink).font_weight(418)
+                .text_size(15).line_height(24).whitespace_nowrap().truncate(),tag);
+        }
+        let _=u.container(row,kgpui::div(uid()).flex_col().flex_1().min_w(0)) { v,column =>
+            for i in first..n.end {
+                if used>=left { break; }
+                chat_show_line(v,column,th,o,i,0,24,th.ink_primary,kgpui::Role.Paragraph,0,left-used);
+                used+=chat_layouts[o.group].lines[i].rows;
+            }
+        };
+    };
+    used
+}
 
 fn scroll_handle_for_group(app: AppState&, group: i64) -> kgpui::ScrollHandle {
     if group == 0 { return app.chat0_scroll; }
@@ -25,6 +100,9 @@ let PERMISSION_POPOVER: i64 = 9460;
 let MODEL_POPOVER: i64 = 9461;
 
 let CHAT_SHORTCUTS:i64=73000600;
+let CHAT_SHORTCUT_GROUP:i64=73000607;
+let CHAT_SHORTCUT_TOGGLE:i64=73000608;
+let ACT_CHAT_SHORTCUTS_TOGGLE:i64=73000609;
 
 let CHAT_REVIEW_CARD:i64=73000610;
 let CHAT_REVIEW_HEADER:i64=73000611;
@@ -51,9 +129,9 @@ fn chat_changes(app:AppState&) -> ChatChanges {
     changes
 }
 
-fn chat_change_counts(ui:kgpui::Elements&,parent:i64,th:Theme,added:i64,removed:i64) {
-    if added>0 { let _=el_nowrap(ui,parent,str("+",added),14,if th.dark { c_rgb(0x55c991) } else { th.git_added },418); }
-    if removed>0 { let _=el_nowrap(ui,parent,str("-",removed),14,if th.dark { c_rgb(0xff6868) } else { th.git_deleted },418); }
+fn chat_change_counts(ui:kgpui::Elements&,parent:i64,th:Theme,added:i64,removed:i64,rail:bool=false) {
+    if added>0 { let _=el_nowrap(ui,parent,str("+",added),14,if !th.dark { th.git_added } else if rail { c_rgb(0x42cb7e) } else { c_rgb(0x55c991) },418); }
+    if removed>0 { let _=el_nowrap(ui,parent,str("-",removed),14,if !th.dark { th.git_deleted } else if rail { c_rgb(0xff6161) } else { c_rgb(0xff6868) },418); }
 }
 
 fn chat_review_card(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,owner:ChatOwner,changes:ChatChanges,width:f32,short:bool) {
@@ -96,14 +174,15 @@ fn chat_review_card(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,owner:
 
 // Keep the feed anchored while the full Apps panel replaces the shortcuts.
 // The extra column only consumes space outside the 764pt reading width.
-fn build_chat_surface(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,eff:EffectiveLayout,group:i64,sid:i64,width:f32) {
+fn build_chat_surface(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,eff:EffectiveLayout,group:i64,sid:i64,width:f32,home:bool) {
     let wi=find_worktree_idx(app,app.active_worktree_id);
-    let eligible=eff.groups==1 && wi>=0 && !is_home_empty(app,sid) && !task_review_open(app,sid) && app.viewport_h>=440;
-    let changes=if app.focused_group==group && !is_home_empty(app,sid) { chat_changes(app) } else { ChatChanges {..} };
+    let eligible=eff.groups==1 && wi>=0 && !home && !task_review_open(app,sid) && app.viewport_h>=440;
+    let changes=if app.focused_group==group && !home { chat_changes(app) } else { ChatChanges {..} };
     let phase=if app.motion.dock_session==sid && !app.reduced_motion { app.motion.cur_dock } else { 0.0 };
     let room=width+eff.right_w;
     let space=if eligible && room>=1024.0 { clamp(room-836.0,188.0,260.0) } else { 0.0 };
-    let rail=max(0.0,space*(1.0-phase)-eff.right_w);
+    let fold=if app.reduced_motion { if app.motion.shortcuts_collapsed { 1.0 } else { 0.0 } } else { app.motion.cur_shortcut_fold };
+    let rail=max(0.0,(space-max(0.0,space-40.0)*fold)*(1.0-phase)-eff.right_w);
     if rail<1 {
         build_chat_pane(ui,parent,app,th,group,sid,width,changes);
         return;
@@ -112,28 +191,55 @@ fn build_chat_surface(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,eff:
         let _=u.container(body,kgpui::div(uid()).flex_col().flex_1().min_w(0).h_full().overflow_hidden()) { v,center =>
             build_chat_pane(v,center,app,th,group,sid,width-rail,changes);
         };
-        let fade=clamp((rail-140.0)/60.0,0.0,1.0);
+        let faded=clamp((rail-140.0)/60.0,0.0,1.0);
+        let closed=app.motion.shortcuts_collapsed;
+        let alpha=if closed { clamp(rail/40.0,0.0,1.0) } else { faded };
         let _=u.container(body,kgpui::div(CHAT_SHORTCUTS).w(rail).flex_shrink_0().h_full().pl(4).pr(12).pt(4)
-            .flex_col().overflow_hidden().opacity(fade)) { v,col =>
-            if fade<=0 || app.apps_panel_open { return; }
-            let zh=app.zh_locale;
-            let label=str(tr(zh,"工作位置：","Working in: "),app.txt(app.worktrees[wi].name));
-            let _=v.child(col,kgpui::div(uid()).w_full().h(24).pl(8).text_size(13).line_height(18)
-                .text_color(th.ink_muted).font_weight(418).text_left().truncate(),label);
-            let names=[tr(zh,"文件","Files"),tr(zh,"更改","Changes"),tr(zh,"终端","Terminal"),tr(zh,"浏览器","Browser"),tr(zh,"侧边对话","Side chat")];
-            let labels=["Open files","Open changes","Open terminal","Open browser","Open side chat"];
-            let icons=[ICON_FILE,ICON_DIFF,ICON_TERMINAL,ICON_BROWSER,ICON_MSG_SQUARE];
-            let actions=[ACT_APPS_SELECT_BASE+2,ACT_APPS_SELECT_BASE+1,ACT_APPS_SELECT_BASE+3,ACT_APPS_SELECT_BASE+4,ACT_SPLIT_RIGHT];
-            for i in names.len {
-                let _=v.container(col,kgpui::div(CHAT_SHORTCUTS+1+i).w_full().h(28).flex_row().items_center().px(8).gap(6)
-                    .rounded(7).hover(th.bg_hover).pressed(th.bg_active).focus_visible(th.focus_ring).on_click(actions[i]),labels[i]) { z,row =>
-                    let _=el_icon(z,row,icons[i],14,th.ink_muted);
-                    if i==1 && rail>=202 && changes.count>0 {
-                        let _=el_nowrap(z,row,names[i],14,th.ink_secondary,418);
-                        chat_change_counts(z,row,th,changes.added,changes.removed);
-                    } else { let _=el_label_grow(z,row,names[i],14,th.ink_secondary,418); }
+            .flex_col().overflow_hidden().opacity(alpha)) { v,col =>
+            if alpha<=0 || app.apps_panel_open { return; }
+            let _=v.container(col,kgpui::div(CHAT_SHORTCUT_GROUP).w_full().min_w(0).flex_col().track_pointer()
+                .accessible(kgpui::Role.Group),"Working location") { a,list =>
+                let zh=app.zh_locale;
+                let state=live_host.state;
+                let reveal=closed || (state.hover>CHAT_SHORTCUTS && state.hover<=CHAT_SHORTCUT_TOGGLE) ||
+                    state.focus==CHAT_SHORTCUT_TOGGLE || state.capture==CHAT_SHORTCUT_TOGGLE;
+                let _=a.container(list,kgpui::div(uid()).w_full().min_w(0).flex_row().justify_end().items_center().h(24)) { b,head =>
+                    if !closed {
+                        let wt=app.worktrees[wi];
+                        let pi=find_project_idx(app,wt.project_id);
+                        let location_name=if wt.is_primary && pi>=0 && app.projects[pi].name.len>0 { app.projects[pi].name } else { wt.name };
+                        let title=str(tr(zh,"工作位置：","Working in: "),app.txt(location_name));
+                        let _=b.child(head,kgpui::div(uid()).flex_1().min_w(0).pl(8).text_size(13).line_height(18)
+                            .text_color(if th.dark { c_rgb(0x9f9f9f) } else { th.ink_muted }).font_weight(418).text_left().truncate(),title);
+                    }
+                    let _=b.container(head,kgpui::div(CHAT_SHORTCUT_TOGGLE).w(24).h(24).flex_shrink_0().items_center().justify_center()
+                        .rounded(6).opacity(if reveal { 1.0 } else { 0.0 }).hover(th.bg_hover).pressed(th.bg_active).focus_visible(th.focus_ring)
+                        .aria_expanded(!closed).on_click(ACT_CHAT_SHORTCUTS_TOGGLE),
+                        if closed { tr(zh,"展开","Expand") } else { tr(zh,"收起","Collapse") }) { c,toggle =>
+                        let _=el_icon(c,toggle,if closed { ICON_RAIL_EXPAND } else { ICON_RAIL_COLLAPSE },14,if th.dark { c_rgb(0x898989) } else { th.ink_muted });
+                    };
                 };
-            }
+                if closed { return; }
+                let names=[tr(zh,"文件","Files"),tr(zh,"更改","Changes"),tr(zh,"终端","Terminal"),tr(zh,"浏览器","Browser"),tr(zh,"画布","Canvas"),tr(zh,"侧边对话","Side chat")];
+                let labels=["Open files","Open changes","Open terminal","Open browser","Open canvas","Open side chat"];
+                let icons=[ICON_FILE,ICON_RAIL_CHANGES,ICON_WEB_CONSOLE,ICON_BROWSER,ICON_CANVAS,ICON_SIDE_CHAT];
+                let actions=[ACT_APPS_SELECT_BASE+2,ACT_APPS_SELECT_BASE+1,ACT_APPS_SELECT_BASE+3,ACT_APPS_SELECT_BASE+4,ACT_APPS_SELECT_BASE+6,ACT_SPLIT_RIGHT];
+                for i in names.len {
+                    let _=a.container(list,kgpui::div(CHAT_SHORTCUTS+1+i).w_full().min_w(0).h(28).flex_row().items_center().pl(8).pr(8).gap(5)
+                        .rounded(7).overflow_hidden().hover(th.bg_hover).pressed(th.bg_active).focus_visible(th.focus_ring).on_click(actions[i]),labels[i]) { z,row =>
+                        let _=z.container(row,kgpui::div(uid()).w(16).h(16).flex_shrink_0().items_center().justify_center()) { b,slot =>
+                            let _=el_icon(b,slot,icons[i],if i==2 { 16 } else { 14 },if th.dark { c_rgb(0xa9a9a9) } else { th.ink_muted });
+                        };
+                        let changes_row=i==1 && rail>=202 && changes.count>0;
+                        var text=kgpui::div(uid()).text_size(14).line_height(20).font_weight(500).text_left()
+                            .text_color(if th.dark { c_rgb(0xbababa) } else { th.ink_secondary }).whitespace_nowrap();
+                        if changes_row && zh { text=text.w(29).flex_shrink_0(); }
+                        else if !changes_row { text=text.flex_1().min_w(0).truncate(); }
+                        let _=z.child(row,text,names[i]);
+                        if changes_row { chat_change_counts(z,row,th,changes.added,changes.removed,true); }
+                    };
+                }
+            };
         };
     };
 }
@@ -469,7 +575,7 @@ fn task_review_panel(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width
                     let _=el_label_grow(z,title,heading,15,th.ink_primary,500);
                     if !compact { let _=el_nowrap(z,title,permission,13,th.ink_muted); }
                 };
-                var detail=str(backend_name(p.backend)," · ",model_display_name(app.txt(p.model))," · ",path_basename(active_worktree_dir(app)));
+                var detail=str(backend_name(p.backend)," · ",model_label(app,p.backend,app.txt(p.model))," · ",path_basename(active_worktree_dir(app)));
                 if compact { detail.append(" · "); detail.append(permission); }
                 let _=el_text(w,head,detail,13,th.ink_muted,418,false);
             };
@@ -497,7 +603,7 @@ fn task_review_panel(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width
                 for i in p.count {
                     let _=w.container(list,kgpui::div(uid()).flex_row().items_start().w_full().min_w(0).gap(8).flex_shrink_0()) { z,row =>
                         let _=z.child(row,kgpui::div(uid()).w(16).flex_shrink_0().text_size(14).line_height(22).text_color(th.ink_muted),str(i+1,"."));
-                        let _=z.child(row,kgpui::div(uid()).flex_1().min_w(0).whitespace_normal().text_size(15).line_height(22)
+                        let _=z.child(row,kgpui::div(uid()).flex_1().min_w(0).text_left().whitespace_normal().text_size(15).line_height(22)
                             .text_color(th.ink_primary).font_weight(418),task_line(p,i));
                     };
                 }
@@ -550,13 +656,12 @@ fn task_group_rows(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,m:ChatM
         let _=u.container(box,kgpui::div(uid()).flex_row().items_center().w_full().min_w(0).px(8).gap(8).h(32).flex_shrink_0()) { v,header =>
             let _=el_icon(v,header,ICON_TASKS,16,th.ink_muted);
             let _=el_nowrap(v,header,app.txt(m.title),14,th.ink_primary,500);
-            let _=el_label_grow(v,header,model_display_name(app.txt(m.meta)),13,th.ink_muted);
+            let _=el_label_grow(v,header,model_label(app,provider_to_backend(m.provider),app.txt(m.meta)),13,th.ink_muted);
             let _=v.aria_description(header,app.txt(m.meta));
         };
         for entry in entries {
             if entry.session<0 {
-                let job=app.checkouts[entry.checkout];
-                if job.phase!=CheckoutPhase.Started { task_checkout_row(u,box,app,th,job); }
+                task_checkout_row(u,box,app,th,app.checkouts[entry.checkout]);
                 continue;
             }
             let s=app.sessions[entry.session];
@@ -579,7 +684,7 @@ fn task_group_rows(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,m:ChatM
                         else { let _=el_status_dot(z,mark,if waiting { AgentStatus.NeedsYou } else { s.task_status },th); }
                     };
                     let _=w.container(item,kgpui::div(uid()).flex_col().flex_1().min_w(0).gap(2)) { a,labels =>
-                        let _=a.child(labels,kgpui::div(uid()).w_full().text_size(14).line_height(20).font_weight(418).text_color(th.ink_primary).truncate(),app.txt(s.title));
+                        let _=a.child(labels,kgpui::div(uid()).w_full().text_left().text_size(14).line_height(20).font_weight(418).text_color(th.ink_primary).truncate(),app.txt(s.title));
                         if compact || branch.len>0 {
                             let _=a.container(labels,kgpui::div(uid()).flex_row().items_center().w_full().min_w(0).gap(6).h(18)) { z,meta =>
                                 if compact { let _=el_nowrap(z,meta,status,13,status_col); }
@@ -588,7 +693,12 @@ fn task_group_rows(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,m:ChatM
                         }
                     };
                     if !compact { let _=el_nowrap(w,item,status,13,status_col); }
-                    let _=el_icon(w,item,ICON_CHEVRON_RIGHT,12,th.ink_muted);
+                    // The chevron replaces the stop button without moving the status.
+                    if !busy {
+                        let _=w.container(item,kgpui::div(uid()).w(18).h(24).items_center().justify_center().flex_shrink_0()) { z,end =>
+                            let _=el_icon(z,end,ICON_CHEVRON_RIGHT,12,th.ink_muted);
+                        };
+                    }
                 };
                 if busy { let _=el_icon_btn(v,row,ICON_STOP,th,ACT_STOP_TASK_BASE+s.id,false,24,14,str("Stop task: ",app.txt(s.title))); }
             };
@@ -600,10 +710,14 @@ fn task_checkout_row(u:kgpui::Elements&,box:i64,app:AppState&,th:Theme,j:Checkou
     let zh=app.zh_locale;
     let pending=checkout_pending(j);
     let recovered=j.phase==CheckoutPhase.Recovered;
-    let status=if recovered { tr(zh,"已放回草稿","Restored to draft") }
+    // A started checkout reaches this row only after its child is gone.
+    let status=if j.phase==CheckoutPhase.Started { tr(zh,"已移除","Removed") }
+        else if recovered { tr(zh,"已放回草稿","Restored to draft") }
         else if j.phase==CheckoutPhase.Failed { app.txt(j.reason) }
         else if j.phase==CheckoutPhase.Cancelled && j.target>=0 { tr(zh,"已取消，独立目录已保留","Cancelled, checkout retained") }
         else if j.phase==CheckoutPhase.Cancelled { tr(zh,"已取消","Cancelled") }
+        else if j.phase==CheckoutPhase.SettingUp && j.cancel { tr(zh,"正在取消初始化…","Cancelling setup…") }
+        else if j.phase==CheckoutPhase.SettingUp { tr(zh,"正在初始化工作树…","Setting up worktree…") }
         else if j.cancel { tr(zh,"等待 Git 结束，不再发送","Finishing checkout without sending") }
         else if j.phase==CheckoutPhase.Queued { tr(zh,"等待创建工作树","Queued") }
         else { tr(zh,"正在创建独立工作树…","Creating a worktree…") };
@@ -613,14 +727,14 @@ fn task_checkout_row(u:kgpui::Elements&,box:i64,app:AppState&,th:Theme,j:Checkou
             else { let _=el_icon(z,mark,ICON_BRANCH,14,th.ink_muted); }
         };
         let _=v.container(row,kgpui::div(uid()).flex_col().flex_1().min_w(0).gap(2)) { w,col =>
-            let _=w.child(col,kgpui::div(uid()).w_full().text_size(14).line_height(20).font_weight(418).text_color(th.ink_primary).truncate(),app.txt(j.prompt));
-            let _=w.child(col,kgpui::div(uid()).w_full().min_w(0).text_size(13).line_height(18).whitespace_normal()
+            let _=w.child(col,kgpui::div(uid()).w_full().text_left().text_size(14).line_height(20).font_weight(418).text_color(th.ink_primary).truncate(),app.txt(j.prompt));
+            let _=w.child(col,kgpui::div(uid()).w_full().min_w(0).text_left().text_size(13).line_height(18).whitespace_normal()
                 .text_color(if j.phase==CheckoutPhase.Failed { th.danger } else { th.ink_muted }),status);
             let _=w.aria_description(col,status);
         };
         if pending && !j.cancel {
             let _=el_icon_btn(v,row,ICON_STOP,th,ACT_CANCEL_CHECKOUT+j.id,false,24,14,str("Cancel checkout: ",app.txt(j.prompt)));
-        } else if !pending && !recovered {
+        } else if j.phase==CheckoutPhase.Cancelled || j.phase==CheckoutPhase.Failed {
             let _=el_pill_btn(v,row,tr(zh,"放回草稿","Restore"),0,th,ACT_RECOVER_CHECKOUT+j.id,false,false,24,
                 str("Recover task: ",app.txt(j.prompt)));
         }

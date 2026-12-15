@@ -527,6 +527,9 @@ fn automation_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:],restart:
 // Keep this offline even when the developer machine has configured providers.
 // Review tasks and inspect the per-line preview, never start jobs from this test.
 fn multitask_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:]) {
+    // Focus the verified fixture window before rapid menu transitions on macOS.
+    let _=run([tool,"focus-window","--window-id",win,"--app","KworkReview","--headed"]);
+    sleep_ms(400);
     flow_step(tool,win,dir,100,"Multitask","Remove multitask mode");
     flow_step(tool,win,dir,101,"Chat Composer","Review tasks","读代码\n检查测试");
     flow_step(tool,win,dir,102,"Review tasks","Edit tasks");
@@ -765,7 +768,7 @@ fn composer_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:]) {
             raw.clear(); raw.append(apage);
         }
         if idx==254 {
-            fixture_control_click(tool,win,raw,"Settings: Voice",find_control(raw,"Settings: Voice",true));
+            fixture_control_click(tool,win,raw,"Chat voice settings",find_control(raw,"Chat voice settings",true));
             let vpage=visual_ready(tool,win,"Speech rate 0.75×",true);
             if !flow_value(vpage,"Speech rate 0.75×","1") || !flow_value(vpage,"Voice language Follow interface language","1") ||
                (find_control(vpage,"默认音色",false).len==0 && find_control(vpage,"Default voice",false).len==0) {
@@ -1100,7 +1103,7 @@ fn main() {
         "滑动","叠加","在编辑器中打开","File: app.k","Find in File",
         "File: dashboard.png","App Launcher","Launch Terminal","App Launcher","Launch Browser",
         "Enter Full Screen","Exit Full Screen","Hide Apps","New project","Project workspace",
-        "Close project dialog","Account Open Settings","Settings: Editor & Terminal","Settings: Voice","Settings: Appearance",
+        "Close project dialog","Account Open Settings","Settings: Editor & Terminal","Chat voice settings","Settings: Appearance",
         "Dark Theme","Back to App","Toggle Left Sidebar","Toggle Left Sidebar","Select Model",
         "Model search","Model search","Clear model search","Model search","Edit model: Codex CLI",
         "Model search","Apply model","Select Model","Model search","Model search",
@@ -1148,6 +1151,15 @@ fn main() {
                 if !flow_value(filtered,"Model search","codex") { abort("Model filter not applied"); }
                 raw.clear(); raw.append(filtered);
             }
+            // In a compact Apps pane the document and its list share a slot.
+            // Exercise the list toggles before selecting a sibling file.
+            if (i==24 || i==28 || i==30) && find_control(raw,step,true).len==0 {
+                let switcher=if i==24 { "Toggle Changes List" } else { "Toggle Files Tree" };
+                let current=visual_ready(tool,win,switcher,true);
+                let _=run([tool,"click",find_control(current,switcher,true)]);
+                let list=visual_ready(tool,win,step,true);
+                raw.clear(); raw.append(list);
+            }
             if i==40 {
                 if find_control(raw,"Empty workspace",true).len==0 || find_control(raw,"Add repository",true).len==0 {
                     abort("Missing workspace actions");
@@ -1159,6 +1171,11 @@ fn main() {
             if i==41 {
                 let _=run([tool,"click",find_control(raw,"Account Menu",true)]);
                 let panel=visual_ready(tool,win,"Account Open Settings",true);
+                raw.clear(); raw.append(panel);
+            }
+            if i==43 {
+                let _=run([tool,"click",find_control(raw,"Settings: Chat",true)]);
+                let panel=visual_ready(tool,win,"Chat voice settings",true);
                 raw.clear(); raw.append(panel);
             }
             if i==62 {
@@ -1202,6 +1219,12 @@ fn main() {
                         fixture_control_click(tool,win,primary,"Choose model",submenu);
                     }
                 } else { let _=run([tool,"click",ref]); }
+            }
+        }
+        if i==16 {
+            let changes=visual_ready(tool,win,"Toggle Changes List",true);
+            if find_control(changes,"Review All Changes",true).len==0 {
+                let _=run([tool,"click",find_control(changes,"Toggle Changes List",true)]);
             }
         }
         let key=str(dir,"/",i);

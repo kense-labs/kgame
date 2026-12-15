@@ -52,7 +52,7 @@ let ACT_PANE_MENTION: i64 = 1000+PANE_LIMIT*2;
 let ACT_PANE_HELP: i64 = 1000+PANE_LIMIT*3;
 let ACT_TOGGLE_MODEL_MENU: i64     = 225;
 let ACT_SET_PERM_BASE: i64         = 230; // + 0..2
-let ACT_SET_BACKEND_BASE: i64      = 160; // + 0..7 (isolated range, zero overlap with terminal actions!)
+let ACT_SET_BACKEND_BASE: i64      = 160; // + backend ID
 
 let ACT_RUN_TERM: i64              = 240;
 let ACT_CLEAR_TERM: i64            = 241;
@@ -388,6 +388,52 @@ fn fork_conversation(app:AppState&,sid:i64,turn:i64,message:i64,now:i64) -> bool
     true
 }
 
+let CANVAS_REMOVE:i64=5204;
+fn canvas_begin(app:AppState&,now:i64) -> bool {
+    let sid=model_owner(app);
+    let si=find_session_idx(app,sid);
+    if si<0 || sid!=app.composer_session || app.sessions[si].worktree_id!=app.active_worktree_id {
+        show_toast(app,tr(app.zh_locale,"请先打开对话","Open a chat first"),false,now);
+        return false;
+    }
+    if ed_composer.composing || ed_canvas.composing || talk_input_locked() { return false; }
+    if app.sessions[si].multitask {
+        show_toast(app,tr(app.zh_locale,"请先退出多任务模式","Exit multitask mode first"),false,now);
+        return false;
+    }
+    close_popovers(app);
+    app.apps_fullscreen=false;
+    app.sessions[si].canvas_pending=true;
+    app.pty_focused=false;
+    app.active_editor_id=ED_COMPOSER;
+    app.canvas.library=false;
+    editor_set(ED_CANVAS,"");
+    true
+}
+
+fn select_chat_session(app:AppState&,sid:i64,now_ms:i64) -> bool {
+    let idx = find_session_idx(app, sid);
+    if idx >= 0 {
+        let s = app.sessions[idx];
+        if s.worktree_id != app.active_worktree_id {
+            if find_worktree_idx(app,s.worktree_id)<0 { return false; }
+            switch_active_worktree(app, s.worktree_id, now_ms, true);
+            if app.active_worktree_id!=s.worktree_id { return false; }
+        }
+        let _=mark_chat_read(app,idx);
+        app.top_view = TopView.Workspace;
+        app.apps_fullscreen = false;
+        for t in app.tabs {
+            if t.worktree_id == s.worktree_id && t.kind == PaneKind.Chat && t.session_id == sid { return select_tab(app,t.id,now_ms); }
+        }
+        let _ = ensure_pane_tab(app, app.focused_group, PaneKind.Chat, app.txt(s.title), s.provider, sid, -1);
+        app.active_editor_id = ED_COMPOSER;
+        app.pty_focused = false;
+        return true;
+    }
+    return false;
+}
+
 fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
     var act = raw_act;
     var initial_name:u8[>..]=[];
@@ -472,7 +518,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
     if talk.settings {
         return talk_menu_action(app,act,now_ms);
     }
-    if act>=DICTATE && act<=VOICE_SETTINGS_CLOSE {
+    if (act>=DICTATE && act<=VOICE_SETTINGS_CLOSE) || act==DICTATE_MORE {
         if act==DICTATE || act==VOICE_START || act==VOICE_RESUME || (act==VOICE_MUTE && !talk_listening()) {
             if !app.window_focused { return false; }
         }
@@ -618,6 +664,23 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
     }
     if app.palette_open && act != ACT_FOCUS_ED_BASE + ED_SEARCH && act != ACT_MENU_NOOP { return false; }
     if act <= 0 || act == ACT_MENU_NOOP { return false; }
+    if act==ACT_CHAT_SHORTCUTS_TOGGLE {
+        if model_owner(app)<0 { return false; }
+        app.motion.shortcuts_collapsed=!app.motion.shortcuts_collapsed;
+        return true;
+    }
+    if act==CANVAS_REMOVE {
+        let sid=model_owner(app);
+        let si=find_session_idx(app,sid);
+        if si<0 || sid!=app.composer_session || !app.sessions[si].canvas_pending || ed_composer.composing || talk_input_locked() { return false; }
+        app.sessions[si].canvas_pending=false;
+        app.active_editor_id=ED_COMPOSER;
+        app.pty_focused=false;
+        return true;
+    }
+    if (act>=CANVAS_NEW && act<=CANVAS_CHAT) || (act>=CANVAS_OPEN && act<CANVAS_END) {
+        return canvas_action(app,act,now_ms);
+    }
     if act >= ACT_APPS_TOGGLE && act < ACT_APPS_END {
         if act == ACT_FORK_CHAT { return fork_conversation(app,active_session_id(app),-1,-1,now_ms); }
         return apps_panel_dispatch(app, act, now_ms);
@@ -746,7 +809,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
        (act>=ACT_WEB_PORT && act<ACT_WEB_PORT+65536) { return web_action(app,act,now_ms); }
     if act==ACT_CLOSE_EDITORS { return close_worktree_editors(app,now_ms); }
     if act==ACT_RESTORE_NESTED { return restore_nested(app,now_ms); }
-    if act>=ACT_PANE_AGENT && act<ACT_PANE_AGENT+8 { return new_chat(app,now_ms,act-ACT_PANE_AGENT); }
+    if act>=ACT_PANE_AGENT && act<ACT_PANE_AGENT+BACKEND_COUNT { return new_chat(app,now_ms,act-ACT_PANE_AGENT); }
     if (act>=REVIEW_ALL && act<=REVIEW_LAST) || (act>=REVIEW_ACTION && act<REVIEW_ACTION+REVIEW_GROUP*PANE_LIMIT) {
         let ok = handle_review(app,act,now_ms);
         if ok && act == REVIEW_ALL && app.diff_annotating_line < 0 { app.apps_compact_list = false; }
@@ -1000,7 +1063,9 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         close_popovers(app);
         return true;
     }
-    if act >= ACT_FOCUS_ED_BASE && act < ACT_FOCUS_ED_BASE + 20 {
+    if (act >= ACT_FOCUS_ED_BASE && act < ACT_FOCUS_ED_BASE + 20) || act==ACT_FOCUS_ED_BASE+ED_CANVAS {
+        if act==ACT_FOCUS_ED_BASE+ED_CANVAS && (!app.apps_panel_open || app.apps_tab!=AppsTab.Canvas ||
+           app.top_view!=TopView.Workspace || app.canvas.message>=0) { return false; }
         if act == ACT_FOCUS_ED_BASE + ED_TERMINAL {
             if active_terminal_key(app) <= 0 { return false; }
             bind_terminal_input(app,active_terminal_key(app));
@@ -1038,12 +1103,22 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         if sid<0 { return false; }
         let attached=attachment_count(app,sid)>0;
         if attached && trim_slice(text).len==0 { text=str(tr(app.zh_locale,"请查看附件。","Please review the attached files.")); }
-        let clean=trim_slice(text);
-        if clean.len==0 { return false; }
+        let subject=trim_slice(text);
+        if subject.len==0 { return false; }
+        let sidx=find_session_idx(app,sid);
+        let canvas=sidx>=0 && app.sessions[sidx].canvas_pending;
+        if canvas && subject[0]=='/' {
+            show_toast(app,tr(app.zh_locale,"移除画布后再运行命令","Remove Canvas before running a command"),false,now_ms);
+            return true;
+        }
+        var request:u8[>..]=[];
+        if canvas {
+            request=canvas_request(subject,app.zh_locale);
+        }
+        let clean=if canvas { request[..] } else { subject };
         var files:TurnFile[>..<]=[];
         var data:u8[>..]=[];
         if attached && !attachment_prepare(app,sid,clean,files,data,now_ms) { return true; }
-        let sidx = find_session_idx(app, sid);
         if sidx>=0 && task_command(clean) {
             let cmd="/multitask";
             task_mode(app,sidx,true,now_ms);
@@ -1063,9 +1138,10 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         let dir = str(active_worktree_dir(app));
         let mid=app.messages[app.messages.len-1].id;
         if run_attached_turn(app,sid,clean,dir,now_ms,mid,files,data) {
+            if canvas { app.sessions[sidx].canvas_pending=false; }
             if first_turn && !app.sessions[sidx].custom_title && (clean.len == 0 || clean[0] != '/') {
-                let lim = utf8_limit(clean, 38);
-                let title_sp = app.put_txt(clean[..lim]);
+                let lim = utf8_limit(subject, 38);
+                let title_sp = app.put_txt(subject[..lim]);
                 app.sessions[sidx].title = title_sp;
                 for ti in app.tabs.len {
                     if app.tabs[ti].kind == PaneKind.Chat && app.tabs[ti].session_id == sid {
@@ -1144,7 +1220,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         close_popovers(app);
         return true;
     }
-    if act >= ACT_SET_BACKEND_BASE && act < ACT_SET_BACKEND_BASE + 8 {
+    if act >= ACT_SET_BACKEND_BASE && act < ACT_SET_BACKEND_BASE + BACKEND_COUNT {
         let b = act - ACT_SET_BACKEND_BASE;
         if app.top_view == TopView.Workspace {
             let sid = active_session_id(app);
@@ -1154,6 +1230,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
             close_popovers(app);
             return true;
         }
+        if b==7 && backend_is_ready(app,b) { let _=refresh_codex_models(app); }
         let model = default_model_span(app,b);
         // Switching away from an auto-detected CLI must not save it as a user choice.
         if app.provider_cfg.chosen || app.provider_cfg.active_backend<5 {
@@ -1322,6 +1399,10 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
                 else { tr(app.zh_locale, "请先保存有效的 API Key 或启动 Ollama", "Save a valid API key or start Ollama first") }, true, now_ms);
             return true;
         }
+        if b>=6 && !usable_model_id(app,b,configured_model(app,b)) {
+            show_toast(app,tr(app.zh_locale,"当前模型不可用，请先选择模型","Choose an available model first"),true,now_ms);
+            return true;
+        }
         // Connection tests never send the history of an existing chat.
         let before = app.sessions.len;
         let _ = new_chat(app,now_ms);
@@ -1451,26 +1532,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
     }
     if act >= ACT_SELECT_SESS_BASE && act < ACT_SELECT_TAB_BASE {
         let sid = act - ACT_SELECT_SESS_BASE;
-        let idx = find_session_idx(app, sid);
-        if idx >= 0 {
-            let s = app.sessions[idx];
-            if s.worktree_id != app.active_worktree_id {
-                if find_worktree_idx(app,s.worktree_id)<0 { return false; }
-                switch_active_worktree(app, s.worktree_id, now_ms, true);
-                if app.active_worktree_id!=s.worktree_id { return false; }
-            }
-            let _=mark_chat_read(app,idx);
-            app.top_view = TopView.Workspace;
-            app.apps_fullscreen = false;
-            for t in app.tabs {
-                if t.worktree_id == s.worktree_id && t.kind == PaneKind.Chat && t.session_id == sid { return select_tab(app,t.id,now_ms); }
-            }
-            let _ = ensure_pane_tab(app, app.focused_group, PaneKind.Chat, app.txt(s.title), s.provider, sid, -1);
-            app.active_editor_id = ED_COMPOSER;
-            app.pty_focused = false;
-            return true;
-        }
-        return false;
+        return select_chat_session(app,sid,now_ms);
     }
     if act >= ACT_SELECT_TAB_BASE && act < ACT_CLOSE_TAB_BASE {
         return select_tab(app, act - ACT_SELECT_TAB_BASE, now_ms);

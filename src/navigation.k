@@ -255,6 +255,10 @@ fn settings_results(app:AppState&, query:const u8[:]) {
         }
     }
     if app.picker==Picker.Settings {
+        if q.len>0 {
+            let score=settings_score(q,"文档","Documentation","docs readme 使用说明","","settings 设置");
+            if score>=0 { offer_pick(app,"",tr(zh,"文档","Documentation"),settings_group(zh,2),ICON_BOOK,SET_GUIDE,score); }
+        }
         for project in app.projects {
             if project.id<0 || project.id>=SET_LIMIT-SET_PROJECT { continue; }
             let name=app.txt(project.name);

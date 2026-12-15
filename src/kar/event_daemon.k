@@ -110,7 +110,7 @@ fn load_event_rules(app: AppState&) {
                 threshold: max(1, th_val),
                 prompt: app.put_txt(kar_json_field(c, "prompt")),
                 kind: clamp(kd_val, 0, 2),
-                backend: clamp(bk_val, 0, 7),
+                backend: clamp(bk_val, 0, BACKEND_COUNT-1),
                 model: app.put_txt(kar_json_field(c, "model")),
                 enabled: en_val,
                 catch_up: cu_val,

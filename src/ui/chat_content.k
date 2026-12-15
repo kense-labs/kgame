@@ -202,7 +202,9 @@ fn chat_prompt(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner
     let zh=app.zh_locale;
     let max_width=min(w,min(560.0,max(164.0,w-82)));
     let first=chat_layouts[o.group].count;
-    let rows,widest=chat_literal_lines(o.group,body,max(10.0,max_width-24),ChatStyle {size:15,flow:ChatFlow.Literal,..});
+    var notes:ChatNoteLine[>..<]=[];
+    let rows,widest=chat_prompt_layout(app,o,body,max(10.0,max_width-24),notes);
+    let annotated=notes.len>0;
     let limit=8;
     let toggle=ChatCommand {owner:o,op:ChatOp.TogglePrompt,..};
     let more=rows>limit;
@@ -224,15 +226,25 @@ fn chat_prompt(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner
     let reveal=hot || asking || chat_prompt_control(state.focus,cp,back) || chat_prompt_control(state.capture,cp,back);
     let _=ui.container(parent,kgpui::div(uid()).relative().flex_col().items_end().min_w(0).w_full().flex_shrink_0()) { u,row =>
         let _=u.container(row,kgpui::div(bubble_id).flex_col().w(width).min_w(0).px(12).py(8).rounded(20)
-            .bg(th.user_bubble).hover(if th.dark { c_rgb(0x292929) } else { c_rgb(0xeeeeee) })
+            .bg(if annotated && th.dark { c_rgb(0x212121) } else { th.user_bubble }).hover(if th.dark { c_rgb(0x292929) } else { c_rgb(0xeeeeee) })
             .track_pointer().overflow_hidden()) { v,bubble =>
             sent_attachments(v,bubble,app,th,o.group,o.session,o.message);
+            if annotated { let _=v.child(bubble,kgpui::div(uid()).h(4).flex_shrink_0()); }
             if body.len>0 {
                 var left=if expanded { rows } else { limit };
-                for i in first..chat_layouts[o.group].count {
-                    if left<=0 { break; }
+                var i=first;
+                var note=0;
+                while i<chat_layouts[o.group].count && left>0 {
+                    if note<notes.len && notes[note].first==i {
+                        let used=chat_note_row(v,bubble,app,th,o,notes[note],left);
+                        left-=used;
+                        i=notes[note].end;
+                        note++;
+                        continue;
+                    }
                     chat_show_line(v,bubble,th,o,i,0,24,th.ink_primary,kgpui::Role.Paragraph,0,left);
                     left-=chat_layouts[o.group].lines[i].rows;
+                    i++;
                 }
             }
             if more {
@@ -257,7 +269,7 @@ fn chat_prompt(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner
         if sent_at_s>0 {
             // Reserve the line while idle so a hover cannot move the reply.
             let _=u.container(row,kgpui::div(uid()).flex_row().items_center().justify_end().w_full().h(24).pt(8).flex_shrink_0()) { v,time =>
-                if hot { let _=el_nowrap(v,time,sidebar_age(sent_at_s,time_ns()/1000000000,zh),15,th.ink_muted,418); }
+                if hot || annotated { let _=el_nowrap(v,time,sidebar_age(sent_at_s,time_ns()/1000000000,zh),15,th.ink_muted,418); }
             };
         }
         if asking { chat_question_panel(u,row,app,th,o,body); }
@@ -278,24 +290,57 @@ fn chat_reply_control(o:ChatOwner,id:i64) -> bool {
     let cmd=chat_command(id-CHAT_CONTROL);
     cmd.op!=ChatOp.None && cmd.owner==o
 }
+// Keep the same text origin and typeface through preflight, reasoning and
+// completion. The native text painter suppresses the sweep when inactive.
+fn chat_pending_label(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,thinking:bool) {
+    let label=if thinking { tr(app.zh_locale,"思考中","Thinking") }
+        else { tr(app.zh_locale,"正在规划下一步","Planning next steps") };
+    let animate= !app.reduced_motion && app.window_focused;
+    let base=if thinking && th.dark { if animate { c_rgb(0xb4b4b4) } else { th.ink_secondary } }
+        else if th.dark && animate { c_rgb(0x7a7a7a) } else { th.ink_muted };
+    let id=uid();
+    let _=ui.child(parent,kgpui::div(id).text_size(15).font_weight(418).line_height(20)
+        .text_color(base).whitespace_nowrap().flex_shrink_0(),label);
+    if animate {
+        // Spread the highlight across the entire short reasoning label.
+        let peak=if !th.dark { th.ink_secondary } else if thinking { c_rgb(0xcecece) } else { th.ink_muted };
+        paint_reg_text_shimmer(id,label,15,base,peak,if thinking { 172 } else { 14 });
+    }
+}
+fn chat_pending_row(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,inset:f32) {
+    let _=ui.container(parent,kgpui::div(uid()).flex_row().w_full().px(inset).items_center().h(22)
+        .min_w(0).overflow_hidden().flex_shrink_0().accessible(kgpui::Role.Status)) { u,status =>
+        chat_pending_label(u,status,app,th,false);
+    };
+}
 fn chat_answer(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner,body:const u8[:],stamp:const u8[:],width:f32,literal:bool,can_retry:bool=false,sent_at_s:i64=0) {
     let zh=app.zh_locale;
     // Replies line up with the text inside the prompt, while the prompt
     // itself stays flush with the composer. Preserve room for narrow panes.
     let inset=if width>=400 { 12.0 } else { 0.0 };
     let w=width-2*inset;
+    if o.live && body.len==0 {
+        chat_pending_row(ui,parent,app,th,inset);
+        return;
+    }
     let speaking=app.speaking_msg_id==o.message && o.message>=0 && voice_speaking();
     let copy_cmd=ChatCommand {owner:o,op:ChatOp.CopyMessage,..};
     let cp=if body.len>0 { chat_bind(copy_cmd) } else { 0 };
     let node=if cp>0 { CHAT_REPLY_NODE+cp } else { uid() };
     var article=kgpui::div(node).flex_col().w_full().px(inset).min_w(0).flex_shrink_0().accessible(kgpui::Role.Article);
     // A click on another pane still belongs to its transcript focus target.
-    if sent_at_s>0 && !can_retry && app.focused_group==o.group { article=article.track_pointer(); }
+    if (o.live || (sent_at_s>0 && !can_retry)) && app.focused_group==o.group { article=article.track_pointer(); }
+    let state=live_host.state;
+    let reveal= !o.live || state.hover==node || chat_reply_control(o,state.hover) ||
+        chat_reply_control(o,state.focus) || chat_reply_control(o,state.capture);
     let _=ui.container(parent,article,
         tr(zh,"助手回复","Assistant message")) { u,answer =>
         if literal { chat_code_body(u,answer,th,o,body,w,Grammar.Plain); }
         else if body.len>0 { chat_markdown(u,answer,app,th,o,body,w); }
+        // Reserve the final action strip to avoid a jump at completion. The
+        // live copy target remains available to the keyboard and VoiceOver.
         let _=u.container(answer,kgpui::div(uid()).flex_row().items_center().min_w(0).w_full().gap(2).h(24)
+            .opacity(if reveal { 1.0 } else { 0.0 })
             .mt(if body.len>0 { 16 } else { 0 }).accessible(kgpui::Role.Toolbar),"Turn actions") { v,bar =>
             if body.len>0 {
                 chat_bound_icon(v,bar,app,th,copy_cmd,cp,ICON_COPY,tr(zh,"复制消息","Copy message"),24);
@@ -311,9 +356,7 @@ fn chat_answer(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner
                 }
             }
             if o.live {
-                let _=el_spinner(v,bar,13,th.ink_secondary);
-                let live_lbl=if body.len>0 { tr(zh,"生成中","Generating") } else { tr(zh,"思考中","Thinking") };
-                let _=el_shimmer_text(v,bar,live_lbl,13,th.ink_muted,th.ink_primary);
+                if reveal { let _=el_nowrap(v,bar,tr(zh,"生成中","Generating"),13,th.ink_muted,418); }
             } else if stamp=="stopped" || stamp=="error" || stamp=="streaming" {
                 let info=if stamp=="stopped" { tr(zh,"已停止","Stopped") } else { tr(zh,"回复未完成","Incomplete response") };
                 let _=el_label_grow(v,bar,info,12,if stamp=="error" { th.danger } else { th.ink_muted });
@@ -341,14 +384,26 @@ fn chat_detail(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner
     let ji=if !tool && o.live { stream_index(app,o.session) } else { -1 };
     let thinking=ji>=0 && app.streams[ji].reasoning_since_ms>=0;
     let duration=if ji>=0 { app.streams[ji].reasoning_ms } else { m.reasoning_ms };
-    let name:u8[>..]=if tool { str("Tool: ",title," ",body) } else { str("Toggle Reasoning") };
+    // Duration-only events have no public summary to expand or copy.
+    let expandable=tool || chat_body(app,m,ji).len>0;
+    if !expandable && !thinking && duration<=0 {
+        // The assistant placeholder is skipped while a reasoning row exists.
+        if ji>=0 {
+            let buf=app.streams[ji].answer;
+            if chat_live_prefix(buf.data[..buf.len]).len==0 { chat_pending_row(ui,parent,app,th,inset); }
+        }
+        return;
+    }
+    let name:u8[>..]=if tool { str("Tool: ",title," ",body) } else if expandable { str("Toggle Reasoning") } else { str("") };
     let toggle=ChatCommand {owner:o,op:ChatOp.ToggleDetail,..};
     let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().px(inset).min_w(0).flex_shrink_0()) { u,fold =>
         let _=u.container(fold,kgpui::div(uid()).flex_row().w_full().min_w(0).items_center().gap(4)) { v,row =>
-            let control=chat_toggle_button(toggle,m.expanded);
+            var control=if expandable { chat_toggle_button(toggle,m.expanded) }
+                else { kgpui::div(uid()).accessible(kgpui::Role.Status) };
+            if expandable { control=control.hover(th.bg_hover).pressed(th.bg_active).focus_visible(th.focus_ring); }
             let _=v.container(row,control.flex_row().flex_1().min_w(0).items_center()
-                .gap(if tool { 6 } else { 4 }).px(if tool { 6 } else { 0 }).h(if tool { 28 } else { 24 }).rounded(7)
-                .hover(th.bg_hover).pressed(th.bg_active),name) { a,hdr =>
+                .gap(if tool { 6 } else if zh && duration>0 && duration<1000 { 0 } else { 4 }).px(if tool { 6 } else { 0 }).h(if tool { 28 } else if thinking { 22 } else { 20 })
+                .rounded(7),name) { a,hdr =>
                 if tool {
                     let _=el_icon(a,hdr,chat_tool_icon(title,body),14,th.ink_muted);
                     let end,next=kgpui::label_row(body,0);
@@ -362,8 +417,7 @@ fn chat_detail(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner
                         let _=a.child(hdr,kgpui::div(uid()).max_w(72).text_size(12).text_color(col).truncate(),meta);
                     }
                 } else if thinking {
-                    let _=el_spinner(a,hdr,13,th.ink_secondary);
-                    let _=el_shimmer_text(a,hdr,tr(zh,"思考中","Thinking"),15,th.ink_muted,th.ink_primary);
+                    chat_pending_label(a,hdr,app,th,true);
                 } else if duration>0 {
                     let amount=if duration<1000 { str(tr(zh,"片刻","a moment")) }
                         else { str(duration/1000,if zh { " 秒" } else { "s" }) };
@@ -373,7 +427,7 @@ fn chat_detail(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner
                     let _=a.child(hdr,kgpui::div(uid()).min_w(0).text_size(15).font_weight(418).text_color(th.ink_muted).truncate(),
                         tr(zh,"思考过程","Thought process"));
                 }
-                if tool || m.expanded || live_host.state.hover==control.id || live_host.state.focus==control.id {
+                if expandable && (tool || m.expanded || live_host.state.hover==control.id || live_host.state.focus==control.id) {
                     let _=el_icon(a,hdr,if m.expanded { ICON_CHEVRON_DOWN } else { ICON_CHEVRON_RIGHT },12,th.ink_faint);
                 }
             };

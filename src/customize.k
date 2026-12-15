@@ -14,7 +14,7 @@ let ACT_CUSTOMIZE_RULES_ALWAYS: i64     = 4668;
 let ACT_CUSTOMIZE_RULES_TEMPLATE: i64   = 4669;
 let ACT_CUSTOMIZE_SAVE_RULES: i64       = 4670;
 let ACT_CUSTOMIZE_TRY_SKILL_BASE: i64   = 4672; // + 0..10
-let ACT_CUSTOMIZE_USE_BACKEND_BASE: i64 = 4685; // + 0..7
+let ACT_CUSTOMIZE_USE_BACKEND_BASE: i64 = 4685; // + backend ID
 let ACT_CUSTOMIZE_MCP_BASE: i64         = 4695; // + 0..3
 let ACT_CUSTOMIZE_HOOK_BASE: i64        = 4700; // + 0..3
 let ACT_CUSTOMIZE_OPEN_PROVIDERS: i64   = 4705;
@@ -173,7 +173,7 @@ fn customize_dispatch(app: AppState&, act: i64, now_ms: i64) -> i64 {
         app.pty_focused = false;
         return 0;
     }
-    if act >= ACT_CUSTOMIZE_USE_BACKEND_BASE && act < ACT_CUSTOMIZE_USE_BACKEND_BASE + 8 {
+    if act >= ACT_CUSTOMIZE_USE_BACKEND_BASE && act < ACT_CUSTOMIZE_USE_BACKEND_BASE + BACKEND_COUNT {
         let b = act - ACT_CUSTOMIZE_USE_BACKEND_BASE;
         if !model_configured(app,b) { return -1; }
         return ACT_SET_BACKEND_BASE + b;
@@ -431,7 +431,7 @@ fn build_customize_subagents(ui: kgpui::Elements&, parent: i64, app: AppState&, 
     };
     let _ = ui.container(parent, settings_card(th)) { u, card =>
         var shown:i64=0;
-        for b in 0..8 {
+        for b in 0..BACKEND_COUNT {
             if !customize_matches(backend_name(b),if model_configured(app,b) { configured_model(app,b) } else { "" }) { continue; }
             if shown>0 { settings_divider(u, card, th); }
             shown++;
@@ -457,7 +457,7 @@ fn build_customize_subagents(ui: kgpui::Elements&, parent: i64, app: AppState&, 
                         }
                     };
                     if ready {
-                        let _ = el_label_grow(w, col, model_display_name(configured_model(app,b)), 12, th.ink_muted, 400);
+                        let _ = el_label_grow(w, col, model_label(app,b,configured_model(app,b)), 12, th.ink_muted, 400);
                     }
                 };
                 if !ready {

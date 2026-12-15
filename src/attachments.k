@@ -44,6 +44,9 @@ struct Attachment {
     image:bool=false, ready:bool=false, started:i64,
     w:i64=0,h:i64=0, original_w:i64=0, original_h:i64=0, size:i64=0,
     data:u8[:]=attachment_bytes.items[..0],
+    // Only browser crops carry these spans. A filename never marks an
+    // ordinary image as a note. The original prompt remains intact for Kar.
+    note_header:Span, note_tag:Span, note_text:Span, note_start:i64= -1, note_size:i64=0,
 }
 struct FileView {
     token:i64= -1, sid:i64= -1, message:i64= -1, worktree:i64= -1,
@@ -421,10 +424,43 @@ fn attachment_prepare(app:AppState&,sid:i64,clean:const u8[:],files:TurnFile[>..
     if error.len>0 { show_toast(app,error,true,now); return false; }
     files.len>0
 }
+// Resolve the generated metadata once at send time. The user may have
+// typed around it, changed the note, or deleted the entire generated block.
+fn attachment_note_start(app:AppState&,f:Attachment,mid:i64,start:i64) -> i64 {
+    let header=app.txt(f.note_header);
+    let text=app.txt(f.note_text);
+    if !f.image || header.len==0 || text.len==0 { return -1; }
+    var i=app.messages.len;
+    while i>0 {
+        i--;
+        let m=app.messages[i];
+        if m.id!=mid || m.session_id!=f.sid || m.kind!=MsgKind.UserPrompt { continue; }
+        let body=app.txt(m.body);
+        let last=body.len-header.len-text.len;
+        if start>last { return -1; }
+        for pos in start..last+1 {
+            if body[pos]!=header[0] || !str_starts_with(body[pos..],header) { continue; }
+            if str_starts_with(body[pos+header.len..],text) { return pos; }
+        }
+        break;
+    }
+    -1
+}
 fn attachment_sent(app:AppState&,sid:i64,mid:i64) {
     if mid<0 { return; }
+    var cursor=0;
     for i in app.attachments.len {
         if app.attachments[i].sid==sid && app.attachments[i].message<0 {
+            let f=app.attachments[i];
+            if f.note_header.len>0 {
+                let pos=attachment_note_start(app,f,mid,cursor);
+                if pos>=0 {
+                    let size=f.note_header.len+f.note_text.len;
+                    app.attachments[i].note_start=pos;
+                    app.attachments[i].note_size=size;
+                    cursor=pos+size;
+                }
+            }
             app.attachments[i].message=mid;
             if app.attachments[i].image {
                 attachment_bytes.free_slice(app.attachments[i].data);

@@ -267,7 +267,7 @@ fn layout_web(app:AppState&, tree:kgpui::Tree&) {
     for i in app.web_tabs.len {
         let id=app.web_tabs[i].tab;
         let r=element_rect(tree,WEB_NODE+id);
-        let show= !blocked && !app.web_tabs[i].design.active && app.web_tabs[i].owner==app.active_worktree_id &&
+        let show= !blocked && (!app.web_tabs[i].design.active || app.web_tabs[i].design.interact) && app.web_tabs[i].owner==app.active_worktree_id &&
             r.w>1 && r.h>1 && app.web_tabs[i].url.len>0;
         if show && app.web_tabs[i].view==0 && !app.web_tabs[i].failed {
             if !web_create(app,i,content) { app.web_tabs[i].failed=true; app.web_dirty=true; continue; }
@@ -485,7 +485,8 @@ fn web_eval_js(page: WebTab&, kind: i64, js: const u8[:]) -> bool {
     web_serial++;
     let handler = web_handler(storage, c_fn_ptr(web_js_done), page.tab, web_serial);
     if handler == 0 { return false; }
-    if kind == WEB_PROBE_DOM { page.probe.dom_serial = web_serial; }
+    if kind==DESIGN_DOM { page.design.lookup=web_serial; }
+    else if kind == WEB_PROBE_DOM { page.probe.dom_serial = web_serial; }
     else if kind==WEB_PROBE_CONSOLE { page.probe.console_serial=web_serial; }
     else { page.probe.diag_serial = web_serial; }
     let _ = macos::pair(page.view, "evaluateJavaScript:completionHandler:", macos::string(js), handler);
@@ -626,9 +627,12 @@ fn web_drain(app:AppState&, images:desktop::Images&) -> bool {
         }
         let console=i>=0 && result.serial>0 && result.serial==app.web_tabs[i].probe.console_serial;
         if console { app.web_tabs[i].probe.console_serial=0; }
+        let design_hit=i>=0 && result.serial>0 && result.serial==app.web_tabs[i].design.lookup;
+        if design_hit && result.js_str==0 { app.web_tabs[i].design.lookup=0; }
         if result.js_str != 0 {
             let js_bytes = web_js_string(result.js_str);
             let _ = macos::get(result.js_str, "release");
+            if design_hit && design_apply_hit(app,i,result.serial,js_bytes) { changed=true; }
             if i >= 0 && js_bytes.len > 1 &&
                (console || result.serial == app.web_tabs[i].probe.diag_serial || result.serial == app.web_tabs[i].probe.dom_serial) {
                 if web_probe_apply_json(app, i, js_bytes, app.motion.now_ms, console) { changed = true; }

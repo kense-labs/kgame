@@ -69,7 +69,12 @@ fn main() {
 
     app.kar_store_dir=app.put_txt(str(root,"/store"));
     let exe=str(root,"/fixture");
-    check_flow(write_file(exe,"#!/bin/sh\n[ \"$3\" = fake ] && [ \"$6\" = summary ] || exit 2\nprintf '%s\\n' '{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"offline-result\"}}'\n") && chmod(exe,448),"offline fixture");
+    // Unattended runs must not prompt for or silently grant edit access.
+    let mock=str("#!/bin/sh\n",
+        "[ \"$#\" -eq 8 ] && [ \"$1\" = exec ] && [ \"$2\" = --sandbox ] && [ \"$3\" = read-only ] || exit 2\n",
+        "[ \"$4\" = --model ] && [ \"$5\" = fake ] && [ \"$6\" = --json ] && [ \"$7\" = -- ] && [ \"$8\" = summary ] || exit 3\n",
+        "printf '%s\\n' '{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"offline-result\"}}'\n");
+    check_flow(write_file(exe,mock) && chmod(exe,448),"offline fixture");
     app.runtimes.push(kwrok::DetectedRuntime {backend_id:7,available:true,bin_path:app.put_txt(exe),..});
     app.provider_cfg.models[7]=app.put_txt("fake");
     app.flows[0].kind=kwrok::FLOW_AGENT;

@@ -61,7 +61,7 @@ fn flow_form(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
         let target=if flow_workspace(app,a)<0 { tr(zh,"选择工作树","Choose worktree") } else { app.txt(a.dir) };
         tree_selector(u,box,th,tr(zh,"工作树","Worktree"),target,ICON_BRANCH,if app.worktrees.len>1 || flow_workspace(app,a)<0 { FLOW_TARGET } else { 0 },"Automation target",9510);
         if a.kind==FLOW_AGENT {
-            let model=if flow_model_ready(app,a) { str(backend_name(a.backend),"  ·  ",model_display_name(app.txt(a.model))) }
+            let model=if flow_model_ready(app,a) { str(backend_name(a.backend),"  ·  ",model_label(app,a.backend,app.txt(a.model))) }
                 else { str(tr(zh,"选择模型","Choose model")) };
             tree_selector(u,box,th,tr(zh,"模型","Model"),model,ICON_BOT,FLOW_PROVIDER,"Automation model",9511);
         }
@@ -326,7 +326,7 @@ fn flow_rows(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32) {
                 };
                 if medium {
                     if a.kind!=FLOW_AGENT { flow_text(v,row,"—",th.ink_secondary,154); }
-                    else if flow_model_ready(app,a) { flow_text(v,row,model_display_name(app.txt(a.model)),th.ink_secondary,154); }
+                    else if flow_model_ready(app,a) { flow_text(v,row,model_label(app,a.backend,app.txt(a.model)),th.ink_secondary,154); }
                     else { flow_text(v,row,tr(zh,"需配置模型","Model setup needed"),th.ink_muted,154); }
                 }
                 if wide {
@@ -517,8 +517,8 @@ fn flow_menu(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
                     let _=el_label_grow(v,row,title,14,th.ink_primary,500);
                     if selected==i { let _=el_icon(v,row,ICON_CHECK,14,th.ink_primary); }
                 } else {
-                    let _=el_icon(v,row,if model { ICON_BOT } else { ICON_BRANCH },15,th.ink_muted);
-                    if model { choice_text(v,row,th,title,model_display_name(configured_model(app,slot)),selected==i); }
+                    let _=el_icon(v,row,if model { provider_icon(backend_to_provider(slot)) } else { ICON_BRANCH },15,th.ink_muted);
+                    if model { choice_text(v,row,th,title,model_label(app,slot,configured_model(app,slot)),selected==i); }
                     else { choice_text(v,row,th,title,app.txt(app.worktrees[i].path),selected==i); }
                 }
             };

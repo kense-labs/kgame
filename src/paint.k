@@ -154,12 +154,12 @@ fn paint_reg_hero_emblem(node_id: i64, accent: kgpui::Rgba, surface: kgpui::Rgba
 }
 
 // Grok Build 1000ms sweeping luminous TextShimmer for live "Thinking..." & active tool calls
-fn paint_reg_text_shimmer(node_id: i64, label: const u8[:], font_size: f32, base_col: kgpui::Rgba, peak_col: kgpui::Rgba) {
+fn paint_reg_text_shimmer(node_id: i64, label: const u8[:], font_size: f32, base_col: kgpui::Rgba, peak_col: kgpui::Rgba, min_radius:f32=14) {
     let ts, tl = paint_push_str(label);
     let idx = paint_slots.len;
     paint_slots.push(PaintSlot {
         node_id: node_id, kind: PAINT_TEXT_SHIMMER, a: 0, b: 0,
-        val: font_size, val2: 0, color: base_col, color2: peak_col, text_start: ts, text_len: tl,
+        val: font_size, val2: min_radius, color: base_col, color2: peak_col, text_start: ts, text_len: tl,
     });
     let _ = paint_index.insert(node_id, idx);
 }
@@ -381,7 +381,7 @@ fn paint_custom_node(app: AppState&, book: FontBook&, th: Theme, scene: kgpui::S
             _ => { return true; },
         }
         let phase:f32=app.motion.now_ms%1000;
-        let radius=max(14.0,box.w*0.32);
+        let radius=max(slot.val2,box.w*0.32);
         let center=box.x-radius+(box.w+radius*2.0)*phase/1000.0;
         let clip=glyph.clip;
         let end=clip.x+clip.w;

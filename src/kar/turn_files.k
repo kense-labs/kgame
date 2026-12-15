@@ -97,7 +97,7 @@ fn turn_files_error(app:AppState&,sid:i64,files:const TurnFile[:],data:const u8[
     }
     let b=chat_backend(app,sid);
     let unavailable=tr(zh,"请先配置可用的服务商和模型。","Set up an available provider and model first.");
-    if b<0 || b>=8 || !backend_is_ready(app,b) { return unavailable; }
+    if b<0 || b>=BACKEND_COUNT || !backend_is_ready(app,b) { return unavailable; }
     let model=menu_model(app,sid,b);
     if !model_id_ok(model) { return unavailable; }
     if b>=6 {
@@ -201,13 +201,30 @@ fn turn_cleanup(dir:const u8[:]) {
 // Attachment contents never appear in the script or argument list.
 fn turn_cli_argv(out:u8[>..]&,dir:const u8[:],b:i64,bin:const u8[:],model:const u8[:],thread:const u8[:],
                  prompt:const u8[:],files:const TurnFile[:],data:const u8[:],policy:TurnPolicy) -> bool {
-    if b!=6 && b!=7 { return false; }
+    if b<6 || b>=BACKEND_COUNT { return false; }
     let instruction=turn_instructions(policy);
     // Non-interactive CLIs cannot show a Kwork edit-approval card.
-    let read_only=policy.permission==PermissionMode.PlanOnly ||
-        ((policy.mode==DraftMode.Debug || policy.background) && policy.permission==PermissionMode.AskBeforeEdits);
+    let read_only=policy.permission!=PermissionMode.FullAccess || policy.mode==DraftMode.Ask || policy.planning;
     let attached=files.len>0;
     let path=str(dir,"/input");
+    if b==GROK_BACKEND {
+        if dir.len==0 || !model_id_ok(model) || (thread.len>0 && !model_id_ok(thread)) { return false; }
+        // Grok reads text from an owner-only file, so the user's prompt can
+        // neither become an option nor appear in process listings.
+        for f in files { if turn_bytes(data,f.mime)!="text/plain" { return false; } }
+        let content=turn_text(prompt,files,data);
+        let question=if instruction.len>0 { str(instruction,"\n\n",content) } else { str(content) };
+        if !turn_write(path,question) { return false; }
+        for arg in [bin,"--model",model,"--output-format","streaming-messages-json",
+            "--include-partial-messages","--no-memory","--no-subagents"] { argv_push(out,arg); }
+        if read_only {
+            for arg in ["--permission-mode","plan","--disable-web-search"] { argv_push(out,arg); }
+        }
+        if thread.len>0 { argv_push(out,"--resume"); argv_push(out,thread); }
+        argv_push(out,"--prompt-file"); argv_push(out,path);
+        argv_finish(out);
+        return true;
+    }
     if attached {
         if dir.len==0 { return false; }
         argv_push(out,"/bin/sh"); argv_push(out,"-c"); argv_push(out,"exec \"$@\" < \"$0\"");
@@ -235,6 +252,7 @@ fn turn_cli_argv(out:u8[>..]&,dir:const u8[:],b:i64,bin:const u8[:],model:const 
         } else if !positional { argv_push(out,prompt); }
         argv_push(out,"--output-format"); argv_push(out,"stream-json"); argv_push(out,"--verbose");
         if thread.len>0 { argv_push(out,"--resume"); argv_push(out,thread); }
+        argv_push(out,"--include-partial-messages");
         if positional { argv_push(out,"--"); argv_push(out,prompt); }
     } else {
         // --sandbox belongs to exec, not to the resume subcommand.

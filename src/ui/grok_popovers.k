@@ -217,15 +217,24 @@ fn account_guide_path(executable:const u8[:],zh:bool) -> u8[>..] {
     }
     str("")
 }
-fn account_open_guide(app:AppState&,now:i64) {
+fn settings_document_path(executable:const u8[:],zh:bool) -> u8[>..] {
+    let guide=account_guide_path(executable,zh);
+    if guide.len==0 { return str(""); }
+    str(path_dirname(guide),"/",if zh { "README.zh.md" } else { "README.md" })
+}
+fn account_open_guide(app:AppState&,now:i64,docs:bool=false) {
     var arg0:u8[>..]=[];
     var exe:u8[>..]=[];
     if arg_count()>0 { arg(0,arg0); }
     if arg0.len>0 && realpath(arg0,exe) {
-        let path=account_guide_path(exe,app.zh_locale);
+        let path=if docs { settings_document_path(exe,app.zh_locale) } else { account_guide_path(exe,app.zh_locale) };
         var output:u8[>..]=[];
         var err:u8[>..]=[];
         if path.len>0 && file_exists(path) && run_cmd_sync(["/usr/bin/open","-t",path],"",output,err,2500)==0 { return; }
+    }
+    if docs {
+        show_toast(app,tr(app.zh_locale,"无法打开 Kwork 文档","Could not open Kwork documentation"),true,now);
+        return;
     }
     show_toast(app,tr(app.zh_locale,"无法打开本机登录说明，请在设置中查看 GitHub 账号","Cannot open the local guide. See GitHub in Settings."),true,now);
 }

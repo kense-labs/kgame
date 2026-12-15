@@ -647,10 +647,10 @@ fn review_recipients(app:AppState&,q:const u8[:]) {
         let title=app.txt(s.title);
         offer_pick(app,q,if title.len>0 { title } else { tr(zh,"当前会话","Current chat") },detail,provider_icon(backend_to_provider(b)),ACT_SELECT_SESS_BASE+s.id,if s.id==active_session_id(app) { 15 } else { 10 });
     }
-    for b in 0..8 {
+    for b in 0..BACKEND_COUNT {
         if !model_configured(app,b) { continue; }
         let label=str(tr(zh,"新建 ","New "),backend_name(b));
-        let detail=model_display_name(configured_model(app,b));
+        let detail=model_label(app,b,configured_model(app,b));
         offer_pick(app,q,label,detail,provider_icon(backend_to_provider(b)),ACT_PANE_AGENT+b,8);
     }
 }
@@ -754,7 +754,7 @@ fn deliver_review(app:AppState&,action:i64,now:i64) -> bool {
         return true;
     }
     var sid=action-ACT_SELECT_SESS_BASE;
-    let fresh=action>=ACT_PANE_AGENT && action<ACT_PANE_AGENT+8;
+    let fresh=action>=ACT_PANE_AGENT && action<ACT_PANE_AGENT+BACKEND_COUNT;
     if fresh {
         let b=action-ACT_PANE_AGENT;
         if !model_configured(app,b) { show_toast(app,tr(app.zh_locale,"请先配置智能体","Set up this agent first"),true,now); return true; }

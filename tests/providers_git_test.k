@@ -8,6 +8,9 @@ import std;
 import os;
 import net;
 import kwrok from "..";
+import grok_login_fixture;
+import messages_cli_fixture;
+import codex_stream_fixture;
 
 fn assert_true(cond: bool, msg: const u8[:]) {
     if !cond { abort(msg); }
@@ -87,6 +90,7 @@ fn test_concurrent(store: const u8[:]) {
         "printf '{\"type\":\"thread.started\",\"thread_id\":\"t-%s\"}\\n' \"$prompt\"\n",
         "printf '{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"%s一\"}}\\n' \"$prompt\"\n",
         "if [ \"$prompt\" = fail ]; then exit 4; fi\n",
+        "if [ \"$prompt\" = pipes ]; then exec 1>&- 2>&-; exec /bin/sleep 1; fi\n",
         "printf '{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",'\n",
         "i=0; while [ ! -e release ] && [ $i -lt 120 ]; do /bin/sleep 0.02; i=$((i+1)); done\n",
         "printf '\"text\":\"%s二\"}}' \"$prompt\"\n");
@@ -127,6 +131,16 @@ fn test_concurrent(store: const u8[:]) {
     assert_true(kwrok::kar_read_turn(str(store,"/",app.txt(app.sessions[1].kar_chat_id)),1,prompt,answer,status,thread,model,runtime,cwd,meta)
         && kwrok::str_eq(prompt,"B") && kwrok::str_eq(answer,"B一B二") && kwrok::str_eq(thread,"t-B") && kwrok::str_eq(runtime,"Codex CLI"),"independent saved turns");
     app.provider_cfg.active_backend = 7;
+    app.sessions.push(kwrok::SessionInfo {id:104,..});
+    assert_true(kwrok::run_assistant_turn(app,104,"pipes",store,8),"start early EOF fixture");
+    for _ in 0..150 {
+        let _=kwrok::poll_ai_stream(app,9);
+        if app.streams.len==0 || (app.streams[0].out_eof && app.streams[0].err_eof) { break; }
+        sleep_ms(3);
+    }
+    assert_true(app.streams.len==1 && app.streams[0].out_eof && app.streams[0].err_eof,"early EOF blocked polling until process exit");
+    let _=kwrok::poll_ai_stream(app,180009);
+    assert_true(app.streams.len==0 && app.sessions[4].status==kwrok::AgentStatus.Error,"timeout after early EOF");
     let chat = kwrok::ensure_session_kar_chat(app,3,store);
     assert_true(kwrok::kar_reserve_turn(store,chat,"other","test",exe,store,"","") == 1,"external reservation");
     let _ = kwrok::run_assistant_turn(app,103,"do not start",store,8);
@@ -301,7 +315,7 @@ fn test_cli_login(store:const u8[:]) {
         "  */claude:auth\\ login|*/codex:login) [ -f \"$0.skip\" ] || : > \"$0.signed\" ;;\n",
         "  *) exit 5 ;;\nesac\n");
     var svg=kgpui::SvgPath {..};
-    for b in 0..8 {
+    for b in 0..kwrok::BACKEND_COUNT {
         let icon=kwrok::provider_icon(kwrok::backend_to_provider(b));
         assert_true(kwrok::icon_stroke(icon)==0 && svg.svg_path(kwrok::icon_svg_path(icon),4),"invalid provider mark");
         for j in 0..b {
@@ -332,6 +346,13 @@ fn test_cli_login(store:const u8[:]) {
             app.runtimes[0].cli_status==kwrok::CliStatus.SignedIn &&
             !kwrok::ui_action(app,login,400) && app.github_account.signed_in &&
             !kwrok::str_contains_ci(app.arena_bytes,"private-cli-output"),"CLI leaked output or changed GitHub login");
+        var passive=kwrok::AppState {..};
+        passive.top_view=kwrok::TopView.Settings;
+        passive.settings_section=kwrok::SettingsSection.Providers;
+        passive.runtimes.push(kwrok::DetectedRuntime {backend_id:b,bin_path:passive.put_txt(exe),cli_status:kwrok::CliStatus.Pending,..});
+        finish_cli_check(passive);
+        assert_true(kwrok::backend_is_ready(passive,b) && !kwrok::model_configured(passive,b) &&
+            passive.enabled_clis==0,"viewing settings enabled a CLI without consent");
         assert_true(delete_file(str(exe,".signed")) && kwrok::ui_action(app,kwrok::CLI_CHECK+b,500),"refresh CLI login");
         finish_cli_check(app);
         assert_true(!kwrok::backend_is_ready(app,b) && kwrok::ui_action(app,login,600) &&
@@ -742,6 +763,9 @@ fn main() {
     test_concurrent(kar_tmp);
     test_model_restore(kar_tmp);
     test_cli_login(kar_tmp);
+    grok_login_fixture::test_grok_login(kar_tmp);
+    messages_cli_fixture::test_messages_cli();
+    codex_stream_fixture::test_codex(kar_tmp);
     test_cli_model_args(kar_tmp);
     test_chat_preferences(kar_tmp);
     // Cleanup temp repo, kar dir & worktrees folder

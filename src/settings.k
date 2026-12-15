@@ -18,6 +18,10 @@ let SET_CLOSE:i64      = 95000902;
 let SET_GUIDE:i64      = 95000903;
 let SET_CONVERSATIONS:i64 = 95000800;
 let SET_REMOTE:i64     = 95000920;
+let SET_INTELLIGENCE:i64=95000921;
+let SET_USAGE:i64      = 95000922;
+let SET_BETA:i64       = 95000923;
+let SET_REINDEX:i64    = 95000924;
 let SET_PROJECT:i64    = 95001000; // + stable project ID
 let SET_LIMIT:i64      = 96000000;
 
@@ -28,20 +32,31 @@ struct SettingsPage {
 let settings_pages = [
     SettingsPage { SET_GENERAL, SettingsSection.General, 0, ICON_SETTINGS, "常规", "General", "Settings: General", "account profile workspace 账号 账户 通用" },
     SettingsPage { SET_APPEARANCE, SettingsSection.Appearance, 0, ICON_APPEARANCE, "外观", "Appearance", "Settings: Appearance", "theme dark light language 主题 深色 浅色 语言 界面" },
-    SettingsPage { SET_CHAT, SettingsSection.Chat, 1, ICON_PAPER_PLANE, "智能体", "Agents", "Settings: Agents", "chat conversation submit 对话 会话 聊天 发送" },
+    SettingsPage { SET_CHAT, SettingsSection.Chat, 1, ICON_SETTINGS_AGENT, "智能体", "Agents", "Settings: Agents", "chat conversation submit 对话 会话 聊天 发送" },
     SettingsPage { SET_CONVERSATIONS, SettingsSection.Chat, 1, ICON_CHAT_EDIT, "聊天", "Chat", "Settings: Chat", "chat conversation 对话 语音聊天" },
     SettingsPage { SET_MODELS, SettingsSection.Providers, 1, ICON_MODEL_CUBE, "模型", "Models", "Settings: AI Providers", "ai providers api key 模型服务 服务商 引擎 密钥" },
     SettingsPage { SET_REMOTE, SettingsSection.General, 1, ICON_REMOTE_CONTROL, "远程控制", "Remote Control", "Settings: Remote Control", "mobile companion 伴侣 配对" },
-    SettingsPage { SET_SOURCE, SettingsSection.Source, 1, ICON_BRANCH, "源代码管理", "Source Control", "Settings: Source Control", "git diff review 版本控制 差异审查" },
+    SettingsPage { SET_SOURCE, SettingsSection.Source, 1, ICON_SOURCE_CONTROL, "源代码管理", "Source Control", "Settings: Source Control", "git diff review 版本控制 差异审查" },
+    SettingsPage { SET_INTELLIGENCE, SettingsSection.General, 1, ICON_DATABASE, "代码智能", "Code Intelligence", "Settings: Code Intelligence", "index files refresh 代码索引 重建 索引文件" },
+    SettingsPage { SET_USAGE, SettingsSection.General, 2, ICON_CREDIT_CARD, "套餐与用量", "Plans & Usage", "Settings: Plans & Usage", "usage tokens billing 用量 消耗 统计" },
+    SettingsPage { SET_BETA, SettingsSection.General, 2, ICON_FLASK, "Beta", "Beta", "Settings: Beta", "experimental labs 实验 测试" },
     SettingsPage { SET_VOICE, SettingsSection.Voice, 1, ICON_MIC, "语音", "Voice", "Settings: Voice", "speech dictation tts 语音 听写 朗读 音色" },
-    SettingsPage { SET_EDITOR, SettingsSection.Terminal, 2, ICON_TERMINAL, "编辑器与终端", "Editor & Terminal", "Settings: Editor & Terminal", "files file editing zsh pty shell 文件编辑 终端 命令行" },
-    SettingsPage { SET_KEYS, SettingsSection.Shortcuts, 2, ICON_COMMAND, "快捷键", "Keyboard Shortcuts", "Settings: Keybindings", "keymap keybindings 键盘 快捷方式" },
+    SettingsPage { SET_EDITOR, SettingsSection.Terminal, 4, ICON_TERMINAL, "编辑器与终端", "Editor & Terminal", "Settings: Editor & Terminal", "files file editing zsh pty shell 文件编辑 终端 命令行" },
+    SettingsPage { SET_KEYS, SettingsSection.Shortcuts, 4, ICON_COMMAND, "快捷键", "Keyboard Shortcuts", "Settings: Keybindings", "keymap keybindings 键盘 快捷方式" },
 ];
 
+// Subpages remain searchable. Show the parent selection while reading one.
+fn settings_parent(id:i64) -> i64 {
+    if id==SET_VOICE { return SET_CONVERSATIONS; }
+    if id==SET_EDITOR || id==SET_KEYS { return SET_GENERAL; }
+    if id>=SET_PROJECT && id<SET_LIMIT { return SET_INTELLIGENCE; }
+    id
+}
 fn settings_group(zh:bool, group:i64) -> const u8[:] {
     if group==0 { return tr(zh,"应用","App"); }
     if group==1 { return tr(zh,"智能体与工具","Agents & Tools"); }
-    if group==2 { return tr(zh,"开发与快捷键","Developer"); }
+    if group==2 { return tr(zh,"更多","More"); }
+    if group==4 { return tr(zh,"开发与快捷键","Developer"); }
     tr(zh,"项目","Projects")
 }
 
@@ -154,7 +169,7 @@ fn enter_settings(app:AppState&) {
 }
 
 fn settings_target_page(target:i64) -> i64 {
-    if target==SET_REMOTE { return SET_REMOTE; }
+    if target>=SET_REMOTE && target<=SET_BETA { return target; }
     if target>=SET_PROJECT && target<SET_LIMIT { return SET_GENERAL; }
     target-target%100
 }
@@ -188,7 +203,7 @@ fn settings_valid_target(app:AppState&,id:i64) -> bool {
     for row in settings_rows { if row.id==id { return true; } }
     if id==SET_EDITOR+3 || (id>SET_GENERAL && id<=SET_GENERAL+3) { return true; }
     if id>SET_KEYS && id<=SET_KEYS+settings_keys.len { return true; }
-    if id>=SET_MODELS+10 && id<SET_MODELS+18 {
+    if id>=SET_MODELS+10 && id<SET_MODELS+10+BACKEND_COUNT {
         for rt in app.runtimes { if rt.backend_id==id-SET_MODELS-10 { return true; } }
     }
     settings_visible_field(app.provider_cfg.active_backend,id)
@@ -210,7 +225,12 @@ fn settings_action(app:AppState&, act:i64, now:i64) -> bool {
         }
         return true;
     }
-    if act==SET_GUIDE && here { account_open_guide(app,now); return true; }
+    if act==SET_GUIDE && here { account_open_guide(app,now,true); return true; }
+    if act==SET_REINDEX {
+        if !here || settings_current_page(app).id!=SET_INTELLIGENCE || find_worktree_idx(app,app.active_worktree_id)<0 { return false; }
+        index_reset(app);
+        return true;
+    }
     if act==SET_CATEGORIES {
         if !here || app.viewport_w>=636 { return false; }
         settings_location.menu=!settings_location.menu;
@@ -274,7 +294,7 @@ fn reveal_settings_row(app:AppState&, tree:kgpui::Tree&) {
     settings_location.reveal=false;
     let id=settings_location.target;
     if settings_target_page(id)!=page { settings_location.target=0; }
-    tree.reveal(if id>=SET_PROJECT && page==SET_GENERAL { id } else { page });
+    tree.reveal(settings_parent(if id>=SET_PROJECT && page==SET_GENERAL { id } else { page }));
     let node=tree.ids.get(id);
     let scroll=app.settings_scroll;
     let box=scroll.bounds(tree);

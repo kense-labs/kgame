@@ -4,9 +4,10 @@ import gfx;
 import math;
 import slice_pool;
 import std;
+import json;
 
-// A mark refers to a frozen, visible viewport, not to a DOM node. Captures
-// are shared by marks from the same pass and never follow a live navigation.
+// A DOM hit proposes a rectangle. The saved mark always refers to the
+// original viewport pixels and never follows a live navigation.
 let ACT_WEB_DESIGN:i64=93000000;
 let DESIGN_EXIT:i64=0;
 let DESIGN_QUEUE:i64=1;
@@ -16,6 +17,10 @@ let DESIGN_CANCEL:i64=4;
 let DESIGN_FOCUS:i64=5;
 let DESIGN_ATTACH:i64=6;
 let DESIGN_VIEWPORT:i64=7;
+let DESIGN_OPTIONS:i64=8;
+let DESIGN_PARENT:i64=40;
+let DESIGN_CHILD:i64=41;
+let DESIGN_DOM:i64=91;
 let DESIGN_PICK:i64=10;
 let DESIGN_TOGGLE:i64=20;
 let DESIGN_DELETE:i64=30;
@@ -36,6 +41,7 @@ struct DesignFrame {
 }
 struct DesignNote {
     number:i64,frame:i64,area:kgpui::Rect,text:Span,selected:bool,
+    tag:Span, detail:Span,
 }
 struct DesignDrag {
     mode:i64, start:kgpui::Point, before:kgpui::Rect,
@@ -44,6 +50,8 @@ struct WebDesign {
     active:bool, queue:bool, editing:bool, edit_index:i64= -1,
     request:i64, started:i64, latest:i64= -1, cache_full:bool,
     count:i64, counter:i64, draft:DesignNote, drag:DesignDrag,
+    options:bool, interact:bool, lookup:i64, probe_at:i64, point:kgpui::Point, depth:i64,
+    hover:kgpui::Rect, caption:Span, caption_capacity:i64,
     notes:DesignNote[DESIGN_LIMIT]=[DesignNote {..};DESIGN_LIMIT],
     frames:DesignFrame[DESIGN_FRAMES]=[DesignFrame {..};DESIGN_FRAMES],
 }
@@ -127,6 +135,74 @@ fn web_design_focus(app:AppState&,i:i64) {
     app.active_editor_id=ED_ADDRESS;
     app.pty_focused=false;
 }
+// No page text, form values or HTML. Only a clipped box and a short label.
+fn design_lookup(page:WebTab&,point:kgpui::Point,depth:i64) -> bool {
+    let d=page.design;
+    if !d.active || d.interact || d.queue || d.request!=0 || d.latest<0 || d.drag.mode!=0 ||
+       page.view==0 || page.pending || page.loading || page.failed || design_frame(d)!=d.latest ||
+       page.url!=d.frames[d.latest].url || depth<0 || depth>15 { return false; }
+    let script=str("(()=>{const w=innerWidth,h=innerHeight;let e=document.elementFromPoint(",
+        clamp(point.x,0.0,1.0),"*w,",clamp(point.y,0.0,1.0),"*h);for(let i=0;e&&i<",depth,";i++)e=e.parentElement;",
+        "if(!e||e===document.documentElement)return '';const r=e.getBoundingClientRect(),p=v=>Math.round(Math.max(0,Math.min(1,v))*100000);",
+        "return JSON.stringify({tag:e.localName.slice(0,24),cls:(e.classList[0]||'').slice(0,36),",
+        "x:p(r.left/w),y:p(r.top/h),right:p(r.right/w),bottom:p(r.bottom/h)})})()");
+    if !web_eval_js(page,DESIGN_DOM,script) { return false; }
+    page.design.point=point;
+    page.design.depth=depth;
+    true
+}
+fn design_valid_label(text:const u8[:]) -> bool {
+    for c in text {
+        if !(c>='a' && c<='z') && !(c>='A' && c<='Z') && !(c>='0' && c<='9') && c!='-' && c!='_' { return false; }
+    }
+    true
+}
+fn design_apply_hit(app:AppState&,i:i64,serial:i64,data:const u8[:]) -> bool {
+    let page=app.web_tabs[i];
+    let d=page.design;
+    if serial<=0 || d.lookup!=serial { return false; }
+    app.web_tabs[i].design.lookup=0;
+    if !d.active || d.interact || d.queue || d.drag.mode!=0 || d.latest<0 || design_frame(d)!=d.latest ||
+       page.url!=d.frames[d.latest].url || page.loading || page.pending || page.failed ||
+       page.owner!=app.active_worktree_id || current_web(app)!=i || data.len<2 || data.len>512 { return false; }
+    var nodes:json::Node[>..]=[];
+    var decoded:u8[>..]=[];
+    let root,err=json::parse(data,nodes,decoded);
+    if err.len>0 { return false; }
+    let x,ax=json::as_i64(json::member(root,"x"));
+    let y,ay=json::as_i64(json::member(root,"y"));
+    let right,ar=json::as_i64(json::member(root,"right"));
+    let bottom,ab=json::as_i64(json::member(root,"bottom"));
+    let tag=kar_json_field(root,"tag");
+    let cls=kar_json_field(root,"cls");
+    if !ax || !ay || !ar || !ab || x<0 || y<0 || right>100000 || bottom>100000 || right<=x || bottom<=y ||
+       tag.len==0 || tag.len>24 || !design_valid_label(tag) { return false; }
+    let r=kgpui::Rect {x/100000.0,y/100000.0,(right-x)/100000.0,(bottom-y)/100000.0};
+    if !kgpui::inside(r,d.point.x,d.point.y) { return false; }
+    let label=if cls.len>0 && cls.len<=36 && design_valid_label(cls) { str(tag," .",cls) } else { str(tag) };
+    if d.editing {
+        app.web_tabs[i].design.draft.area=r;
+        app.web_tabs[i].design.draft.tag=app.put_txt(tag);
+        app.web_tabs[i].design.draft.detail=app.put_txt(label);
+    } else {
+        app.web_tabs[i].design.hover=r;
+        var cap=d.caption_capacity;
+        let desc=web_probe_store(app,d.caption,cap,label);
+        app.web_tabs[i].design.caption=desc;
+        app.web_tabs[i].design.caption_capacity=cap;
+    }
+    true
+}
+fn design_adjust(page:WebTab&,up:bool) -> bool {
+    let d=page.design;
+    if d.editing && d.draft.tag.len==0 {
+        let delta=if up { -0.01 } else { 0.01 };
+        page.design.draft.area.y=clamp(d.draft.area.y+delta,0.0,1.0-d.draft.area.h);
+        return true;
+    }
+    if !d.editing && d.hover.w<=0 { return false; }
+    design_lookup(page,d.point,if up { d.depth+1 } else { max(0,d.depth-1) })
+}
 fn web_design_edit(app:AppState&,i:i64,n:i64,area:kgpui::Rect,now:i64) {
     let d=app.web_tabs[i].design;
     if n<0 && d.count>=DESIGN_LIMIT {
@@ -134,11 +210,11 @@ fn web_design_edit(app:AppState&,i:i64,n:i64,area:kgpui::Rect,now:i64) {
         return;
     }
     let note=if n>=0 { d.notes[n] } else { DesignNote {frame:d.latest,area:area,selected:true,..} };
-    if n<0 && app.web_tabs[i].view!=0 && d.latest>=0 {
-        let nx = area.x + area.w * 0.5;
-        let ny = area.y + area.h * 0.5;
-        let _ = web_eval_js(app.web_tabs[i], WEB_PROBE_DOM, web_probe_inspect_point_js(nx, ny));
-    }
+    app.web_tabs[i].design.lookup=0;
+    app.web_tabs[i].design.hover=kgpui::Rect {..};
+    app.web_tabs[i].design.options=false;
+    app.web_tabs[i].design.point=kgpui::Point {area.x+area.w/2,area.y+area.h/2};
+    app.web_tabs[i].design.depth=0;
     app.web_tabs[i].design.queue=false;
     app.web_tabs[i].design.edit_index=n;
     app.web_tabs[i].design.draft=note;
@@ -146,6 +222,8 @@ fn web_design_edit(app:AppState&,i:i64,n:i64,area:kgpui::Rect,now:i64) {
     web_design_focus(app,i);
 }
 fn web_design_cancel(app:AppState&,i:i64) {
+    app.web_tabs[i].design.lookup=0;
+    app.web_tabs[i].design.options=false;
     if app.web_editing==app.web_tabs[i].tab {
         app.web_editing= -1;
         if app.active_editor_id==ED_ADDRESS { app.active_editor_id=ED_NONE; }
@@ -173,6 +251,9 @@ fn web_design_leave(app:AppState&,i:i64,now:i64) -> bool {
         web_design_cancel(app,i);
     }
     app.web_tabs[i].design.active=false;
+    app.web_tabs[i].design.lookup=0;
+    app.web_tabs[i].design.interact=false;
+    app.web_tabs[i].design.hover=kgpui::Rect {..};
     app.web_tabs[i].design.queue=false;
     app.web_tabs[i].design.request=0;
     app.web_tabs[i].design.latest= -1;
@@ -230,6 +311,19 @@ fn web_design_action(app:AppState&,action:i64,now:i64) -> bool {
     if !in_apps && app.focused_group!=g && !select_tab(app,tid,now) { return false; }
     if cmd==DESIGN_EXIT { let _=web_design_leave(app,i,now); return true; }
     if d.editing {
+        if cmd==DESIGN_OPTIONS { app.web_tabs[i].design.options=!d.options; return true; }
+        if d.options && cmd==DESIGN_VIEWPORT {
+            app.web_tabs[i].design.lookup=0;
+            app.web_tabs[i].design.draft.area=kgpui::Rect {0,0,1,1};
+            app.web_tabs[i].design.draft.tag=arena_empty();
+            app.web_tabs[i].design.draft.detail=arena_empty();
+            app.web_tabs[i].design.options=false;
+            return true;
+        }
+        if d.options && (cmd==DESIGN_PARENT || cmd==DESIGN_CHILD) {
+            let _=design_adjust(app.web_tabs[i],cmd==DESIGN_PARENT);
+            return true;
+        }
         if cmd==DESIGN_SAVE { return web_design_save(app,i,now); }
         if cmd==DESIGN_CANCEL { web_design_cancel(app,i); return true; }
         if cmd==DESIGN_FOCUS { web_design_focus(app,i); return true; }
@@ -342,6 +436,7 @@ fn web_design_attach(app:AppState&,i:i64,now:i64) -> bool {
     for f in app.attachments { if f.sid==sid && f.message<0 { room-=f.data.len; } }
     var pending:u8[>..]=[];
     var spans:Span[DESIGN_LIMIT]=[Span {..};DESIGN_LIMIT];
+    var headers:Span[DESIGN_LIMIT]=[Span {..};DESIGN_LIMIT];
     var text=str(tr(app.zh_locale,"网页设计批注（位置相对各自视口快照左上角，单位 px）：",
         "Web design notes (px from the top left of each captured viewport):"));
     var remaining=count;
@@ -358,11 +453,15 @@ fn web_design_attach(app:AppState&,i:i64,now:i64) -> bool {
         remaining--;
         spans[j]=Span {pending.len,png.len};
         pending.append(png);
+        let block_start=if remaining==count-1 { 0 } else { text.len };
         text.append(str("\n\n#",n.number," · ",design_location(app,f)," · ",design_name(n,f),
             "\nx=",c.x,", y=",c.y,", ",c.w,"×",c.h," / ",f.w,"×",f.h," px · ",
             f.viewport_w,"×",f.viewport_h," pt · "));
         if f.device_w>0 { text.append(str(f.device_w,"×",f.device_h," CSS px · ")); }
-        text.append(str(f.zoom,"%\n",app.txt(n.text)));
+        text.append(str(f.zoom,"%\n"));
+        if n.tag.len>0 { text.append(app.txt(n.tag)); text.append(": "); }
+        headers[j]=Span {block_start,text.len-block_start};
+        text.append(app.txt(n.text));
     }
     // A page probe belongs to the live tab, not to the selected snapshots.
     // Only the explicit diagnostics action may add its contents to a draft.
@@ -386,6 +485,11 @@ fn web_design_attach(app:AppState&,i:i64,now:i64) -> bool {
         if s.len==0 { continue; }
         let n=d.notes[j];
         if !attachment_image(app,sid,design_name(n,d.frames[n.frame]),pending[s.start..s.start+s.len],now) { ok=false; break; }
+        let k=app.attachments.len-1;
+        let header=headers[j];
+        app.attachments[k].note_header=app.put_txt(text[header.start..header.start+header.len]);
+        app.attachments[k].note_tag=n.tag;
+        app.attachments[k].note_text=n.text;
     }
     let end=max(0,ed_composer.boundaries.len-1);
     if !ok || !ed_composer.replace_range(end,end,str(if ed_composer.text.len>0 { "\n\n" } else { "" },text)) {
@@ -447,28 +551,57 @@ fn web_design_event(app:AppState&,tree:kgpui::Tree&,e:gfx::Event,now:i64) -> boo
     let escape=e.kind==gfx::EVENT_KEY && e.down && e.scancode==gfx::scancode("Escape");
     let button=e.kind==gfx::EVENT_MOUSE_BUTTON && e.button==gfx::MOUSE_LEFT;
     let motion=e.kind==gfx::EVENT_MOUSE_MOTION;
-    if !escape && !button && !motion && e.kind!=gfx::EVENT_FOCUS_LOST { return false; }
+    let space=e.kind==gfx::EVENT_KEY && e.scancode==gfx::scancode("Space");
+    let up=e.scancode==gfx::scancode("Up");
+    let arrow=e.kind==gfx::EVENT_KEY && e.down && (up || e.scancode==gfx::scancode("Down"));
+    if !escape && !button && !motion && !space && !arrow && e.kind!=gfx::EVENT_FOCUS_LOST { return false; }
     let open=app.top_view==TopView.Workspace && desktop_surface_open(app);
     for i in app.web_tabs.len {
-        if !app.web_tabs[i].design.active || (motion && app.web_tabs[i].design.drag.mode==0) { continue; }
+        if !app.web_tabs[i].design.active { continue; }
         let page=app.web_tabs[i];
         let d=page.design;
         let focus=page.owner==app.active_worktree_id && current_web(app)==i;
+        if d.interact {
+            if !focus || !open || escape || e.kind==gfx::EVENT_FOCUS_LOST || (space && !e.down) {
+                app.web_tabs[i].design.interact=false;
+                if page.visible {
+                    let _=web_design_leave(app,i,now);
+                    if focus && open && !escape && e.kind!=gfx::EVENT_FOCUS_LOST { let _=web_design_start(app,i,now); }
+                }
+                return true;
+            }
+            if space { return true; }
+            continue;
+        }
         if d.drag.mode!=0 && (!open || !focus || e.kind==gfx::EVENT_FOCUS_LOST || escape) {
             web_design_stop_drag(app.web_tabs[i].design);
             return true;
         }
         if !open || page.owner!=app.active_worktree_id { continue; }
+        if focus && !app.pty_focused && !d.queue && d.drag.mode==0 && d.request==0 && d.latest>=0 &&
+           (e.mods & (gfx::MOD_GUI|gfx::MOD_CTRL|gfx::MOD_ALT|gfx::MOD_SHIFT))==0 {
+            if space && e.down && !e.repeat && !d.editing && app.active_editor_id==ED_NONE {
+                app.web_tabs[i].design.interact=true;
+                app.web_tabs[i].design.lookup=0;
+                app.web_tabs[i].design.hover=kgpui::Rect {..};
+                return true;
+            }
+            if arrow && (app.active_editor_id==ED_NONE || (d.editing && app.active_editor_id==ED_ADDRESS &&
+                app.web_editing==page.tab && !ed_address.composing && ed_address.text.len==0)) {
+                return design_adjust(app.web_tabs[i],up);
+            }
+        }
         if escape && focus && !app.pty_focused && (app.active_editor_id==ED_NONE ||
            (app.active_editor_id==ED_ADDRESS && app.web_editing==page.tab && d.editing)) {
             if e.repeat { return true; }
             if d.queue { app.web_tabs[i].design.queue=false; }
             else if d.editing && app.web_editing==page.tab && ed_address.composing { ed_address.cancel_composition(); }
+            else if d.options { app.web_tabs[i].design.options=false; }
             else if d.editing { web_design_cancel(app,i); }
             else { let _=web_design_leave(app,i,now); }
             return true;
         }
-        if d.queue || (!button && !motion) || (d.drag.mode==0 && (motion || !e.down)) { continue; }
+        if d.queue || (!button && !motion) || (d.drag.mode==0 && !motion && !e.down) { continue; }
         let k=design_frame(d);
         if k<0 || d.frames[k].rgba.len==0 { continue; }
         let r=element_rect(tree,design_asset(d.frames[k].serial));
@@ -477,11 +610,26 @@ fn web_design_event(app:AppState&,tree:kgpui::Tree&,e:gfx::Event,now:i64) -> boo
             continue;
         }
         let p=design_point(r,e.x,e.y);
+        if motion && d.drag.mode==0 {
+            if d.editing || !focus { continue; }
+            if !kgpui::inside(r,e.x,e.y) || !design_surface_at(tree,design_asset(d.frames[k].serial),app.focused_group,e.x,e.y) {
+                app.web_tabs[i].design.lookup=0;
+                app.web_tabs[i].design.hover=kgpui::Rect {..};
+                return d.hover.w>0;
+            }
+            if now-d.probe_at>=45 && (d.lookup==0 || now-d.probe_at>500) {
+                app.web_tabs[i].design.probe_at=now;
+                let _=design_lookup(app.web_tabs[i],p,0);
+            }
+            continue;
+        }
         if button && e.down {
             if !kgpui::inside(r,e.x,e.y) || app.text_drag.id!=ED_NONE { continue; }
             if !focus { continue; }
             if !design_surface_at(tree,design_asset(d.frames[k].serial),app.focused_group,e.x,e.y) { return false; }
             let mode=if d.editing { design_drag_mode(d.draft.area,p,r) } else { DESIGN_DRAW };
+            app.web_tabs[i].design.lookup=0;
+            app.web_tabs[i].design.options=false;
             app.web_tabs[i].design.drag=DesignDrag {mode,p,d.draft.area};
             return true;
         }
@@ -489,9 +637,11 @@ fn web_design_event(app:AppState&,tree:kgpui::Tree&,e:gfx::Event,now:i64) -> boo
         var a=design_drag_area(d.drag,p,r);
         if motion { app.web_tabs[i].design.draft.area=a; return true; }
         web_design_stop_drag(app.web_tabs[i].design);
+        var click=false;
         if d.drag.mode==DESIGN_DRAW {
             let w=a.w*r.w; let h=a.h*r.h;
             if w*w+h*h<25 {
+                click=true;
                 // A point mark includes a small, movable crop around the click.
                 let sw=min(1.0,104.0/r.w); let sh=min(1.0,64.0/r.h);
                 a=kgpui::Rect {clamp(p.x-sw/2,0.0,1.0-sw),clamp(p.y-sh/2,0.0,1.0-sh),sw,sh};
@@ -500,8 +650,18 @@ fn web_design_event(app:AppState&,tree:kgpui::Tree&,e:gfx::Event,now:i64) -> boo
                 return true;
             }
         }
-        if d.editing { app.web_tabs[i].design.draft.area=a; web_design_focus(app,i); }
+        if d.editing {
+            if d.drag.mode!=DESIGN_DRAW && a==d.drag.before { web_design_focus(app,i); return true; }
+            app.web_tabs[i].design.draft.area=a;
+            app.web_tabs[i].design.draft.tag=arena_empty();
+            app.web_tabs[i].design.draft.detail=arena_empty();
+            web_design_focus(app,i);
+        }
         else { web_design_edit(app,i,-1,a,now); }
+        if click && app.web_tabs[i].design.editing && k==d.latest {
+            let depth=if kgpui::inside(d.hover,p.x,p.y) { d.depth } else { 0 };
+            let _=design_lookup(app.web_tabs[i],p,depth);
+        }
         return true;
     }
     false

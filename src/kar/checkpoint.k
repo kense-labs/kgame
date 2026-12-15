@@ -386,7 +386,7 @@ fn kar_fork_chat_to_worktree(app: AppState&, source_sid: i64, at_turn: i64,
     let pi = find_project_idx(app, app.worktrees[wi].project_id);
     if pi < 0 { return false; }
 
-    let backend = if target_backend >= 0 && target_backend < 8 { target_backend } else { chat_backend(app, source_sid) };
+    let backend = if target_backend >= 0 && target_backend < BACKEND_COUNT { target_backend } else { chat_backend(app, source_sid) };
     let model = if target_model.len > 0 { str(target_model) } else { str(menu_model(app, source_sid, backend)) };
     let src_dir = str(app.txt(app.worktrees[wi].path));
     let store = str(app.txt(app.kar_store_dir));

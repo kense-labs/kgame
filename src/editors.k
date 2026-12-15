@@ -26,6 +26,7 @@ let ED_FLOW_NAME: i64          = 18;
 let ED_FLOW_PROMPT: i64          = 19;
 let ED_FLOW_TIME: i64          = 20;
 let ED_FLOW_FILTER: i64          = 21;
+let ED_CANVAS: i64          = 27;
 let ED_ADDRESS: i64          = 15;
 let ED_REPLACE: i64          = 14;
 let ED_CODE: i64          = 12;
@@ -53,6 +54,7 @@ var ed_flow_name: kgpui::Editor          = kgpui::Editor { .. };
 var ed_flow_prompt: kgpui::Editor          = kgpui::Editor { .. };
 var ed_flow_time: kgpui::Editor          = kgpui::Editor { .. };
 var ed_flow_filter: kgpui::Editor          = kgpui::Editor { .. };
+var ed_canvas: kgpui::Editor          = kgpui::Editor { .. };
 var ed_address: kgpui::Editor          = kgpui::Editor { .. };
 var ed_replace: kgpui::Editor          = kgpui::Editor { .. };
 var ed_code: kgpui::Editor          = kgpui::Editor { .. };
@@ -79,6 +81,7 @@ var tl_flow_name: kgpui::TextLayout          = kgpui::TextLayout { .. };
 var tl_flow_prompt: kgpui::TextLayout          = kgpui::TextLayout { .. };
 var tl_flow_time: kgpui::TextLayout          = kgpui::TextLayout { .. };
 var tl_flow_filter: kgpui::TextLayout          = kgpui::TextLayout { .. };
+var tl_canvas: kgpui::TextLayout          = kgpui::TextLayout { .. };
 var tl_address: kgpui::TextLayout          = kgpui::TextLayout { .. };
 var tl_replace: kgpui::TextLayout          = kgpui::TextLayout { .. };
 var tl_code: kgpui::TextLayout          = kgpui::TextLayout { .. };
@@ -87,7 +90,7 @@ var tl_github_token: kgpui::TextLayout     = kgpui::TextLayout { .. };
 
 // The same logical offset is used for glyphs, selection, IME and clicks.
 // Preserve the current view until the caret would leave the field.
-var field_offsets:f32[ED_WEB_HEIGHT+1]=[0;ED_WEB_HEIGHT+1];
+var field_offsets:f32[ED_CANVAS+1]=[0;ED_CANVAS+1];
 fn reveal_field(id:i64, width:f32, line:f32, x:f32, focused:bool) -> f32 {
     let span=max(1.0,width-3.0);
     let max_left=max(0.0,line-span);
@@ -102,7 +105,7 @@ fn reveal_field(id:i64, width:f32, line:f32, x:f32, focused:bool) -> f32 {
 fn init_editors() {
     inline_reset();
     reset_composer_scroll();
-    field_offsets=[0;ED_WEB_HEIGHT+1];
+    field_offsets=[0;ED_CANVAS+1];
     let _ = ed_composer.load_text("");
     let _ = ed_terminal.load_text("");
     let _ = ed_search.load_text("");
@@ -124,6 +127,7 @@ fn init_editors() {
     let _ = ed_flow_prompt.load_text("");
     let _ = ed_flow_time.load_text("");
     let _ = ed_flow_filter.load_text("");
+    let _ = ed_canvas.load_text("");
     let _ = ed_address.load_text("");
     let _ = ed_replace.load_text("");
     let _ = ed_code.load_text("");
@@ -159,6 +163,7 @@ fn editor_set(id: i64, text: const u8[:]) {
     else if id == ED_FLOW_PROMPT { editor_set_one(ed_flow_prompt, text); }
     else if id == ED_FLOW_TIME { editor_set_one(ed_flow_time, text); }
     else if id == ED_FLOW_FILTER { editor_set_one(ed_flow_filter, text); }
+    else if id == ED_CANVAS { editor_set_one(ed_canvas, text); }
     else if id == ED_ADDRESS { editor_set_one(ed_address, text); }
     else if id == ED_REPLACE { editor_set_one(ed_replace, text); }
     else if id == ED_CODE { editor_set_one(ed_code, text); }
@@ -189,6 +194,7 @@ fn editor_text_copy(id: i64, out: u8[>..]&) {
     else if id == ED_FLOW_PROMPT { out.append(ed_flow_prompt.text); }
     else if id == ED_FLOW_TIME { out.append(ed_flow_time.text); }
     else if id == ED_FLOW_FILTER { out.append(ed_flow_filter.text); }
+    else if id == ED_CANVAS { out.append(ed_canvas.text); }
     else if id == ED_ADDRESS { out.append(ed_address.text); }
     else if id == ED_REPLACE { out.append(ed_replace.text); }
     else if id == ED_CODE { out.append(ed_code.text); }
@@ -218,6 +224,7 @@ fn editor_len(id: i64) -> i64 {
     if id == ED_FLOW_PROMPT { return ed_flow_prompt.text.len; }
     if id == ED_FLOW_TIME { return ed_flow_time.text.len; }
     if id == ED_FLOW_FILTER { return ed_flow_filter.text.len; }
+    if id == ED_CANVAS { return ed_canvas.text.len; }
     if id == ED_ADDRESS { return ed_address.text.len; }
     if id == ED_REPLACE { return ed_replace.text.len; }
     if id == ED_CODE { return ed_code.text.len; }
@@ -228,7 +235,7 @@ fn editor_len(id: i64) -> i64 {
 
 fn editor_is_single_line(id: i64) -> bool {
     id == ED_TERMINAL || id == ED_TERM_FIND || id == ED_SEARCH || id == ED_COMMIT || id == ED_API_KEY ||
-    id == ED_MODEL || id == ED_CREATE_NAME || id == ED_BASE_URL || id == ED_GREP || id == ED_FIND || id == ED_REPLACE || id == ED_ADDRESS || id == ED_WEB_FIND || id == ED_WEB_WIDTH || id == ED_WEB_HEIGHT || id == ED_MODEL_FILTER || id == ED_FLOW_NAME || id == ED_FLOW_TIME || id == ED_FLOW_FILTER || id == ED_GITHUB_TOKEN
+    id == ED_MODEL || id == ED_CREATE_NAME || id == ED_BASE_URL || id == ED_GREP || id == ED_FIND || id == ED_REPLACE || id == ED_ADDRESS || id == ED_WEB_FIND || id == ED_WEB_WIDTH || id == ED_WEB_HEIGHT || id == ED_MODEL_FILTER || id == ED_FLOW_NAME || id == ED_FLOW_TIME || id == ED_FLOW_FILTER || id == ED_CANVAS || id == ED_GITHUB_TOKEN
 }
 
 fn editor_ax_name(id: i64) -> const u8[:] {
@@ -253,6 +260,7 @@ fn editor_ax_name(id: i64) -> const u8[:] {
     if id == ED_FLOW_PROMPT { return "Automation prompt"; }
     if id == ED_FLOW_TIME { return "Automation time"; }
     if id == ED_FLOW_FILTER { return "Search automations"; }
+    if id == ED_CANVAS { return "Search canvas"; }
     if id == ED_ADDRESS { return "Web Address"; }
     if id == ED_REPLACE { return "Replace in File"; }
     if id == ED_CODE { return "Code Editor"; }
@@ -284,6 +292,7 @@ fn editor_edit_events(id: i64, events: const gfx::Event[:]) -> bool {
     if id == ED_FLOW_PROMPT { return desktop::edit_batch(ed_flow_prompt, events, single); }
     if id == ED_FLOW_TIME { return desktop::edit_batch(ed_flow_time, events, single); }
     if id == ED_FLOW_FILTER { return desktop::edit_batch(ed_flow_filter, events, single); }
+    if id == ED_CANVAS { return desktop::edit_batch(ed_canvas, events, single); }
     if id == ED_ADDRESS { return desktop::edit_batch(ed_address, events, single); }
     if id == ED_REPLACE { return desktop::edit_batch(ed_replace, events, single); }
     if id == ED_CODE { return desktop::edit_batch(ed_code, events, single); }
@@ -318,6 +327,7 @@ fn editor_apply_mark(id: i64, mark: desktop::Mark, bytes: const u8[:]) -> bool {
     if id == ED_FLOW_PROMPT { return desktop::apply_mark(ed_flow_prompt, mark, bytes); }
     if id == ED_FLOW_TIME { return desktop::apply_mark(ed_flow_time, mark, bytes); }
     if id == ED_FLOW_FILTER { return desktop::apply_mark(ed_flow_filter, mark, bytes); }
+    if id == ED_CANVAS { return desktop::apply_mark(ed_canvas, mark, bytes); }
     if id == ED_ADDRESS { return desktop::apply_mark(ed_address, mark, bytes); }
     if id == ED_REPLACE { return desktop::apply_mark(ed_replace, mark, bytes); }
     if id == ED_CODE { return desktop::apply_mark(ed_code, mark, bytes); }
@@ -546,6 +556,7 @@ fn paint_editor_by_id(app: AppState&, id: i64, faces: const kgpui::TrueTypeFace[
     else if id == ED_FLOW_PROMPT { paint_one_editor(ed_flow_prompt, tl_flow_prompt, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on, id); }
     else if id == ED_FLOW_TIME { paint_one_editor(ed_flow_time, tl_flow_time, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on, id); }
     else if id == ED_FLOW_FILTER { paint_one_editor(ed_flow_filter, tl_flow_filter, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on, id); }
+    else if id == ED_CANVAS { paint_one_editor(ed_canvas, tl_canvas, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on, id); }
     else if id == ED_ADDRESS { paint_one_editor(ed_address, tl_address, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on, id); }
     else if id == ED_REPLACE { paint_one_editor(ed_replace, tl_replace, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on, id); }
     else if id == ED_CUSTOMIZE_RULES { paint_one_editor(ed_customize_rules, tl_customize_rules, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on, id); }
@@ -565,7 +576,7 @@ fn editor_inset(id: i64, box: kgpui::Rect, line_h: f32) -> kgpui::Rect {
     }
     let pad_x: f32 = if id == ED_COMPOSER { 3.0 } else if id==ED_ADDRESS { 8.0 }
         else if id==ED_WEB_WIDTH || id==ED_WEB_HEIGHT { if editor_len(id)>=4 { 1.5 } else { 5.5 } }
-        else if id == ED_SEARCH || id==ED_FLOW_FILTER { 2.0 } else if id==ED_FLOW_PROMPT { 6.0 } else { 10.0 };
+        else if id == ED_SEARCH || id==ED_FLOW_FILTER || id==ED_CANVAS { 2.0 } else if id==ED_FLOW_PROMPT { 6.0 } else { 10.0 };
     let pad_y: f32 = if editor_is_single_line(id) { max(0.0,(box.h-line_h)/2.0) } else if id==ED_COMPOSER { 1.0 } else if id==ED_FLOW_PROMPT { 3.0 } else { 4.0 };
     kgpui::Rect { box.x+pad_x, box.y+pad_y, max(1.0,box.w-2*pad_x), max(line_h,box.h-2*pad_y) }
 }
@@ -742,6 +753,10 @@ fn point_in_editor(app: AppState&, tree: kgpui::Tree&, x: f32, y: f32, clicks: i
         return false;
     }
     if app.floating_terminal_open { return false; }
+    if app.apps_panel_open && app.apps_tab==AppsTab.Canvas && text_pointer(app,tree,ED_CANVAS,ed_canvas,tl_canvas,x,y,clicks,extend) {
+        let _=handle_action(app,ACT_FOCUS_ED_BASE+ED_CANVAS,app.motion.now_ms);
+        return true;
+    }
     if app.active_editor_id==ED_WEB_WIDTH && text_pointer(app,tree,ED_WEB_WIDTH,ed_web_width,tl_web_width,x,y,clicks,extend) { return true; }
     if app.active_editor_id==ED_WEB_HEIGHT && text_pointer(app,tree,ED_WEB_HEIGHT,ed_web_height,tl_web_height,x,y,clicks,extend) { return true; }
     if (app.review_doc<0 && text_pointer(app,tree,ED_CODE,ed_code,tl_code,x,y,clicks,extend)) ||
@@ -777,6 +792,7 @@ fn drag_text(app: AppState&, tree: kgpui::Tree&, x: f32, y: f32) -> bool {
     if id==ED_FLOW_PROMPT { return text_pointer(app,tree,id,ed_flow_prompt,tl_flow_prompt,x,y,0,false); }
     if id==ED_FLOW_TIME { return text_pointer(app,tree,id,ed_flow_time,tl_flow_time,x,y,0,false); }
     if id==ED_FLOW_FILTER { return text_pointer(app,tree,id,ed_flow_filter,tl_flow_filter,x,y,0,false); }
+    if id==ED_CANVAS { return text_pointer(app,tree,id,ed_canvas,tl_canvas,x,y,0,false); }
     if id==ED_ADDRESS { return text_pointer(app,tree,id,ed_address,tl_address,x,y,0,false); }
     if id==ED_REPLACE { return text_pointer(app,tree,id,ed_replace,tl_replace,x,y,0,false); }
     if id==ED_TERMINAL { return text_pointer(app,tree,id,ed_terminal,tl_terminal,x,y,0,false); }

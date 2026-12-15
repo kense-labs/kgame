@@ -13,6 +13,32 @@ fn check(ok: bool, msg: const u8[:]) {
     if !ok { abort(msg); }
 }
 
+fn check_shortcuts(els:kgpui::Elements&,tree:kgpui::Tree&) {
+    let bounds=kwrok::element_rect(tree,kwrok::CHAT_SHORTCUT_GROUP);
+    check(bounds.w==244 && bounds.h==192,"working location group dimensions");
+    let names=["文件","更改","终端","浏览器","画布","侧边对话"];
+    let actions=[kwrok::ACT_APPS_SELECT_BASE+2,kwrok::ACT_APPS_SELECT_BASE+1,kwrok::ACT_APPS_SELECT_BASE+3,
+        kwrok::ACT_APPS_SELECT_BASE+4,kwrok::ACT_APPS_SELECT_BASE+6,kwrok::ACT_SPLIT_RIGHT];
+    for i in 0..6 {
+        let id=kwrok::CHAT_SHORTCUTS+1+i;
+        let row=kwrok::element_rect(tree,id);
+        let hit=tree.hit_target(kgpui::Point {row.x+30,row.y+14});
+        check(row.x==bounds.x && row.w==244 && row.h==28 && row.y==bounds.y+24+i*28 &&
+            hit==id && els.element_action(tree,hit)==actions[i],str("shortcut geometry or action ",i));
+        var found=false;
+        var counted=false;
+        for j in els.records.len {
+            let rec=els.records[j];
+            if rec.parent<0 || els.records[rec.parent].element.id!=id { continue; }
+            let text=els.bytes[rec.text..rec.name];
+            if text==names[i] { found=tree.nodes[j].bounds.x==bounds.x+29 && rec.element.alignment==kgpui::TextAlign.Left; }
+            if text=="+35" { counted=tree.nodes[j].bounds.x==bounds.x+63; }
+        }
+        check(found && (i!=1 || counted),str("shortcut label or count inset ",i));
+    }
+    check(kwrok::str_contains_ci(els.bytes,"工作位置：Kwork"),"primary working location showed branch instead of project");
+}
+
 fn render_pass(host: desktop::Host&, tree: kgpui::Tree&, els: kgpui::Elements&, scene: kgpui::Scene&,
                images: desktop::Images&, book: kwrok::FontBook&, app: kwrok::AppState&, now_ms: i64) {
     if !host.active {
@@ -43,8 +69,21 @@ fn main() {
     // 1. Multi-weight variable SFNS typography & 96x96 4x Retina vector icon atlas
     check(book.ui_faces.len >= 5, "expected multi-weight SFNS UI faces");
     check(book.mono_faces.len >= 2, "expected regular + medium/bold mono faces");
-    check(kwrok::ICON_COUNT == 139 && kwrok::ICON_PROJECT_BOX==137 && kwrok::ICON_PROJECT_FOLDERS==138,
-        "expected 136 previous layers, two project icons and the reserved slot");
+    check(kwrok::ICON_COUNT == 149 && kwrok::ICON_PROJECT_BOX==137 && kwrok::ICON_PROJECT_FOLDERS==138 &&
+        kwrok::ICON_CANVAS==139 && kwrok::ICON_RAIL_EXPAND==143,"shortcut icons shifted prior atlas slots");
+    // A one-sample vertical line must cover each neighbouring texel by
+    // one third, independently of traversal order. Tint isn't premultiplied.
+    var stroke=kgpui::StrokeMask {..};
+    check(stroke.reset(7,7),"icon coverage fixture");
+    for y in 7 { stroke.bits[y*7+3]=65535; }
+    stroke.tint(kgpui::gray(255));
+    var scratch:u8[>..]=[];
+    kwrok::filter_rail_icon(stroke,scratch);
+    for x in 1..6 {
+        let i=(3*7+x)*4;
+        let expected=if x>=2 && x<=4 { 85 } else { 0 };
+        check(stroke.rgba[i]==255 && stroke.rgba[i+3]==expected,"icon alpha coverage");
+    }
     check(kwrok::upload_icon_atlas(images), "icon atlas upload failed");
     for ic in 1..kwrok::ICON_COUNT {
         let found = images.assets.get(kwrok::ICON_KEY_BASE + ic);
@@ -330,7 +369,9 @@ fn main() {
     let changes=kwrok::chat_changes(app);
     check(changes.count==5 && changes.added==35 && changes.removed==5 && changes.rows[0]==1,
         "change preview included another worktree or lost the real diff index");
+    app.worktrees[0].name=app.put_txt("main");
     render_pass(host,tree,els,scene,images,book,app,1292);
+    check_shortcuts(els,tree);
     let card=kwrok::element_rect(tree,kwrok::CHAT_REVIEW_CARD);
     let file_action=els.element_action(tree,kwrok::CHAT_REVIEW_ROW);
     let review_action=els.element_action(tree,kwrok::CHAT_REVIEW_HEADER);
@@ -362,7 +403,27 @@ fn main() {
     let rail=kwrok::element_rect(tree,kwrok::CHAT_SHORTCUTS);
     let bar=kwrok::element_rect(tree,kwrok::COMPOSER_BOX);
     check(abs(rail.w-260)<1 && abs(bar.w-764)<1 && bar.x+bar.w<=rail.x,"shortcut rail encroached on chat");
-    let side=els.element_action(tree,kwrok::CHAT_SHORTCUTS+5);
+    let cold=tree.ids.get(kwrok::CHAT_SHORTCUT_TOGGLE);
+    guard cold else { abort("working location toggle missing"); }
+    check(els.records[cold].element.alpha==0,"idle toggle must stay out of view");
+    kwrok::live_host.state.hover=kwrok::CHAT_SHORTCUTS+5;
+    render_pass(host,tree,els,scene,images,book,app,1292);
+    let hot=tree.ids.get(kwrok::CHAT_SHORTCUT_TOGGLE);
+    guard hot else { abort("hover lost the rail toggle"); }
+    let toggle=els.element_action(tree,kwrok::CHAT_SHORTCUT_TOGGLE);
+    check(els.records[hot].element.alpha==1 && toggle==kwrok::ACT_CHAT_SHORTCUTS_TOGGLE &&
+        kwrok::ui_action(app,toggle,1292),"hovered shortcut could not collapse");
+    kwrok::live_host.state.hover=0;
+    render_pass(host,tree,els,scene,images,book,app,1292);
+    check(kwrok::element_rect(tree,kwrok::CHAT_SHORTCUTS+1).w==0 &&
+        kwrok::element_rect(tree,kwrok::CHAT_SHORTCUTS+6).w==0 &&
+        kwrok::element_rect(tree,kwrok::CHAT_SHORTCUT_TOGGLE).w==24 &&
+        kwrok::element_rect(tree,kwrok::COMPOSER_BOX).w==764 && kwrok::ed_composer.text=="draft on the left" &&
+        kwrok::ui_action(app,els.element_action(tree,kwrok::CHAT_SHORTCUT_TOGGLE),1292),"restore shortcuts or preserve draft");
+    render_pass(host,tree,els,scene,images,book,app,1292);
+    check(kwrok::element_rect(tree,kwrok::CHAT_SHORTCUTS)==rail && kwrok::element_rect(tree,kwrok::COMPOSER_BOX)==bar,
+        "restoring working location changed chat geometry");
+    let side=els.element_action(tree,kwrok::CHAT_SHORTCUTS+6);
     check(side==kwrok::ACT_SPLIT_RIGHT && kwrok::ui_action(app,side,1293) && app.focused_group==1 &&
         kwrok::model_owner(app)!=origin && kwrok::model_owner(app)==app.composer_session && kwrok::ed_composer.text.len==0,
         "side chat must have an independent editor");

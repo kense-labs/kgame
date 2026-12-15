@@ -121,7 +121,7 @@ fn model_summary(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
                 .text_size(14).line_height(20).whitespace_nowrap().truncate(),label);
             let _=el_icon(v,row,ICON_CHEVRON_RIGHT,14,th.ink_muted);
         };
-        if trigger>=0 && ready { let _=u.aria_description(trigger,str(backend_name(b)," · ",model_display_name(menu_model(app,m.owner,b)))); }
+        if trigger>=0 && ready { let _=u.aria_description(trigger,str(backend_name(b)," · ",model_label(app,b,menu_model(app,m.owner,b)))); }
     };
 }
 
@@ -171,15 +171,16 @@ fn model_id_width(app:AppState&,name:const u8[:],current:bool,edit:bool) -> f32 
 }
 fn model_option(u:kgpui::Elements&,box:i64,app:AppState&,th:Theme,i:i64,y:f32) {
     let m=app.model_menu;
-    let b=m.rows[i];
-    let current=b==chat_backend(app,m.owner) && !model_auto_selected(app,m.owner);
-    let id=menu_model(app,m.owner,b);
+    let slot=m.rows[i];
+    let b=model_slot_backend(slot);
+    let id=model_slot_id(app,m.owner,slot);
+    let current=b==chat_backend(app,m.owner) && id==menu_model(app,m.owner,b) && !model_auto_selected(app,m.owner);
     let name=backend_name(b);
-    let label=model_display_name(id);
-    let pinned=m.edit_target==b;
+    let label=model_label(app,b,id);
+    let pinned=m.edit_target==slot;
     let edit=ed_model_filter.text.len>0 || pinned;
     let _=u.container(box,kgpui::div(uid()).absolute().left(0).top(y).flex_row().items_center().w_full().h(32)) { v,line =>
-        let item=model_list_item(MODEL_ROW+b,th,m.keyboard && i==m.cursor && m.tab_action==0).pr(14.5)
+        let item=model_list_item(MODEL_ROW+slot,th,m.keyboard && i==m.cursor && m.tab_action==0).pr(14.5)
             .aria_selected(current).aria_position_in_set(i+1).aria_size_of_set(m.count);
         let _=v.container(line,item,str("Model: ",name," · ",label)) { w,row =>
             let _=w.child(row,kgpui::div(uid()).min_w(0).max_w(model_id_width(app,name,current,edit)).text_color(th.ink_primary).text_size(14).line_height(20)
@@ -195,7 +196,7 @@ fn model_option(u:kgpui::Elements&,box:i64,app:AppState&,th:Theme,i:i64,y:f32) {
         // separate edit slot on every result so hover never steals a row click.
         if edit {
             if pinned || i==m.cursor {
-                let _=el_icon_btn(v,line,ICON_EDIT,th,MODEL_EDIT+b,m.tab_action==MODEL_EDIT+b,24,12,str("Edit model: ",name),MODEL_GUTTER+b);
+                let _=el_icon_btn(v,line,ICON_EDIT,th,MODEL_EDIT+slot,m.tab_action==MODEL_EDIT+slot,24,12,str("Edit model: ",name),MODEL_GUTTER+slot);
             } else {
                 let _=v.child(line,kgpui::div(uid()).w(24).h(24).flex_shrink_0());
             }
@@ -216,7 +217,7 @@ fn model_scroller(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,layout:M
                 let _=v.container(line,item,"Auto") { w,row =>
                     let _=el_label_grow(w,row,"Auto",14,th.ink_primary,418);
                     if selected { let _=el_icon(w,row,ICON_CHECK,13,th.ink_muted); }
-                    let _=w.aria_description(row,str(backend_name(b)," · ",model_display_name(configured_model(app,b))));
+                    let _=w.aria_description(row,str(backend_name(b)," · ",model_label(app,b,configured_model(app,b))));
                 };
             };
         }
@@ -260,7 +261,9 @@ fn model_hint(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,rect:kgpui::
     let right=rect.x>root.x;
     let x=if right { rect.x+rect.w } else { rect.x-199 };
     if x<8 || x+199>app.viewport_w-8 { return; }
-    let b=m.rows[m.hover];
+    let slot=m.rows[m.hover];
+    let b=model_slot_backend(slot);
+    let id=model_slot_id(app,m.owner,slot);
     let zh=app.zh_locale;
     let y=clamp(rect.y+46+model_offset(layout,m.hover,m.count)-m.scroll,8.0,app.viewport_h-122.0);
     var card=kgpui::div(uid()).absolute().left(x).top(y).w(199).h(114).flex_col().p(9).gap(6)
@@ -268,9 +271,9 @@ fn model_hint(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,rect:kgpui::
     card.paint_only=true;
     let _=ui.container(parent,card) { u,box =>
         picker_shadow(u,box,th);
-        let _=el_text(u,box,model_display_name(menu_model(app,m.owner,b)),14,th.ink_primary,600);
+        let _=el_text(u,box,model_label(app,b,id),14,th.ink_primary,600);
         let _=el_text(u,box,backend_name(b),14,th.ink_primary);
-        let _=el_text(u,box,menu_model(app,m.owner,b),13,th.ink_secondary);
+        let _=el_text(u,box,id,13,th.ink_secondary);
         let _=el_text(u,box,tr(zh,"⌘↵ 编辑模型 ID","⌘↵ Edit model ID"),13,th.ink_muted);
     };
 }

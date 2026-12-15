@@ -172,7 +172,7 @@ fn tree_preview(app:AppState&,branch:u8[>..]&,path:u8[>..]&) -> const u8[:] {
 // Invalidate the rows on either a readiness change or an ID change.
 fn tree_agent_revision(app:AppState&) -> u64 {
     var revision:u64=0;
-    for b in 0..8 {
+    for b in 0..BACKEND_COUNT {
         if model_configured(app,b) { revision=hash_mix(revision ^ hash(b) ^ hash(configured_model(app,b))); }
     }
     revision
@@ -181,7 +181,7 @@ fn tree_agent_revision(app:AppState&) -> u64 {
 fn tree_agent_label(app:AppState&) -> u8[>..] {
     let b=app.create_backend_id;
     if !model_configured(app,b) { return str(tr(app.zh_locale,"选择智能体","Choose agent")); }
-    str(model_display_name(configured_model(app,b)),"  ·  ",backend_name(b))
+    str(model_label(app,b,configured_model(app,b)),"  ·  ",backend_name(b))
 }
 
 // Collapsing the optional prompt opts out of sending. Keep it in the new
@@ -226,13 +226,13 @@ fn tree_refresh_rows(app:AppState&) {
             offer_pick(app,q,app.txt(p.name),app.txt(p.path),ICON_FOLDER,i,if i==app.create_project_idx { 8 } else { 0 });
         }
     } else if app.tree_choice==TreeChoice.Agent {
-        app.tree_agent_base+=8;
-        if app.tree_agent_base>=ACT_CREATE_BACKEND_END { app.tree_agent_base=ACT_CREATE_BACKEND_BASE; }
-        for b in 0..8 {
+        app.tree_agent_base+=BACKEND_COUNT;
+        if app.tree_agent_base+BACKEND_COUNT>ACT_CREATE_BACKEND_END { app.tree_agent_base=ACT_CREATE_BACKEND_BASE; }
+        for b in 0..BACKEND_COUNT {
             if !model_configured(app,b) { continue; }
             app.tree_agent_count++;
             let id=configured_model(app,b);
-            let label=model_display_name(id);
+            let label=model_label(app,b,id);
             let score=pick_score(q,label,str(backend_name(b)," ",id));
             if score<0 { continue; }
             offer_pick(app,"",label,backend_name(b),provider_icon(backend_to_provider(b)),b,

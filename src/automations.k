@@ -69,7 +69,7 @@ struct FlowState {
     run_lock:i32= -1, observing:bool=false, observe_at:i64=0,
     menu:i64=0, last_menu:i64=0, cursor:i64=0, anchor:kgpui::Rect,
     pointer:kgpui::Point=kgpui::Point {-1,-1},
-    menu_models:Span[8]=[Span {0,-1};8],
+    menu_models:Span[BACKEND_COUNT]=[Span {0,-1};BACKEND_COUNT],
     explore:bool=false, filters:bool=false, template_visibility:i64=0,
     live_agent:bool=false, invalid:i64=0, editing:bool=false, deleting:i64= -1, detail:i64= -1,
     draft:Automation=Automation {..},
@@ -103,7 +103,7 @@ fn flow_identity_valid(name:const u8[:],dir:const u8[:]) -> bool {
 fn flow_valid(app:AppState&,a:Automation) -> bool {
     if a.id<=0 || !flow_identity_valid(app.txt(a.name),app.txt(a.dir)) || a.hm<0 || a.hm>2359 || a.hm%100>=60 ||
        a.weekday<0 || a.weekday>6 || a.cadence<0 || a.cadence>3 || a.kind<0 || a.kind>2 ||
-       (a.last!=0 && !flow_stamp_valid(a.last)) || a.backend<0 || a.backend>=8 || a.model.len>256 { return false; }
+       (a.last!=0 && !flow_stamp_valid(a.last)) || a.backend<0 || a.backend>=BACKEND_COUNT || a.model.len>256 { return false; }
     if a.kind!=FLOW_AGENT { return a.prompt.len==0; }
     let p=trim_slice(app.txt(a.prompt));
     for b in p { if b==0 { return false; } }
@@ -700,7 +700,7 @@ fn flow_action(app:AppState&,act:i64,now:i64) -> bool {
             if act==FLOW_PROVIDER {
                 if app.flow.draft.kind!=FLOW_AGENT { return false; }
                 // A rescan can change the compact row order while the menu is open.
-                for b in 0..8 {
+                for b in 0..BACKEND_COUNT {
                     app.flow.menu_models[b]=if model_configured(app,b) { default_model_span(app,b) } else { Span {0,-1} };
                 }
             }
@@ -797,7 +797,7 @@ fn flow_events(app:AppState&,tree:kgpui::Tree&,events:const gfx::Event[:],now:i6
                 let cap=flow_capacity(app);
                 let start=app.flow.cursor/cap*cap;
                 if app.flow.menu==FLOW_PROVIDER {
-                    if slot>=0 && slot<8 && model_configured(app,slot) {
+                    if slot>=0 && slot<BACKEND_COUNT && model_configured(app,slot) {
                         let i=flow_provider_index(app,slot);
                         if i>=start && i<start+cap { app.flow.cursor=i; }
                     }
@@ -851,7 +851,7 @@ let FLOW_PREV:i64=2550;
 let FLOW_NEXT:i64=2551;
 let FLOW_DISMISS:i64=2552;
 let FLOW_MODEL_CHOOSE:i64=2580; // + backend, independent of sorting or pagination
-let FLOW_MODEL_SETUP:i64=2588;
+let FLOW_MODEL_SETUP:i64=FLOW_MODEL_CHOOSE+BACKEND_COUNT;
 fn flow_option_id(kind:i64,slot:i64) -> i64 {
     71000000+(kind-FLOW_TARGET)*1000000+slot
 }
@@ -862,7 +862,7 @@ fn flow_model_error(app:AppState&) -> const u8[:] {
     if flow_provider_at(app,0)<0 { return tr(app.zh_locale,"请先在设置中配置模型","Configure a model in Settings first"); }
     tr(app.zh_locale,"请选择已配置的模型","Choose a configured model")
 }
-// The insertion index of backend b in the filtered list. Backend 8 is
+// The insertion index of backend b in the filtered list. BACKEND_COUNT is
 // the end sentinel, so its index is the number of visible providers.
 fn flow_provider_index(app:AppState&,b:i64) -> i64 {
     var n=0;
@@ -871,7 +871,7 @@ fn flow_provider_index(app:AppState&,b:i64) -> i64 {
 }
 fn flow_provider_at(app:AppState&,row:i64) -> i64 {
     var n=0;
-    for b in 0..8 {
+    for b in 0..BACKEND_COUNT {
         if !model_configured(app,b) { continue; }
         if n==row { return b; }
         n++;
@@ -879,7 +879,7 @@ fn flow_provider_at(app:AppState&,row:i64) -> i64 {
     -1
 }
 fn flow_models_current(app:AppState&) -> bool {
-    for b in 0..8 {
+    for b in 0..BACKEND_COUNT {
         let old=app.flow.menu_models[b];
         if (old.len>=0)!=model_configured(app,b) { return false; }
         if old.len<0 { continue; }
@@ -893,7 +893,7 @@ fn flow_menu_kind(app:AppState&) -> i64 {
 }
 fn flow_options(app:AppState&) -> i64 {
     if flow_menu_kind(app)==FLOW_DAY { return 7; }
-    if flow_menu_kind(app)==FLOW_PROVIDER { return flow_provider_index(app,8); }
+    if flow_menu_kind(app)==FLOW_PROVIDER { return flow_provider_index(app,BACKEND_COUNT); }
     app.worktrees.len
 }
 fn flow_selected(app:AppState&) -> i64 {
@@ -929,7 +929,7 @@ fn flow_pick(app:AppState&,act:i64) -> bool {
     if app.flow.menu==FLOW_PROVIDER {
         if app.flow.draft.kind!=FLOW_AGENT { return false; }
         if act==FLOW_MODEL_SETUP && count==0 { return settings_action(app,SET_MODELS,app.motion.now_ms); }
-        if act<FLOW_MODEL_CHOOSE || act>=FLOW_MODEL_CHOOSE+8 { return false; }
+        if act<FLOW_MODEL_CHOOSE || act>=FLOW_MODEL_CHOOSE+BACKEND_COUNT { return false; }
         let b=act-FLOW_MODEL_CHOOSE;
         if !model_configured(app,b) || flow_provider_index(app,b)/cap!=app.flow.cursor/cap { return false; }
         app.flow.draft.backend=b;
@@ -960,7 +960,7 @@ fn flow_matches(app:AppState&,a:Automation) -> bool {
     if app.flow_filter==1 && !a.enabled || app.flow_filter==2 && a.enabled { return false; }
     let q=trim_slice(ed_flow_filter.text);
     q.len==0 || str_contains_ci(app.txt(a.name),q) || str_contains_ci(app.txt(a.dir),q) ||
-        (a.kind==FLOW_AGENT && (str_contains_ci(app.txt(a.model),q) || str_contains_ci(model_display_name(app.txt(a.model)),q)))
+        (a.kind==FLOW_AGENT && (str_contains_ci(app.txt(a.model),q) || str_contains_ci(model_label(app,a.backend,app.txt(a.model)),q)))
 }
 fn flow_filter_events(app:AppState&,tree:kgpui::Tree&,events:const gfx::Event[:]) -> bool {
     if app.flow.explore { return false; }

@@ -164,11 +164,16 @@ fn compact_terminal() {
     app.apps_tab=kwrok::AppsTab.Terminal;
     app.apps_panel_open=true;
     app.apps_open_mask=(1<<2)|(1<<3);
-    kwrok::init_motion(app.motion,false,0,true,232);
+    // Initialise the actual divider width, not a partial frame of a
+    // 540 pt opening animation with the sidebar still pending.
+    app.sidebar_open=false;
+    app.apps_panel_width=232;
+    kwrok::init_motion(app.motion,app.sidebar_open,app.sidebar_width,true,app.apps_panel_width);
     var layout=kwrok::TerminalLayout {..};
     check(kwrok::append_cut(layout.tree,0,false,0.5),"terminal layout");
     var plan=kwrok::PanePlan {..};
-    let _=kwrok::compute_effective_layout(app);
+    let eff=kwrok::compute_effective_layout(app);
+    check(eff.right_w==232 && eff.left_w==0,"compact terminal fixture dimensions");
     kwrok::plan_shells(app,0,layout,plan);
     check(plan.count==0 && plan.frames[0].w==232 && plan.frames[0].h==472,"terminal clipped behind stacked header");
     app.apps_open_mask=(1<<3);

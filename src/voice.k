@@ -25,6 +25,7 @@ let VOICE_MENU_VOICE:i64=1916;
 let VOICE_MENU_RATE:i64=1917;
 let VOICE_MENU_LANG:i64=1918;
 let VOICE_MENU_BACK:i64=1919;
+let DICTATE_MORE:i64=1920;
 let VOICE_WAVEFORM:i64=9820;
 let VOICE_PANEL:i64=9821;
 let VOICE_SETTINGS_BUTTON:i64=9822;
@@ -39,13 +40,14 @@ struct TalkState {
     owner:i64= -1, worktree:i64= -1, revision:i64= -1,
     selection:kgpui::Selection, phase:i64=0, error:i64=0,
     call:bool=false, joined:bool=false, muted:bool=false, finish_send:bool=false,
-    settings:bool=false, submenu:i64=0, menu_index:i64=0, menu_page:i64=0, transcript:bool=false, reading:bool=false, read_pending:bool=false,
+    settings:bool=false, submenu:i64=0, menu_index:i64= -1, menu_page:i64=0, transcript:bool=false, reading:bool=false, read_pending:bool=false,
     panel_h:f32=0, reveal:bool=false, started:i64= -1, recording:i64= -1, pending:i64= -1, last_second:i64= -1,
     waiting:i64= -1, first_message:i64= -1, last_reply:i64= -1,
     push_key:bool=false, pressed:i64= -1, press_owner:i64= -1, long_press:bool=false, suppress_until:i64= -1,
     delay_call:i64= -1, option_anchor:kgpui::Rect, opened_at:i64= -1,
     wave:f32[160]=[0;160], head:i64=0, peak:f32=0, wave_at:i64= -1,
     voice_backend:i64= -1, voice_model:Span, voice_endpoint:Span, options:MenuMotion,
+    finish_more:bool=false,
 }
 var talk=TalkState {..};
 struct TalkExit {
@@ -88,6 +90,7 @@ fn talk_failure(app:AppState&,code:i64,now:i64) {
     talk.phase=SPEECH_IDLE;
     talk.error=code;
     talk.finish_send=false;
+    talk.finish_more=false;
     talk.recording= -1;
     talk.muted=true;
     talk.delay_call=now+500;
@@ -124,6 +127,7 @@ fn talk_capture(app:AppState&,now:i64) {
     talk.muted=false;
     talk.error=0;
     talk.finish_send=false;
+    talk.finish_more=false;
     talk.wave=[0;160]; talk.peak=0; talk.head=0; talk.wave_at=now;
     heard.clear();
     app.active_editor_id=ED_NONE;
@@ -149,7 +153,7 @@ fn talk_begin(app:AppState&,call:bool,now:i64) -> bool {
     talk.opened_at=now;
     talk.delay_call=wait;
     let b=chat_backend(app,sid);
-    if b>=0 && b<8 {
+    if b>=0 && b<BACKEND_COUNT {
         talk.voice_backend=b;
         talk.voice_model=app.put_txt(str(menu_model(app,sid,b)));
         talk.voice_endpoint=app.put_txt(str(task_endpoint(app,b)));
@@ -158,7 +162,7 @@ fn talk_begin(app:AppState&,call:bool,now:i64) -> bool {
         // First click opens the call panel. Access starts only through
         // its separate Start button, after the user sees the destination.
         talk.muted=true;
-        if b<0 || b>=8 { talk_failure(app,-8,now); return true; }
+        if b<0 || b>=BACKEND_COUNT { talk_failure(app,-8,now); return true; }
     } else { talk_capture(app,now); }
     true
 }
@@ -167,7 +171,7 @@ fn talk_can_submit(app:AppState&) -> bool {
     let si=find_session_idx(app,talk.owner);
     if si<0 || app.sessions[si].multitask || attachment_count(app,talk.owner)>0 { return false; }
     let b=talk.voice_backend;
-    b>=0 && b<8 && backend_is_ready(app,b) && chat_backend(app,talk.owner)==b &&
+    b>=0 && b<BACKEND_COUNT && backend_is_ready(app,b) && chat_backend(app,talk.owner)==b &&
         str_eq(app.txt(talk.voice_model),menu_model(app,talk.owner,b)) &&
         str_eq(app.txt(talk.voice_endpoint),task_endpoint(app,b))
 }
@@ -186,21 +190,26 @@ fn talk_commit(app:AppState&,text:const u8[:],now:i64) -> bool {
         ed_composer.selection.anchor!=talk.selection.anchor || ed_composer.selection.cursor!=talk.selection.cursor {
         talk_close(app,now); return false;
     }
-    if final.len==0 { talk_failure(app,SPEECH_FAILED,now); return false; }
-    if !ed_composer.insert_text(final) { talk_failure(app,SPEECH_FAILED,now); return false; }
+    let more=talk.finish_more && talk.phase==SPEECH_FINISHING;
+    if final.len==0 && !more { talk_failure(app,SPEECH_FAILED,now); return false; }
+    if final.len>0 && !ed_composer.insert_text(final) { talk_failure(app,SPEECH_FAILED,now); return false; }
     let clean=trim_slice(ed_composer.text);
-    let send=talk.phase==SPEECH_FINISHING && talk.finish_send && clean.len>0 && clean[0]!='/' && talk_can_submit(app);
+    let send=!more && talk.phase==SPEECH_FINISHING && talk.finish_send && clean.len>0 && clean[0]!='/' && talk_can_submit(app);
     if talk.finish_send && !send {
         show_toast(app,tr(app.zh_locale,"已保留文字，请检查后手动发送","Text kept. Review it before sending."),false,now);
     }
     talk.phase=SPEECH_IDLE;
     talk.finish_send=false;
+    talk.finish_more=false;
     talk.recording= -1;
     talk.delay_call=now+500;
     talk.muted=true;
     app.active_editor_id=ED_COMPOSER;
     heard.clear();
     if !talk.call { talk_close(app,now); }
+    if more && app.window_focused && !composer_menu.open && !talk.settings {
+        let _=composer_menu_dispatch(app,ACT_COMPOSER_MENU,now);
+    }
     send
 }
 fn talk_sent(app:AppState&) {
@@ -259,19 +268,20 @@ fn talk_action(app:AppState&,act:i64,now:i64) -> bool {
     if act==DICTATE_DISCARD {
         if talk.call {
             speech_cancel(); talk.phase=SPEECH_IDLE; talk.muted=true;
-            talk.finish_send=false; heard.clear(); app.active_editor_id=ED_COMPOSER;
+            talk.finish_send=false; talk.finish_more=false; heard.clear(); app.active_editor_id=ED_COMPOSER;
         } else { talk_close(app,now); }
         return true;
     }
-    if act==DICTATE_KEEP || act==DICTATE_SEND {
+    if act==DICTATE_KEEP || act==DICTATE_SEND || act==DICTATE_MORE {
         if talk.phase!=SPEECH_LISTENING { return false; }
+        talk.finish_more=act==DICTATE_MORE;
         talk_request_finish(act==DICTATE_SEND); return true;
     }
     if !talk.call { return false; }
     if act==VOICE_SETTINGS || act==VOICE_TRANSCRIPT || act==VOICE_SETTINGS_CLOSE {
         if act==VOICE_TRANSCRIPT { talk.transcript=!talk.transcript; talk.reveal=talk.transcript; }
         talk.settings=act==VOICE_SETTINGS && !talk.settings;
-        talk.submenu=0; talk.menu_index=0; talk.menu_page=0;
+        talk.submenu=0; talk.menu_index= -1; talk.menu_page=0;
         return true;
     }
     if act==VOICE_REPLAY {
@@ -360,6 +370,10 @@ fn talk_tick(app:AppState&,now:i64) -> bool {
     }
     if talk_listening() {
         let phase=speech_poll(speech_sample,speech_levels);
+        if phase==SPEECH_FAILED && talk.finish_more && talk.phase==SPEECH_FINISHING && heard.len==0 {
+            let _=talk_commit(app,"",now);
+            return true;
+        }
         if phase==SPEECH_DONE {
             if talk_commit(app,speech_sample,now) {
                 let _=handle_action(app,ACT_SEND_CHAT,now);
@@ -458,7 +472,6 @@ fn talk_menu_action(app:AppState&,act:i64,now:i64) -> bool {
     if act==VOICE_SETTINGS_CLOSE || act==ACT_CLOSE_MODALS || act==ACT_CLOSE_POPOVERS {
         return talk_action(app,VOICE_SETTINGS_CLOSE,now);
     }
-    if talk_listening() { return false; }
     if talk.submenu==0 {
         if act<VOICE_MENU_VOICE || act>VOICE_MENU_LANG { return false; }
         talk.submenu=act;
@@ -481,7 +494,12 @@ fn talk_menu_action(app:AppState&,act:i64,now:i64) -> bool {
             app.chat.page=talk.menu_page;
             app.chat.picker=true;
         }
+        let zh=voice_uses_zh(app);
         if !chat_preference_action(app,act,now) { app.chat.picker=false; return false; }
+        // Keep the running recognizer and its provisional draft intact.
+        if talk_listening() && zh!=voice_uses_zh(app) {
+            show_toast(app,tr(app.zh_locale,"下次使用麦克风时切换识别语言","Recognition language changes on the next recording."),false,now);
+        }
     }
     talk.menu_index=talk.submenu-VOICE_MENU_VOICE;
     talk.submenu=0;
@@ -495,14 +513,16 @@ fn talk_menu_key(app:AppState&,e:gfx::Event,now:i64) -> bool {
     }
     if sc==gfx::scancode("Up") || sc==gfx::scancode("Down") {
         let n=talk_menu_size(app);
-        talk.menu_index=(talk.menu_index+n+(if sc==gfx::scancode("Up") { -1 } else { 1 }))%n;
+        let up=sc==gfx::scancode("Up");
+        talk.menu_index=if talk.menu_index<0 { if up { n-1 } else { 0 } }
+            else { (talk.menu_index+n+(if up { -1 } else { 1 }))%n };
         return true;
     }
     if talk.submenu==VOICE_MENU_VOICE && (sc==gfx::scancode("PageDown") || sc==gfx::scancode("PageUp")) {
         return talk_menu_action(app,if sc==gfx::scancode("PageUp") { ACT_VOICE_PAGE_BACK } else { ACT_VOICE_PAGE_NEXT },now);
     }
     if !e.repeat && (sc==gfx::scancode("Return") || (sc==gfx::scancode("Right") && talk.submenu==0)) {
-        return talk_menu_action(app,talk_menu_item(talk.menu_index),now);
+        return talk_menu_action(app,talk_menu_item(max(0,talk.menu_index)),now);
     }
     false
 }

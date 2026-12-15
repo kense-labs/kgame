@@ -8,6 +8,7 @@ import std;
 import math;
 import os;
 import kwrok from "..";
+import grok_models_fixture;
 
 var app=kwrok::AppState {..};
 var tree=kgpui::Tree {..};
@@ -372,6 +373,7 @@ fn persisted_selection() {
 fn main() {
     kwrok::load_system_fonts(book);
     kwrok::init_editors();
+    grok_models_fixture::test_grok_models();
     app.viewport_w=820;
     app.active_worktree_id=70;
     app.reduced_motion=true;

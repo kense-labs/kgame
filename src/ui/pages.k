@@ -192,6 +192,11 @@ fn settings_general(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:
                     settings_link(w,row,th,tr(zh,"模型设置","Configure"),SET_MODELS,"Configure default model");
                 };
                 settings_divider(v,card,th);
+                let _=v.container(card,setting_row(uid(),th).gap(8)) { w,row =>
+                    setting_text(w,row,tr(zh,"编辑器与终端","Editor & Terminal"),"",th);
+                    settings_link(w,row,th,tr(zh,"设置","Settings"),SET_EDITOR,"Settings: Editor & Terminal");
+                };
+                settings_divider(v,card,th);
                 settings_quick_switch(v,card,app,th,0);
             };
         };
@@ -322,13 +327,20 @@ let SETTINGS_COLUMN:i64=95000954;
 
 fn settings_nav_row(ui:kgpui::Elements&,parent:i64,th:Theme,icon:i64,label:const u8[:],id:i64,selected:bool,ax:const u8[:]) {
     let selected_bg=if th.dark { c_rgb(0x232323) } else { th.bg_active };
-    let el=kgpui::div(id).flex_row().items_center().w_full().min_w(0).h(32).px(10).gap(10).rounded(8).flex_shrink_0()
+    let fg=if selected { if th.dark { c_rgb(0xf5f5f5) } else { th.ink_primary } }
+        else if th.dark { c_rgb(0xb9b9b9) } else { th.ink_secondary };
+    let el=kgpui::div(id).flex_row().items_center().w_full().min_w(0).h(32).px(8).gap(8).rounded(8).flex_shrink_0()
         .bg(if selected { selected_bg } else { rgba(0,0,0,0) })
         .hover(if selected { selected_bg } else { th.bg_hover }).pressed(th.bg_active)
         .accessible(kgpui::Role.Tab).aria_selected(selected).on_click(id);
     let _=ui.container(parent,el,ax) { u,row =>
-        sidebar_icon(u,row,icon,if selected { th.ink_primary } else { th.ink_muted },16);
-        let _=el_label_grow(u,row,label,14,if selected { th.ink_primary } else { th.ink_secondary },if selected { 500 } else { 400 });
+        sidebar_icon(u,row,icon,if selected { fg } else if th.dark { c_rgb(0xa7a7a7) } else { th.ink_muted },16);
+        if id==SET_GUIDE {
+            let _=u.container(row,kgpui::div(uid()).flex_row().items_center().gap(2).min_w(0)) { v,link =>
+                let _=el_nowrap(v,link,label,14,fg,418);
+                let _=el_icon(v,link,ICON_IDE_ARROW,10,th.ink_faint);
+            };
+        } else { let _=el_label_grow(u,row,label,14,fg,if selected { 500 } else { 418 }); }
     };
 }
 
@@ -340,35 +352,42 @@ fn settings_search(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f
     let _=ui.container(parent,button,"Search Settings") { u,row =>
         let _=u.aria_keyshortcuts(row,"Meta+K");
         let _=el_icon(u,row,ICON_SEARCH,16,th.ink_muted);
-        let _=el_label_grow(u,row,tr(app.zh_locale,"搜索设置","Search Settings"),14,search_hint_ink(th));
+        let _=el_label_grow(u,row,tr(app.zh_locale,"搜索设置","Search Settings"),14,search_hint_ink(th),500);
     };
 }
 
 fn settings_nav(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,active:i64) {
     let _=ui.container(parent,kgpui::div(SETTINGS_SCROLL).track_scroll().flex_col().flex_1().min_h(0).w_full()
         .px(8).pb(16).gap(12).overflow_hidden().accessible(kgpui::Role.TabList),"Settings") { u,sc =>
-        for group in 0..4 {
-            if group==3 && app.projects.len==0 { continue; }
+        for group in 0..3 {
             let label=settings_group(app.zh_locale,group);
             let _=u.container(sc,kgpui::div(uid()).flex_col().w_full().gap(1).flex_shrink_0().accessible(kgpui::Role.Group),label) { v,list =>
-                if group==3 { let _=v.child(list,kgpui::div(uid()).w_full().pl(8).py(3).text_left().text_size(12).line_height(16)
-                    .text_color(th.ink_faint).font_weight(500),label); }
                 for page in settings_pages {
-                    if page.group==group {
-                        settings_nav_row(v,list,th,page.icon,tr(app.zh_locale,page.cn,page.en),page.id,active==page.id,page.ax);
-                    }
+                    if page.group!=group || settings_parent(page.id)!=page.id { continue; }
+                    settings_nav_row(v,list,th,page.icon,tr(app.zh_locale,page.cn,page.en),page.id,settings_parent(active)==page.id,page.ax);
                 }
                 if group==2 {
-                    settings_nav_row(v,list,th,ICON_BOOK,tr(app.zh_locale,"登录说明","Sign-in guide"),SET_GUIDE,false,"Settings: Sign-in guide");
+                    settings_nav_row(v,list,th,ICON_BOOK,tr(app.zh_locale,"文档","Documentation"),SET_GUIDE,false,"Settings: Documentation");
                 }
-                if group==3 {
-                    for proj in app.projects {
-                        if proj.id<0 || proj.id>=SET_LIMIT-SET_PROJECT { continue; }
-                        let id=SET_PROJECT+proj.id;
-                        let name=app.txt(proj.name);
-                        settings_nav_row(v,list,th,ICON_FOLDER,name,id,active==id,str("Settings Project: ",name));
-                    }
-                }
+            };
+        }
+    };
+}
+
+fn settings_project_links(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
+    if app.projects.len==0 { return; }
+    let _=ui.container(parent,settings_card(th)) { v,list =>
+        var first=true;
+        for proj in app.projects {
+            if proj.id<0 || proj.id>=SET_LIMIT-SET_PROJECT { continue; }
+            if !first { settings_divider(v,list,th); }
+            first=false;
+            let name=app.txt(proj.name);
+            let row=setting_row(uid(),th).gap(8).hover(th.bg_hover).pressed(th.bg_active).on_click(SET_PROJECT+proj.id);
+            let _=v.container(list,row,str("Settings Project: ",name)) { w,item =>
+                let _=el_icon(w,item,ICON_FOLDER,16,th.ink_muted);
+                let _=el_label_grow(w,item,name,14,th.ink_primary,418);
+                let _=el_icon(w,item,ICON_CHEVRON_RIGHT,14,th.ink_muted);
             };
         }
     };
@@ -393,7 +412,7 @@ fn settings_compact_header(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme
 
 fn settings_sidebar(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32,traffic:bool,active:i64) {
     let _=ui.container(parent,kgpui::div(uid()).flex_col().w(width).h_full().min_h(0).flex_shrink_0()
-        .bg(if th.dark { c_rgb(0x0f0f0f) } else { th.bg_shell }).accessible(kgpui::Role.Navigation),"Settings Navigation") { u,side =>
+        .bg(if th.dark { c_rgb(0x101010) } else { th.bg_shell }).accessible(kgpui::Role.Navigation),"Settings Navigation") { u,side =>
         let _=u.container(side,kgpui::div(uid()).flex_col().w_full().px(12).pt(if traffic { 44 } else { 12 }).pb(18).flex_shrink_0()) { v,top =>
             settings_search(v,top,app,th,width-24);
         };
@@ -412,14 +431,17 @@ fn cli_status_label(rt:DetectedRuntime,zh:bool) -> const u8[:] {
     }
 }
 
-fn settings_cli_button(ui:kgpui::Elements&,parent:i64,rt:DetectedRuntime,zh:bool,th:Theme) {
+fn settings_cli_button(ui:kgpui::Elements&,parent:i64,rt:DetectedRuntime,zh:bool,th:Theme,needs_model:bool) {
     let b=rt.backend_id;
     let action=if rt.bin_path.len==0 { CLI_INSTALL } else if rt.cli_status==CliStatus.SigningIn { CLI_CANCEL }
         else if rt.cli_status==CliStatus.SignedIn { CLI_CHECK }
         else if rt.cli_status==CliStatus.SignedOut || rt.cli_status==CliStatus.Failed { CLI_LOGIN } else { 0 };
+    let enable=action==CLI_CHECK && needs_model;
     let title=if action==CLI_INSTALL { tr(zh,"安装指南","Install guide") } else if action==CLI_CANCEL { tr(zh,"取消","Cancel") }
-        else if action==CLI_CHECK { tr(zh,"刷新","Refresh") } else { tr(zh,"登录","Sign in") };
+        else if enable { tr(zh,"启用","Enable") } else if action==CLI_CHECK { tr(zh,"刷新","Refresh") }
+        else if action==0 { tr(zh,"检查中","Checking") } else { tr(zh,"一键登录","Sign in") };
     let ax=if action==CLI_INSTALL { "Install " } else if action==CLI_CANCEL { "Cancel sign-in to " }
+        else if enable { "Enable " } else if action==0 { "Checking sign-in to " }
         else if action==CLI_CHECK { "Check sign-in to " } else { "Sign in to " };
     let _=el_pill_btn(ui,parent,title,if action==CLI_INSTALL { ICON_EXTERNAL_LINK } else { 0 },th,
         if action>0 { action+b } else { 0 },false,false,26,str(ax,backend_name(b)));
@@ -452,7 +474,7 @@ fn settings_models(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f
                     if i>0 { settings_divider(v,card,th); }
                     // A rectangular overflow clip cannot mask a child hover
                     // at the rounded card edge. Inset every interactive row.
-                    let cli=rt.backend_id==6 || rt.backend_id==7;
+                    let cli=provider_login_backend(rt.backend_id);
                     let _=v.container(card,kgpui::div(uid()).flex_row().items_center().w_full().min_w(0).gap(6).pr(if cli { 6 } else { 0 })) { x,line =>
                         var el=setting_row(SET_MODELS+10+rt.backend_id,th).flex_1().gap(10).px(8).py(10).rounded(12)
                             .accessible(kgpui::Role.RadioButton,if chosen { 1 } else { 0 });
@@ -470,11 +492,11 @@ fn settings_models(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f
                             if chosen { let _=el_icon(w,row,ICON_CHECK,14,th.ink_primary); }
                             else { let _=w.child(row,kgpui::div(uid()).size(14).flex_shrink_0()); }
                         };
-                        if cli { settings_cli_button(x,line,rt,zh,th); }
+                        if cli { settings_cli_button(x,line,rt,zh,th,provider_cli_needs_model(app,rt.backend_id)); }
                     };
                 }
             };
-            let _=el_text(u,section,tr(zh,"在浏览器完成 CLI 授权。安装或在终端登录后，请重新扫描。选择服务商并保存，可保留默认模型。","Complete CLI sign-in in your browser. Rescan after installing or signing in from Terminal. Select a provider and save to keep its default model."),12,th.ink_muted,400,false);
+            let _=el_text(u,section,tr(zh,"在浏览器授权后即可使用 CLI 模型。已在终端登录？点击「启用」。如需设为默认，请选择服务商并保存。","Sign in through your browser to use a CLI model. Already signed in from Terminal? Click Enable. Select and save a provider to make it the default."),12,th.ink_muted,400,false);
         }
     };
     let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().min_w(0).gap(8)) { u,section =>
@@ -511,7 +533,7 @@ fn settings_provider_actions(ui:kgpui::Elements&,parent:i64,app:AppState&,th:The
     let zh=app.zh_locale;
     let b=app.provider_cfg.active_backend;
     let dirty=settings_dirty(app);
-    let ready=backend_is_ready(app,b);
+    let ready=backend_is_ready(app,b) && (b<6 || usable_model_id(app,b,configured_model(app,b)));
     let valid=trim_slice(ed_model.text).len>0 && (b!=5 || trim_slice(ed_base_url.text).len>0);
     let can_test=ready && !dirty && valid && find_worktree_idx(app,app.active_worktree_id)>=0;
     let hint=if !valid { tr(zh,"请输入模型名称和必填地址。","Enter a model ID and any required address.") }
@@ -633,6 +655,12 @@ fn settings_content(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,page:S
                     if project>=0 { settings_project(x,groups,app,th,app.projects[project]); }
                     else if page.id==SET_GENERAL { settings_general(x,groups,app,th,column); }
                     else if page.id==SET_REMOTE { settings_remote(x,groups,app,th,column); }
+                    else if page.id==SET_INTELLIGENCE {
+                        settings_intelligence(x,groups,app,th,column);
+                        settings_project_links(x,groups,app,th);
+                    }
+                    else if page.id==SET_USAGE { settings_usage(x,groups,app,th,column); }
+                    else if page.id==SET_BETA { settings_beta(x,groups,app,th,column); }
                     else if page.id==SET_CONVERSATIONS {
                         settings_switches(x,groups,app,th,SET_CHAT);
                         let _=x.container(groups,settings_card(th)) { a,card =>

@@ -79,10 +79,21 @@ fn wt_copy_file_tree(root_src: const u8[:], root_dst: const u8[:]) -> bool {
 }
 
 fn worktree_run_setup_hooks(primary_dir: const u8[:], new_wt_dir: const u8[:], out_log: u8[>..]&) -> bool {
+    var unused:u8[>..]=[];
+    worktree_prepare_hooks(primary_dir,new_wt_dir,out_log,unused,false)
+}
+
+// Isolated tasks use the same primary configuration and file preparation
+// as manual creation. Snapshot the commands once for the checkout poller.
+fn worktree_prepare_hooks(primary_dir:const u8[:],new_wt_dir:const u8[:],out_log:u8[>..]&,
+                          commands:u8[>..]&,defer_commands:bool) -> bool {
     out_log.clear();
+    commands.clear();
     if !is_dir(primary_dir) || !is_dir(new_wt_dir) { return false; }
     let cfg_path = str(primary_dir, "/.kwrok/worktree.json");
-    if stat_kind(cfg_path, false) != 1 || stat_size(cfg_path, false) > 262144 { return true; }
+    let kind=stat_kind(cfg_path,false);
+    if kind==0 { return true; }
+    if kind!=1 || stat_size(cfg_path,false)>262144 { return !defer_commands; }
     var raw: u8[>..] = [];
     if !read_file(cfg_path, raw) || !kgpui::valid_utf8(raw) { return false; }
     var nodes: json::Node[>..] = [];
@@ -143,10 +154,23 @@ fn worktree_run_setup_hooks(primary_dir: const u8[:], new_wt_dir: const u8[:], o
     // 3. setup_commands
     let cmds = json::member(root, "setup_commands");
     if cmds {
+        if defer_commands {
+            match cmds.val { Arr => {}, _ => { return false; }, }
+            if !all_ok { return false; }
+        }
         var c = cmds.first;
         while c {
             let cmd, ok = json::as_string(c);
+            if defer_commands && !ok { return false; }
             if ok && trim_slice(cmd).len > 0 {
+                if defer_commands {
+                    // Never turn an embedded NUL into a second command.
+                    for byte in cmd { if byte==0 { return false; } }
+                    commands.append(cmd);
+                    commands.push(0);
+                    c .= c.next;
+                    continue;
+                }
                 var o: u8[>..] = [];
                 var e: u8[>..] = [];
                 let code = run_cmd_sync(["/bin/sh", "-c", cmd], new_wt_dir, o, e, 30000);

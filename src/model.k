@@ -9,10 +9,13 @@ struct Span { start: i64, len: i64 }
 fn arena_empty() -> Span { Span { 0, 0 } }
 
 enum TopView { Workspace, Automations, Settings, Customize }
-enum AppsTab { Empty, Changes, Files, Terminal, Browser, Context }
+enum AppsTab { Empty, Changes, Files, Terminal, Browser, Context, Canvas }
 enum PaneKind { Chat, Terminal, Diff, Editor, Browser }
 enum SplitLayout { Single, SplitHorizontal, SplitVertical, Nested }
-enum ProviderKind { Anthropic, OpenAI, OpenRouter, DeepSeek, Gemini, Ollama, ClaudeCli, CodexCli, Shell }
+let BACKEND_COUNT:i64=9;
+let GROK_BACKEND:i64=8;
+// Keep the existing Shell discriminant. Provider indices are mapped below.
+enum ProviderKind { Anthropic, OpenAI, OpenRouter, DeepSeek, Gemini, Ollama, ClaudeCli, CodexCli, Shell, GrokCli }
 enum PermissionMode { FullAccess, AskBeforeEdits, PlanOnly }
 enum DraftMode { Normal, Ask, Debug }
 enum AgentStatus { Idle, Working, NeedsYou, Ready, Error }
@@ -90,6 +93,7 @@ struct SessionInfo {
     goal: ChatGoal = ChatGoal { .. },
     compacted_through_turn: i64 = 0,
     compact_summary: Span = Span { 0, 0 },
+    canvas_pending:bool=false,
 }
 
 // The draft mode and the saved local command policy are independent.
@@ -118,6 +122,7 @@ struct ChatMsg {
     approval_state: i64, // 0=pending, 1=approved, 2=rejected
     slash_approval_dir: Span = Span { 0, 0 }, // bound worktree; body holds the exact approved slash command
     task_group: i64 = -1,
+    canvas:bool=false,
 }
 
 struct TabItem {
@@ -201,7 +206,7 @@ struct PortEntry {
 }
 
 struct DetectedRuntime {
-    backend_id: i64, // 0..7 matching ProviderConfig.active_backend
+    backend_id: i64, // Matches ProviderConfig.active_backend
     name: Span,
     detail: Span,
     available: bool,
@@ -215,6 +220,8 @@ root struct AppState {
     hover_active: bool = false,
     motion: MotionState = MotionState { .. },
     provider_cfg: ProviderConfig = ProviderConfig { .. },
+    enabled_clis:i64=0,
+    codex_models: CodexCatalog = CodexCatalog { .. },
 
     // Core visual & shell preferences (pure Grok Build)
     dark_mode: bool = true,
@@ -239,7 +246,8 @@ root struct AppState {
     apps_fullscreen: bool = false,
     apps_tab: AppsTab = AppsTab.Empty,
     context_panel:ContextPanel=ContextPanel {..},
-    apps_open_mask: i64 = 0, // Changes, Files, Terminal, Browser, Context (bits 1–5)
+    canvas:CanvasState=CanvasState {..},
+    apps_open_mask: i64 = 0, // Changes, Files, Terminal, Browser, Context, Canvas (bits 1–6)
     apps_files_tree_open: bool = true,
     apps_changes_list_open: bool = true,
     apps_compact_list: bool = false, // Temporary list-only view in a narrow Apps panel.
@@ -425,6 +433,7 @@ root struct AppState {
     drag_start_y: f32 = 0.0,
     drag_start_val: f32 = 0.0,
     sidebar_restore_width:f32=SIDEBAR_DEFAULT_W,
+    apps_restore_ratio:f32=0,
     viewport_w: f32 = 1440.0,
     viewport_h: f32 = 900.0,
 
@@ -557,6 +566,7 @@ fn backend_to_provider(backend_id: i64) -> ProviderKind {
     if backend_id == 5 { return ProviderKind.Ollama; }
     if backend_id == 6 { return ProviderKind.ClaudeCli; }
     if backend_id == 7 { return ProviderKind.CodexCli; }
+    if backend_id == GROK_BACKEND { return ProviderKind.GrokCli; }
     ProviderKind.Anthropic
 }
 
@@ -570,6 +580,7 @@ fn provider_to_backend(p: ProviderKind) -> i64 {
         Ollama => 5,
         ClaudeCli => 6,
         CodexCli => 7,
+        GrokCli => GROK_BACKEND,
         Shell => 0,
     }
 }
@@ -583,6 +594,7 @@ fn backend_name(backend_id: i64) -> const u8[:] {
     if backend_id == 5 { return "Ollama (Local)"; }
     if backend_id == 6 { return "Claude CLI"; }
     if backend_id == 7 { return "Codex CLI"; }
+    if backend_id == GROK_BACKEND { return "Grok Build CLI"; }
     "Anthropic"
 }
 
@@ -595,6 +607,7 @@ fn backend_default_model(backend_id: i64) -> const u8[:] {
     if backend_id == 5 { return "qwen2.5-coder:7b"; }
     if backend_id == 6 { return "claude-sonnet-4-5"; }
     if backend_id == 7 { return "gpt-5.2-codex"; }
+    if backend_id == GROK_BACKEND { return "grok-4.6"; }
     "claude-sonnet-4-5"
 }
 
@@ -608,6 +621,7 @@ fn provider_name(p: ProviderKind) -> const u8[:] {
         Ollama => "Ollama",
         ClaudeCli => "Claude CLI",
         CodexCli => "Codex CLI",
+        GrokCli => backend_name(GROK_BACKEND),
         Shell => "Terminal",
     }
 }
@@ -618,6 +632,7 @@ fn provider_icon(p: ProviderKind) -> i64 {
         ClaudeCli => ICON_CLAUDE,
         OpenAI => ICON_OPENAI,
         CodexCli => ICON_CODEX,
+        GrokCli => ICON_GROK,
         OpenRouter => ICON_OPENROUTER,
         DeepSeek => ICON_DEEPSEEK,
         Gemini => ICON_GEMINI,
@@ -636,6 +651,7 @@ fn provider_color(p: ProviderKind, th: Theme) -> kgpui::Rgba {
         DeepSeek => if th.dark { c_rgb(0x79a0ff) } else { c_rgb(0x4d6bfe) },
         Gemini => th.gemini_accent,
         Ollama => th.ink_primary,
+        GrokCli => th.ink_primary,
         Shell => th.ink_muted,
     }
 }

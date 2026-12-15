@@ -48,9 +48,11 @@ fn apps_live_width(app:AppState&,room:f32,limit:f32) -> f32 {
     let shown=app.motion.cur_right_w;
     // Once established, the same divider belongs to every tab, including
     // the launcher. Swapping the content must not move the divider.
-    if (app.apps_tab!=AppsTab.Browser && app.web_split_width==0) || width<=0 || room<=0 { return shown; }
+    if width<=0 || room<=0 { return shown; }
+    if app.apps_tab!=AppsTab.Browser && app.web_split_width==0 && width!=540 { return shown; }
     if app.web_split_width!=width {
-        let initial=app.web_split_width==0 && width==540 && app.drag_target!=DragTarget.RightSidebar;
+        let initial=app.web_split_width==0 && width==540 && app.drag_target!=DragTarget.RightSidebar &&
+            (app.apps_tab==AppsTab.Empty || app.apps_tab==AppsTab.Browser);
         // settle_viewport also measures once before the sidebar spring is
         // reset. Do not derive a saved width from that previous frame.
         let max_l=sidebar_max_width(app);
@@ -138,13 +140,16 @@ fn chat_session_for_group(app: AppState&, group: i64) -> i64 {
 fn build_pane_group(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, eff: EffectiveLayout,
                     group: i64, show_global_controls: bool, traffic_inset: bool, pane_w: f32) {
     let sid = chat_session_for_group(app, group);
+    let home = is_home_empty(app,sid);
+    var pane_theme = th;
+    if th.dark && !home { pane_theme.bg_canvas = th.bg_app_canvas; }
     let box_el = kgpui::div(PANE_NODE + group)
         .flex_col().flex_1().w_full().h_full().min_w(0).min_h(0).overflow_hidden()
-        .bg(th.bg_canvas);
+        .bg(pane_theme.bg_canvas);
 
     let _ = ui.container(parent, box_el) { u, box =>
-        build_tab_bar(u, box, app, th, eff, group, show_global_controls, traffic_inset, pane_w, sid);
-        build_chat_surface(u, box, app, th, eff, group, sid, pane_w);
+        build_tab_bar(u, box, app, pane_theme, eff, group, show_global_controls, traffic_inset, pane_w, sid);
+        build_chat_surface(u, box, app, pane_theme, eff, group, sid, pane_w, home);
     };
 }
 

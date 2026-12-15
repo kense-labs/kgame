@@ -22,7 +22,7 @@ Kar keeps conversation history under `~/.kar-k/k-v1` by default. Setting `KAR_CH
 
 ## Connected features
 
-- Kwork checks the sign-in status of configured Claude Code and Codex CLIs at startup. Opening model settings may also check installed CLIs. The CLI handles browser authorization when you choose to sign in. Kwork reads the exit status and discards the command output.
+- Kwork records which CLIs you enable in state.json and checks configured Claude Code, Codex and Grok Build CLIs at startup. Opening model settings can also check installed CLIs. Each CLI handles browser authorization. Kwork checks the exit status and, for Grok, matches the sign-in banner without keeping the account text. After verification Kwork can read visible model names and IDs from the local Codex model cache. The CLI may save its own conversation history outside Kwork.
 - Marketplace searches use a bundled catalog. Opening a listing visits the linked service. Previewing a supported skill requests its pinned `SKILL.md` from GitHub. Confirming installation saves that document in `~/.kwrok/skills/`. Review instructions before using a skill with project files.
 - Model requests can include prompts, history, attachments, selected files, review notes and tool output. The selected provider or local CLI processes that data. Scheduled jobs may run while Kwork is open.
 - **Edit in IDE** starts KStudio with the selected local worktree directory as a single argument. KStudio manages its own project trust, settings and recent items.

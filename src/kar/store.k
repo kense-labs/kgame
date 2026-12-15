@@ -299,14 +299,14 @@ fn kwrok_projects_path() -> u8[>..] {
 
 // Persistent API provider credentials (written with owner-readable JSON in ~/.kwrok/providers.json).
 struct ProviderConfig {
-    active_backend: i64 = 0, // 0=Anthropic, 1=OpenAI, 2=OpenRouter, 3=DeepSeek, 4=Gemini, 5=Ollama, 6=Claude CLI, 7=Codex CLI
+    active_backend: i64 = 0, // 0=Anthropic, 1=OpenAI, 2=OpenRouter, 3=DeepSeek, 4=Gemini, 5=Ollama, 6=Claude CLI, 7=Codex CLI, 8=Grok Build CLI
     anthropic_key: Span = Span { 0, 0 },
     openai_key: Span = Span { 0, 0 },
     openrouter_key: Span = Span { 0, 0 },
     deepseek_key: Span = Span { 0, 0 },
     gemini_key: Span = Span { 0, 0 },
-    endpoints: Span[8] = [Span { 0,0 };8],
-    models: Span[8] = [Span { 0,0 };8],
+    endpoints: Span[BACKEND_COUNT] = [Span { 0,0 };BACKEND_COUNT],
+    models: Span[BACKEND_COUNT] = [Span { 0,0 };BACKEND_COUNT],
     chosen: bool = false,
     ollama_url: Span = Span { 0, 0 },
     active_model: Span = Span { 0, 0 },
@@ -322,7 +322,7 @@ fn save_provider_config(app: AppState&, cfg: ProviderConfig) -> bool {
     out.append("  \"openrouter_key\": "); json::format_string(out, app.txt(cfg.openrouter_key)); out.append(",\n");
     out.append("  \"deepseek_key\": "); json::format_string(out, app.txt(cfg.deepseek_key)); out.append(",\n");
     out.append("  \"gemini_key\": "); json::format_string(out, app.txt(cfg.gemini_key)); out.append(",\n");
-    for i in 0..8 {
+    for i in 0..BACKEND_COUNT {
         out.append("  "); json::format_string(out,str("endpoint_",i)); out.append(": ");
         json::format_string(out,app.txt(cfg.endpoints[i])); out.append(",\n");
         out.append("  "); json::format_string(out,str("model_",i)); out.append(": ");
@@ -364,7 +364,7 @@ fn load_provider_config(app: AppState&, cfg: ProviderConfig&) {
     if err.len > 0 { return; }
 
     let ab, ok_ab = json::as_i64(json::member(root, "active_backend"));
-    if ok_ab && ab >= 0 && ab <= 7 { cfg.active_backend = ab; cfg.chosen = true; }
+    if ok_ab && ab >= 0 && ab < BACKEND_COUNT { cfg.active_backend = ab; cfg.chosen = true; }
     let ak = kar_json_field(root, "anthropic_key");
     if ak.len > 0 { cfg.anthropic_key = app.put_txt(ak); }
     let ok = kar_json_field(root, "openai_key");
@@ -378,7 +378,7 @@ fn load_provider_config(app: AppState&, cfg: ProviderConfig&) {
     let cu = kar_json_field(root, "custom_base_url");
     // Older files stored one override. Never share it with another provider.
     if cu.len > 0 && cfg.active_backend < 4 { cfg.endpoints[cfg.active_backend] = app.put_txt(cu); }
-    for i in 0..8 {
+    for i in 0..BACKEND_COUNT {
         let endpoint = kar_json_field(root,str("endpoint_",i));
         let model = kar_json_field(root,str("model_",i));
         if endpoint.len > 0 { cfg.endpoints[i] = app.put_txt(endpoint); }

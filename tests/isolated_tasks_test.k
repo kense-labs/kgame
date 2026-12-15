@@ -57,6 +57,8 @@ fn task_group_layout(width:f32,zh:bool) {
         phase:kwrok::CheckoutPhase.Failed,reason:app.put_txt("The base commit changed before this worktree was created."),..});
     app.checkouts.push(kwrok::Checkout {id:21,group:10,phase:kwrok::CheckoutPhase.Started,target:2,..});
     app.checkouts.push(kwrok::Checkout {id:22,group:10,prompt:app.put_txt("third"),..});
+    app.checkouts.push(kwrok::Checkout {id:23,group:10,prompt:app.put_txt("former worker"),
+        phase:kwrok::CheckoutPhase.Started,target:99,..});
     app.sessions.push(kwrok::SessionInfo {id:30,worktree_id:2,title:app.put_txt("second task with a long title in a narrow conversation"),
         status:kwrok::AgentStatus.NeedsYou,task_group:10,..});
     app.streams.push(kwrok::LiveAiStream {session_id:30,kar_turn:1,..});
@@ -71,6 +73,8 @@ fn task_group_layout(width:f32,zh:bool) {
         kwrok::task_group_rows(u,root,app,kwrok::active_theme(zh),msg,width);
         let _=u.measure_fonts(kwrok::live_book.ui_faces,14,2);
     },"task card layout");
+    check(kwrok::str_contains_ci(els.bytes,"former worker") && kwrok::str_contains_ci(els.bytes,kwrok::tr(zh,"已移除","Removed")) &&
+        !kwrok::str_contains_ci(els.bytes,"Recover task: former worker"),"removed worker lost its row or offered a dead action");
     let recover=task_control(els,tree,kwrok::ACT_RECOVER_CHECKOUT+20,width);
     let open=task_control(els,tree,kwrok::ACT_SELECT_SESS_BASE+30,width);
     let stop=task_control(els,tree,kwrok::ACT_STOP_TASK_BASE+30,width);
@@ -134,6 +138,70 @@ fn interrupt_creating_checkout(app:kwrok::AppState&,cancel:bool) {
         kwrok::find_worktree_idx(app,job.target)>=0 && file_exists(str(dir,"/seed.txt")) && app.sessions.len==3,
         "retain Git checkout without starting agent");
     check(!file_exists(str(dir,"/initialized.txt")) && !file_exists(str(dir,"/local.txt")),"stale task ran setup hooks");
+}
+
+// The shell closes both streams early. Polling must still return control to
+// the UI until it exits, including when a cancellation or timeout arrives.
+fn check_setup(app:kwrok::AppState&,repo:const u8[:],mode:i64) {
+    let fail=mode==0;
+    let cancel=mode==1;
+    let timeout=mode==2;
+    let cfg=str(repo,"/.kwrok/worktree.json");
+    let command=if fail { "echo private-marker >&2; exit 7" }
+        else if cancel || timeout { "exec >/dev/null 2>&1; echo started > waiting; exec /bin/sleep 4" }
+        else { "echo ready > waiting" };
+    check(write_file(cfg,str("{\"setup_commands\":[\"echo first > first.txt\",\"",command,
+        "\",\"echo unexpected > late.txt\"]}")),"write setup fixture");
+    app.sessions[0].permission=kwrok::PermissionMode.AskBeforeEdits;
+    let index=app.checkouts.len;
+    let chats=app.sessions.len;
+    let turns=app.kar_total_chats;
+    kwrok::editor_set(kwrok::ED_COMPOSER,"alpha");
+    check(kwrok::handle_action(app,kwrok::ACT_TASK_REVIEW,301) &&
+        kwrok::handle_action(app,kwrok::ACT_TASK_START,302) && app.checkouts.len==index+1,"queue setup fixture");
+    let path=str(app.txt(app.checkouts[index].path));
+    let start=clock_ns();
+    while app.checkouts[index].setup_step<2 {
+        check(clock_ns()-start<8000000000 && kwrok::checkout_pending(app.checkouts[index]),"setup did not advance");
+        let _=kwrok::poll_checkouts(app,303);
+        sleep_ms(3);
+    }
+    let job=app.checkouts[index];
+    check(job.phase==kwrok::CheckoutPhase.SettingUp && job.pid>=0 && file_exists(str(path,"/first.txt")) &&
+        app.sessions.len==chats && kwrok::checkout_count(app)==1,"setup commands ran out of order");
+    kwrok::editor_set(kwrok::ED_COMPOSER,"keep this draft");
+    if !fail {
+        while !file_exists(str(path,"/waiting")) {
+            check(clock_ns()-start<10000000000,"missing setup marker");
+            sleep_ms(3);
+        }
+        if cancel || timeout {
+            let before=clock_ns();
+            let _=kwrok::poll_checkouts(app,304);
+            check(clock_ns()-before<1000000000 && app.checkouts[index].setup_step==2,
+                "closed pipes made the UI wait for setup");
+            if cancel {
+                check(kwrok::handle_action(app,kwrok::ACT_CANCEL_CHECKOUT+job.id,305) &&
+                    !kwrok::handle_action(app,kwrok::ACT_CANCEL_CHECKOUT+job.id,306),"setup cancellation must be idempotent");
+            }
+        } else { app.sessions[0].permission=kwrok::PermissionMode.PlanOnly; }
+    }
+    let stop=clock_ns();
+    while kwrok::checkout_count(app)>0 {
+        check(clock_ns()-stop<3000000000,"setup did not stop promptly");
+        let _=kwrok::poll_checkouts(app,if timeout { 30304 } else { 307 });
+        sleep_ms(3);
+    }
+    let end=app.checkouts[index];
+    check(end.phase==(if cancel { kwrok::CheckoutPhase.Cancelled } else { kwrok::CheckoutPhase.Failed }) &&
+        end.pid<0 && end.setup.len==0 && kwrok::find_worktree_idx(app,end.target)>=0 &&
+        app.sessions.len==chats && app.kar_total_chats==turns && app.streams.len==0 &&
+        kwrok::ed_composer.text=="keep this draft" && !file_exists(str(path,"/late.txt")) &&
+        !file_exists(str(path,"/answer.txt")),"failed or interrupted setup ran another command or provider");
+    if fail {
+        check(kwrok::str_contains_ci(app.txt(end.reason),"7") &&
+            !kwrok::str_contains_ci(app.txt(end.reason),"private-marker"),"setup error omitted exit code or leaked output");
+    }
 }
 
 fn check_busy_recovery(app:kwrok::AppState&,id:i64) {
@@ -243,6 +311,8 @@ fn main() {
         app.worktrees.len==3 && !is_dir(app.txt(app.checkouts[3].path)),"tightened permission did not stop queued work");
     interrupt_creating_checkout(app,true);
     interrupt_creating_checkout(app,false);
+    for mode in 0..4 { check_setup(app,repo,mode); }
+    kwrok::editor_set(kwrok::ED_COMPOSER,"");
     check_busy_recovery(app,app.checkouts[4].id);
     write_stdout("PASS Git base drift, real isolated checkouts, per-task cwd and Kar, cancellation, setup policy and busy draft recovery\n");
 }

@@ -63,7 +63,7 @@ chmod +x "${APP_DIR}/Contents/MacOS/Kwrok"
 if [ -f "${ICON_SRC}" ]; then
   cp "${ICON_SRC}" "${APP_DIR}/Contents/Resources/Kwork.icns"
 fi
-for f in LICENSE LICENSE-MIT NOTICE; do
+for f in LICENSE LICENSE-MIT NOTICE README.md README.zh.md; do
   if [ -f "${ROOT_DIR}/${f}" ]; then
     cp "${ROOT_DIR}/${f}" "${APP_DIR}/Contents/Resources/${f}"
   fi

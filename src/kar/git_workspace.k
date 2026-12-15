@@ -554,8 +554,9 @@ fn load_kar_chats_for_worktree(app: AppState&, wt_id: i64, wt_path: const u8[:])
                         continue;
                     }
                     if title_buf.len == 0 && tp.len > 0 {
-                        let lim = utf8_limit(tp, 38);
-                        title_buf.append(tp[..lim]);
+                        let title=canvas_user_text(tp);
+                        let lim = utf8_limit(title, 38);
+                        title_buf.append(title[..lim]);
                     }
                     latest_thread.clear();
                     let recorded=stored_backend(trt);
@@ -581,12 +582,14 @@ fn load_kar_chats_for_worktree(app: AppState&, wt_id: i64, wt_path: const u8[:])
                         });
                     }
                     if ta.len > 0 {
+                        let canvas=canvas_result(tp,ta,tst,ttl);
                         app.messages.push(ChatMsg {
                             id: alloc_id(app), session_id: sid, kar_turn: t, kind: MsgKind.AssistantText,
+                            sent_at_s: if canvas { max(0,stat_mtime(str(cdir,"/",t),false)) } else { 0 },
                             provider: backend_to_provider(latest_backend),
                             title: arena_empty(), body: app.put_txt(ta), meta: app.put_txt(latest_model),
                             delta_add: 0, delta_del: 0, timestamp: if str_eq(ttl,"stopped_by_user") { app.put_txt("stopped") } else if str_eq(ttl,"provider_error") { app.put_txt("error") } else { app.put_txt(tst) },
-                            expanded: true, approval_cmd: arena_empty(), approval_state: 0,
+                            expanded: true, approval_cmd: arena_empty(), approval_state: 0, canvas:canvas,
                         });
                     }
                 }

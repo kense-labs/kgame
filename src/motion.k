@@ -151,6 +151,9 @@ struct MotionState {
 
     now_ms: i64 = 0,
     any_spring_active: bool = false,
+    shortcuts_collapsed:bool=false,
+    shortcut_fold:kgpui::AnimatedValue=kgpui::AnimatedValue {..},
+    cur_shortcut_fold:f32=0,
 }
 
 fn init_motion(m: MotionState&, sidebar_open: bool, sidebar_target: f32, right_open: bool, right_target: f32) {
@@ -266,6 +269,9 @@ fn step_motion(m: MotionState&, t: MotionTargets, now_ms: i64) -> bool {
     let rw = m.right_w.follow(rw_target, 0.24, now_ms, red || t.right_dragging);
     m.cur_right_w = clamp(rw.value, 0.0, 2400.0);
     if rw.active { active = true; }
+    let fold=m.shortcut_fold.follow(if m.shortcuts_collapsed { 1.0 } else { 0.0 },0.18,now_ms,red);
+    m.cur_shortcut_fold=clamp(fold.value,0.0,1.0);
+    if fold.active { active=true; }
 
     let sp = m.split_ratio.follow(t.split_target, 0.22, now_ms, red || t.split_dragging);
     m.cur_split_ratio = clamp(sp.value, 0.28, 0.72);

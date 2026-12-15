@@ -132,7 +132,8 @@ let ICON_CREDIT_CARD:i64=145;
 let ICON_FLASK:i64=146;
 let ICON_SOURCE_CONTROL:i64=147;
 let ICON_SETTINGS_AGENT:i64=148;
-let ICON_COUNT: i64 = 149;
+let ICON_WEB_ADJUST:i64=149;
+let ICON_COUNT: i64 = 150;
 
 // Semantic icon aliases used across UI panels
 let ICON_AUTOMATION: i64 = 6;
@@ -369,7 +370,8 @@ fn icon_svg_path(id: i64) -> const u8[:] {
         145 => "M3 3.75H21Q22.5 3.75 22.5 5.25V18.75Q22.5 20.25 21 20.25H3Q1.5 20.25 1.5 18.75V5.25Q1.5 3.75 3 3.75ZM1.5 9H22.5M13.5 15.75H18",
         146 => "M6.75 2.25H17.25M9.75 2.25V9L2.5 20.25Q1.5 21.75 3.25 21.75H20.75Q22.5 21.75 21.5 20.25L14.25 9V2.25M6 14.75H18",
         147 => "M4.5 2.25A3 3 0 1 0 4.5 8.25A3 3 0 1 0 4.5 2.25ZM4.5 8.25V21M19.5 15.75A3 3 0 1 0 19.5 21.75A3 3 0 1 0 19.5 15.75ZM19.5 15.75V9.75Q19.5 5.25 15 5.25H12M15 2.25L12 5.25L15 8.25",
-        148 => "M2.25 3H21.25Q22.5 3 21.9 4L12.1 20.25Q11.25 21.6 11.25 20V9.25L1.9 4Q0.6 3 2.25 3Z",
+        148 => "M2.25 4.5H21.25Q22.5 4.5 21.9 5.5L12.1 21.75Q11.25 23.1 11.25 21.5V10.75L1.9 5.5Q0.6 4.5 2.25 4.5Z",
+        149 => "M4 4.5H14.25M14.25 4.5A2.875 2.875 0 1 0 20 4.5A2.875 2.875 0 1 0 14.25 4.5ZM4 13.75A2.875 2.875 0 1 0 9.75 13.75A2.875 2.875 0 1 0 4 13.75ZM9.75 13.75H20",
         92 => "M12 1.5L21.5 7V17L12 22.5L2.5 17V7ZM2.5 7L12 12.5L21.5 7M12 12.5V22.5",
         93 => "M13 2H12A10 10 0 0 0 2 12V22H12A10 10 0 0 0 22 13M8 11L17 2Q18 1 19 2L22 5L12 15H8ZM15 4L19 8",
         94 => "M3 9A9.5 9.5 0 0 1 21 9M8 10A4.5 4.5 0 0 1 16 10M10 12H14Q15 12 15 13V21Q15 22 14 22H10Q9 22 9 21V13Q9 12 10 12Z",
@@ -385,11 +387,14 @@ fn icon_svg_path(id: i64) -> const u8[:] {
 fn icon_stroke(id:i64) -> f32 {
     if id==ICON_PROJECT_BOX || (id>=ICON_ANTHROPIC && id<ICON_MARKET_END) { return 0; }
     if icon_is_grok16(id) || id==64 { return 0; }
+    // A 1.25 pt line on a 16 pt settings glyph, normalized to the 24 pt path grid.
+    if id==ICON_SETTINGS || id==ICON_BOOK || (id>=ICON_APPEARANCE && id<=ICON_REMOTE_CONTROL) ||
+       (id>=ICON_DATABASE && id<=ICON_SETTINGS_AGENT) { return 1.875; }
     if id>=ICON_NEW_CHAT && id<ICON_COUNT { return 1.75; }
     if id==ICON_CLOSE || id==ICON_CHECK || id==ICON_CHEVRON_DOWN || id==ICON_CHEVRON_RIGHT ||
        id==ICON_BACK || id==ICON_FORWARD { return 1.95; }
     for n in [ICON_TASKS,ICON_AUTOMATIONS,ICON_BOT,ICON_CROSSHAIR,ICON_CHECKS,ICON_PORTS,ICON_SHIELD,
-              ICON_SETTINGS,ICON_SPLIT_H,ICON_SPLIT_V,ICON_SUN,ICON_MOON,ICON_REFRESH,ICON_HOST,
+              ICON_SPLIT_H,ICON_SPLIT_V,ICON_SUN,ICON_MOON,ICON_REFRESH,ICON_HOST,
               ICON_MOBILE,ICON_PR,ICON_TRASH,ICON_EDIT,ICON_HELP,ICON_SLIDERS,ICON_KANBAN,
               ICON_FLOATING_PANEL,ICON_PAPER_PLANE,ICON_CALENDAR_CLOCK,ICON_MSG_SQUARE,
               ICON_PIN,ICON_COPY,ICON_EXPAND,ICON_COLLAPSE,ICON_COMMAND] {
@@ -444,7 +449,7 @@ fn upload_icon_atlas(images: desktop::Images&) -> bool {
         mask.tint(kgpui::gray(255));
         if id==ICON_SEARCH || id==ICON_SETTINGS || id==ICON_BOOK || id==ICON_IDE_ARROW ||
            (id>=ICON_APPEARANCE && id<=ICON_REMOTE_CONTROL) || id==ICON_FILE || id==ICON_BROWSER ||
-           id==ICON_WEB_CONSOLE || (id>=ICON_CANVAS && id<=ICON_SETTINGS_AGENT) {
+           id==ICON_WEB_CONSOLE || (id>=ICON_CANVAS && id<=ICON_WEB_ADJUST) {
             filter_rail_icon(mask,alpha);
         }
         let asset = kgpui::Asset { key: ICON_KEY_BASE + id, version: 1, width: side, height: side };

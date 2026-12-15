@@ -158,7 +158,38 @@ fn layout_sweep(app:kwrok::AppState&) {
             }
         }
     }
+    // Verify real pointer dispatch and exclusive selection for every page
+    // in the reference rail. The last entry is an external document link.
+    for index in kwrok::settings_pages.len {
+        let selected=kwrok::settings_pages[index].id;
+        if kwrok::settings_parent(selected)!=selected { continue; }
+        let name=str(kwrok::settings_pages[index].ax);
+        click(app,name);
+        check(kwrok::settings_current_page(app).id==selected,str("wrong page for ",name));
+        for peer in kwrok::settings_pages {
+            if kwrok::settings_parent(peer.id)!=peer.id { continue; }
+            check((target(app,peer.ax).aria.selected==1)==(peer.id==selected),str("selection ",peer.ax));
+        }
+        check(target(app,"Settings: Documentation").aria.selected!=1,"link cannot be a selected page");
+    }
+    app.viewport_h=380;
+    mount(app);
+    mount(app);
+    let _=target(app,"Settings: Beta");
+    app.viewport_w=380;
+    mount(app);
+    click(app,"Settings categories");
+    mount(app);
+    let _=target(app,"Settings: Beta");
+    let rail=kgpui::scroll_handle(kwrok::SETTINGS_SCROLL);
+    let _=rail.set_offset(tree,kgpui::Point {0,0});
+    mount(app);
+    check(rail.offset(tree).y==0,"selection forced category scroll back");
     click(app,"Settings: General");
+    app.viewport_w=1280;
+    app.viewport_h=940;
+    mount(app);
+    kwrok::out_line("PASS 10 selected settings categories, separate documentation link, resize and compact scroll");
     let account=kwrok::element_rect(tree,kwrok::SET_GENERAL+1);
     check(account.w==678 && account.h==52,"account card geometry");
     click(app,"View keyboard shortcuts");

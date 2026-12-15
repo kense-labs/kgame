@@ -283,13 +283,14 @@ fn render(ctx: ui::Context, scene: kgpui::Scene&, viewport: kgpui::Rect, images:
     ui::push_scissor(ctx, box(viewport));
 }
 
-fn present(ctx: ui::Context, scene: kgpui::Scene&, viewport: kgpui::Rect, images: Images&, seconds: f64 = 0, fonts: Fonts = Fonts { faces: [], .. }) {
+fn present(ctx: ui::Context, scene: kgpui::Scene&, viewport: kgpui::Rect, images: Images&, seconds: f64 = 0, fonts: Fonts = Fonts { faces: [], .. }, transparent: bool = false) {
     if ui::window_find(ctx, "kgpui") { ui::window_set_bounds(ctx, "kgpui", box(viewport)); }
     if ui::begin(ctx, "kgpui", box(viewport), ui::WINDOW_NO_SCROLLBAR) {
         render(ctx, scene, viewport, images, seconds, fonts);
     }
     ui::end(ctx);
-    gfx::begin_screen(float4 { 0.086, 0.086, 0.094, 1 });
+    if transparent { gfx::begin_screen(float4 { 0, 0, 0, 0 }); }
+    else { gfx::begin_screen(float4 { 0.086, 0.086, 0.094, 1 }); }
     gfx::end_pass();
     ui::render(ctx);
     images.evict();
@@ -436,6 +437,7 @@ root struct Host {
     // in points, then scale *before* the integer native drawing commands.
     // Leave at 1 for clients using the UI context's own scale.
     pixel_scale:f32=1,
+    transparent_background:bool=false,
     ctx:        ui::Context, viewport: kgpui::Rect, pointer: Pointer,
     actions:    i64[>..<], state: kgpui::State,
 }
@@ -448,6 +450,7 @@ fn open(host: Host&, title: const u8[:], width: i64, height: i64, headless: bool
     host.cursor = CursorState { .. };
     host.visibility = kgpui::WindowVisibility { .. };
     host.generation++;
+    host.transparent_background = false;
     host.opened = true;
     host.next_frame = false;
     host.dirty = true;
@@ -455,6 +458,16 @@ fn open(host: Host&, title: const u8[:], width: i64, height: i64, headless: bool
     host.pointer = Pointer { -1, -1 };
     host.state = kgpui::State { .. };
     true
+}
+// Only opt in when the window has a native surface behind its GPU layer.
+// Both the UI window and the render pass normally supply an opaque backdrop.
+fn enable_transparent_background(host: Host&) {
+    if !host.opened || host.transparent_background { return; }
+    var style = ui::style(host.ctx);
+    style.window.background = ui::rgba(0,0,0,0);
+    style.window.fixed_background = ui::style_item_hide();
+    ui::set_style(host.ctx,style);
+    host.transparent_background = true;
 }
 fn close(host: Host&, images: Images&) {
     if !host.opened { return; }
@@ -563,7 +576,7 @@ fn finish_frame(host: Host&, scene: kgpui::Scene&, images: Images&, seconds: f64
     if !host.visibility.suspended() && host.viewport.w > 0 && host.viewport.h > 0 {
         let factor=host.pixel_scale;
         if factor==1 {
-            present(host.ctx,scene,host.viewport,images,seconds,fonts);
+            present(host.ctx,scene,host.viewport,images,seconds,fonts,host.transparent_background);
         } else {
             // A 2x display can place a 28pt button at 726.5pt. Feeding
             // 1453 to the native UI preserves its actual pixel boundary.
@@ -573,7 +586,7 @@ fn finish_frame(host: Host&, scene: kgpui::Scene&, images: Images&, seconds: f64
             physical.default_size*=factor;
             let viewport=kgpui::scale_about(host.viewport,0,0,factor);
             kgpui::scale_paint_group(scene,0,kgpui::Rect {..},factor);
-            present(host.ctx,scene,viewport,images,seconds,physical);
+            present(host.ctx,scene,viewport,images,seconds,physical,host.transparent_background);
             kgpui::scale_paint_group(scene,0,kgpui::Rect {..},1.0/factor);
         }
         host.dirty = host.next_frame;

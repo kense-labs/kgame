@@ -69,8 +69,11 @@ fn main() {
     // 1. Multi-weight variable SFNS typography & 96x96 4x Retina vector icon atlas
     check(book.ui_faces.len >= 5, "expected multi-weight SFNS UI faces");
     check(book.mono_faces.len >= 2, "expected regular + medium/bold mono faces");
-    check(kwrok::ICON_COUNT == 149 && kwrok::ICON_PROJECT_BOX==137 && kwrok::ICON_PROJECT_FOLDERS==138 &&
-        kwrok::ICON_CANVAS==139 && kwrok::ICON_RAIL_EXPAND==143,"shortcut icons shifted prior atlas slots");
+    check(kwrok::ICON_COUNT == 150 && kwrok::ICON_PROJECT_BOX==137 && kwrok::ICON_PROJECT_FOLDERS==138 &&
+        kwrok::ICON_CANVAS==139 && kwrok::ICON_RAIL_EXPAND==143 && kwrok::ICON_SETTINGS_AGENT==148 &&
+        kwrok::ICON_WEB_ADJUST==149 && kwrok::icon_stroke(kwrok::ICON_WEB_ADJUST)>0 &&
+        kwrok::icon_svg_path(kwrok::ICON_WEB_ADJUST)!=kwrok::icon_svg_path(kwrok::ICON_SLIDERS),
+        "annotation adjust icon missing or prior atlas slots shifted");
     // A one-sample vertical line must cover each neighbouring texel by
     // one third, independently of traversal order. Tint isn't premultiplied.
     var stroke=kgpui::StrokeMask {..};

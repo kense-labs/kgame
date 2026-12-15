@@ -159,7 +159,7 @@ fn settings_key(k:SettingsKey, mod_submit:bool) -> const u8[:] {
 // section remain on AppState, including entry from native menus.
 struct SettingsLocation {
     target:i64=0, reveal:bool=false, menu:bool=false, displayed:i64=0,
-    editing_backend:i64= -1,
+    editing_backend:i64= -1, nav_height:f32=0,
 }
 var settings_location = SettingsLocation {..};
 
@@ -277,8 +277,17 @@ fn reveal_settings_row(app:AppState&, tree:kgpui::Tree&) {
         return;
     }
     if app.viewport_w>=636 { settings_location.menu=false; }
-    if settings_location.menu { return; }
     let page=settings_current_page(app).id;
+    // A compact category list is mounted separately from its page. Reveal
+    // the selection on opening or shrinking the list, never on wheel input.
+    let nav=element_rect(tree,SETTINGS_SCROLL);
+    if nav.h>0 && (settings_location.nav_height==0 || nav.h<settings_location.nav_height ||
+       settings_location.displayed!=page || settings_location.reveal) {
+        let link=settings_location.target;
+        tree.reveal(settings_parent(if page==SET_GENERAL && link>=SET_PROJECT && link<SET_LIMIT { link } else { page }));
+    }
+    settings_location.nav_height=nav.h;
+    if settings_location.menu { return; }
     if page==SET_MODELS {
         let b=app.provider_cfg.active_backend;
         if settings_location.displayed==page && settings_location.editing_backend!=b {
@@ -294,7 +303,6 @@ fn reveal_settings_row(app:AppState&, tree:kgpui::Tree&) {
     settings_location.reveal=false;
     let id=settings_location.target;
     if settings_target_page(id)!=page { settings_location.target=0; }
-    tree.reveal(settings_parent(if id>=SET_PROJECT && page==SET_GENERAL { id } else { page }));
     let node=tree.ids.get(id);
     let scroll=app.settings_scroll;
     let box=scroll.bounds(tree);

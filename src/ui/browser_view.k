@@ -104,7 +104,7 @@ fn design_floating_editor(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,
         if trim_slice(text).len>0 && (!bound || !ed_address.composing) {
             let _=el_icon_btn(u,row,ICON_CHECK,th,design_button(g,DESIGN_SAVE),false,25,15,"Save design note");
         }
-        let _=el_icon_btn(u,row,ICON_SLIDERS,th,design_button(g,DESIGN_OPTIONS),d.options,28,13,"Adjust selection");
+        let _=el_icon_btn(u,row,ICON_WEB_ADJUST,th,design_button(g,DESIGN_OPTIONS),d.options,28,13,"Adjust selection");
     };
     if !d.options { return; }
     let top=if y+88<=h { y+46 } else { max(2.0,y-46) };

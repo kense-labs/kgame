@@ -1719,7 +1719,10 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
 
     // Configure true native macOS unified borderless titlebar + NSAppearance + minimum size!
     live_app.native_titlebar_active = macos_configure_native_window(live_app.dark_mode);
-    if live_app.native_titlebar_active { align_window_buttons(); }
+    if live_app.native_titlebar_active {
+        align_window_buttons();
+        let _=macos_install_sidebar_material(live_host,live_app.sidebar_material);
+    }
 
     // Install native macOS Application Menu Bar
     var menu_host = macos::MenuHost { .. };

@@ -1,6 +1,7 @@
 namespace kwrok;
 import kgpui;
 import kgpui.macos;
+import kgpui.desktop;
 import gfx;
 import ffi;
 import std;
@@ -170,6 +171,8 @@ fn macos_sync_appearance(dark: bool) {
         macos::set_value(win, "setAppearance:", appearance);
     }
 
+    // An effect view behind Metal owns the background of a translucent window.
+    if macos::flag0(macos::system.msg,win,macos::selector("isOpaque"))==0 { return; }
     // Keep the colour behind the full-size content view in sync with the sidebar.
     let sel_color = macos::selector("colorWithSRGBRed:green:blue:alpha:");
     let r: f64 = if dark { 28.0 / 255.0 } else { 245.0 / 255.0 };
@@ -179,6 +182,108 @@ fn macos_sync_appearance(dark: bool) {
     if ns_col != 0 {
         macos::set_value(win, "setBackgroundColor:", ns_col);
     }
+}
+
+struct SidebarMaterial {
+    view:u64=0,
+    workspace:u64=0,
+    reduce_transparency:u64=0,
+    high_contrast:u64=0,
+    width:f32=0,
+}
+
+extern ptr fn kw_insert_below(fp:u64, parent:u64, sel:u64, view:u64, order:i64, sibling:u64);
+
+// AppKit can deliver hits to the background behind an SDL Metal view.
+// Leave pointer, wheel and drag input with SDL and the native browser.
+export raw "kwork_material_hit" fn material_hit(view:u64, sel:u64, point:macos::NativePoint) -> u64 { 0 }
+
+fn sidebar_material_class() -> u64 {
+    let registered=macos::cls("KworkSidebarMaterial");
+    if registered!=0 { return registered; }
+    let base=macos::cls("NSVisualEffectView");
+    let lib=ffi::dlopen("/usr/lib/libobjc.A.dylib");
+    if lib==0 { return 0; }
+    defer ffi::dlclose(lib);
+    let alloc=ffi::dlsym(lib,"objc_allocateClassPair");
+    let register=ffi::dlsym(lib,"objc_registerClassPair");
+    let add=ffi::dlsym(lib,"class_addMethod");
+    let dispose=ffi::dlsym(lib,"objc_disposeClassPair");
+    if base==0 || alloc==0 || register==0 || add==0 || dispose==0 { return 0; }
+    let t=macos::allocate_class(alloc,base,ffi::slice_ptr("KworkSidebarMaterial\0"),0);
+    if t==0 { return 0; }
+    if macos::add_method(add,t,macos::selector("hitTest:"),c_fn_ptr(material_hit),ffi::slice_ptr("@@:{CGPoint=dd}\0"))==0 {
+        macos::class_operation(dispose,t);
+        return 0;
+    }
+    macos::class_operation(register,t);
+    t
+}
+
+fn macos_install_sidebar_material(host:desktop::Host&,surface:SidebarMaterial&) -> bool {
+    if !host.opened || !macos::load_appkit() { return false; }
+    if surface.view!=0 && host.transparent_background { return true; }
+    // A reopened host no longer owns the previous native view.
+    surface=SidebarMaterial {..};
+    let win=sdl::cocoa_window();
+    if win==0 { return false; }
+    let pool=macos::pool_push(macos::system.push);
+    defer macos::pool_pop(macos::system.pop,pool);
+    let content=macos::get(win,"contentView");
+    let views=macos::get(content,"subviews");
+    let metal=macos::cls("CAMetalLayer");
+    if views==0 || metal==0 { return false; }
+    for i in (macos::get(views,"count") as i64) {
+        let sibling=macos::call(views,"objectAtIndex:",i as u64);
+        let layer=macos::get(sibling,"layer");
+        if layer==0 || macos::call(layer,"isKindOfClass:",metal)==0 { continue; }
+        let t=sidebar_material_class();
+        if t==0 { return false; }
+        let view=macos::get(t,"new");
+        if view==0 { return false; }
+        defer macos::notify0(macos::system.msg,view,macos::selector("release"));
+        macos::set_value(view,"setHidden:",1);
+        macos::set_value(view,"setAccessibilityElement:",0);
+        macos::set_value(view,"setMaterial:",7); // NSVisualEffectMaterialSidebar
+        macos::set_value(view,"setBlendingMode:",0); // BehindWindow
+        macos::set_value(view,"setAutoresizingMask:",16); // height follows content
+        kw_insert_below(macos::system.msg,content,macos::selector("addSubview:positioned:relativeTo:"),view,-1,sibling);
+        if macos::get(view,"superview")!=content { return false; }
+        macos::set_value(win,"setOpaque:",0);
+        macos::set_value(win,"setBackgroundColor:",macos::get(macos::cls("NSColor"),"clearColor"));
+        macos::set_value(layer,"setOpaque:",0);
+        host.enable_transparent_background();
+        // The window owns the view for the lifetime of this host.
+        surface.view=view;
+        surface.workspace=macos::get(macos::cls("NSWorkspace"),"sharedWorkspace");
+        surface.reduce_transparency=macos::selector("accessibilityDisplayShouldReduceTransparency");
+        surface.high_contrast=macos::selector("accessibilityDisplayShouldIncreaseContrast");
+        return true;
+    }
+    false
+}
+
+// Query the current accessibility settings on each redraw without allocating
+// selectors in the hot path of a drag.
+fn sidebar_reduce_transparency(surface:SidebarMaterial) -> bool {
+    let msg=macos::system.msg;
+    surface.workspace==0 || macos::flag0(msg,surface.workspace,surface.reduce_transparency)!=0 ||
+        macos::flag0(msg,surface.workspace,surface.high_contrast)!=0
+}
+
+fn macos_sidebar_material(surface:SidebarMaterial&,width:f32) -> bool {
+    if surface.view==0 { return false; }
+    let msg=macos::system.msg;
+    let w=if width<4 || sidebar_reduce_transparency(surface) { 0.0 } else { width };
+    if w==surface.width { return w>0; }
+    if w>0 {
+        let content=macos::get(surface.view,"superview");
+        let bounds=macos::ax_rect(msg,content,macos::selector("bounds"));
+        macos::ax_set_rect(msg,surface.view,macos::selector("setFrame:"),macos::AXRect {0,0,w,bounds.h});
+    }
+    if w==0 || surface.width==0 { macos::set_value(surface.view,"setHidden:",if w==0 { 1 } else { 0 }); }
+    surface.width=w;
+    w>0
 }
 
 fn macos_configure_native_window(dark: bool) -> bool {

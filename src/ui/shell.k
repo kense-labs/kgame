@@ -186,9 +186,10 @@ fn build_root_ui(ui: kgpui::Elements&, app: AppState&) {
     let th = active_theme(app.dark_mode);
     let eff = compute_effective_layout(app);
 
+    let frosted=macos_sidebar_material(app.sidebar_material,if app.top_view==TopView.Settings { 0.0 } else { eff.left_w });
     let root_el = kgpui::div(1)
         .relative().flex_col().size_full().overflow_hidden()
-        .bg(th.bg_shell).text_color(th.ink_primary).text_size(FS_BODY)
+        .bg(if frosted { rgba(0,0,0,0) } else { th.bg_shell }).text_color(th.ink_primary).text_size(FS_BODY)
         .accessible(kgpui::Role.Group);
 
     let _ = ui.container(-1, root_el, "Kwork") { u, root =>
@@ -202,7 +203,9 @@ fn build_root_ui(ui: kgpui::Elements&, app: AppState&) {
             workspace.paint_only=settings;
             let _=u.container(root,workspace) { u2,body =>
                 if left_open {
-                    build_left_sidebar(u2, body, app, th, eff);
+                    var sidebar_theme=th;
+                    if frosted { sidebar_theme.bg_shell=th.bg_shell.with_alpha(if th.dark { 0.87 } else { 0.82 }); }
+                    build_left_sidebar(u2, body, app, sidebar_theme, eff);
                     var ldiv = kgpui::div(ID_DIV_LEFT).w(1).h_full()
                         .bg(if app.drag_target == DragTarget.LeftSidebar { th.focus_ring } else if th.dark { c_rgb(0x232323) } else { th.border_subtle })
                         .hover(th.border_strong).flex_shrink_0().track_pointer();

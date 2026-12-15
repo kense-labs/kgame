@@ -257,6 +257,7 @@ root struct AppState {
     split_ratio: f32 = 0.54,
     right_split_ratio: f32 = 0.50,
     native_titlebar_active: bool = false,
+    sidebar_material: SidebarMaterial = SidebarMaterial {..},
 
     // Active navigation & workspace context
     top_view: TopView = TopView.Workspace,

@@ -351,7 +351,7 @@ fn settings_search(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f
         .hover(th.pill_hover).pressed(th.pill_pressed).accessible(kgpui::Role.Button).aria_expanded(open).on_click(ACT_OPEN_PALETTE);
     let _=ui.container(parent,button,"Search Settings") { u,row =>
         let _=u.aria_keyshortcuts(row,"Meta+K");
-        let _=el_icon(u,row,ICON_SEARCH,16,th.ink_muted);
+        let _=el_icon(u,row,ICON_SEARCH,16,if th.dark { c_rgb(0xacacac) } else { th.ink_muted });
         let _=el_label_grow(u,row,tr(app.zh_locale,"搜索设置","Search Settings"),14,search_hint_ink(th),500);
     };
 }

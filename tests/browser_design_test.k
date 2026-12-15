@@ -280,6 +280,58 @@ fn check_crop(f:kwrok::DesignFrame,a:kgpui::Rect,index:i64) {
         check(pixels[y*w*4..(y+1)*w*4]==f.rgba[start..start+w*4],"crop contains UI chrome or wrong image");
     }
 }
+// Exercise the real native layer and the pixels Metal passes to AppKit.
+// This window stays hidden and no system accessibility preference is changed.
+fn check_sidebar_material() {
+    check(kwrok::macos_install_sidebar_material(host,app.sidebar_material),"native sidebar material");
+    let view=app.sidebar_material.view;
+    let msg=macos::system.msg;
+    check(view!=0 && macos::get(view,"material")==7 && macos::get(view,"blendingMode")==0 &&
+        kwrok::macos_install_sidebar_material(host,app.sidebar_material) &&
+        view==app.sidebar_material.view,"one behind-window sidebar view");
+    let reduced=kwrok::sidebar_reduce_transparency(app.sidebar_material);
+    let dark=app.dark_mode;
+    app.sidebar_open=true;
+    for width in [248,351] {
+        app.dark_mode=width==248;
+        app.sidebar_width=width;
+        kwrok::init_motion(app.motion,true,width,false,560);
+        mount();
+        check(host.begin_frame(tree,[]) && kwrok::render_kwrok_frame(host,tree,els,scene,images,book,app,0.1,scale),"sidebar frame");
+        let sidebar=kwrok::element_rect(tree,kwrok::SIDEBAR_ROOT);
+        let bounds=macos::ax_rect(msg,view,macos::selector("frame"));
+        let dpr=host.pixel_scale;
+        let size=gfx::screen_size();
+        let rgba=gfx::read_pixels(gfx::screen());
+        let row=((sidebar.h/2*dpr) as! i64)*size.x;
+        let left=rgba[(row+(3*dpr as! i64))*4+3] as i64;
+        let center=rgba[(row+size.x-10)*4+3] as i64;
+        check(center==255,"content outside sidebar must stay opaque");
+        if reduced {
+            check(left==255 && app.sidebar_material.width==0,"reduce transparency or high contrast ignored");
+        } else {
+            let expected=if app.dark_mode { 222 } else { 209 };
+            check(left>=expected-2 && left<=expected+2,str("Metal sidebar alpha ",left," expected ",expected));
+            check(abs(bounds.w-sidebar.w)<0.6 && abs(bounds.h-sidebar.h)<1 &&
+                macos::get(view,"isHidden")==0,"material did not follow the sidebar");
+            check(kwrok::web_hit_native(msg,view,macos::selector("hitTest:"),macos::NativePoint {20,64})==0,
+                "material intercepted input");
+        }
+    }
+    app.top_view=kwrok::TopView.Settings;
+    mount();
+    check(macos::get(view,"isHidden")!=0 && app.sidebar_material.width==0,"settings did not hide the native material");
+    app.top_view=kwrok::TopView.Workspace;
+    mount();
+    check((macos::get(view,"isHidden")!=0)==reduced,"leaving settings did not restore the material");
+    app.dark_mode=dark;
+    app.sidebar_open=false;
+    app.sidebar_width=260;
+    kwrok::init_motion(app.motion,false,260,false,560);
+    mount();
+    check(macos::get(view,"isHidden")!=0 && app.sidebar_material.width==0,"collapsed material still active");
+    kwrok::out_line(str("PASS native sidebar, light/dark alpha, resize, no hit capture and collapse. Reduced transparency ",reduced));
+}
 fn main() {
     check_geometry();
     check(host.open("Browser design test",1120,720,false,true),"hidden Metal host");
@@ -316,6 +368,7 @@ fn main() {
     kwrok::init_motion(app.motion,false,260,false,560);
     app.worktrees.push(kwrok::WorktreeInfo {id:7,path:app.put_txt(root),..});
     app.worktrees.push(kwrok::WorktreeInfo {id:8,path:app.put_txt(home),..});
+    check_sidebar_material();
     app.sessions.push(kwrok::SessionInfo {id:9,worktree_id:7,title:app.put_txt("Draft 9"),..});
     app.sessions.push(kwrok::SessionInfo {id:10,worktree_id:8,draft:app.put_txt("Untouched"),title:app.put_txt("Other"),..});
     let chat=kwrok::ensure_pane_tab(app,0,kwrok::PaneKind.Chat,"Draft 9",kwrok::ProviderKind.OpenAI,9,-1);

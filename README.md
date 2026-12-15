@@ -16,6 +16,8 @@ Packaging accepts an explicit `KSTUDIO_APP` or looks for a matching release unde
 
 A new chat opens with the composer centered. Use **⋯** to split a pane down or right. Choose **Edit in IDE** or press ⇧⌘N to open the active worktree in the bundled KStudio window. After switching projects or branches, the command opens the newly selected directory. On wide windows, open Files, Changes, Terminal, Browser, Canvas or Side chat directly from the conversation. Switch the sidebar with ⌘B and the Apps panel with ⌘⌥B. Scrolling up pauses automatic following while replies arrive.
 
+Type `/` in an empty chat draft to search commands and enabled skills for this workspace. Selecting a skill fills in `/skill name` for review. Sending it displays the skill document locally. Choose `/canvas` to prepare a document or `/create-rule` to open the current worktree’s rule editor. Opening the editor preserves unsaved changes.
+
 **New canvas** adds a Canvas label to your current draft. Click the label to cancel it. When you send a topic, Kwork asks the selected model for a Markdown document. You can search completed canvases from chats in this worktree, preview them in read-only mode and return to the original chat.
 
 In Settings, open **General** for editor, terminal and keyboard preferences, or **Chat** for voice controls. **Code Intelligence** lets you refresh the local file index and open project settings. **Plans & Usage** totals the tokens for loaded chats in this worktree, including estimates. Check your provider for billing and quota information.

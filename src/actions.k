@@ -508,7 +508,8 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         act = next;
     }
     if act>=1940 && act<1970 { return mention_action(app,act,now_ms); }
-    if act>=ACT_SLASH_ITEM && act<ACT_SLASH_ITEM+SLASH_TOTAL {
+    if (act>=ACT_SLASH_ITEM && act<ACT_SLASH_ITEM+SLASH_TOTAL) ||
+        (act>=ACT_SLASH_SKILL && act<ACT_SLASH_SKILL_END) {
         let next=slash_dispatch(app,act,now_ms);
         if next<=0 { return next==0; }
         act=next;
@@ -1090,6 +1091,13 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         if subject.len==0 { return false; }
         if attachment_missing_crop(app,sid,subject,now_ms) { return true; }
         let sidx=find_session_idx(app,sid);
+        // Pasting a local navigation command or dismissing the list before
+        // Return must not forward the command to a remote model.
+        if subject=="/canvas" || subject=="/create-rule" {
+            if !slash_open_local(app,if subject=="/canvas" { SLASH_CANVAS } else { SLASH_RULE },now_ms) { return false; }
+            editor_set(ED_COMPOSER,"");
+            return true;
+        }
         let canvas=sidx>=0 && app.sessions[sidx].canvas_pending;
         if canvas && subject[0]=='/' {
             show_toast(app,tr(app.zh_locale,"移除画布后再运行命令","Remove Canvas before running a command"),false,now_ms);

@@ -7,7 +7,14 @@ import math;
 let SLASH_MENU: i64 = 9858;
 let ACT_SLASH_ITEM: i64 = 4720;
 let SLASH_ROW: i64 = 85500000;
-let SLASH_TOTAL: i64 = 21;
+let SLASH_CANVAS:i64=21;
+let SLASH_RULE:i64=22;
+let SLASH_TOTAL:i64=23;
+let SLASH_CAPACITY:i64=SLASH_TOTAL+SKILL_MAX_COUNT;
+// Reserve a separate action range. Extending 4720 through all packages
+// would overlap the right-hand panel actions starting at 4800.
+let ACT_SLASH_SKILL:i64=85501000;
+let ACT_SLASH_SKILL_END:i64=ACT_SLASH_SKILL+1024*SKILL_MAX_COUNT;
 let SLASH_LINE:f32=32;
 let SLASH_INSET:f32=4;
 
@@ -23,7 +30,10 @@ struct SlashMenu {
     count: i64 = 0,
     cursor: i64 = 0,
     scroll: f32 = 0,
-    rows: i64[SLASH_TOTAL] = [0; SLASH_TOTAL],
+    rows:i64[SLASH_CAPACITY]=[0;SLASH_CAPACITY],
+    packages:SkillEntry[SKILL_MAX_COUNT]=[SkillEntry {..};SKILL_MAX_COUNT],
+    package_count:i64=0,
+    package_action:i64=ACT_SLASH_SKILL,
 }
 
 var slash_menu = SlashMenu { .. };
@@ -49,6 +59,8 @@ fn slash_cmd_name(slot: i64) -> const u8[:] {
     if slot == 17 { return "/search-chats"; }
     if slot == 19 { return "/add-plugin"; }
     if slot == 20 { return "/automate"; }
+    if slot==SLASH_CANVAS { return "/canvas"; }
+    if slot==SLASH_RULE { return "/create-rule"; }
     "/web-errors"
 }
 
@@ -71,14 +83,16 @@ fn slash_cmd_desc(slot: i64, zh: bool) -> const u8[:] {
     if slot == 15 { return tr(zh, "列出项目与全局发现的 SKILL.md 技能包", "List discovered project and global SKILL.md skills"); }
     if slot == 16 { return tr(zh, "检查并刷新本地 stdio/HTTP MCP 工具服务器", "Inspect and refresh configured stdio/HTTP MCP servers"); }
     if slot == 17 { return tr(zh, "跨项目全文搜索本地 Kar 对话历史", "Full-text search across all local Kar chat transcripts"); }
-    if slot==19 { return tr(zh,"浏览插件和智能体技能","Browse plugins and agent skills"); }
+    if slot==19 { return tr(zh,"为此智能体添加插件","Add a plugin to this agent"); }
+    if slot==SLASH_CANVAS { return tr(zh,"创建文档或 Markdown 草稿","Create a document or Markdown draft"); }
+    if slot==SLASH_RULE { return tr(zh,"编辑当前工作区的持久规则","Edit persistent rules for this workspace"); }
     if slot==20 { return tr(zh,"根据触发器或计划运行智能体。","Run an agent on a trigger or schedule."); }
     tr(zh, "采集内置浏览器 Console 报错、失败请求与 DOM 快照", "Collect browser console errors, failed network, and DOM")
 }
 
 fn slash_title(slot:i64) -> const u8[:] {
     let labels=["Plan","Multitask","Code Review","Diff","Check","Test","Shell","Read","Grep","Git",
-        "Help","Goal","Compact","Fork","Merge","Skills","MCP","Search Chats","Web Errors","Add Plugin","Automate"];
+        "Help","Goal","Compact","Fork","Merge","Skills","MCP","Search Chats","Web Errors","Add Plugin","Automate","Canvas","Create Rule"];
     labels[slot]
 }
 
@@ -122,7 +136,7 @@ fn slash_close(app: AppState&, now: i64) {
 // with no whitespace or newline yet and the caret is inside/at end of it.
 fn slash_token_ok() -> bool {
     let text = ed_composer.text[..];
-    if text.len == 0 || text.len > 32 || text[0] != '/' { return false; }
+    if text.len == 0 || text.len > 257 || text[0] != '/' { return false; }
     if ed_composer.selection.anchor != ed_composer.selection.cursor || ed_composer.selection.cursor <= 0 { return false; }
     for i in 1..text.len {
         let c = text[i];
@@ -131,10 +145,30 @@ fn slash_token_ok() -> bool {
     true
 }
 
-fn slash_filter() {
+fn slash_snapshot_skills(app:AppState&) {
+    // A delayed accessibility press from another menu must not select
+    // the package that now happens to occupy that row.
+    slash_menu.package_action+=SKILL_MAX_COUNT;
+    if slash_menu.package_action>=ACT_SLASH_SKILL_END { slash_menu.package_action=ACT_SLASH_SKILL; }
+    slash_menu.package_count=0;
+    for i in min(app.skills.len,SKILL_MAX_COUNT) {
+        let item=app.skills[i];
+        if !composer_skill_available(app,item) { continue; }
+        slash_menu.packages[slash_menu.package_count]=item;
+        slash_menu.package_count++;
+    }
+}
+
+fn slash_skill_current(app:AppState&,item:SkillEntry) -> bool {
+    for sk in app.skills {
+        if sk.path==item.path && sk.name==item.name && sk.scope==item.scope && composer_skill_available(app,sk) { return true; }
+    }
+    false
+}
+
+fn slash_filter(app:AppState&) {
     let text = ed_composer.text[..];
     let q = if text.len > 1 && text[0] == '/' { text[1..] } else { "" };
-    let prev_slot = if slash_menu.count > 0 && slash_menu.cursor < slash_menu.count { slash_menu.rows[slash_menu.cursor] } else { -1 };
     slash_menu.count = 0;
     slash_menu.cursor = 0;
     let aliases = [
@@ -146,29 +180,34 @@ fn slash_filter() {
         "fork branch worktree 分叉 回合", "merge squash cherry-pick 合并 工作树",
         "skills skill.md 技能包", "mcp server tools 工具服务器",
         "search chats history transcript 搜索 历史对话", "web errors console dom network 浏览器 报错",
-        "add plugin 插件 市场 自定义","automations 自动化 定时任务"
+        "add plugin 插件 市场 自定义","automations 自动化 定时任务",
+        "canvas document 画布 文档","create rule rules 规则 工作区规则"
     ];
     if q.len==0 {
         // Promote the goal and plugin actions, then show the other available
         // commands by display name. IDs remain stable across searches.
-        let order=[11,19,20,4,2,12,3,13,9,8,10,16,14,1,0,7,17,6,15,5,18];
+        let order=[11,19,20,SLASH_CANVAS,4,2,12,SLASH_RULE,3,13,9,8,10,16,14,1,0,7,17,6,15,5,18];
         for slot in order { slash_menu.rows[slash_menu.count]=slot; slash_menu.count++; }
+        for i in slash_menu.package_count {
+            slash_menu.rows[slash_menu.count]=SLASH_TOTAL+i;
+            slash_menu.count++;
+        }
         return;
     }
-    for slot in 0..SLASH_TOTAL {
-        let cmd = slash_cmd_name(slot)[1..];
-        if q.len > 0 && !str_starts_with(cmd, q) { continue; }
-        slash_menu.rows[slash_menu.count] = slot;
-        if slot == prev_slot { slash_menu.cursor = slash_menu.count; }
-        slash_menu.count++;
-    }
-    if q.len > 0 {
-        for slot in 0..SLASH_TOTAL {
-            let cmd = slash_cmd_name(slot)[1..];
-            if str_starts_with(cmd, q) { continue; }
-            if !str_contains_ci(cmd, q) && !str_contains_ci(aliases[slot], q) { continue; }
-            slash_menu.rows[slash_menu.count] = slot;
-            if slot == prev_slot { slash_menu.cursor = slash_menu.count; }
+    // Prefer exact names, then prefixes before substring and translated
+    // aliases. A partial match from a previous query must not steal Enter.
+    for rank in 0..3 {
+        for slot in 0..SLASH_TOTAL+slash_menu.package_count {
+            let installed=slot>=SLASH_TOTAL;
+            let name=if installed { app.txt(slash_menu.packages[slot-SLASH_TOTAL].name) } else { slash_cmd_name(slot)[1..] };
+            let prefix=name.len>=q.len && str_contains_ci(name[..q.len],q);
+            let tier=if prefix { if name.len==q.len { 0 } else { 1 } } else { 2 };
+            if rank!=tier { continue; }
+            if !prefix && !str_contains_ci(name,q) {
+                let alias=if installed { app.txt(slash_menu.packages[slot-SLASH_TOTAL].desc) } else { aliases[slot] };
+                if !str_contains_ci(alias,q) { continue; }
+            }
+            slash_menu.rows[slash_menu.count]=slot;
             slash_menu.count++;
         }
     }
@@ -202,7 +241,7 @@ fn slash_sync(app: AppState&, now: i64) -> bool {
         if !slash_token_ok() { slash_close(app, now); return true; }
         slash_menu.revision = ed_composer.revision;
         slash_menu.caret = ed_composer.selection.cursor;
-        slash_filter();
+        slash_filter(app);
         slash_reveal(slash_bounds(app).h);
         return true;
     }
@@ -226,7 +265,8 @@ fn slash_show(app: AppState&, now: i64) -> bool {
     slash_menu.caret = ed_composer.selection.cursor;
     slash_menu.scroll = 0;
     slash_menu.count = 0;
-    slash_filter();
+    slash_snapshot_skills(app);
+    slash_filter(app);
     let _ = menu_step(slash_menu.motion, true, now, app.reduced_motion);
     true
 }
@@ -240,11 +280,34 @@ fn slash_tick(app: AppState&, now: i64) -> bool {
     dirty || moving || old != slash_menu.motion.value
 }
 
+fn slash_open_local(app:AppState&,slot:i64,now:i64) -> bool {
+    if slot==SLASH_CANVAS { return canvas_begin(app,now); }
+    if slot!=SLASH_RULE || active_worktree_dir(app).len==0 { return false; }
+    if app.top_view!=TopView.Customize && customize_dispatch(app,ACT_NAV_CUSTOMIZE,now)!=0 { return false; }
+    customize_select_tab(app,4);
+    true
+}
+
 // Returns 0 when handled locally, -1 when ignored, or a positive action ID to forward cleanly inside handle_action.
 fn slash_choose_dispatch(app: AppState&, row: i64, autocomplete_only: bool, now: i64) -> i64 {
     if !slash_menu.open || ed_composer.composing || row < 0 || row >= slash_menu.count { return -1; }
-    if !slash_valid(app) { slash_close(app, now); return -1; }
+    if !slash_valid(app) || !slash_token_ok() || slash_menu.revision!=ed_composer.revision {
+        slash_close(app,now);
+        return -1;
+    }
     let slot = slash_menu.rows[row];
+    if slot>=SLASH_TOTAL {
+        let skill=slash_menu.packages[slot-SLASH_TOTAL];
+        slash_close(app,now);
+        if !slash_skill_current(app,skill) { return -1; }
+        editor_set(ED_COMPOSER,str("/skill ",app.txt(skill.name)));
+        return 0;
+    }
+    if slot==SLASH_CANVAS || slot==SLASH_RULE {
+        if !slash_open_local(app,slot,now) { return -1; }
+        editor_set(ED_COMPOSER,"");
+        return 0;
+    }
     let cmd = slash_cmd_name(slot);
     let navigation=slash_navigation(slot);
     if navigation>0 {
@@ -284,8 +347,8 @@ fn slash_choose(app: AppState&, row: i64, autocomplete_only: bool, now: i64) -> 
 }
 
 fn slash_dispatch(app: AppState&, act: i64, now: i64) -> i64 {
-    if act < ACT_SLASH_ITEM || act >= ACT_SLASH_ITEM + SLASH_TOTAL { return -1; }
-    let slot = act - ACT_SLASH_ITEM;
+    let slot=if act>=slash_menu.package_action && act<slash_menu.package_action+slash_menu.package_count { SLASH_TOTAL+(act-slash_menu.package_action) }
+        else if act>=ACT_SLASH_ITEM && act<ACT_SLASH_ITEM+SLASH_TOTAL { act-ACT_SLASH_ITEM } else { return -1; };
     for i in 0..slash_menu.count {
         if slash_menu.rows[i] == slot { return slash_choose_dispatch(app, i, false, now); }
     }
@@ -399,18 +462,23 @@ fn build_slash_menu(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme
                     if y + SLASH_LINE <= 0 || y >= list_h { continue; }
                     let slot = slash_menu.rows[i];
                     let sel = i == slash_menu.cursor;
-                    let cmd = slash_cmd_name(slot);
-                    let desc = slash_cmd_desc(slot, zh);
+                    let installed=slot>=SLASH_TOTAL;
+                    let item=if installed { slash_menu.packages[slot-SLASH_TOTAL] } else { SkillEntry {..} };
+                    let title=if installed { app.txt(item.name) } else { slash_title(slot) };
+                    let desc=if installed { app.txt(item.desc) } else { slash_cmd_desc(slot,zh) };
+                    let cmd=if installed { str("/skill ",title) } else { str(slash_cmd_name(slot)) };
+                    let action=if installed { slash_menu.package_action+(slot-SLASH_TOTAL) } else { ACT_SLASH_ITEM+slot };
                     var row_el = kgpui::div(SLASH_ROW + slot).absolute().left(0).top(y).w(list_w).h(SLASH_LINE)
                         .flex_row().items_center().min_w(0).gap(8).px(8).rounded(6).overflow_hidden()
                         .bg(if sel { focus } else { rgba(0, 0, 0, 0) }).pressed(th.bg_active)
                         .accessible(kgpui::Role.ListBoxOption).aria_selected(sel)
                         .aria_position_in_set(i + 1).aria_size_of_set(slash_menu.count);
-                    if slash_menu.open { row_el = row_el.on_click(ACT_SLASH_ITEM + slot, false); }
+                    if slash_menu.open { row_el = row_el.on_click(action,false); }
                     let _ = v.container(list, row_el, str("Skill: ", cmd)) { a, row =>
-                        let _=el_icon(a,row,if slot==19 { ICON_PLUG } else { ICON_MODEL_CUBE },12,
-                            if slot==19 { th.ink_muted } else { th.ink_primary });
-                        let _=el_nowrap(a,row,slash_title(slot),14,th.ink_primary,418);
+                        let _=el_icon(a,row,if slot==19 || installed { ICON_MODEL_CUBE } else { ICON_PROJECT_BOX },12,
+                            if slot==19 || installed { th.ink_muted } else { th.ink_primary });
+                        let _=a.child(row,kgpui::div(uid()).max_w(max(18.0,list_w*0.58)).min_w(0).flex_shrink_0()
+                            .text_size(14).font_weight(418).text_color(th.ink_primary).text_left().truncate(),title);
                         let _=el_label_grow(a,row,desc,14,th.ink_muted,400);
                     };
                 }

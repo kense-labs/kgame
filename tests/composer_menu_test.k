@@ -170,6 +170,50 @@ fn search_workspace() {
     app.index_owner=72;
     check(!kwrok::handle_action(app,stale,1610) && kwrok::ed_composer.text=="/skill orbit-review","foreign index reference");
     kwrok::close_popovers(app);
+    check_slash_actions(app,tree,els,state);
+}
+
+fn check_slash_actions(app:kwrok::AppState&,tree:kgpui::Tree&,els:kgpui::Elements&,state:kgpui::State&) {
+    app.active_editor_id=kwrok::ED_COMPOSER;
+    kwrok::slash_menu.anchor=kgpui::Rect {120,100,608,108};
+    kwrok::editor_set(kwrok::ED_COMPOSER,"/ORBIT");
+    check(kwrok::slash_show(app,1700) && kwrok::slash_menu.count==1 &&
+        kwrok::slash_menu.rows[0]==kwrok::SLASH_TOTAL, "slash search must omit disabled and foreign skills");
+    let _=kwrok::slash_tick(app,1710);
+    kwrok::paint_clear();
+    kwrok::reset_frame_uids();
+    check(els.render_elements(tree,state,kgpui::Rect {0,0,1000,820}) { u =>
+        let root=u.child(-1,kgpui::div(1).size_full());
+        kwrok::build_slash_menu(u,root,app,kwrok::dark_theme());
+        let _=u.measure_elements() { text,size => kgpui::Size {text.len*7,20} };
+    },"render installed skill");
+    let action=els.element_action(tree,kwrok::SLASH_ROW+kwrok::SLASH_TOTAL);
+    check(action>=kwrok::ACT_SLASH_SKILL && kwrok::str_contains_ci(els.bytes,"orbit-review"),"installed skill label and action");
+    app.skills[0].enabled=false;
+    check(!kwrok::handle_action(app,action,1711) && kwrok::ed_composer.text=="/ORBIT","changed skill accepted");
+    app.skills[0].enabled=true;
+    check(kwrok::slash_show(app,1712) && !kwrok::handle_action(app,action,1713),"old accessibility action selected a new row");
+    check(kwrok::slash_events(app,tree,[shortcut("Return")],1714) && kwrok::ed_composer.text=="/skill orbit-review" &&
+        app.messages.len==0 && app.streams.len==0,"slash must prepare a local command without sending");
+    kwrok::editor_set(kwrok::ED_COMPOSER,"/canvas");
+    check(kwrok::slash_show(app,1720),"canvas shortcut");
+    kwrok::editor_set(kwrok::ED_COMPOSER,"保留正在输入的草稿");
+    check(!kwrok::handle_action(app,kwrok::ACT_SLASH_ITEM+kwrok::SLASH_CANVAS,1721) &&
+        kwrok::ed_composer.text=="保留正在输入的草稿","delayed shortcut replaced newer input");
+    kwrok::editor_set(kwrok::ED_COMPOSER,"/画布");
+    check(kwrok::slash_show(app,1730) && kwrok::slash_menu.count==1 &&
+        kwrok::slash_events(app,tree,[shortcut("Return")],1731) && app.sessions[0].canvas_pending &&
+        kwrok::ed_composer.text.len==0 && app.messages.len==0,"prepare canvas in this chat");
+    app.sessions[0].canvas_pending=false;
+    kwrok::editor_set(kwrok::ED_COMPOSER,"/create-rule");
+    check(kwrok::handle_action(app,kwrok::ACT_SEND_CHAT,1740) && app.top_view==kwrok::TopView.Customize &&
+        app.customize_tab==4 && app.active_editor_id==kwrok::ED_CUSTOMIZE_RULES && app.messages.len==0 &&
+        app.customize_rules_worktree==71 && kwrok::ed_composer.text.len==0,"open workspace rules without sending");
+    kwrok::editor_set(kwrok::ED_CUSTOMIZE_RULES,"unsaved rule");
+    check(kwrok::handle_action(app,kwrok::ACT_CUSTOMIZE_TAB_BASE+5,1741) &&
+        kwrok::handle_action(app,kwrok::ACT_CUSTOMIZE_TRY_EXTRA_BASE+kwrok::SLASH_RULE-11,1742) &&
+        kwrok::ed_customize_rules.text=="unsaved rule","Create Rule replaced existing rules");
+    write_stdout("PASS slash skill scope, stale press protection, Canvas and Create Rule drafts\n");
 }
 fn main() {
     kwrok::init_editors();

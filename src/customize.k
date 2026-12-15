@@ -149,6 +149,22 @@ fn customize_prepare_skill(app:AppState&,skill:SkillEntry,now:i64) -> bool {
     true
 }
 
+fn customize_select_tab(app:AppState&,tab:i64) {
+    market.managing=true;
+    market.detail= -1;
+    stop_customize_market();
+    app.customize_tab = tab;
+    app.customize_rules_discard= -1;
+    app.reset_changes_scroll = true;
+    if app.customize_tab == 4 {
+        customize_sync_rules(app);
+        app.active_editor_id = ED_CUSTOMIZE_RULES;
+    } else {
+        app.active_editor_id = ED_NONE;
+    }
+    app.pty_focused = false;
+}
+
 // Older builds persisted display-only preference bits. Keep their action IDs
 // readable for existing state files, but list only detected integrations.
 fn customize_dispatch(app: AppState&, act: i64, now_ms: i64) -> i64 {
@@ -169,19 +185,7 @@ fn customize_dispatch(app: AppState&, act: i64, now_ms: i64) -> i64 {
     }
     if app.top_view != TopView.Customize { return -1; }
     if act >= ACT_CUSTOMIZE_TAB_BASE && act < ACT_CUSTOMIZE_TAB_BASE + 7 {
-        market.managing=true;
-        market.detail= -1;
-        stop_customize_market();
-        app.customize_tab = act - ACT_CUSTOMIZE_TAB_BASE;
-        app.customize_rules_discard= -1;
-        app.reset_changes_scroll = true;
-        if app.customize_tab == 4 {
-            customize_sync_rules(app);
-            app.active_editor_id = ED_CUSTOMIZE_RULES;
-        } else {
-            app.active_editor_id = ED_NONE;
-        }
-        app.pty_focused = false;
+        customize_select_tab(app,act-ACT_CUSTOMIZE_TAB_BASE);
         return 0;
     }
     if act >= ACT_CUSTOMIZE_PLUGIN_BASE && act < ACT_CUSTOMIZE_PLUGIN_BASE + 5 {
@@ -280,6 +284,11 @@ fn customize_dispatch(app: AppState&, act: i64, now_ms: i64) -> i64 {
     if extra || (act>=ACT_CUSTOMIZE_TRY_SKILL_BASE && act<ACT_CUSTOMIZE_TRY_SKILL_BASE+11) {
         let slot=if extra { 11+act-ACT_CUSTOMIZE_TRY_EXTRA_BASE } else { act-ACT_CUSTOMIZE_TRY_SKILL_BASE };
         if slot>=SLASH_TOTAL || (app.customize_tab!=2 && (app.customize_tab!=5 || slot<3)) { return -1; }
+        if slot==SLASH_RULE { customize_select_tab(app,4); return 0; }
+        if slot==SLASH_CANVAS {
+            if customize_open_chat(app,now_ms,true) { let _=canvas_begin(app,now_ms); }
+            return 0;
+        }
         let navigation=slash_navigation(slot);
         if navigation==ACT_NAV_CUSTOMIZE { market_open(app,false); return 0; }
         if navigation>0 { return navigation; }

@@ -84,7 +84,7 @@ fn settings_switches(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,page:
                 let thumb=uid();
                 let _=v.child(item,kgpui::div(thumb).w(32).h(20).rounded_full().flex_shrink_0());
                 paint_reg_switch(thumb,if motion.ready { motion.thumb } else { target },
-                    if motion.ready { motion.track } else { target },if th.dark { c_rgb(0x1475de) } else { th.codex_accent },
+                    if motion.ready { motion.track } else { target },if th.dark { c_rgb(0x1472da) } else { th.codex_accent },
                     if th.dark { c_rgb(0x313131) } else { c_rgba(0x101010,0.15) });
             };
         }
@@ -153,7 +153,11 @@ fn settings_link(ui:kgpui::Elements&,parent:i64,th:Theme,text:const u8[:],act:i6
 fn settings_quick_switch(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,i:i64) {
     let row=settings_rows[i];
     let on=setting_enabled(app,row.action);
-    let toggle=setting_row(uid(),th).min_h(45).hover(th.bg_hover).pressed(th.bg_active)
+    let key=if settings_target_page(row.id)==SET_GENERAL { row.id } else { uid() };
+    let height:f32=if row.action==SET_RESTORE_LAYOUT { 51 } else if row.action==ACT_TOGGLE_REDUCED_MOTION { 46 } else { 45 };
+    // Keep the label and thumb on whole points in the odd-height rows.
+    let top:f32=if height==46 { 12 } else { 11 };
+    let toggle=setting_row(key,th).pt(top).min_h(height).hover(th.bg_hover).pressed(th.bg_active)
         .accessible(kgpui::Role.Switch,if on { 1 } else { 0 }).on_click(row.action);
     let _=ui.container(parent,toggle,row.ax) { u,item =>
         setting_text(u,item,tr(app.zh_locale,row.cn,row.en),"",th);
@@ -162,7 +166,7 @@ fn settings_quick_switch(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,i
         let thumb=uid();
         let _=u.child(item,kgpui::div(thumb).w(32).h(20).rounded_full().flex_shrink_0());
         paint_reg_switch(thumb,if m.ready { m.thumb } else { target },if m.ready { m.track } else { target },
-            if th.dark { c_rgb(0x1475de) } else { th.codex_accent },if th.dark { c_rgb(0x313131) } else { c_rgba(0x101010,0.15) });
+            if th.dark { c_rgb(0x1472da) } else { th.codex_accent },if th.dark { c_rgb(0x313131) } else { c_rgba(0x101010,0.15) });
     };
 }
 fn settings_general(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32) {
@@ -187,12 +191,7 @@ fn settings_general(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:
                     settings_link(w,row,th,tr(zh,"快捷键","Shortcuts"),SET_KEYS,"View keyboard shortcuts");
                 };
                 settings_divider(v,card,th);
-                let _=v.container(card,setting_row(uid(),th).gap(8)) { w,row =>
-                    setting_text(w,row,tr(zh,"默认模型","Default model"),"",th);
-                    settings_link(w,row,th,tr(zh,"模型设置","Configure"),SET_MODELS,"Configure default model");
-                };
-                settings_divider(v,card,th);
-                let _=v.container(card,setting_row(uid(),th).gap(8)) { w,row =>
+                let _=v.container(card,setting_row(uid(),th).pb(11).gap(8)) { w,row =>
                     setting_text(w,row,tr(zh,"编辑器与终端","Editor & Terminal"),"",th);
                     settings_link(w,row,th,tr(zh,"设置","Settings"),SET_EDITOR,"Settings: Editor & Terminal");
                 };
@@ -201,13 +200,13 @@ fn settings_general(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:
             };
         };
         let _=u.container(sec,settings_card(th)) { v,card =>
-            let _=v.container(card,setting_row(uid(),th,width<350).gap(8)) { w,row =>
+            let _=v.container(card,setting_row(uid(),th,width<350).min_h(66).gap(8)) { w,row =>
                 setting_text(w,row,tr(zh,"语言","Language"),tr(zh,"选择菜单和消息的首选语言。","Choose the language for menus and messages."),th,width<350);
                 settings_link(w,row,th,if zh { "简体中文" } else { "English" },SET_APPEARANCE+2,"Choose interface language");
             };
         };
         let _=u.container(sec,settings_card(th)) { v,card =>
-            for i in [2,3,4,5,7,10] {
+            for i in [2,12,13,14,3,15] {
                 if i!=2 { settings_divider(v,card,th); }
                 settings_quick_switch(v,card,app,th,i);
             }
@@ -225,6 +224,11 @@ fn settings_general(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:
                 };
                 settings_divider(v,card,th);
             }
+            let _=v.container(card,setting_row(uid(),th).gap(8)) { w,row =>
+                setting_text(w,row,tr(zh,"默认模型","Default model"),"",th);
+                settings_link(w,row,th,tr(zh,"模型设置","Configure"),SET_MODELS,"Configure default model");
+            };
+            settings_divider(v,card,th);
             let _=v.container(card,setting_row(SET_GENERAL+2,th)) { w,row =>
                 let dir=app.txt(app.kar_store_dir);
                 setting_text(w,row,tr(zh,"本地会话目录","Local Session Storage"),
@@ -337,10 +341,10 @@ fn settings_nav_row(ui:kgpui::Elements&,parent:i64,th:Theme,icon:i64,label:const
         sidebar_icon(u,row,icon,if selected { fg } else if th.dark { c_rgb(0xa7a7a7) } else { th.ink_muted },16);
         if id==SET_GUIDE {
             let _=u.container(row,kgpui::div(uid()).flex_row().items_center().gap(1).min_w(0)) { v,link =>
-                let _=el_nowrap(v,link,label,14,fg,418);
+                let _=el_nowrap(v,link,label,14,fg,418,NAV_LETTER_SPACING);
                 let _=el_icon(v,link,ICON_IDE_ARROW,10,if th.dark { c_rgb(0x545454) } else { th.ink_faint });
             };
-        } else { let _=el_label_grow(u,row,label,14,fg,if selected { 500 } else { 418 }); }
+        } else { let _=el_label_grow(u,row,label,14,fg,if selected { 500 } else { 418 },NAV_LETTER_SPACING); }
     };
 }
 
@@ -352,7 +356,7 @@ fn settings_search(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f
     let _=ui.container(parent,button,"Search Settings") { u,row =>
         let _=u.aria_keyshortcuts(row,"Meta+K");
         let _=el_icon(u,row,ICON_SEARCH,16,if th.dark { c_rgb(0xacacac) } else { th.ink_muted });
-        let _=el_label_grow(u,row,tr(app.zh_locale,"搜索设置","Search Settings"),14,search_hint_ink(th),500);
+        let _=el_label_grow(u,row,tr(app.zh_locale,"搜索设置","Search Settings"),14,search_hint_ink(th),500,NAV_LETTER_SPACING);
     };
 }
 
@@ -529,7 +533,7 @@ fn settings_models(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f
     };
 }
 
-fn settings_provider_actions(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,inset:f32) {
+fn settings_provider_actions(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,inset:f32,offset:f32) {
     let zh=app.zh_locale;
     let b=app.provider_cfg.active_backend;
     let dirty=settings_dirty(app);
@@ -541,7 +545,7 @@ fn settings_provider_actions(ui:kgpui::Elements&,parent:i64,app:AppState&,th:The
         else if !can_test { tr(zh,"需要可用的模型服务和工作区才能测试。","Testing requires a configured provider and an open workspace.") }
         else { tr(zh,"测试会新建对话并发送一条测试消息。","Testing sends one message in a new chat.") };
     let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().min_w(0).flex_shrink_0()
-        .px(inset).pt(10).pb(12).gap(8).items_center().bg(th.bg_canvas).border_t_1().border_color(th.border_subtle)
+        .pl(inset+offset).pr(inset-offset).pt(10).pb(12).gap(8).items_center().bg(th.bg_canvas).border_t_1().border_color(th.border_subtle)
         .accessible(kgpui::Role.Group),"Provider actions") { u,bar =>
         let _=u.container(bar,kgpui::div(uid()).flex_col().w_full().max_w(680).min_w(0).gap(8)) { v,inner =>
             let _=el_text(v,inner,hint,12,th.ink_muted,400,false);
@@ -641,12 +645,15 @@ fn settings_project(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,proj:P
 fn settings_content(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,page:SettingsPage,project:i64,width:f32,single:bool) {
     let inset:f32=if single || width<500 { 16 } else { 32 };
     let column=min(680.0,width-2*inset);
+    // On wide dialogs, center the capped column relative to the outside
+    // edge of the sidebar. The inset frame contributes one point.
+    let offset:f32=if !single && column==680 { 1 } else { 0 };
     let title=if project>=0 { app.txt(app.projects[project].name) } else { tr(app.zh_locale,page.cn,page.en) };
     let models=project<0 && page.id==SET_MODELS;
     let _=ui.container(parent,kgpui::div(uid()).flex_col().flex_1().min_w(0).min_h(0).overflow_hidden().bg(settings_canvas(th))
         .accessible(kgpui::Role.TabPanel),title) { u,panel =>
         let _=u.container(panel,kgpui::div(SETTINGS_BODY).track_scroll(app.settings_scroll).flex_col().items_center().flex_1()
-            .min_w(0).min_h(0).px(inset).pt(if single { 20 } else { 48 }).pb(if models { 20 } else { 48 }).overflow_hidden()) { v,scroll =>
+            .min_w(0).min_h(0).pl(inset+offset).pr(inset-offset).pt(if single { 20 } else { 48 }).pb(if models { 20 } else { 48 }).overflow_hidden()) { v,scroll =>
             let _=v.container(scroll,kgpui::div(SETTINGS_COLUMN).flex_col().w_full().max_w(680).min_w(0).flex_shrink_0().gap(20)
                 .opacity(0.86+app.motion.cur_view_fade*0.14)) { w,content =>
                 let _=w.child(content,kgpui::div(uid()).w_full().min_w(0).text_left().text_color(th.ink_primary)
@@ -681,7 +688,7 @@ fn settings_content(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,page:S
                 };
             };
         };
-        if models { settings_provider_actions(u,panel,app,th,inset); }
+        if models { settings_provider_actions(u,panel,app,th,inset,offset); }
     };
 }
 

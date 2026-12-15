@@ -16,6 +16,16 @@ let SET_CATEGORIES:i64 = 95000900;
 let SET_DISCARD:i64    = 95000901;
 let SET_CLOSE:i64      = 95000902;
 let SET_GUIDE:i64      = 95000903;
+let SET_LOCAL_LINKS:i64 = 95000910;
+let SET_WEB_LINKS:i64 = 95000911;
+let SET_PR_LINKS:i64 = 95000912;
+let SET_RESTORE_LAYOUT:i64 = 95000913;
+
+struct BrowserLinks {
+    local:bool=true,
+    web:bool=false,
+    pull_request:bool=true,
+}
 let SET_CONVERSATIONS:i64 = 95000800;
 let SET_REMOTE:i64     = 95000920;
 let SET_INTELLIGENCE:i64=95000921;
@@ -91,6 +101,14 @@ let settings_rows = [
         "查看全部变更时显示文件导航。", "Show file navigation when reviewing all changes.", "changes tree 文件列表" },
     SettingRow { SET_CHAT+1, ACT_MOD_SUBMIT, "Use Command Enter to submit", "使用 ⌘ + Enter 发送", "Submit with ⌘ + Enter",
         "按 Enter 发送，按 Shift + Enter 换行。", "Enter submits chat. Shift + Enter inserts a newline.", "command cmd enter return send submit 回车 提交 发送 消息 换行" },
+    SettingRow { SET_GENERAL+4, SET_LOCAL_LINKS, "Use in-app browser for localhost", "对 localhost 链接使用应用内浏览器", "Use in-app browser for localhost links",
+        "", "", "localhost loopback 127.0.0.1 本地开发 浏览器" },
+    SettingRow { SET_GENERAL+5, SET_WEB_LINKS, "Use in-app browser for web links", "对网页链接使用应用内浏览器", "Use in-app browser for web links",
+        "", "", "website external browser 网页 系统浏览器" },
+    SettingRow { SET_GENERAL+6, SET_PR_LINKS, "Use in-app browser for PR links", "对 PR 链接使用应用内浏览器", "Use in-app browser for PR links",
+        "", "", "github pull requests GitHub PR 拉取请求 浏览器" },
+    SettingRow { SET_GENERAL+7, SET_RESTORE_LAYOUT, "Restore worktree layout on startup", "启动时恢复工作区布局", "Restore worktree layout on startup",
+        "", "", "restore tabs layout 工作树 启动 恢复 标签页 窗口" },
     SettingRow { SET_VOICE+1, ACT_VOICE_PICKER, "Choose installed voice", "智能体音色", "Agent Voice",
         "选择这台 Mac 上安装的音色。", "Choose a voice installed on this Mac.", "voice picker dictation speech 语音与听写 朗读 声音" },
     SettingRow { SET_VOICE+2, ACT_VOICE_SPEED, "Speech rate", "语速", "Voice Speed",
@@ -100,6 +118,10 @@ let settings_rows = [
 ];
 
 fn setting_enabled(app:AppState&, action:i64) -> bool {
+    if action==SET_LOCAL_LINKS { return app.browser_links.local; }
+    if action==SET_WEB_LINKS { return app.browser_links.web; }
+    if action==SET_PR_LINKS { return app.browser_links.pull_request; }
+    if action==SET_RESTORE_LAYOUT { return app.restore_workspace; }
     if action==ACT_TOGGLE_THEME { return app.dark_mode; }
     if action==ACT_TOGGLE_LANG { return app.zh_locale; }
     if action==ACT_TOGGLE_REDUCED_MOTION { return app.reduced_motion; }
@@ -222,6 +244,21 @@ fn settings_action(app:AppState&, act:i64, now:i64) -> bool {
         app.active_editor_id=ED_NONE;
         if app.top_view==TopView.Workspace {
             let _=select_tab(app,active_tab_id_for_group(app,app.focused_group),now);
+        }
+        return true;
+    }
+    if act>=SET_LOCAL_LINKS && act<=SET_RESTORE_LAYOUT {
+        if !here || settings_location.menu || settings_current_page(app).id!=SET_GENERAL { return false; }
+        let old=app.browser_links;
+        let restore=app.restore_workspace;
+        if act==SET_LOCAL_LINKS { app.browser_links.local=!old.local; }
+        if act==SET_WEB_LINKS { app.browser_links.web=!old.web; }
+        if act==SET_PR_LINKS { app.browser_links.pull_request=!old.pull_request; }
+        if act==SET_RESTORE_LAYOUT { app.restore_workspace=!restore; }
+        if !save_default_state(app) {
+            app.browser_links=old;
+            app.restore_workspace=restore;
+            show_toast(app,tr(app.zh_locale,"设置保存失败","Could not save setting"),true,now);
         }
         return true;
     }

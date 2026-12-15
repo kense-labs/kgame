@@ -234,6 +234,8 @@ root struct AppState {
     reduced_motion: bool = false,
     window_focused: bool = true,
     submit_with_mod: bool = false,
+    browser_links: BrowserLinks = BrowserLinks {..},
+    restore_workspace: bool = true,
     chat: ChatPrefs = ChatPrefs {..},
     sidebar_open: bool = true,
     sidebar_width: f32 = 248.0,

@@ -64,6 +64,50 @@ fn terminal_url_at(t:LivePty&,visual:i64,col:i64) -> u8[>..] {
     str("")
 }
 
+// Route only user-activated HTTP(S) links. Auth, documentation links, the
+// address bar and explicit terminal menu destinations keep their own routes.
+fn browser_pr_path(path:const u8[:]) -> bool {
+    // A path that can escape the pull request is an ordinary web link.
+    var segment_start=0;
+    for i in 0..path.len+1 {
+        if i<path.len && path[i]!='/' && path[i]!='?' && path[i]!='#' { continue; }
+        let item=path[segment_start..i];
+        if item==".." || item=="." || str_contains_ci(item,"%2e") { return false; }
+        if i==path.len || path[i]!='/' { break; }
+        segment_start=i+1;
+    }
+    var start=0;
+    for part in 0..4 {
+        if start>=path.len || path[start]!='/' { return false; }
+        start++;
+        var end=start;
+        while end<path.len && path[end]!='/' && path[end]!='?' && path[end]!='#' { end++; }
+        if start==end { return false; }
+        let segment=path[start..end];
+        if part==2 && segment!="pull" { return false; }
+        if part==3 {
+            for c in segment { if !digit_byte(c) { return false; } }
+        }
+        start=end;
+    }
+    true
+}
+
+fn link_in_app(prefs:BrowserLinks,url:const u8[:]) -> bool {
+    if !web_http(url) { return false; }
+    let first=if str_starts_with(url,"https://") { 8 } else { 7 };
+    var end=first;
+    while end<url.len && url[end]!='/' && url[end]!='?' && url[end]!='#' { end++; }
+    let host=web_hostname(url[first..end]);
+    if host.len==0 { return false; }
+    if browser_loopback(host) { return prefs.local; }
+    if (host.len==10 && str_contains_ci(host,"github.com") ||
+        host.len==14 && str_contains_ci(host,"www.github.com")) && browser_pr_path(url[end..]) {
+        return prefs.pull_request;
+    }
+    prefs.web
+}
+
 fn terminal_system_url(dest:const u8[:]) -> bool {
     if !web_http(dest) || chat_link_kind(dest)!=1 || !macos::load_appkit() { return false; }
     let pool=macos::pool_push(macos::system.push);
@@ -75,8 +119,11 @@ fn terminal_system_url(dest:const u8[:]) -> bool {
 fn terminal_open_link(app:AppState&,group:i64,system:bool,now:i64) -> bool {
     let url=str(term_menu.url);
     close_terminal_menu();
+    open_user_url(app,if group==PANE_LIMIT { app.focused_group } else { group },url,system,now)
+}
+fn open_user_url(app:AppState&,group:i64,url:const u8[:],system:bool,now:i64) -> bool {
     if !web_http(url) || chat_link_kind(url)!=1 || !app.window_focused { return false; }
-    if !system { return web_new(app,if group==PANE_LIMIT { app.focused_group } else { group },url,now); }
+    if !system { return web_new(app,group,url,now); }
     if !terminal_system_url(url) {
         show_toast(app,tr(app.zh_locale,"无法打开链接","Could not open link"),true,now);
     }
@@ -107,7 +154,8 @@ fn terminal_tool_pointer(app:AppState&,tree:kgpui::Tree&,e:gfx::Event,now:i64) -
     let y=clamp(e.y-pane.y+3.0,4.0,max(4.0,pane.h-(if context { 110.0 } else { 134.0 })));
     term_menu=TerminalMenu {key:key,x:x,y:y,context:context,url:terminal_bytes.alloc_copy(url)};
     if !context && (e.mods & gfx::MOD_GUI)!=0 {
-        return terminal_open_link(app,g,(e.mods & gfx::MOD_SHIFT)!=0,now);
+        let system=(e.mods & gfx::MOD_SHIFT)!=0 || !link_in_app(app.browser_links,url);
+        return terminal_open_link(app,g,system,now);
     }
     // Keep a snapshot of the URL, not a borrowed view into a mutable ring.
     true

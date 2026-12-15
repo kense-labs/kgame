@@ -10,6 +10,7 @@ import src.ui.chat_markdown;
 // A browser note is presentation metadata on the sent crop. Keep the
 // original message for context, copy, retry and rollback. Plain text on
 // either side of each generated block still uses the ordinary chat layout.
+let CHAT_NOTE_ICON_SLOT:f32=18;
 struct ChatNoteLine {
     first:i64, end:i64, tag:Span, text:Span, tag_width:f32,
 }
@@ -34,12 +35,12 @@ fn chat_prompt_layout(app:AppState&,o:ChatOwner,body:const u8[:],width:f32,
         var tag_width:f32=0;
         if tag.len>0 {
             let name=chat_layout_line(o.group,tag,512,style);
-            tag_width=min(ceil(name.width),max(0.0,(width-20)*0.45));
+            tag_width=min(ceil(name.width),max(0.0,(width-CHAT_NOTE_ICON_SLOT)*0.45));
         }
         let caption=if tag.len>0 { str(": ",text) } else { str(text) };
-        let n,w=chat_literal_lines(o.group,caption,max(8.0,width-20-tag_width),style);
+        let n,w=chat_literal_lines(o.group,caption,max(8.0,width-CHAT_NOTE_ICON_SLOT-tag_width),style);
         rows+=n;
-        widest=max(widest,w+20+tag_width);
+        widest=max(widest,w+CHAT_NOTE_ICON_SLOT+tag_width);
         notes.push(ChatNoteLine {first,chat_layouts[o.group].count,f.note_tag,f.note_text,tag_width});
         cursor=f.note_start+f.note_size;
     }
@@ -63,7 +64,7 @@ fn chat_note_row(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwn
     var used=0;
     let _=ui.container(parent,kgpui::div(uid()).flex_row().items_start().w_full().min_w(0).flex_shrink_0()
         .accessible(kgpui::Role.Group),label) { u,row =>
-        let _=u.container(row,kgpui::div(uid()).flex_row().items_center().w(20).h(24).flex_shrink_0()) { v,slot =>
+        let _=u.container(row,kgpui::div(uid()).flex_row().items_center().w(CHAT_NOTE_ICON_SLOT).h(24).flex_shrink_0()) { v,slot =>
             let _=el_icon(v,slot,ICON_WEB_ANNOTATE,16,ink);
         };
         if n.tag_width>0 {
@@ -231,7 +232,7 @@ fn build_chat_surface(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,eff:
                             let _=el_icon(b,slot,icons[i],if i==2 { 16 } else { 14 },if th.dark { c_rgb(0xa9a9a9) } else { th.ink_muted });
                         };
                         let changes_row=i==1 && rail>=202 && changes.count>0;
-                        var text=kgpui::div(uid()).text_size(14).line_height(20).font_weight(500).text_left()
+                        var text=kgpui::div(uid()).text_size(14).line_height(20).font_weight(500).letter_spacing(NAV_LETTER_SPACING).text_left()
                             .text_color(if th.dark { c_rgb(0xbababa) } else { th.ink_secondary }).whitespace_nowrap();
                         if changes_row && zh { text=text.w(29).flex_shrink_0(); }
                         else if !changes_row { text=text.flex_1().min_w(0).truncate(); }

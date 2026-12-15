@@ -172,6 +172,8 @@ fn build_motion_targets(app: AppState&, now_ms: i64) -> MotionTargets {
         diff_collapse: app.review.collapse,
         diff_tree: app.review.tree,
         submit_with_mod: app.submit_with_mod,
+        browser_links: app.browser_links,
+        restore_workspace: app.restore_workspace,
         flow_filter_index: app.flow_filter,
         customize_tab_index: app.customize_tab,
         customize_switches_mask: app.customize_plugins,

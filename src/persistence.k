@@ -256,6 +256,7 @@ fn read_layout(app: AppState&, node: json::Node?) {
 fn restore_layout_from_disk(app: AppState&, wi: i64, fallback_sid: i64) -> bool {
     let wt = app.worktrees[wi];
     let dir = str(app.txt(wt.path));
+    if !app.restore_workspace { return false; }
     let idx = saved_layout_index(app,dir);
     if idx < 0 { return false; }
     let saved = app.saved_layouts[idx];
@@ -344,6 +345,10 @@ fn serialize_state_json(app: AppState&) -> u8[>..] {
     out.append("  \"voice_language\": "); json::format_int(out,app.chat.language); out.append(",\n");
     out.append("  \"voice_speed\": "); json::format_int(out,app.chat.speed); out.append(",\n");
     out.append("  \"voice_id\": "); json::format_string(out,chat_voice_identifier(app)); out.append(",\n");
+    out.append("  \"in_app_localhost\": "); json::format_bool(out,app.browser_links.local); out.append(",\n");
+    out.append("  \"in_app_web\": "); json::format_bool(out,app.browser_links.web); out.append(",\n");
+    out.append("  \"in_app_pr\": "); json::format_bool(out,app.browser_links.pull_request); out.append(",\n");
+    out.append("  \"restore_workspace\": "); json::format_bool(out,app.restore_workspace); out.append(",\n");
     out.append("  \"reduced_motion\": "); json::format_bool(out, app.reduced_motion); out.append(",\n");
     out.append("  \"sidebar_open\": "); json::format_bool(out, app.sidebar_open); out.append(",\n");
     out.append("  \"sidebar_width\": "); json::format_int(out, app.sidebar_width as! i64); out.append(",\n");
@@ -391,6 +396,14 @@ fn apply_state_json(app: AppState&, raw: const u8[:]) -> bool {
     let language,has_language=json::as_i64(json::member(root,"voice_language"));
     let speed,has_speed=json::as_i64(json::member(root,"voice_speed"));
     if has_modified { app.submit_with_mod=modified; }
+    let in_app_localhost,has_in_app_localhost=json::as_bool(json::member(root,"in_app_localhost"));
+    if has_in_app_localhost { app.browser_links.local=in_app_localhost; }
+    let in_app_web,has_in_app_web=json::as_bool(json::member(root,"in_app_web"));
+    if has_in_app_web { app.browser_links.web=in_app_web; }
+    let in_app_pr,has_in_app_pr=json::as_bool(json::member(root,"in_app_pr"));
+    if has_in_app_pr { app.browser_links.pull_request=in_app_pr; }
+    let restore_workspace,has_restore_workspace=json::as_bool(json::member(root,"restore_workspace"));
+    if has_restore_workspace { app.restore_workspace=restore_workspace; }
     if has_language && language>=0 && language<3 { app.chat.language=language; }
     if has_speed && speed>=0 && speed<4 { app.chat.speed=speed; }
     restore_chat_voice(app,kar_json_field(root,"voice_id"));

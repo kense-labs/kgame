@@ -464,7 +464,11 @@ fn restore_shells(root: const u8[:]) {
     defer kwrok::close_terminals(restored);
     restored.next_id=900;
     restored.worktrees.push(kwrok::WorktreeInfo {id:42,path:restored.put_txt(root), .. });
-    check(kwrok::apply_state_json(restored,copy) && kwrok::restore_layout_from_disk(restored,0,-1),"cold layout unavailable");
+    check(kwrok::apply_state_json(restored,copy) && restored.restore_workspace,"restore settings");
+    restored.restore_workspace=false;
+    check(!kwrok::restore_layout_from_disk(restored,0,-1) && restored.tabs.len==0,"disabled layout restored tabs");
+    restored.restore_workspace=true;
+    check(kwrok::restore_layout_from_disk(restored,0,-1),"cold layout unavailable");
     check(restored.tabs.len==1 && restored.terminal_layouts.len==1 && restored.terminals.len==0,"eager shell launch");
     let saved=kwrok::terminal_layout(restored,restored.tabs[0].id);
     check(saved.tree.count==2 && saved.tree.cuts[2].target==1 && saved.tree.cuts[2].down && saved.tree.cuts[2].ratio==0.37 &&

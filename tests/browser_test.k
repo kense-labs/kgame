@@ -374,7 +374,9 @@ fn main() {
         } else if pass==5 {
             wait_page(app,listener,app.web_tabs[app.web_tabs.len-1].tab,"HTML Preview");
             kwrok::switch_active_worktree(app,8,17,false);
-            check(kwrok::web_new(app,0,str(base,"/one"),18),"second worktree");
+            let url=str(base,"/one");
+            let internal=kwrok::link_in_app(app.browser_links,url);
+            check(internal && kwrok::open_user_url(app,0,url,!internal,18),"local link in second worktree");
         } else if pass==6 {
             let current=kwrok::current_web(app);
             check(current>=0 && app.web_tabs[current].owner==8 && app.active_tab_g0!=app.web_tabs[current].tab &&

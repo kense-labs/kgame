@@ -59,9 +59,12 @@ fn chat_link_at(s:const u8[:],a:i64,b:i64) -> i64,Span {
 fn chat_url_end(s:const u8[:],a:i64,b:i64) -> i64 {
     var end=a;
     var depth=0;
+    var brackets=0;
     while end<b && end-a<=4095 {
         let c=s[end];
-        if c<=32 || c=='<' || c=='>' || c=='"' || c=='`' || c==']' || c=='*' || c=='|' { break; }
+        if c<=32 || c=='<' || c=='>' || c=='"' || c=='`' || c=='*' || c=='|' { break; }
+        if c=='[' { brackets++; }
+        if c==']' { if brackets==0 { break; } brackets--; }
         if c=='(' { depth++; }
         if c==')' { if depth==0 { break; } depth--; }
         if c>=128 && (str_starts_with(s[end..b],"。") || str_starts_with(s[end..b],"，") ||

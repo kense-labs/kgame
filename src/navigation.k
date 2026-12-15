@@ -221,10 +221,12 @@ fn settings_results(app:AppState&, query:const u8[:]) {
         if page.id==SET_GENERAL {
             // Scoped settings search reveals the account card without invoking
             // sign-in, refresh or sign-out. The global palette has live commands.
-            let account=if app.picker==Picker.Settings {
-                "profile local mac 账号 账户 使用 GitHub 登录 退出登录 刷新资料 sign in with GitHub sign out login logout refresh"
-            } else { "profile local mac 账号" };
-            settings_offer(app,q,page,SET_GENERAL+1,"账号与本地环境","Account & Environment",account);
+            if app.picker==Picker.Settings {
+                settings_offer(app,q,page,SET_GENERAL+1,"GitHub 账号","GitHub Account",
+                    "profile local mac 账号与本地环境 Account & Environment 账户 使用 GitHub 登录 退出登录 刷新资料 sign in with GitHub sign out login logout refresh");
+            } else {
+                settings_offer(app,q,page,SET_GENERAL+1,"账号与本地环境","Account & Environment","profile local mac 账号");
+            }
             settings_offer(app,q,page,SET_GENERAL+2,"本地会话目录","Local Session Storage","folder path location 位置 路径");
             settings_offer(app,q,page,SET_GENERAL+3,"已打开项目与工作树","Projects & Worktrees","repository repositories 仓库");
         }

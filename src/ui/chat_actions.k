@@ -320,7 +320,7 @@ fn chat_action_with_clipboard<F>(app:AppState&,act:i64,now:i64) -> bool {
             chat_question.command=ChatCommand {..};
             let dest=str(text);
             let kind=chat_link_kind(dest);
-            if kind==1 { return web_new(app,o.group,dest,now); }
+            if kind==1 { return open_user_url(app,o.group,dest,!link_in_app(app.browser_links,dest),now); }
             if kind!=2 { return false; }
             let path,line,col=file_location(dest);
             let dir=active_worktree_dir(app);

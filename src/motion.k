@@ -169,7 +169,7 @@ fn init_motion(m: MotionState&, sidebar_open: bool, sidebar_target: f32, right_o
     let _ = m.customize_tab_pos.follow(0.0, 0.0, 0, true);
     let _ = m.flow_filter_pos.follow(0.0, 0.0, 0, true);
     let _ = m.task_policy_pos.follow(0.0, 0.0, 0, true);
-    let initial=[true,true,false,true,false,false,false,true,false,false,true,false];
+    let initial=[true,true,false,true,false,false,false,true,false,false,true,false,true,false,true,true];
     for i in initial.len { let _=toggle_step(m.preferences[i],initial[i],0,true); }
     let _=toggle_step(m.sw_create_more,false,0,true);
     let _ = m.view_fade.follow(1.0, 0.0, 0, true);
@@ -232,6 +232,8 @@ struct MotionTargets {
     diff_collapse: bool = false,
     diff_tree: bool = true,
     submit_with_mod: bool = false,
+    browser_links: BrowserLinks = BrowserLinks {..},
+    restore_workspace: bool = true,
     flow_filter_index: f32 = 0.0,
     customize_tab_index: f32 = 0.0,
     customize_switches_mask: i64 = 0x1f,
@@ -331,7 +333,8 @@ fn step_motion(m: MotionState&, t: MotionTargets, now_ms: i64) -> bool {
     if tpp.active { active = true; }
 
     let prefs=[t.dark_mode,t.zh_locale,t.reduced_motion,t.auto_save,t.final_newline,t.diff_wrap,
-        t.diff_side_by_side,t.diff_numbers,t.diff_spaces,t.diff_collapse,t.diff_tree,t.submit_with_mod];
+        t.diff_side_by_side,t.diff_numbers,t.diff_spaces,t.diff_collapse,t.diff_tree,t.submit_with_mod,
+        t.browser_links.local,t.browser_links.web,t.browser_links.pull_request,t.restore_workspace];
     for i in prefs.len {
         if toggle_step(m.preferences[i],prefs[i],now_ms,red) { active=true; }
     }

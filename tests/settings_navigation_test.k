@@ -2,6 +2,7 @@ import kgpui from "../vendor/kgpui";
 import kgpui.desktop;
 import kgpui.macos;
 import kgpui.macos_ime;
+import kgpui.windows;
 import gfx;
 import ui from "../vendor/ui";
 import kwrok from "..";
@@ -106,6 +107,39 @@ fn choose_first(app:kwrok::AppState&) {
     check(!app.palette_open,"picker stayed open");
 }
 
+fn browser_settings(app:kwrok::AppState&) {
+    let before=app.browser_links;
+    check(before.local && !before.web && before.pull_request && app.restore_workspace,"link & restore defaults");
+    let local=["http://localhost:3000","https://LOCALHOST/","http://127.0.0.1:7890","http://127.35.2.9/","https://[::1]:333/","http://[0:0:0:0:0:0:0:0001]/","https://localhost.:8080","http://127.0.0.1."];
+    let pulls=["https://github.com/org/name/pull/42/files?x#L1","https://WWW.GITHUB.COM/a/b/pull/9?ref=changelog"];
+    let web=["https://localhost.example/","https://127.evil/","https://github.com.evil/org/name/pull/12",
+        "https://github.com/org/name/pull/4x","https://github.com/org/name/pull/3/../../issues/1","https://example.org/","https://github.com/org/name/issues/31"];
+    let names=["Use in-app browser for localhost","Use in-app browser for web links",
+        "Use in-app browser for PR links","Restore worktree layout on startup"];
+    for name in names { click(app,name,0.96); }
+    var loaded=kwrok::AppState {..};
+    check(kwrok::apply_state_json(loaded,kwrok::serialize_state_json(app)),"load browser settings");
+    let after=loaded.browser_links;
+    check(!after.local && after.web && !after.pull_request && !loaded.restore_workspace,"saved browser settings");
+    let bare="http://[::1]:3000/demo]";
+    check(kwrok::chat_url_end(bare,0,bare.len)==bare.len-1,"IPv6 link truncated");
+    for url in ["http://[::1","https://[::1]test","http://abc:123:45","https://[::1]:65536"] {
+        check(kwrok::chat_link_kind(url)==0 && !kwrok::link_in_app(after,url),url);
+    }
+    for url in local { check(kwrok::link_in_app(before,url) && !kwrok::link_in_app(after,url),url); }
+    for url in pulls { check(kwrok::link_in_app(before,url) && !kwrok::link_in_app(after,url),url); }
+    for url in web { check(!kwrok::link_in_app(before,url) && kwrok::link_in_app(after,url),url); }
+    for url in ["https://someone@localhost/","file:///etc","ftp://github.com/x/y/pull/127"] {
+        check(!kwrok::link_in_app(before,url) && !kwrok::link_in_app(after,url),url);
+    }
+    for name in names { click(app,name); }
+    click(app,"Search Settings");
+    search(app,"localhost",kwrok::SET_GENERAL+4);
+    key(app,"Return");
+    check(app.browser_links.local && app.restore_workspace && !app.palette_open &&
+        kwrok::settings_current_page(app).id==kwrok::SET_GENERAL,"link search mutated settings");
+    kwrok::out_line("PASS browser link routes, search and restore settings round-trip");
+}
 fn layout_sweep(app:kwrok::AppState&) {
     app.native_titlebar_active=true;
     app.viewport_h=940;
@@ -192,6 +226,13 @@ fn layout_sweep(app:kwrok::AppState&) {
     kwrok::out_line("PASS 10 selected settings categories, separate documentation link, resize and compact scroll");
     let account=kwrok::element_rect(tree,kwrok::SET_GENERAL+1);
     check(account.w==678 && account.h==52,"account card geometry");
+    let origin=target(app,"Search Settings").bounds;
+    check(account.x-origin.x==369 && account.y-origin.y==81,"wide general column anchor");
+    for i in 0..3 {
+        let pref=kwrok::element_rect(tree,kwrok::SET_GENERAL+4+i);
+        check(pref.w==678 && pref.h==45 && pref.y-origin.y==500+46*i,"general link rows");
+    }
+    browser_settings(app);
     click(app,"View keyboard shortcuts");
     check(kwrok::settings_current_page(app).id==kwrok::SET_KEYS,"keyboard link");
     click(app,"Settings: Plans & Usage");
@@ -251,6 +292,7 @@ fn settings_search(app:kwrok::AppState&) {
     search(app,"documentation",kwrok::SET_GUIDE);
     search(app,"no-such-setting-000",-1);
     check(!kwrok::ui_action(app,kwrok::ACT_PICK_ROW,now),"empty results executed");
+    search(app,"GitHub PR",kwrok::SET_GENERAL+6);
     search(app,"GitHub",kwrok::SET_GENERAL+1);
     search(app,"使用 GitHub 登录",kwrok::SET_GENERAL+1);
     choose_first(app);
@@ -382,6 +424,53 @@ fn models_and_projects(app:kwrok::AppState&,repo:const u8[:]) {
     kwrok::out_line("PASS provider form isolation, hidden editor focus, named project routing and inactive controls");
 }
 
+fn navigation_spacing(book:kwrok::FontBook&) {
+    let zh="源代码管理";
+    let dir=kgpui::Direction.Ltr;
+    for scale in [1,2] {
+        let size=14.0*scale;
+        let gap=kwrok::NAV_LETTER_SPACING*scale;
+        var normal=kgpui::LabelLayout {..};
+        var nav=kgpui::LabelLayout {..};
+        check(normal.layout_weighted(book.ui_faces,zh,size,418) &&
+              nav.layout_weighted(book.ui_faces,zh,size,418,-1,dir,gap) &&
+              nav.glyphs.len==5 && nav.stops.len==6,"shape navigation label");
+        check(abs(nav.width-normal.width-4*gap)<0.01 && abs(nav.label_caret(zh.len)-nav.width)<0.01,
+            "tracking changed outer bearing or lost final caret");
+        for i in 5 {
+            check(abs(nav.glyphs[i].x-normal.glyphs[i].x-i*gap)<0.01,"navigation glyph spacing");
+        }
+        let limit=nav.width+0.02;
+        check(nav.layout_weighted(book.ui_faces,zh,size,418,limit,dir,gap) && !nav.truncated &&
+            normal.layout_weighted(book.ui_faces,zh,size,418,limit,dir) && normal.truncated,
+            "ellipsis must measure the spaced label");
+        check(nav.layout_weighted(book.ui_faces,zh,size,418,limit*0.72,dir,gap) &&
+              nav.truncated && nav.visible>0 && nav.visible%3==0 && nav.width<=limit*0.72,
+            "narrow rail must elide complete characters");
+        let combined="é中";
+        check(normal.layout_weighted(book.ui_faces,combined,size,500) &&
+              nav.layout_weighted(book.ui_faces,combined,size,500,-1,dir,gap) &&
+              nav.stops.len==3 && abs(nav.width-normal.width-gap)<0.01,
+            "spacing split a combining sequence");
+    }
+    var scene=kgpui::Scene {..};
+    let box=kgpui::Rect {0,0,224,32};
+    scene.label(box,box,kgpui::gray(185),zh,14,true,true,false,418,false,kwrok::NAV_LETTER_SPACING);
+    scene.label(box,box,kgpui::gray(185),"Plain",14);
+    kgpui::scale_paint_group(scene,0,box,2);
+    var bytes:u8[>..]=[];
+    var restored=kgpui::Scene {..};
+    check(windows::encode_scene(scene,bytes) && windows::decode_scene(bytes,restored) &&
+          restored.commands.len==2,"round-trip spaced and unspaced labels");
+    for i in 2 {
+        match restored.commands[i].paint {
+            Text t => check(t.size==28 && t.spacing==(if i==0 { 2*kwrok::NAV_LETTER_SPACING } else { 0.0 }),"2x letter spacing"),
+            _ => abort("lost navigation label"),
+        }
+    }
+    kwrok::out_line("PASS navigation tracking at 1x/2x, caret stops, ellipsis, combining marks and scene transport");
+}
+
 fn main() {
     let base="target/settings-navigation";
     check(make_dir("target") && make_dir(base),"test target");
@@ -407,6 +496,7 @@ fn main() {
     kwrok::live_font_scale=2;
     kwrok::live_dpr=2;
     kwrok::load_system_fonts(kwrok::live_book);
+    navigation_spacing(kwrok::live_book);
     var app=kwrok::AppState {..};
     defer kwrok::cancel_git_monitor(app);
     app.kar_store_dir=app.put_txt(str(root,"/kar"));

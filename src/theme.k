@@ -32,6 +32,8 @@ let R_MODAL: f32 = 13.0;
 let FS_HERO: f32 = 23.0;
 let FS_TITLE: f32 = 16.0;
 let FS_BODY: f32 = 14.0;
+// At 14 pt, consecutive full-width glyphs in navigation advance 13.85 pt.
+let NAV_LETTER_SPACING: f32 = -0.15;
 let FS_SM: f32 = 12.0;
 let FS_SMALL: f32 = 13.0;
 let FS_MONO: f32 = 12.0;

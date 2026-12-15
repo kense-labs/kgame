@@ -126,6 +126,68 @@ fn web_query(query:const u8[:]) -> u8[>..] {
     dest
 }
 
+// Both address entry and link routing must agree on the host boundary.
+// A colon inside an IPv6 literal never starts the optional port.
+fn web_hostname(authority:const u8[:]) -> const u8[:] {
+    if authority.len==0 || str_contains_ci(authority,"@") || str_contains_ci(authority," ") { return ""; }
+    var end=0;
+    if authority[0]=='[' {
+        while end<authority.len && authority[end]!=']' { end++; }
+        if end==authority.len || !str_contains_ci(authority[..end],":") { return ""; }
+        end++;
+    } else {
+        while end<authority.len && authority[end]!=':' {
+            if authority[end]=='[' || authority[end]==']' { return ""; }
+            end++;
+        }
+    }
+    if end<authority.len {
+        if authority[end]!=':' || end+1==authority.len || authority.len-end>6 { return ""; }
+        let port=authority[end+1..];
+        for c in port { if !digit_byte(c) { return ""; } }
+        let n=parse_i64_prefix(port);
+        if n<1 || n>65535 { return ""; }
+    }
+    if end>0 && authority[end-1]=='.' { end--; }
+    authority[..end]
+}
+
+fn ipv6_loopback(host:const u8[:]) -> bool {
+    if host.len<5 || host[0]!='[' || host[host.len-1]!=']' || host[host.len-2]!='1' { return false; }
+    var groups=0;
+    var compressed=false;
+    var digits=0;
+    for i in 1..host.len-1 {
+        if host[i]==':' {
+            if digits>0 { groups++; digits=0; }
+            else if i==1 { if host[i+1]!=':' { return false; } }
+            else if compressed { return false; }
+            else { compressed=true; }
+        } else {
+            if digits>=4 || (i<host.len-2 && host[i]!='0') { return false; }
+            digits++;
+        }
+    }
+    if compressed { groups<7 } else { groups==7 }
+}
+
+fn browser_loopback(host:const u8[:]) -> bool {
+    if (host.len==9 && str_contains_ci(host,"localhost")) || ipv6_loopback(host) { return true; }
+    if !str_starts_with(host,"127.") { return false; }
+    var segments=0;
+    var first=0;
+    for i in 0..host.len+1 {
+        if i<host.len && host[i]!='.' {
+            if !digit_byte(host[i]) { return false; }
+            continue;
+        }
+        if i==first || i-first>3 || parse_i64_prefix(host[first..i])>255 { return false; }
+        segments++;
+        first=i+1;
+    }
+    segments==4
+}
+
 fn web_target(root:const u8[:], value:const u8[:]) -> u8[>..] {
     let text=trim_slice(value);
     if text.len==0 || text.len>4095 || !kgpui::valid_utf8(text) { return str(""); }
@@ -144,23 +206,19 @@ fn web_target(root:const u8[:], value:const u8[:]) -> u8[>..] {
     var end=prefix;
     while end<text.len && text[end]!='/' && text[end]!='?' && text[end]!='#' { end++; }
     let host=text[prefix..end];
-    if host.len==0 || str_contains_ci(host,"@") { return str(""); }
-    let local=str_eq(host,"localhost") || str_starts_with(host,"localhost:") || str_starts_with(host,"127.") ||
-        str_eq(host,"[::1]") || str_starts_with(host,"[::1]:");
-    var port:i64 = -1;
-    for i in host.len { if host[i]==':' { port=i; } }
-    if port>=0 && host[host.len-1]!=']' {
-        if port==0 || port+1==host.len || host.len-port>6 { return str(""); }
-        for c in host[port+1..] { if !digit_byte(c) { return str(""); } }
-        let n=parse_i64_prefix(host[port+1..]);
-        if n<1 || n>65535 { return str(""); }
+    let name=web_hostname(host);
+    if name.len==0 {
+        if !explicit && str_contains_ci(host," ") && !str_contains_ci(host,".") &&
+            !str_contains_ci(text,"/") && !str_contains_ci(text,":") && !str_contains_ci(host,"@") {
+            return web_query(text);
+        }
+        return str("");
     }
-    if !explicit && !local && port>=0 && !str_contains_ci(host,".") { return str(""); }
-    if !explicit && !local && port<0 && (!str_contains_ci(host,".") || str_contains_ci(host," ")) {
+    let local=browser_loopback(name);
+    if !explicit && !local && !str_contains_ci(name,".") && name[0]!='[' {
         if str_contains_ci(text,"/") || str_contains_ci(text,":") { return str(""); }
         return web_query(text);
     }
-    if str_contains_ci(host," ") { return str(""); }
     if explicit { return str(text); }
     let scheme=if local { "http://" } else { "https://" };
     if text.len+scheme.len>4095 { return str(""); }

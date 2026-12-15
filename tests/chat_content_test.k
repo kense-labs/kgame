@@ -282,7 +282,7 @@ fn exercise_web_note(app:kwrok::AppState&) {
     let cp=action(kwrok::ChatOp.CopyMessage,34);
     let bubble=kwrok::element_rect(tree,kwrok::CHAT_PROMPT_NODE+cp);
     let thumb=kwrok::element_rect(tree,kwrok::ATTACHMENT_THUMB+44);
-    check(cp>0 && bubble.h==82 && thumb.w==32 && thumb.h==32 && thumb.x==bubble.x+12 && thumb.y==bubble.y+12,
+    check(cp>0 && abs(bubble.w-103)<=1 && bubble.h==82 && thumb.w==32 && thumb.h==32 && thumb.x==bubble.x+12 && thumb.y==bubble.y+12,
         "sent browser note must retain the 32pt preview and 12pt inset");
     check(frame_contains("刚刚") && frame_contains("你好") && !frame_contains("example.invalid") &&
         kwrok::str_contains_ci(ax.bytes,"Web annotation: div: 你好") && app.txt(app.messages[0].body)==raw,
@@ -577,6 +577,12 @@ fn exercise_links(app:kwrok::AppState&) {
     }
     let tab=app.active_tab_g0;
     press(app,kwrok::ChatOp.PreviewLink,22);
+    mount(app);
+    check(frame_contains(kwrok::tr(app.zh_locale,"在系统浏览器中打开","System browser")),"external preview destination");
+    app.browser_links.web=true;
+    mount(app);
+    check(frame_contains(kwrok::tr(app.zh_locale,"在 Kwork 中打开","Open in Kwork")),"in-app preview destination");
+    app.browser_links.web=false;
     mount(app);
     let open=action(kwrok::ChatOp.OpenLink,22);
     check(open>0 && app.web_tabs.len==0 && app.active_tab_g0==tab && app.editor_doc<0,"preview opened an external action");

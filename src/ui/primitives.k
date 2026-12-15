@@ -249,12 +249,12 @@ fn el_text(ui: kgpui::Elements&, parent: i64, text: const u8[:], size: f32, col:
     ui.child(parent, el, text)
 }
 
-fn el_nowrap(ui: kgpui::Elements&, parent: i64, text: const u8[:], size: f32, col: kgpui::Rgba, weight: i64 = 400) -> i64 {
-    ui.child(parent, kgpui::div(uid()).flex_shrink_0().text_color(col).text_size(size).font_weight(weight).text_left().whitespace_nowrap(), text)
+fn el_nowrap(ui: kgpui::Elements&, parent: i64, text: const u8[:], size: f32, col: kgpui::Rgba, weight: i64 = 400, spacing: f32 = 0) -> i64 {
+    ui.child(parent, kgpui::div(uid()).flex_shrink_0().text_color(col).text_size(size).font_weight(weight).letter_spacing(spacing).text_left().whitespace_nowrap(), text)
 }
 
-fn el_label_grow(ui: kgpui::Elements&, parent: i64, text: const u8[:], size: f32, col: kgpui::Rgba, weight: i64 = 400) -> i64 {
-    ui.child(parent, kgpui::div(uid()).flex_1().min_w(0).text_color(col).text_size(size).font_weight(weight).text_left().truncate(), text)
+fn el_label_grow(ui: kgpui::Elements&, parent: i64, text: const u8[:], size: f32, col: kgpui::Rgba, weight: i64 = 400, spacing: f32 = 0) -> i64 {
+    ui.child(parent, kgpui::div(uid()).flex_1().min_w(0).text_color(col).text_size(size).font_weight(weight).letter_spacing(spacing).text_left().truncate(), text)
 }
 
 fn element_rect(tree: kgpui::Tree&, id: i64) -> kgpui::Rect {

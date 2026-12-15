@@ -365,6 +365,9 @@ fn test_cli_login(store:const u8[:]) {
         var app=kwrok::AppState { .. };
         app.github_account.signed_in=true;
         app.runtimes.push(kwrok::DetectedRuntime {backend_id:b,bin_path:app.put_txt(exe),cli_status:kwrok::CliStatus.Pending,..});
+        app.active_worktree_id=37;
+        app.sessions.push(kwrok::SessionInfo {id:72,worktree_id:37,model:app.put_txt(kwrok::backend_default_model(0)),..});
+        let _=kwrok::ensure_pane_tab(app,0,kwrok::PaneKind.Chat,"New",kwrok::ProviderKind.Anthropic,72,-1);
         let login=kwrok::CLI_LOGIN+b;
         assert_true(!kwrok::ui_action(app,login,100) && !kwrok::provider_login_tick(app,101),"silent login outside settings");
         app.top_view=kwrok::TopView.Settings;
@@ -375,10 +378,11 @@ fn test_cli_login(store:const u8[:]) {
         assert_true(write_file(str(exe,".skip"),"") && kwrok::ui_action(app,login,200) &&
             !kwrok::ui_action(app,login,201),"duplicate CLI authorization");
         finish_cli_check(app);
-        assert_true(!kwrok::backend_is_ready(app,b),"login success without status confirmation");
+        assert_true(!kwrok::backend_is_ready(app,b) && kwrok::chat_backend(app,72)==0,"login success without status confirmation");
         assert_true(delete_file(str(exe,".skip")) && kwrok::ui_action(app,login,300),"start CLI browser login");
         finish_cli_check(app);
         assert_true(kwrok::model_configured(app,b) && app.provider_cfg.active_backend==0 &&
+            kwrok::chat_backend(app,72)==b && kwrok::model_choice_label(app,72)=="Auto" &&
             app.runtimes[0].cli_status==kwrok::CliStatus.SignedIn &&
             !kwrok::ui_action(app,login,400) && app.github_account.signed_in &&
             !kwrok::str_contains_ci(app.arena_bytes,"private-cli-output"),"CLI leaked output or changed GitHub login");

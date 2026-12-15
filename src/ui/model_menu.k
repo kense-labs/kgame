@@ -211,7 +211,7 @@ fn model_scroller(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,layout:M
     let _=ui.container(parent,kgpui::div(MODEL_MENU_BODY).relative().w_full().h(layout.height).overflow_hidden().flex_shrink_0()) { u,box =>
         if model_row_in_bounds(layout,m,-1) {
             let selected=model_auto_selected(app,m.owner);
-            let b=app.provider_cfg.active_backend;
+            let b=if m.auto_backend>=0 { m.auto_backend } else { auto_model_backend(app) };
             let _=u.container(box,kgpui::div(uid()).absolute().left(0).top(6-m.scroll).flex_row().w_full().h(32)) { v,line =>
                 let item=model_list_item(MODEL_AUTO,th,active && m.cursor<0).pr(14.5).aria_selected(selected);
                 let _=v.container(line,item,"Auto") { w,row =>

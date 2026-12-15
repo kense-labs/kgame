@@ -60,6 +60,9 @@ struct Automation {
 struct FlowRun {
     id:i64, stamp:i64, name:Span, dir:Span, chat:Span, detail:Span,
     pending:bool=false, ok:bool=false, sid:i64= -1,
+    // A claimed schedule can wait for its own CLI without delaying others.
+    // After a crash only the ordinary pending record survives, never a replay.
+    check_until:i64=0, checking:Automation=Automation {..},
 }
 struct FlowJob { id:i64, worker:i64, pipe:channel::ByteChannel }
 struct FlowState {
@@ -265,6 +268,8 @@ fn flow_finish(app:AppState&,id:i64,ok:bool,text:const u8[:],now:i64) {
     for i in app.flow_runs.len {
         if app.flow_runs[i].id!=id || !app.flow_runs[i].pending { continue; }
         app.flow_runs[i].pending=false;
+        app.flow_runs[i].check_until=0;
+        app.flow_runs[i].checking=Automation {..};
         app.flow_runs[i].ok=ok;
         app.flow_runs[i].detail=app.put_txt(text[..utf8_limit(text,4096)]);
         if !save_automations(app) {
@@ -366,6 +371,22 @@ thread_fn flow_git(var dir:u8[>..],kind:i64,pipe:channel::ByteChannel) {
     result.append(report);
     let _=channel::try_send(pipe,result);
 }
+fn flow_cli_status(app:AppState&,b:i64) -> CliStatus {
+    if !provider_login_backend(b) { return CliStatus.None; }
+    for rt in app.runtimes {
+        if rt.backend_id!=b { continue; }
+        if rt.cli_status==CliStatus.SignedIn && cli_jobs[b-6].recheck { return CliStatus.Checking; }
+        return rt.cli_status;
+    }
+    CliStatus.None
+}
+fn flow_checking_login(app:AppState&,a:Automation) -> bool {
+    let b=a.backend;
+    if a.kind!=FLOW_AGENT || !provider_login_backend(b) ||
+       ((app.enabled_clis & (1<<(b-6)))==0 && provider_cli_needs_model(app,b)) { return false; }
+    let status=flow_cli_status(app,b);
+    status==CliStatus.Pending || status==CliStatus.Checking
+}
 fn flow_start(app:AppState&,index:i64,c:FlowClock,manual:bool,now:i64) -> bool {
     if index<0 || index>=app.flows.len || app.flow.readonly || app.flow.observing || !flow_stamp_valid(c.stamp) { return false; }
     let a=app.flows[index];
@@ -384,6 +405,13 @@ fn flow_start(app:AppState&,index:i64,c:FlowClock,manual:bool,now:i64) -> bool {
     // A manual start in its scheduled minute also consumes that slot.
     if flow_due(a,c) { app.flows[index].last=c.stamp; }
     app.flow_runs.push(FlowRun {id:a.id,name:a.name,dir:a.dir,stamp:c.stamp,pending:true,..});
+    let ri=app.flow_runs.len-1;
+    let wait=!manual && flow_checking_login(app,a);
+    if wait {
+        app.flow_runs[ri].check_until=now+CLI_CHECK_MS;
+        app.flow_runs[ri].checking=app.flows[index];
+        app.flow_runs[ri].detail=app.put_txt(tr(app.zh_locale,"正在检查 CLI 登录状态","Checking CLI sign-in"));
+    }
     if !save_automations(app) {
         app.flows[index]=a;
         let _=app.flow_runs.pop();
@@ -400,6 +428,10 @@ fn flow_start(app:AppState&,index:i64,c:FlowClock,manual:bool,now:i64) -> bool {
     if evict>=0 && app.flow.detail>=evict {
         app.flow.detail=if app.flow.detail==evict { -1 } else { app.flow.detail-1 };
     }
+    if wait { app.flow.live_agent=true; return true; }
+    flow_launch(app,a,ri,now)
+}
+fn flow_launch(app:AppState&,a:Automation,ri:i64,now:i64) -> bool {
     let wi=flow_workspace(app,a);
     let dir=str(app.txt(a.dir));
     let zh=app.zh_locale;
@@ -420,6 +452,14 @@ fn flow_start(app:AppState&,index:i64,c:FlowClock,manual:bool,now:i64) -> bool {
         let model=str(app.txt(a.model));
         let store=str(app.txt(app.kar_store_dir));
         var cid:u8[>..]=[];
+        let login=flow_cli_status(app,a.backend);
+        if login==CliStatus.SignedOut || login==CliStatus.Failed {
+            let reason=if login==CliStatus.SignedOut {
+                tr(zh,"CLI 未登录或登录已过期，请在设置中重新登录","CLI signed out or login expired. Sign in again in Settings.")
+            } else { tr(zh,"CLI 登录验证失败，请在设置中重试","CLI sign-in check failed. Retry in Settings.") };
+            flow_finish(app,a.id,false,str(backend_name(a.backend)," · ",reason),now);
+            return true;
+        }
         if store.len==0 || !model_configured(app,a.backend) || !kar_create_chat(store,backend_name(a.backend),runtime_bin_for_backend(app,a.backend),dir,model,cid) {
             flow_finish(app,a.id,false,tr(zh,"模型不可用或无法创建对话","Model unavailable or chat creation failed"),now);
             return true;
@@ -429,7 +469,6 @@ fn flow_start(app:AppState&,index:i64,c:FlowClock,manual:bool,now:i64) -> bool {
         app.sessions.push(SessionInfo {id:sid,worktree_id:app.worktrees[wi].id,kar_chat_id:app.put_txt(cid),provider:prov,model:a.model,
             title:a.name,age:app.put_txt("new"),permission:PermissionMode.AskBeforeEdits,..});
         app.kar_total_chats=count_kar_store_chats(store);
-        let ri=app.flow_runs.len-1;
         app.flow_runs[ri].sid=sid;
         app.flow_runs[ri].chat=app.sessions[app.sessions.len-1].kar_chat_id;
         // Store the run-to-chat association before launching the provider so
@@ -485,7 +524,27 @@ fn poll_automations(app:AppState&,now:i64,seconds:i64) -> bool {
         changed=true;
     }
     app.flow.live_agent=false;
-    for r in app.flow_runs {
+    for ri in app.flow_runs.len {
+        let r=app.flow_runs[ri];
+        if r.pending && r.check_until>0 {
+            var current=false;
+            for a in app.flows { if a==r.checking { current=true; break; } }
+            if !current {
+                flow_finish(app,r.id,false,tr(app.zh_locale,"任务已更改或暂停，未发送","Task changed or paused. Nothing sent."),now);
+            } else if now>=r.check_until {
+                flow_finish(app,r.id,false,tr(app.zh_locale,"CLI 登录检查超时，任务未发送","CLI sign-in check timed out. Nothing sent."),now);
+            } else if flow_checking_login(app,r.checking) {
+                app.flow.live_agent=true;
+                continue;
+            } else {
+                app.flow_runs[ri].check_until=0;
+                app.flow_runs[ri].checking=Automation {..};
+                app.flow_runs[ri].detail=arena_empty();
+                let _=flow_launch(app,r.checking,ri,now);
+            }
+            changed=true;
+            continue;
+        }
         if !r.pending || r.sid<0 { continue; }
         if session_running(app,r.sid) { app.flow.live_agent=true; continue; }
         let si=find_session_idx(app,r.sid);
@@ -504,6 +563,12 @@ fn poll_automations(app:AppState&,now:i64,seconds:i64) -> bool {
     changed
 }
 fn stop_automations(app:AppState&) {
+    for i in app.flow_runs.len {
+        let r=app.flow_runs[i];
+        if r.pending && r.check_until>0 {
+            flow_finish(app,r.id,false,tr(app.zh_locale,"退出时仍在检查登录，任务未发送","Closed during sign-in check. Nothing sent."),0);
+        }
+    }
     while app.flow_jobs.len>0 {
         if !poll_automations(app,0,-1) { sleep_ms(8); }
     }
@@ -554,7 +619,7 @@ fn flow_open_template(app:AppState&,i:i64) {
     let zh=app.zh_locale;
     flow_edit(app,-1);
     app.flow.draft.kind=if i==FLOW_TEST_PLAN { FLOW_AGENT } else { i };
-    app.flow.draft.cadence=if i==FLOW_DIFF { 3 } else { 2 };
+    app.flow.draft.cadence=if i==FLOW_STATUS { 1 } else if i==FLOW_DIFF { 3 } else { 2 };
     editor_set(ED_FLOW_NAME,flow_template_title(zh,i));
     if app.flow.draft.kind==FLOW_AGENT {
         let prompt=if i==FLOW_TEST_PLAN {

@@ -75,6 +75,7 @@ fn main() {
         "[ \"$4\" = --model ] && [ \"$5\" = fake ] && [ \"$6\" = --json ] && [ \"$7\" = -- ] && [ \"$8\" = summary ] || exit 3\n",
         "printf '%s\\n' '{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"offline-result\"}}'\n");
     check_flow(write_file(exe,mock) && chmod(exe,448),"offline fixture");
+    test_scheduled_login(root,repo,exe);
     app.runtimes.push(kwrok::DetectedRuntime {backend_id:7,available:true,bin_path:app.put_txt(exe),..});
     app.provider_cfg.models[7]=app.put_txt("fake");
     app.flows[0].kind=kwrok::FLOW_AGENT;
@@ -101,6 +102,71 @@ fn main() {
     write_stdout("PASS offline model, slash rejection, missing target and invalid storage\n");
 }
 
+fn test_scheduled_login(root:const u8[:],repo:const u8[:],exe:const u8[:]) {
+    let seconds=1770000059;
+    let c=kwrok::flow_clock(seconds);
+    for mode in 0..6 {
+        var a=kwrok::AppState {..};
+        a.zh_locale=false;
+        let path=str(root,"/checking-",mode,".json");
+        check_flow(kwrok::load_automations(a,path),"CLI schedule store");
+        a.kar_store_dir=a.put_txt(str(root,"/scheduled-store"));
+        let dir=a.put_txt(repo);
+        a.worktrees.push(kwrok::WorktreeInfo {id:1,path:dir,..});
+        a.runtimes.push(kwrok::DetectedRuntime {backend_id:7,bin_path:a.put_txt(exe),cli_status:kwrok::CliStatus.Checking,..});
+        a.provider_cfg.models[7]=a.put_txt("fake");
+        a.flows.push(kwrok::Automation {id:31,name:a.put_txt("Scheduled"),dir:dir,kind:kwrok::FLOW_AGENT,
+            prompt:a.put_txt("summary"),backend:7,model:a.provider_cfg.models[7],cadence:0,hm:c.stamp%100,enabled:true,..});
+        if mode==0 {
+            a.runtimes.push(kwrok::DetectedRuntime {backend_id:6,cli_status:kwrok::CliStatus.SignedOut,..});
+            a.flows.push(kwrok::Automation {id:32,name:a.put_txt("Expired"),dir:dir,kind:kwrok::FLOW_AGENT,
+                prompt:a.put_txt("summary"),backend:6,model:a.put_txt("other"),cadence:0,hm:c.stamp%100,enabled:true,..});
+        }
+        check_flow(kwrok::poll_automations(a,100,seconds) && a.flow_runs[0].pending &&
+            a.flow_runs[0].check_until>100 && a.flows[0].last==c.stamp && a.sessions.len==0 &&
+            !kwrok::flow_start(a,0,c,true,101),"cold-start CLI did not reserve just one scheduled slot");
+        if mode==0 {
+            check_flow(a.flow_runs.len==2 && !a.flow_runs[1].pending && !a.flow_runs[1].ok &&
+                kwrok::str_contains_ci(a.txt(a.flow_runs[1].detail),"expired"),"different CLI blocked or missing expiry reason");
+            a.runtimes[0].cli_status=kwrok::CliStatus.SignedIn;
+            a.runtimes[0].available=true;
+            check_flow(kwrok::poll_automations(a,1500,seconds+2) && a.streams.len==1 &&
+                a.flow_runs[0].sid==a.sessions[0].id && a.flow_runs[1].sid<0 &&
+                a.streams[0].backend==7 && a.txt(a.streams[0].model_name)=="fake",
+                "delayed CLI run crossed providers or lost its original slot at the minute boundary");
+            for i in 0..200 {
+                let _=kwrok::poll_ai_stream(a,1600+i);
+                let _=kwrok::poll_automations(a,1600+i,-1);
+                if a.streams.len==0 { break; }
+                sleep_ms(5);
+            }
+            check_flow(a.flow_runs[0].ok && !a.flow_runs[0].pending && a.flow_runs[0].check_until==0 &&
+                !a.flow.live_agent && a.sessions.len==1,"deferred CLI failed to finish once");
+        } else if mode==5 {
+            // Simulate losing the process before a status result. The saved
+            // claim must survive without launching on another app instance.
+            kwrok::flow_unlock(a.flow.run_lock);
+            a.flow.run_lock= -1;
+            var reopened=kwrok::AppState {..};
+            check_flow(kwrok::load_automations(reopened,path) && !reopened.flow_runs[0].pending &&
+                !kwrok::poll_automations(reopened,500,seconds) && reopened.flow_runs.len==1 &&
+                reopened.sessions.len==0,"crash replayed a waiting CLI turn");
+            continue;
+        } else {
+            if mode==1 { a.runtimes[0].cli_status=kwrok::CliStatus.Failed; }
+            if mode==2 { a.flows[0].enabled=false; }
+            if mode==3 { kwrok::stop_automations(a); }
+            else { let _=kwrok::poll_automations(a,if mode==4 { 100+kwrok::CLI_CHECK_MS } else { 102 },seconds); }
+            let reason=if mode==1 { "check failed" } else if mode==2 { "paused" }
+                else if mode==3 { "Closed" } else { "timed out" };
+            check_flow(!a.flow_runs[0].ok && !a.flow_runs[0].pending && a.flow_runs[0].check_until==0 &&
+                kwrok::str_contains_ci(a.txt(a.flow_runs[0].detail),reason) &&
+                a.sessions.len==0 && a.flow.run_lock<0,"unavailable CLI ran or lost its failure reason");
+        }
+        kwrok::stop_automations(a);
+    }
+    write_stdout("PASS scheduled CLI cold start, expiry, bounded wait, cancellation and crash deduplication\n");
+}
 fn test_claims(root:const u8[:],repo:const u8[:]) {
     let file=str(root,"/claims.json");
     var app=kwrok::AppState {..};
@@ -361,6 +427,16 @@ fn test_flow_library() {
     check_flow(first.w>=344 && first.w<=346 && first.y==third.y && fourth.x==first.x && fourth.y>=first.y+first.h &&
         toolbar.y>fourth.y+fourth.h && toolbar.h==28 && kwrok::element_rect(tree,9558).w==160,
         "desktop three-column grid, tabs and search");
+    let daily=els.element_action(tree,tree.hit_target(kgpui::Point {first.x+first.w-36,first.y+24}));
+    check_flow(daily==kwrok::FLOW_TEMPLATE+kwrok::FLOW_STATUS && kwrok::handle_action(app,daily,1) &&
+        app.flow.editing && !app.flow.draft.enabled && app.flow.draft.cadence==1 &&
+        kwrok::ed_flow_name.text=="每日工作树检查","daily worktree check opens a paused daily draft");
+    var schedule=app.flow.draft;
+    schedule.enabled=true;
+    check_flow(kwrok::flow_due(schedule,kwrok::FlowClock {202612190900,6}) &&
+        kwrok::flow_due(schedule,kwrok::FlowClock {202612200900,0}) &&
+        !kwrok::flow_due(schedule,kwrok::FlowClock {202612200901,0}),"daily template includes both weekend mornings");
+    let _=kwrok::handle_action(app,kwrok::FLOW_BACK,1);
     let click=els.element_action(tree,tree.hit_target(kgpui::Point {fourth.x+fourth.w-36,fourth.y+24}));
     check_flow(click==kwrok::FLOW_TEMPLATE+kwrok::FLOW_TEST_PLAN && kwrok::handle_action(app,click,1) &&
         app.flow.editing && app.flow.draft.kind==kwrok::FLOW_AGENT && !app.flow.draft.enabled &&

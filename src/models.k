@@ -40,6 +40,7 @@ struct ModelMenu {
     cursor:i64= -1, // -1 Auto, 0..count-1 providers, count opens settings
     scroll:i64=0,
     configured:i64= -1,
+    auto_backend:i64= -1,
     choices:bool=false,
     tab_action:i64=0,
     edit_target:i64= -1, // Keep the Tab-revealed pencil stable until activated or dismissed.
@@ -167,7 +168,8 @@ fn codex_catalog_refresh(app:AppState&,path:const u8[:]) -> bool {
         if selected.len>0 {
             for si in app.sessions.len {
                 let s=app.sessions[si];
-                if s.provider!=ProviderKind.CodexCli || s.model_mode==2 || session_running(app,s.id) { continue; }
+                if s.provider!=ProviderKind.CodexCli || s.model_mode==2 || session_running(app,s.id) ||
+                   chat_has_draft(app,s) { continue; }
                 // A failed first attempt can leave a turn record but no
                 // resumable thread. Retire only its unavailable built-in ID.
                 if s.kar_turns>0 && (s.kar_thread_id.len>0 || legacy_visible || next.count==0 ||
@@ -289,12 +291,55 @@ fn menu_model(app:AppState&,sid:i64,b:i64) -> const u8[:] {
     }
     configured_model(app,b)
 }
-// Auto resolves to the active provider's configured model. The resolved ID,
-// not the word "Auto", is sent to the provider. Keep older chats compatible.
+// An explicitly enabled first CLI can serve a new chat before the user
+// chooses a default. Discovery alone and an expired default never qualify.
+fn auto_model_backend(app:AppState&) -> i64 {
+    let b=app.provider_cfg.active_backend;
+    if app.provider_cfg.chosen || b>=6 || app.enabled_clis==0 || model_configured(app,b) { return b; }
+    for i in 6..BACKEND_COUNT {
+        if app.enabled_clis==(1<<(i-6)) && model_configured(app,i) { return i; }
+    }
+    b
+}
+
+// Only a pristine composer can adopt a newly configured default. In
+// particular a draft in the live editor may not yet be in SessionInfo.
+fn chat_has_draft(app:AppState&,s:SessionInfo) -> bool {
+    s.draft.len>0 || s.canvas_pending || s.multitask || attachment_count(app,s.id)>0 ||
+        (app.composer_session==s.id && (ed_composer.composing || ed_composer.text.len>0))
+}
+fn adopt_blank_chat_default(app:AppState&,b:i64) -> bool {
+    if !model_configured(app,b) || auto_model_backend(app)!=b { return false; }
+    let ti=find_tab_idx(app,active_tab_id_for_group(app,app.focused_group));
+    if ti<0 || app.tabs[ti].kind!=PaneKind.Chat { return false; }
+    let sid=app.tabs[ti].session_id;
+    let si=find_session_idx(app,sid);
+    if si<0 || app.composer_session!=sid { return false; }
+    let s=app.sessions[si];
+    if s.worktree_id!=app.active_worktree_id || s.model_mode==2 || s.kar_turns!=0 || s.kar_thread_id.len>0 ||
+        s.task_group>=0 || session_running(app,sid) || chat_has_draft(app,s) { return false; }
+    for m in app.messages { if m.session_id==sid { return false; } }
+    let old=provider_to_backend(s.provider);
+    if s.model_mode==0 && old!=b && model_configured(app,old) { return false; }
+    if s.model_mode==0 && s.model.len>0 && app.txt(s.model)!=backend_default_model(old) &&
+        app.txt(s.model)!=configured_model(app,old) { return false; }
+    if old==b && app.txt(s.model)==configured_model(app,b) { return false; }
+    if !set_chat_backend(app,sid,b) { return false; }
+    app.sessions[si].model_mode=1;
+    if save_model_choice(app,si) { return true; }
+    // Another writer may already have advanced the on-disk conversation.
+    app.sessions[si]=s;
+    for i in app.tabs.len {
+        if app.tabs[i].kind==PaneKind.Chat && app.tabs[i].session_id==sid { app.tabs[i].provider=s.provider; }
+    }
+    false
+}
+
+// The resolved ID, not the word "Auto", is sent to the provider.
 fn model_auto_selected(app:AppState&,sid:i64) -> bool {
     let b=chat_backend(app,sid);
     let id=menu_model(app,sid,b);
-    if b!=app.provider_cfg.active_backend || id!=configured_model(app,b) { return false; }
+    if b!=auto_model_backend(app) || id!=configured_model(app,b) { return false; }
     let si=find_session_idx(app,sid);
     if si>=0 && app.sessions[si].model_mode!=0 { return app.sessions[si].model_mode==1; }
     id==backend_default_model(b)
@@ -446,16 +491,19 @@ fn rebuild_model_rows(app:AppState&) {
         editor_set(ED_MODEL_FILTER,model_saved_filter);
         model_saved_filter.clear();
     }
+    let automatic=auto_model_backend(app);
     if app.model_menu.query_revision==ed_model_filter.revision && app.model_menu.configured==mask &&
+       app.model_menu.auto_backend==automatic &&
        app.model_menu.catalog_revision==app.codex_models.revision { return; }
     app.model_menu.configured=mask;
+    app.model_menu.auto_backend=automatic;
     app.model_menu.catalog_revision=app.codex_models.revision;
     app.model_menu.query_revision=ed_model_filter.revision;
     let sid=app.model_menu.owner;
     let b=chat_backend(app,sid);
     let q=trim_slice(ed_model_filter.text);
     app.model_menu.count=0;
-    app.model_menu.show_auto=model_configured(app,app.provider_cfg.active_backend) &&
+    app.model_menu.show_auto=model_configured(app,automatic) &&
         (q.len==0 || str_contains_ci("Auto",q) || str_contains_ci("自动",q));
     app.model_menu.cursor=if app.model_menu.show_auto { -1 } else { 0 };
     app.model_menu.scroll=0;
@@ -534,7 +582,7 @@ fn model_list_origin(app:AppState&) -> kgpui::Rect {
     // leaves a dead gap between the trigger and submenu above the composer.
     let n=app.model_menu.unfiltered;
     let mask=app.model_menu.configured;
-    let auto=(mask & (1 << app.provider_cfg.active_backend))!=0;
+    let auto=app.model_menu.auto_backend>=0 && (mask & (1 << app.model_menu.auto_backend))!=0;
     let full:f32=max(142.0,52.0+(model_content_height(n,auto) as f32));
     let h=min(min(MODEL_LIST_HEIGHT,full),max(1.0,app.viewport_h-16.0));
     let y=min(root.y+19.0,max(8.0,app.viewport_h-8.0-h));
@@ -651,7 +699,8 @@ fn model_action(app:AppState&,act:i64,now:i64) -> bool {
     }
     if act==MODEL_MORE && model_in_view(app,m.count) { return settings_action(app,SET_MODELS,now); }
     if act==MODEL_AUTO && model_in_view(app,-1) {
-        return model_pick(app,app.provider_cfg.active_backend,true,now);
+        if m.auto_backend!=auto_model_backend(app) { return false; }
+        return model_pick(app,m.auto_backend,true,now);
     }
     if act==MODEL_BACK && m.editing>=0 {
         app.model_menu.editing= -1;

@@ -370,9 +370,76 @@ fn persisted_selection() {
     check(write_file(choice,"{\"turn\":6,\"backend\":0,\"model\":\"legacy\",\"resume\":false,\"permission\":\"full\"}"),"legacy choice");
     reopen(store,0,"legacy","",0,"legacy");
 }
+fn blank_chat_defaults() {
+    var a=kwrok::AppState {..};
+    a.active_worktree_id=23;
+    a.sessions.push(kwrok::SessionInfo {id:91,worktree_id:23,provider:kwrok::ProviderKind.CodexCli,
+        model:a.put_txt(kwrok::backend_default_model(7)),model_mode:1,..});
+    let _=kwrok::ensure_pane_tab(a,0,kwrok::PaneKind.Chat,"Chat",kwrok::ProviderKind.CodexCli,91,-1);
+    a.provider_cfg.active_backend=1;
+    a.provider_cfg.active_model=a.put_txt("new-default");
+    a.provider_cfg.chosen=true;
+    a.runtimes.push(kwrok::DetectedRuntime {backend_id:1,available:true,..});
+    a.runtimes.push(kwrok::DetectedRuntime {backend_id:7,available:true,cli_status:kwrok::CliStatus.SignedIn,..});
+    a.provider_cfg.models[7]=a.sessions[0].model;
+    let before=a.sessions[0];
+    a.sessions[0].kar_turns=1;
+    a.sessions[0].kar_thread_id=a.put_txt("old-thread");
+    check(!kwrok::adopt_blank_chat_default(a,1) && kwrok::chat_backend(a,91)==7 &&
+        a.txt(a.sessions[0].kar_thread_id)=="old-thread" && a.sessions[0].model_mode==1,
+        "saving the default rebound a conversation with history");
+    a.sessions[0]=before;
+    a.sessions[0].model_mode=2;
+    check(!kwrok::adopt_blank_chat_default(a,1),"explicit empty chat changed provider");
+    a.sessions[0]=before;
+    kwrok::editor_set(kwrok::ED_COMPOSER,"unsent");
+    check(!kwrok::adopt_blank_chat_default(a,1) && kwrok::ed_composer.text=="unsent","live draft retargeted");
+    kwrok::editor_set(kwrok::ED_COMPOSER,"");
+    a.sessions[0].draft=a.put_txt("saved draft");
+    check(!kwrok::adopt_blank_chat_default(a,1),"stored draft retargeted");
+    a.sessions[0]=before;
+    a.attachments.push(kwrok::Attachment {sid:91,..});
+    check(!kwrok::adopt_blank_chat_default(a,1),"attachment retargeted");
+    let _=a.attachments.pop();
+    a.messages.push(kwrok::ChatMsg {id:99,session_id:91,kind:kwrok::MsgKind.UserPrompt,..});
+    check(!kwrok::adopt_blank_chat_default(a,1),"chat without a reserved turn retargeted");
+    let _=a.messages.pop();
+    check(kwrok::adopt_blank_chat_default(a,1) && kwrok::chat_backend(a,91)==1 &&
+        kwrok::menu_model(a,91,1)=="new-default" && kwrok::model_choice_label(a,91)=="Auto",
+        "empty Auto chat did not take the saved default");
+    check(kwrok::choose_model(a,91,7,"chosen",100) && !kwrok::adopt_blank_chat_default(a,1) &&
+        kwrok::chat_backend(a,91)==7 && a.txt(a.sessions[0].model)=="chosen",
+        "explicit chat selection did not survive a settings save");
+    a.runtimes[0].available=false;
+    a.enabled_clis=2;
+    check(kwrok::auto_model_backend(a)==1,"unavailable chosen default silently fell back");
+    a.provider_cfg.chosen=false;
+    kwrok::begin_model_menu(a);
+    check(a.model_menu.show_auto && a.model_menu.auto_backend==7 && kwrok::auto_model_backend(a)==7,
+        "first configured CLI missing from Auto");
+    a.enabled_clis=3;
+    kwrok::rebuild_model_rows(a);
+    check(!a.model_menu.show_auto,"ambiguous CLI default silently selected");
+    kwrok::close_popovers(a);
+    a.enabled_clis=2;
+    let store=kwrok::turn_private_dir();
+    check(store.len>0,"private blank chat fixture");
+    a.kar_store_dir=a.put_txt(store);
+    a.worktrees.push(kwrok::WorktreeInfo {id:23,path:a.put_txt(store),..});
+    check(kwrok::new_chat(a,101) && a.sessions.len==2 && kwrok::chat_backend(a,a.sessions[1].id)==7 &&
+        kwrok::model_choice_label(a,a.sessions[1].id)=="Auto" && a.provider_cfg.active_backend==1,
+        "first enabled CLI unavailable to new chats");
+    let dir=str(store,"/",a.txt(a.sessions[1].kar_chat_id));
+    let _=delete_file(str(dir,"/preferences.json"));
+    let _=delete_file(str(dir,"/0"));
+    let _=delete_file(str(store,"/latest"));
+    let _=delete_dir(dir);
+    let _=delete_dir(store);
+}
 fn main() {
     kwrok::load_system_fonts(book);
     kwrok::init_editors();
+    blank_chat_defaults();
     grok_models_fixture::test_grok_models();
     app.viewport_w=820;
     app.active_worktree_id=70;

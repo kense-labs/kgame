@@ -219,7 +219,7 @@ fn remove_note_at(notes: DiffNote[>..<]&, idx: i64) {
 fn new_chat(app: AppState&, now_ms: i64, backend: i64 = -1) -> bool {
     let dir = str(active_worktree_dir(app));
     let store = str(app.txt(app.kar_store_dir));
-    let b = if backend<0 { app.provider_cfg.active_backend } else { backend };
+    let b = if backend<0 { auto_model_backend(app) } else { backend };
     let model=default_model_span(app,b);
     let model_s = if model.len > 0 { str(app.txt(model)) } else { str(backend_default_model(b)) };
     var cid: u8[>..] = [];
@@ -233,12 +233,13 @@ fn new_chat(app: AppState&, now_ms: i64, backend: i64 = -1) -> bool {
     app.sessions.push(SessionInfo {
         id: sid, worktree_id: app.active_worktree_id,
         kar_chat_id: app.put_txt(cid), kar_thread_id: arena_empty(), kar_turns: 0,
-        provider: prov, model: app.put_txt(model_s),
+        provider: prov, model: app.put_txt(model_s), model_mode:if backend<0 { 1 } else { 2 },
         title: app.put_txt(str("Chat #", app.kar_total_chats)),
         age: app.put_txt("new"), last_activity_s: time_ns()/1000000000, status: AgentStatus.Ready, permission: PermissionMode.FullAccess,
         worked_secs: 0, unread: false,
     });
     let _=save_chat_preferences(app,app.sessions.len-1);
+    if backend>=0 { let _=save_model_choice(app,app.sessions.len-1); }
     let _ = ensure_pane_tab(app, app.focused_group, PaneKind.Chat, str("Chat #", app.kar_total_chats), prov, sid, -1);
     app.top_view = TopView.Workspace;
     app.apps_fullscreen = false;
@@ -1208,6 +1209,12 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
             let sid = active_session_id(app);
             if !set_chat_backend(app,sid,b) {
                 show_toast(app,tr(app.zh_locale,"请等此会话完成后切换模型","Wait until this chat finishes to switch models"),false,now_ms);
+            } else {
+                let si=find_session_idx(app,sid);
+                app.sessions[si].model_mode=2;
+                if !save_model_choice(app,si) {
+                    show_toast(app,tr(app.zh_locale,"模型已切换，但未能保存到会话","Model changed for this run only"),true,now_ms);
+                }
             }
             close_popovers(app);
             return true;
@@ -1366,11 +1373,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         app.provider_cfg.chosen = true;
         let ok = save_provider_config(app, app.provider_cfg);
         detect_real_providers(app);
-        let sid = active_session_id(app);
-        let ti = find_tab_idx(app,active_tab_id_for_group(app,app.focused_group));
-        if ti >= 0 && app.tabs[ti].kind == PaneKind.Chat && !session_running(app,sid) {
-            let _ = set_chat_backend(app,sid,b);
-        }
+        if ok { let _=adopt_blank_chat_default(app,b); }
         show_toast(app, if ok { tr(app.zh_locale, "Provider 配置已保存到 ~/.kwrok/providers.json", "Saved provider config to ~/.kwrok/providers.json") } else { "Failed to save provider config" }, !ok, now_ms);
         return true;
     }
@@ -1387,7 +1390,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         }
         // Connection tests never send the history of an existing chat.
         let before = app.sessions.len;
-        let _ = new_chat(app,now_ms);
+        let _ = new_chat(app,now_ms,b);
         if app.sessions.len <= before { return true; }
         let sid = active_session_id(app);
         if sid > 0 {

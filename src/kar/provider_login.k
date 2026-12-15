@@ -10,6 +10,7 @@ let CLI_CANCEL:i64=5110;
 let CLI_CHECK:i64=5120;
 let CLI_INSTALL:i64=5130;
 let CLI_ACTION_END:i64=CLI_INSTALL+BACKEND_COUNT;
+let CLI_CHECK_MS:i64=12000;
 let GROK_LOGIN_PREFIX="You are logged in with ";
 let GROK_SIGNED_OUT="You are not authenticated.";
 
@@ -156,7 +157,7 @@ fn provider_cli_start(app:AppState&,i:i64,login:bool,notify:bool,now:i64,authori
         if !recheck { app.runtimes[i].cli_status=CliStatus.Failed; }
         return false;
     }
-    cli_jobs[b-6]=CliLoginJob {pid:pid,deadline:now+(if login { 300000 } else { 12000 }),
+    cli_jobs[b-6]=CliLoginJob {pid:pid,deadline:now+(if login { 300000 } else { CLI_CHECK_MS }),
         login:login,notify:notify,authorized:authorized,grok_check:b==GROK_BACKEND && !login,recheck:recheck,..};
     if !recheck { app.runtimes[i].cli_status=if login { CliStatus.SigningIn } else { CliStatus.Checking }; }
     true
@@ -271,6 +272,7 @@ fn provider_login_tick(app:AppState&,now:i64) -> bool {
             let selected=default_model_span(app,b);
             app.provider_cfg.models[b]=if selected.len>0 { selected } else { app.put_txt(backend_default_model(b)) };
         }
+        if ready && (opted_in || app.provider_cfg.active_backend==b) { let _=adopt_blank_chat_default(app,b); }
         if job.notify {
             let message=if ready { tr(app.zh_locale,"已登录","Signed in") }
                 else if code==1 && !job.login { tr(app.zh_locale,"未登录","Signed out") }

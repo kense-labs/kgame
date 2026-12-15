@@ -43,7 +43,7 @@ fn main() {
     // 1. Multi-weight variable SFNS typography & 96x96 4x Retina vector icon atlas (ALL 88 icons!)
     check(book.ui_faces.len >= 5, "expected multi-weight SFNS UI faces");
     check(book.mono_faces.len >= 2, "expected regular + medium/bold mono faces");
-    check(kwrok::ICON_COUNT == 89, "expected 96x96 icon atlas with 89 native Grok Build icons");
+    check(kwrok::ICON_COUNT == 89, "expected 96x96 icon atlas with 88 native Grok Build icons plus the reserved slot");
     check(kwrok::upload_icon_atlas(images), "icon atlas upload failed");
     for ic in 1..kwrok::ICON_COUNT {
         let found = images.assets.get(kwrok::ICON_KEY_BASE + ic);
@@ -97,6 +97,9 @@ fn main() {
     }
     let sb_rect = kwrok::element_rect(tree, kwrok::SIDEBAR_ROOT);
     check(abs(sb_rect.w - 248.0) < 1.0, "Grok Build sidebar default width must be 248pt");
+    let hero=kwrok::element_rect(tree,kwrok::COMPOSER_BOX);
+    check(abs(hero.w-608)<1 && abs(hero.h-108)<1 &&
+        abs(hero.x+hero.w*0.5-(app.viewport_w+sb_rect.w)*0.5)<1.5,"entry composer geometry");
     let hdr_menu = kwrok::element_rect(tree, kwrok::HEADER_MENU_NODE);
     check(hdr_menu.w >= 26 && hdr_menu.y < 44.0, "Grok Build header `...` menu present");
 
@@ -119,6 +122,14 @@ fn main() {
     }
     check(found_scaled, "located pressed New chat element record");
 
+    app.reduced_motion=true;
+    let _=kwrok::update_button_feedback(app,tree,els,host.state,false);
+    for rec in els.records {
+        if rec.element.id==new_chat_id {
+            check(rec.element.visual_scale==1 && app.motion.press_id==0,"reduced motion retained a pressed transform");
+        }
+    }
+    app.reduced_motion=false;
     let up_ev = gfx::Event { kind: gfx::EVENT_MOUSE_BUTTON, down: false, button: gfx::MOUSE_LEFT, clicks: 1, x: nc_rect.x + 20, y: nc_rect.y + 15, .. };
     check(gfx::frame() && host.route_frame(tree, [], [up_ev]), "release route_frame");
     for id in host.actions {
@@ -194,7 +205,8 @@ fn main() {
     render_pass(host, tree, els, scene, images, book, app, 540);
     check(!is_dir(str(fixture, "/.kwrok")), "Rules tab read must not create .kwrok dir");
     check(kwrok::ui_action(app, kwrok::ACT_CUSTOMIZE_RULES_TEMPLATE, 550) && app.customize_rules_dirty && kwrok::ed_customize_rules.text.len > 20, "insert workspace rules template");
-    check(kwrok::ui_action(app, kwrok::ACT_CUSTOMIZE_SAVE_RULES, 560) && !app.customize_rules_dirty, "save workspace rules");
+    check(kwrok::tree_field_visible(app,kwrok::ED_CUSTOMIZE_RULES) &&
+        kwrok::ui_action(app,kwrok::ACT_SAVE_CODE_FILE,560) && !app.customize_rules_dirty,"native Save in workspace rules");
     var saved_rules: u8[>..] = [];
     check(read_file(str(fixture, "/.kwrok/rules.md"), saved_rules) && kwrok::str_eq(saved_rules, kwrok::ed_customize_rules.text), "persisted .kwrok/rules.md matches editor");
     kwrok::editor_set(kwrok::ED_CUSTOMIZE_RULES, "");
@@ -277,6 +289,39 @@ fn main() {
     app.apps_fullscreen = false;
     app.apps_panel_open = false;
 
+    // Exercise the wide feed and a real second input owner. Apps and terminal
+    // tabs must never be chosen as the next chat after a close command.
+    app.reduced_motion=true;
+    let origin=kwrok::active_session_id(app);
+    app.messages.push(kwrok::ChatMsg {id:kwrok::alloc_id(app),session_id:origin,kind:kwrok::MsgKind.AssistantText,
+        body:app.put_txt("active chat"),..});
+    kwrok::editor_set(kwrok::ED_COMPOSER,"draft on the left");
+    render_pass(host,tree,els,scene,images,book,app,1292);
+    let rail=kwrok::element_rect(tree,kwrok::CHAT_SHORTCUTS);
+    let bar=kwrok::element_rect(tree,kwrok::COMPOSER_BOX);
+    check(abs(rail.w-260)<1 && abs(bar.w-764)<1 && bar.x+bar.w<=rail.x,"shortcut rail encroached on chat");
+    let side=els.element_action(tree,kwrok::CHAT_SHORTCUTS+5);
+    check(side==kwrok::ACT_SPLIT_RIGHT && kwrok::ui_action(app,side,1293) && app.focused_group==1 &&
+        kwrok::model_owner(app)!=origin && kwrok::model_owner(app)==app.composer_session && kwrok::ed_composer.text.len==0,
+        "side chat must have an independent editor");
+    let right=app.composer_session;
+    kwrok::editor_set(kwrok::ED_COMPOSER,"right draft");
+    render_pass(host,tree,els,scene,images,book,app,1294);
+    check(kwrok::element_rect(tree,kwrok::CHAT_SHORTCUTS).w==0,"duplicate shortcuts inside split");
+    let menu=els.element_action(tree,kwrok::HEADER_MENU_NODE);
+    check(menu==kwrok::ACT_HEADER_PANE && kwrok::ui_action(app,menu,1295) && kwrok::grok_pop.group==0 &&
+        kwrok::grok_pop.owner==origin && kwrok::str_eq(kwrok::ed_composer.text,"draft on the left"),"inactive chat header targeted current tab");
+    kwrok::grok_pop_hide(app,1296);
+    check(kwrok::ui_action(app,kwrok::ACT_FOCUS_GROUP_BASE+1,1297) &&
+        kwrok::ui_action(app,kwrok::ACT_CLOSE_CURRENT_TAB,1298) && kwrok::model_owner(app)==right &&
+        kwrok::str_eq(kwrok::ed_composer.text,"right draft"),"closing the last chat orphaned the input");
+    let prior=kwrok::active_tab_id_for_group(app,1);
+    let _=kwrok::ensure_pane_tab(app,1,kwrok::PaneKind.Terminal,"Background",kwrok::ProviderKind.Anthropic,-1,-1);
+    check(kwrok::select_tab(app,prior,1299) && kwrok::new_chat(app,1300) &&
+        kwrok::handle_action(app,kwrok::ACT_CLOSE_CURRENT_TAB,1301) && kwrok::model_owner(app)==right &&
+        kwrok::str_eq(kwrok::ed_composer.text,"right draft"),"closing chat lost input to a background app");
+    check(kwrok::ui_action(app,kwrok::ACT_SPLIT_SINGLE,1302),"return from side chat");
+    app.reduced_motion=false;
     // 11. Retina @2x 1806x1188 large-modal drop-shadow budget verification
     host.close(images);
     host_open = false;
@@ -302,5 +347,5 @@ fn main() {
     app.palette_open = false;
     app.floating_terminal_open = false;
 
-    kwrok::out_line("PASS grok_alignment_e2e_test: 88 native Grok icons, zero Orca chrome, 260pt sidebar, Right Apps Panel, 3-tab Palette, 7-tab Customize, Full-Page Settings, Fork chat, / slash skills, Always Run, @2x Retina modal elevation");
+    kwrok::out_line("PASS grok_alignment_e2e_test: 88 native Grok icons, zero Orca chrome, 248pt sidebar, Right Apps Panel, 3-tab Palette, 7-tab Customize, Full-Page Settings, Fork chat, / slash skills, Always Run, @2x Retina modal elevation");
 }

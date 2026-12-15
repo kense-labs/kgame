@@ -43,14 +43,17 @@ fn apps_slot_tab(slot: i64) -> AppsTab {
 }
 
 fn apps_find_tab_of_kind(app: AppState&, kind: PaneKind) -> i64 {
+    var best = -1;
     for i in app.tabs.len {
         let t = app.tabs[i];
-        if t.worktree_id == app.active_worktree_id && t.kind == kind { return i; }
+        if t.worktree_id != app.active_worktree_id || t.kind != kind { continue; }
+        if kind != PaneKind.Browser { return i; }
+        if best < 0 || t.visited > app.tabs[best].visited { best = i; }
     }
-    -1
+    best
 }
 
-fn apps_ensure_terminal(app: AppState&, now: i64) -> i64 {
+fn apps_ensure_terminal(app: AppState&) -> i64 {
     let existing = apps_find_tab_of_kind(app, PaneKind.Terminal);
     if existing >= 0 { return existing; }
     if find_worktree_idx(app, app.active_worktree_id) < 0 { return -1; }
@@ -63,43 +66,78 @@ fn apps_ensure_terminal(app: AppState&, now: i64) -> i64 {
         title: app.put_txt(str("zsh · ", path_basename(dir))),
         session_id: sid, file_idx: -1, pinned: false,
     });
-    if app.run_shells { let _ = start_terminal(app, tid, now); }
-    apps_find_tab_of_kind(app, PaneKind.Terminal)
+    app.tabs.len - 1
 }
 
-fn apps_ensure_browser(app: AppState&, now: i64) -> i64 {
-    let existing = apps_find_tab_of_kind(app, PaneKind.Browser);
-    if existing >= 0 { return existing; }
+fn apps_create_browser(app: AppState&, group: i64) -> i64 {
     if find_worktree_idx(app, app.active_worktree_id) < 0 { return -1; }
     let sid = active_session_id(app);
     let tid = alloc_id(app);
     app.tabs.push(TabItem {
-        id: tid, group: 0, worktree_id: app.active_worktree_id, kind: PaneKind.Browser,
+        id: tid, group: group, worktree_id: app.active_worktree_id, kind: PaneKind.Browser,
         provider: ProviderKind.Shell, status: AgentStatus.Ready,
         title: app.put_txt(tr(app.zh_locale, "浏览器", "Browser")),
         session_id: sid, file_idx: -1, pinned: false,
     });
     app.web_tabs.push(WebTab { tab: tid, owner: app.active_worktree_id, .. });
-    let _ = now;
-    apps_find_tab_of_kind(app, PaneKind.Browser)
+    app.tabs.len - 1
+}
+
+// Never leave a hidden text field or PTY consuming keystrokes. Park drafts
+// independently of the central conversation and its current selection.
+fn apps_leave_input(app: AppState&) {
+    if app.web_editing > 0 { web_park(app); }
+    app.web_find = -1;
+    if app.active_editor_id == ED_TERM_FIND { bind_terminal_find(0); }
+    app.pty_focused = false;
+    app.active_editor_id = ED_NONE;
+    app.text_drag.id = ED_NONE;
+    app.apps_compact_list = false;
+}
+
+fn apps_focus_chat(app: AppState&) {
+    if app.apps_fullscreen || app.top_view != TopView.Workspace || app.floating_terminal_open { return; }
+    let ti = find_tab_idx(app, active_tab_id_for_group(app, app.focused_group));
+    if ti >= 0 && app.tabs[ti].kind == PaneKind.Chat && app.tabs[ti].session_id == app.composer_session &&
+       !task_review_open(app, app.composer_session) {
+        app.active_editor_id = ED_COMPOSER;
+    }
 }
 
 fn apps_open_tab(app: AppState&, tab: AppsTab, now: i64) {
+    let switching = !app.apps_panel_open || app.apps_tab != tab || app.top_view != TopView.Workspace;
+    if switching {
+        apps_leave_input(app);
+        app.reset_changes_scroll = true;
+    }
+    app.top_view = TopView.Workspace;
+    app.floating_terminal_open = false;
     app.apps_panel_open = true;
     app.apps_tab = tab;
+    // Explicitly selecting the current tab also returns from its compact
+    // list to the editor or diff before restoring keyboard focus.
+    app.apps_compact_list = false;
     let slot = apps_tab_slot(tab);
     if slot > 0 { app.apps_open_mask |= (1 << slot); }
     let dir = str(active_worktree_dir(app));
     if tab == AppsTab.Changes {
-        if dir.len > 0 { git_refresh_changes(app, dir); }
+        // A sidebar selection has already loaded its diff. Rescanning here
+        // blocked the window and discarded the user's in-progress note.
+        if switching && dir.len > 0 && app.diff_annotating_line < 0 { schedule_git_refresh(app, now); }
         app.pty_focused = false;
+        if app.diff_annotating_line >= 0 { app.active_editor_id = ED_NOTE; }
+        else if app.active_editor_id != ED_COMMIT { app.active_editor_id = ED_NONE; }
     } else if tab == AppsTab.Files {
-        if dir.len > 0 && app.files.len == 0 {
+        if dir.len > 0 && app.files.len == 0 && find_worktree_idx(app, app.active_worktree_id) >= 0 {
             scan_workspace_files(app, dir);
         }
         app.pty_focused = false;
+        if app.editor_doc >= 0 && app.editor_doc < app.documents.len && !is_photo(app, app.editor_doc) &&
+           app.review_doc < 0 && app.active_editor_id != ED_FIND && app.active_editor_id != ED_REPLACE {
+            app.active_editor_id = ED_CODE;
+        }
     } else if tab == AppsTab.Terminal {
-        let ti = apps_ensure_terminal(app, now);
+        let ti = apps_ensure_terminal(app);
         if ti >= 0 {
             let tid = app.tabs[ti].id;
             let key = selected_shell(app, tid);
@@ -109,49 +147,53 @@ fn apps_open_tab(app: AppState&, tab: AppsTab, now: i64) {
             app.active_editor_id = ED_NONE;
         }
     } else if tab == AppsTab.Browser {
-        let bi = apps_ensure_browser(app, now);
+        var bi = apps_find_tab_of_kind(app, PaneKind.Browser);
+        if bi < 0 { bi = apps_create_browser(app, app.focused_group); }
         app.pty_focused = false;
         if bi >= 0 {
             let wi = web_index(app, app.tabs[bi].id);
             if wi >= 0 && app.web_tabs[wi].url.len == 0 { web_address(app, wi); }
         }
+    } else {
+        apps_focus_chat(app);
     }
 }
 
-fn apps_close_tab(app: AppState&, slot: i64) {
+fn apps_close_tab(app: AppState&, slot: i64, now: i64) {
     if slot < 1 || slot > 4 { return; }
     app.apps_open_mask &= ~(1 << slot);
-    if apps_tab_slot(app.apps_tab) == slot {
-        app.apps_tab = AppsTab.Empty;
-        for s in 1..5 {
-            if (app.apps_open_mask & (1 << s)) != 0 {
-                app.apps_tab = apps_slot_tab(s);
-                break;
-            }
+    if apps_tab_slot(app.apps_tab) != slot { return; }
+    // Prefer the next item in the strip, then the closest one on the left.
+    var next = 0;
+    for s in 1..5 {
+        if (app.apps_open_mask & (1 << s)) != 0 {
+            next = s;
+            if s > slot { break; }
         }
     }
-    if app.apps_tab != AppsTab.Terminal { app.pty_focused = false; }
+    apps_open_tab(app, apps_slot_tab(next), now);
 }
 
 fn apps_panel_dispatch(app: AppState&, act: i64, now: i64) -> bool {
     if act == ACT_APPS_TOGGLE {
-        app.apps_panel_open = !app.apps_panel_open;
-        if !app.apps_panel_open {
+        if app.apps_panel_open && app.top_view == TopView.Workspace {
+            apps_leave_input(app);
+            app.apps_panel_open = false;
             app.apps_fullscreen = false;
-            app.pty_focused = false;
-        }
+            apps_focus_chat(app);
+        } else { apps_open_tab(app, app.apps_tab, now); }
         let _ = save_default_state(app);
         return true;
     }
     if act == ACT_APPS_FULLSCREEN {
-        if !app.apps_panel_open { app.apps_panel_open = true; }
+        if !app.apps_panel_open || app.active_editor_id == ED_COMPOSER { apps_open_tab(app, app.apps_tab, now); }
         app.apps_fullscreen = !app.apps_fullscreen;
+        if app.apps_fullscreen && app.active_editor_id == ED_COMPOSER { app.active_editor_id = ED_NONE; }
+        if !app.apps_fullscreen && app.apps_tab == AppsTab.Empty { apps_focus_chat(app); }
         return true;
     }
     if act == ACT_APPS_LAUNCHER {
-        app.apps_panel_open = true;
-        app.apps_tab = AppsTab.Empty;
-        app.pty_focused = false;
+        apps_open_tab(app, AppsTab.Empty, now);
         return true;
     }
     if act >= ACT_APPS_SELECT_BASE + 1 && act <= ACT_APPS_SELECT_BASE + 4 {
@@ -160,15 +202,20 @@ fn apps_panel_dispatch(app: AppState&, act: i64, now: i64) -> bool {
         return true;
     }
     if act >= ACT_APPS_CLOSE_BASE + 1 && act <= ACT_APPS_CLOSE_BASE + 4 {
-        apps_close_tab(app, act - ACT_APPS_CLOSE_BASE);
+        apps_close_tab(app, act - ACT_APPS_CLOSE_BASE, now);
         return true;
     }
-    if act == ACT_APPS_TOGGLE_FILES_TREE {
-        app.apps_files_tree_open = !app.apps_files_tree_open;
-        return true;
-    }
-    if act == ACT_APPS_TOGGLE_CHANGES_LIST {
-        app.apps_changes_list_open = !app.apps_changes_list_open;
+    if act == ACT_APPS_TOGGLE_FILES_TREE || act == ACT_APPS_TOGGLE_CHANGES_LIST {
+        if compute_effective_layout(app).right_w < 520.0 {
+            app.apps_compact_list = !app.apps_compact_list;
+            if app.apps_compact_list { app.active_editor_id = ED_NONE; }
+            else { apps_open_tab(app, app.apps_tab, now); }
+        } else if act == ACT_APPS_TOGGLE_FILES_TREE {
+            app.apps_files_tree_open = !app.apps_files_tree_open;
+        } else {
+            app.apps_changes_list_open = !app.apps_changes_list_open;
+            if !app.apps_changes_list_open && app.active_editor_id == ED_COMMIT { app.active_editor_id = ED_NONE; }
+        }
         return true;
     }
     if act == ACT_PALETTE_TAB_BASE || act == ACT_PALETTE_TAB_BASE + 1 || act == ACT_PALETTE_TAB_BASE + 2 {
@@ -200,9 +247,14 @@ fn apps_tab_icon(slot: i64) -> i64 {
     ICON_BROWSER
 }
 
+fn apps_launcher_row(width: f32) -> kgpui::Element {
+    let row = kgpui::div(uid()).w_full().gap(10);
+    if width < 300.0 { row.flex_col().h(190) } else { row.flex_row().h(90) }
+}
+
 fn apps_launcher_tile(ui: kgpui::Elements&, parent: i64, th: Theme, icon: i64, title: const u8[:], sub: const u8[:], act: i64, ax: const u8[:]) {
-    let card = kgpui::div(uid()).flex_col().items_start().justify_center().flex_1().min_w(136).h(86)
-        .px(14).py(12).gap(6).rounded(12).bg(th.bg_surface).border_1().border_color(th.border_subtle)
+    let card = kgpui::div(uid()).flex_col().items_start().justify_center().flex_1().min_w(0).h(90)
+        .px(12).py(10).gap(6).rounded(12).bg(th.bg_surface).border_1().border_color(th.border_subtle)
         .hover(th.bg_hover).pressed(th.bg_active).focus_visible(th.focus_ring).on_click(act);
     let _ = ui.container(parent, card, ax) { u, box =>
         let _ = u.container(box, kgpui::div(uid()).w(28).h(28).rounded(7).bg(th.bg_elevated).items_center().justify_center().flex_shrink_0()) { v, ic =>
@@ -215,16 +267,31 @@ fn apps_launcher_tile(ui: kgpui::Elements&, parent: i64, th: Theme, icon: i64, t
     };
 }
 
+fn apps_list_pager(ui: kgpui::Elements&, parent: i64, th: Theme, files: bool, first: i64, count: i64) {
+    if count <= CHANGE_PAGE_SIZE { return; }
+    let end = min(count, first + CHANGE_PAGE_SIZE);
+    let prev = if files { ACT_INSPECT_PREV } else { ACT_CHANGE_PREV };
+    let next = if files { ACT_INSPECT_NEXT } else { ACT_CHANGE_NEXT };
+    let _ = ui.container(parent, kgpui::div(uid()).flex_row().items_center().justify_between().w_full().h(32).px(6)
+        .border_t_1().border_color(th.border_subtle).flex_shrink_0()) { u, row =>
+        let _ = el_icon_btn(u, row, ICON_ARROW_LEFT, th, if first > 0 { prev } else { 0 }, false, 22, 12, "Previous files");
+        let _ = el_nowrap(u, row, str(first + 1, "–", end, " / ", count), 11, th.ink_muted);
+        let _ = el_icon_btn(u, row, ICON_ARROW_RIGHT, th, if end < count { next } else { 0 }, false, 22, 12, "Next files");
+    };
+}
+
 fn apps_changes_sidebar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, w: f32) {
     let zh = app.zh_locale;
     let wi = find_worktree_idx(app, app.active_worktree_id);
     let branch = if wi >= 0 && app.worktrees[wi].branch.len > 0 { app.txt(app.worktrees[wi].branch) } else { "local" };
     var staged_n = 0;
+    var tracked_changes = false;
     var add_n = 0;
     var del_n = 0;
     for df in app.diff_files {
         if df.worktree_id != app.active_worktree_id { continue; }
         if df.staged { staged_n++; }
+        if df.working && df.status_code != '?' { tracked_changes = true; }
         add_n += df.additions;
         del_n += df.deletions;
     }
@@ -247,38 +314,40 @@ fn apps_changes_sidebar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: T
             .border_b_1().border_color(th.border_subtle).flex_shrink_0()) { v, commit =>
             let _ = el_editor_box(v, commit, ED_COMMIT, app, th, tr(zh, "填写提交说明…", "Commit message…"), 30, 12, th.bg_composer, true);
             let _ = v.container(commit, kgpui::div(uid()).flex_row().items_center().gap(6).w_full()) { a, row =>
-                let _ = el_pill_btn(a, row, tr(zh, "暂存全部", "Stage all"), ICON_CHECKS, th, ACT_GIT_STAGE_ALL, false, false, 24, "Stage Tracked");
-                let can_commit = staged_n > 0 && trim_slice(ed_commit.text).len > 0;
+                let _ = el_pill_btn(a, row, tr(zh, "暂存已跟踪", "Stage tracked"), 0, th, if tracked_changes { ACT_GIT_STAGE_ALL } else { 0 }, false, false, 24, "Stage Tracked");
+                let can_commit = staged_n > 0 && !ed_commit.composing && trim_slice(ed_commit.text).len > 0;
                 let _ = el_pill_btn(a, row, tr(zh, "提交", "Commit"), 0, th, if can_commit { ACT_GIT_COMMIT } else { 0 }, can_commit, false, 24, "Commit Staged");
             };
         };
 
         // Changed files list
+        let first = app.changes_page * CHANGE_PAGE_SIZE;
         let _ = u.container(side, kgpui::div(9005).track_scroll(app.right_scroll)
             .flex_col().flex_1().w_full().min_h(0).p(6).gap(1).overflow_hidden()) { v, list =>
             let all_active = app.review.all;
-            let _ = v.container(list, kgpui::div(uid()).flex_row().items_center().gap(7).w_full().h(28).px(8).rounded(7)
+            let _ = v.container(list, kgpui::div(uid()).flex_row().items_center().gap(7).w_full().h(28).px(8).rounded(7).flex_shrink_0()
                 .bg(if all_active { th.bg_active } else { rgba(0, 0, 0, 0) })
                 .hover(th.bg_hover).pressed(th.bg_active).on_click(REVIEW_ALL), "Review All Changes") { a, row =>
                 let _ = el_icon(a, row, ICON_DIFF, 13, if all_active { th.ink_primary } else { th.ink_muted });
                 let _ = el_label_grow(a, row, tr(zh, "查看全部差异", "All changes"), 12, if all_active { th.ink_primary } else { th.ink_secondary }, 500);
             };
             var shown = 0;
-            for i in app.diff_files.len {
+            for i in first..min(first + CHANGE_PAGE_SIZE, app.diff_files.len) {
                 let df = app.diff_files[i];
                 if df.worktree_id != app.active_worktree_id { continue; }
                 let sel = !all_active && app.active_diff_file == i;
                 let rel = app.txt(df.path);
                 let st_col = if df.status_code == 'A' || df.status_code == '?' { th.git_added }
                     else if df.status_code == 'D' { th.git_deleted } else { th.git_modified };
-                let _ = v.container(list, kgpui::div(uid()).flex_row().items_center().gap(6).w_full().h(28).px(8).rounded(7)
+                let _ = v.container(list, kgpui::div(uid()).flex_row().items_center().gap(5).w_full().h(28).pl(8).pr(3).rounded(7).flex_shrink_0()
                     .bg(if sel { th.bg_active } else { rgba(0, 0, 0, 0) })
                     .hover(th.bg_hover).pressed(th.bg_active).on_click(ACT_DIFF_FILE_BASE + i), str("Diff: ", rel)) { a, row =>
-                    let _ = el_icon(a, row, ICON_FILE, 12, if sel { th.ink_primary } else { th.ink_muted });
                     let _ = el_label_grow(a, row, path_basename(rel), 12, if sel { th.ink_primary } else { th.ink_secondary }, if sel { 500 } else { 400 });
                     if df.additions > 0 { let _ = el_nowrap(a, row, str("+", df.additions), 11, th.git_added, 500); }
                     if df.deletions > 0 { let _ = el_nowrap(a, row, str("-", df.deletions), 11, th.git_deleted, 500); }
                     let _ = el_nowrap(a, row, if df.status_code == '?' { "U" } else if df.status_code == 'A' { "A" } else if df.status_code == 'D' { "D" } else { "M" }, 11, st_col, 600);
+                    let _ = el_icon_btn(a, row, if df.staged { ICON_CHECK } else { ICON_PLUS }, th, ACT_DIFF_STAGE_BASE + i,
+                        df.staged, 21, 12, str(if df.staged { "Unstage " } else { "Stage " }, rel));
                 };
                 shown++;
             }
@@ -288,6 +357,7 @@ fn apps_changes_sidebar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: T
                 };
             }
         };
+        apps_list_pager(u, side, th, false, first, app.diff_files.len);
     };
 }
 
@@ -298,24 +368,26 @@ fn apps_files_sidebar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: The
         let _ = u.container(side, kgpui::div(uid()).flex_row().items_center().justify_between().w_full().h(36).px(10).gap(6)
             .border_b_1().border_color(th.border_subtle).flex_shrink_0()) { v, top =>
             let _ = el_label_grow(v, top, tr(zh, "文件", "Files"), 12, th.ink_secondary, 500);
+            let _ = el_icon_btn(v, top, ICON_REFRESH, th, ACT_FILES_REFRESH, false, 22, 12, "Refresh Files");
             let _ = el_icon_btn(v, top, ICON_SEARCH, th, ACT_QUICK_OPEN, false, 22, 12, "Find File");
         };
+        let first = app.tree_page * CHANGE_PAGE_SIZE;
         let _ = u.container(side, kgpui::div(9005).track_scroll(app.right_scroll)
             .flex_col().flex_1().w_full().min_h(0).p(6).gap(1).overflow_hidden()) { v, list =>
             let cur_path = if app.editor_doc >= 0 && app.editor_doc < app.documents.len { app.txt(app.documents[app.editor_doc].path) } else { "" };
-            let limit = min(app.files.len, 120);
-            for i in 0..limit {
+            for i in first..min(first + CHANGE_PAGE_SIZE, app.files.len) {
                 let f = app.files[i];
                 let rel = tree_text(app, f.path);
                 let name = tree_text(app, f.name);
                 let sel = !f.is_dir && cur_path.len > 0 && str_eq(rel, cur_path);
                 let indent: f32 = 8.0 + min(5, f.depth) * 12.0;
-                let _ = v.container(list, kgpui::div(uid()).flex_row().items_center().gap(6).w_full().h(26).pl(indent).pr(8).rounded(6)
+                let _ = v.container(list, kgpui::div(uid()).flex_row().items_center().gap(6).w_full().h(26).pl(indent).pr(8).rounded(6).flex_shrink_0()
                     .bg(if sel { th.bg_active } else { rgba(0, 0, 0, 0) })
                     .hover(th.bg_hover).pressed(th.bg_active)
                     .on_click(ACT_FILE_OPEN_BASE + i),
                     str(if f.is_dir { "Folder: " } else { "File: " }, rel)) { a, row =>
-                    let _ = el_icon(a, row, if f.is_dir { ICON_FOLDER } else { ICON_FILE }, 12, if sel { th.ink_primary } else { th.ink_muted });
+                    let folder = if f.is_dir && open_folder_idx(app, rel) >= 0 { ICON_CHEVRON_DOWN } else { ICON_CHEVRON_RIGHT };
+                    let _ = el_icon(a, row, if f.is_dir { folder } else { ICON_FILE }, 12, if sel { th.ink_primary } else { th.ink_muted });
                     let _ = el_label_grow(a, row, name, 12, if sel { th.ink_primary } else { th.ink_secondary }, if sel { 500 } else { 400 });
                 };
             }
@@ -326,7 +398,21 @@ fn apps_files_sidebar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: The
                 };
             }
         };
+        apps_list_pager(u, side, th, true, first, app.files.len);
     };
+}
+
+fn apps_tab_count(app: AppState&) -> i64 {
+    var count: i64 = 0;
+    let active = apps_tab_slot(app.apps_tab);
+    for s in 1..5 {
+        if (app.apps_open_mask & (1 << s)) != 0 || active == s { count++; }
+    }
+    count
+}
+
+fn apps_header_height(width: f32, count: i64) -> f32 {
+    if width < 340.0 && count >= 2 { 68.0 } else { HEADER_H }
 }
 
 fn build_apps_panel(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, eff: EffectiveLayout) {
@@ -337,27 +423,35 @@ fn build_apps_panel(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme
     let outer = kgpui::div(APPS_PANEL_NODE).flex_col().w(rw).h_full().min_w(0).min_h(0).flex_shrink_0().overflow_hidden()
         .bg(th.bg_app_canvas).accessible(kgpui::Role.Region);
     let _ = ui.container(parent, outer, "Apps Panel") { u, panel =>
-        // 44px Grok Build Apps Panel Header (`apps-tab-strip`)
-        let pl_inset: f32 = if app.apps_fullscreen && eff.traffic_in_center { 80.0 } else { 10.0 };
-        let _ = u.container(panel, kgpui::div(if app.apps_fullscreen && eff.traffic_in_center { ID_TITLE_DRAG } else { uid() })
-            .flex_row().items_center().justify_between().w_full().h(HEADER_H).pl(pl_inset).pr(10).gap(6).flex_shrink_0()
-            .bg(th.bg_app_canvas).border_b_1().border_color(th.border_subtle)) { u2, hdr =>
-            let _ = u2.container(hdr, kgpui::div(uid()).flex_row().items_center().gap(3).flex_1().min_w(0).overflow_hidden()) { u3, strip =>
+        let compact = rw < 520.0;
+        let has_doc = app.editor_doc >= 0 && app.editor_doc < app.documents.len;
+        let has_side_toggle = app.apps_tab == AppsTab.Changes || (app.apps_tab == AppsTab.Files && (!compact || has_doc));
+        let active_slot = apps_tab_slot(app.apps_tab);
+        let open_cnt = apps_tab_count(app);
+        // Keep the launcher and every close button reachable down to 220pt.
+        // At the minimum window width put global controls on a second row.
+        let header_h = apps_header_height(rw, open_cnt);
+        let stacked = header_h > HEADER_H;
+        let inset_px: f32 = if stacked { 6.0 } else { 10.0 };
+        let pl_inset: f32 = if app.apps_fullscreen && eff.traffic_in_center { 88.0 } else { inset_px };
+        var header = kgpui::div(if app.apps_fullscreen && eff.traffic_in_center { ID_TITLE_DRAG } else { uid() })
+            .items_center().justify_between().w_full().pl(pl_inset).pr(inset_px).flex_shrink_0()
+            .bg(th.bg_app_canvas).border_b_1().border_color(th.border_subtle);
+        header = if stacked { header.flex_col().h(header_h).py(4).gap(4) } else { header.flex_row().h(header_h).gap(6) };
+        let _ = u.container(panel, header) { u2, hdr =>
+            var tabs = kgpui::div(uid()).flex_row().items_center().gap(3).min_w(0).overflow_hidden();
+            tabs = if stacked { tabs.w_full().h(28) } else { tabs.flex_1() };
+            let _ = u2.container(hdr, tabs) { u3, strip =>
                 if app.apps_fullscreen && eff.left_w < 4.0 {
                     let _ = el_icon_btn(u3, strip, ICON_SIDEBAR_LEFT, th, ACT_TOGGLE_SIDEBAR, false, 28, 14, "Toggle Left Sidebar");
                 }
-                let active_slot = apps_tab_slot(app.apps_tab);
-                var open_cnt: i64 = 0;
-                for s in 1..5 {
-                    if (app.apps_open_mask & (1 << s)) != 0 || active_slot == s { open_cnt++; }
-                }
-                let has_side_toggle = (app.apps_tab == AppsTab.Changes || app.apps_tab == AppsTab.Files) && rw >= 520.0;
-                let ctrls_w: f32 = if has_side_toggle { 92.0 } else { 60.0 };
+                let ctrls_w: f32 = if stacked { 0.0 } else if has_side_toggle { 98.0 } else { 66.0 };
                 let left_btn_w: f32 = if app.apps_fullscreen && eff.left_w < 4.0 { 31.0 } else { 0.0 };
-                let strip_avail = max(120.0, rw - pl_inset - 10.0 - ctrls_w - 6.0 - left_btn_w - 28.0 - 3.0 * max(1, open_cnt));
-                let tab_max_w = clamp(floor(strip_avail / max(1, open_cnt)), 56.0, 168.0);
+                let strip_avail = rw - pl_inset - inset_px - ctrls_w - left_btn_w - 28.0 - 3.0 * open_cnt;
+                let tab_max_w = clamp(floor(strip_avail / max(1, open_cnt)), 40.0, 168.0);
                 let compact_tab = tab_max_w < 112.0;
-                let tab_px: f32 = if compact_tab { 5.0 } else { 9.0 };
+                let icon_only = tab_max_w < 76.0;
+                let tab_px: f32 = if icon_only { 4.0 } else if compact_tab { 5.0 } else { 9.0 };
                 let tab_gap: f32 = if compact_tab { 3.0 } else { 6.0 };
                 let tab_ic: f32 = if compact_tab { 12.0 } else { 13.0 };
                 let label_max_w = max(14.0, tab_max_w - tab_px * 2.0 - tab_gap * 2.0 - tab_ic - 16.0 - 2.0);
@@ -365,25 +459,35 @@ fn build_apps_panel(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme
                     if (app.apps_open_mask & (1 << slot)) == 0 && active_slot != slot { continue; }
                     let on = active_slot == slot;
                     let title = apps_tab_title(app, slot);
-                    let tab_el = kgpui::div(APPS_TAB_NODE + slot).flex_row().items_center()
-                        .gap(tab_gap).h(28).px(tab_px).min_w(48).max_w(tab_max_w).rounded(8).flex_shrink_0()
+                    let tab_el = kgpui::div(APPS_TAB_NODE + slot).flex_row().items_center().justify_center()
+                        .gap(tab_gap).h(28).px(tab_px).min_w(min(48.0, tab_max_w)).max_w(tab_max_w).rounded(8).flex_shrink_0()
                         .bg(if on { th.bg_active } else { rgba(0, 0, 0, 0) })
                         .hover(if on { th.bg_active_hover } else { th.bg_hover }).pressed(th.bg_active)
                         .accessible(kgpui::Role.Tab).aria_selected(on).on_click(ACT_APPS_SELECT_BASE + slot);
                     let _ = u3.container(strip, tab_el, str("App Tab: ", title)) { a, pill =>
                         let _ = el_icon(a, pill, apps_tab_icon(slot), tab_ic, if on { th.ink_primary } else { th.ink_muted });
-                        let _ = a.child(pill, kgpui::div(uid()).min_w(0).max_w(label_max_w).text_size(13).font_weight(if on { 500 } else { 400 })
-                            .text_color(if on { th.ink_primary } else { th.ink_secondary }).whitespace_nowrap().truncate(), title);
+                        if !icon_only {
+                            let _ = a.child(pill, kgpui::div(uid()).min_w(0).max_w(label_max_w).text_size(13).line_height(18).font_weight(if on { 500 } else { 418 })
+                                .text_color(if on { th.ink_primary } else { th.ink_secondary }).whitespace_nowrap().truncate(), title);
+                        }
                         let _ = el_icon_btn(a, pill, ICON_CLOSE, th, ACT_APPS_CLOSE_BASE + slot, false, 16, 10, str("Close App Tab: ", title), APPS_CLOSE_NODE + slot);
                     };
                 }
                 let _ = el_icon_btn(u3, strip, ICON_PLUS, th, ACT_APPS_LAUNCHER, app.apps_tab == AppsTab.Empty, 28, 13, "App Launcher");
             };
-            let _ = u2.container(hdr, kgpui::div(uid()).flex_row().items_center().gap(4).flex_shrink_0()) { u3, ctrls =>
-                if app.apps_tab == AppsTab.Changes && rw >= 520.0 {
-                    let _ = el_icon_btn(u3, ctrls, ICON_SIDEBAR_LEFT, th, ACT_APPS_TOGGLE_CHANGES_LIST, app.apps_changes_list_open, 28, 13, "Toggle Changes List");
-                } else if app.apps_tab == AppsTab.Files && rw >= 520.0 {
-                    let _ = el_icon_btn(u3, ctrls, ICON_SIDEBAR_LEFT, th, ACT_APPS_TOGGLE_FILES_TREE, app.apps_files_tree_open, 28, 13, "Toggle Files Tree");
+            var tools = kgpui::div(uid()).flex_row().items_center().gap(4).flex_shrink_0();
+            if stacked { tools = tools.w_full().pl(6); }
+            let _ = u2.container(hdr, tools) { u3, ctrls =>
+                if stacked {
+                    let name = if active_slot > 0 { apps_tab_title(app, active_slot) } else { str(tr(zh, "应用", "Apps")) };
+                    let _ = el_label_grow(u3, ctrls, name, 13, th.ink_secondary, 418);
+                }
+                if app.apps_tab == AppsTab.Changes {
+                    let visible = if compact { app.apps_compact_list } else { app.apps_changes_list_open };
+                    let _ = el_icon_btn(u3, ctrls, ICON_SIDEBAR_LEFT, th, ACT_APPS_TOGGLE_CHANGES_LIST, visible, 28, 13, "Toggle Changes List");
+                } else if app.apps_tab == AppsTab.Files && has_side_toggle {
+                    let visible = if compact { app.apps_compact_list } else { app.apps_files_tree_open };
+                    let _ = el_icon_btn(u3, ctrls, ICON_SIDEBAR_LEFT, th, ACT_APPS_TOGGLE_FILES_TREE, visible, 28, 13, "Toggle Files Tree");
                 }
                 let _ = el_icon_btn(u3, ctrls, if app.apps_fullscreen { ICON_COLLAPSE } else { ICON_EXPAND }, th, ACT_APPS_FULLSCREEN, app.apps_fullscreen, 28, 13,
                     if app.apps_fullscreen { "Exit Full Screen" } else { "Enter Full Screen" });
@@ -395,14 +499,14 @@ fn build_apps_panel(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme
         let _ = u.container(panel, kgpui::div(uid()).flex_row().flex_1().w_full().min_w(0).min_h(0).overflow_hidden().bg(th.editor_surface)) { u2, body =>
             match app.apps_tab {
                 Empty => {
-                    let _ = u2.container(body, kgpui::div(uid()).flex_col().items_center().justify_center().flex_1().w_full().h_full().p(24).gap(16).bg(th.bg_app_canvas)) { v, center =>
+                    let _ = u2.container(body, kgpui::div(uid()).flex_col().items_center().justify_center().flex_1().w_full().h_full().p(if rw < 340 { 12 } else { 24 }).gap(16).bg(th.bg_app_canvas)) { v, center =>
                         let _ = el_nowrap(v, center, tr(zh, "工作区工具", "Workspace Apps"), 14, th.ink_secondary, 500);
                         let _ = v.container(center, kgpui::div(uid()).flex_col().w_full().max_w(360.0).gap(10)) { g, grid =>
-                            let _ = g.container(grid, kgpui::div(uid()).flex_row().w_full().gap(10)) { r, row1 =>
+                            let _ = g.container(grid, apps_launcher_row(rw)) { r, row1 =>
                                 apps_launcher_tile(r, row1, th, ICON_DIFF, tr(zh, "变更", "Changes"), tr(zh, "Git 差异与批注", "Diff & review"), ACT_APPS_SELECT_BASE + 1, "Launch Changes");
                                 apps_launcher_tile(r, row1, th, ICON_FILE, tr(zh, "文件", "Files"), tr(zh, "代码浏览与编辑", "Browse & edit"), ACT_APPS_SELECT_BASE + 2, "Launch Files");
                             };
-                            let _ = g.container(grid, kgpui::div(uid()).flex_row().w_full().gap(10)) { r, row2 =>
+                            let _ = g.container(grid, apps_launcher_row(rw)) { r, row2 =>
                                 apps_launcher_tile(r, row2, th, ICON_TERMINAL, tr(zh, "终端", "Terminal"), tr(zh, "交互式本地 zsh", "Live local zsh"), ACT_APPS_SELECT_BASE + 3, "Launch Terminal");
                                 apps_launcher_tile(r, row2, th, ICON_BROWSER, tr(zh, "浏览器", "Browser"), tr(zh, "预览与响应式检查", "Live preview"), ACT_APPS_SELECT_BASE + 4, "Launch Browser");
                             };
@@ -410,21 +514,20 @@ fn build_apps_panel(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme
                     };
                 },
                 Changes => {
-                    let show_side = app.apps_changes_list_open && rw >= 520.0;
-                    let side_w: f32 = if show_side { clamp(rw * 0.30, 196.0, 240.0) } else { 0.0 };
+                    let show_side = if compact { app.apps_compact_list } else { app.apps_changes_list_open };
+                    let side_w: f32 = if !show_side { 0.0 } else if compact { rw } else { clamp(rw * 0.30, 196.0, 240.0) };
                     if show_side { apps_changes_sidebar(u2, body, app, th, side_w); }
-                    let diff_w = max(240.0, rw - side_w);
-                    build_diff_or_editor_pane(u2, body, app, th, false, diff_w, 0);
+                    if side_w < rw { build_diff_or_editor_pane(u2, body, app, th, false, rw - side_w, 0); }
                 },
                 Files => {
-                    let show_tree = app.apps_files_tree_open && rw >= 520.0;
-                    let tree_w: f32 = if show_tree { clamp(rw * 0.28, 184.0, 232.0) } else { 0.0 };
+                    let show_tree = if compact { app.apps_compact_list || !has_doc } else { app.apps_files_tree_open };
+                    let tree_w: f32 = if !show_tree { 0.0 } else if compact { rw } else { clamp(rw * 0.28, 184.0, 232.0) };
                     if show_tree { apps_files_sidebar(u2, body, app, th, tree_w); }
-                    let ed_w = max(240.0, rw - tree_w);
-                    if app.editor_doc >= 0 && app.editor_doc < app.documents.len {
+                    let ed_w = rw - tree_w;
+                    if has_doc && ed_w > 0 {
                         if is_photo(app, app.editor_doc) { photo_preview(u2, body, app, th, app.editor_doc); }
                         else { build_diff_or_editor_pane(u2, body, app, th, true, ed_w, 0); }
-                    } else {
+                    } else if ed_w > 0 {
                         let _ = u2.container(body, kgpui::div(uid()).flex_col().items_center().justify_center().flex_1().h_full().gap(10).p(20).bg(th.editor_surface)) { v, blank =>
                             let _ = el_icon(v, blank, ICON_FILE, 24, th.ink_faint);
                             let _ = el_nowrap(v, blank, tr(zh, "选择文件或按 ⌘P 快速打开", "Select a file or press ⌘P to open"), 13, th.ink_muted, 400);
@@ -436,6 +539,10 @@ fn build_apps_panel(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme
                     let ti = apps_find_tab_of_kind(app, PaneKind.Terminal);
                     if ti >= 0 {
                         build_terminal_pane(u2, body, app, th, app.tabs[ti], rw);
+                    } else if find_worktree_idx(app, app.active_worktree_id) >= 0 {
+                        let _ = u2.container(body, kgpui::div(uid()).flex_col().items_center().justify_center().flex_1().h_full()) { v, empty =>
+                            let _ = el_pill_btn(v, empty, tr(zh, "启动终端", "Start terminal"), ICON_TERMINAL, th, ACT_NEW_TERMINAL, true, false, 28);
+                        };
                     } else {
                         let _ = u2.container(body, kgpui::div(uid()).flex_col().items_center().justify_center().flex_1().h_full().gap(10)) { v, empty =>
                             let _ = el_nowrap(v, empty, tr(zh, "打开文件夹以启动本地终端", "Open a workspace folder to start zsh"), 13, th.ink_muted);

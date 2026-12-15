@@ -183,7 +183,8 @@ fn build_shell(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, tab
     if i < 0 { return; }
     let fi=terminal_find_index(key);
     let live = app.terminals[i].running;
-    let editing = app.terminal_editor_key == key && app.focused_group == g && !app.floating_terminal_open;
+    let beside_chat = app.apps_panel_open && app.apps_tab == AppsTab.Terminal;
+    let editing = app.terminal_editor_key == key && (beside_chat || app.focused_group == g) && !app.floating_terminal_open;
     let dir = if app.terminals[i].cwd_bytes.len > 0 { app.terminals[i].cwd_bytes } else { active_worktree_dir(app) };
     let status = if live { str("PID ",app.terminals[i].child_pid) }
         else if app.terminals[i].attempted { str(tr(app.zh_locale,"已退出","Exited")) }

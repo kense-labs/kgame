@@ -13,7 +13,7 @@ let CHAT_CONTROL:i64=500000000;
 
 enum ChatOp { None, CopyMessage, CopyCode, ToggleCode, TogglePrompt, ToggleDetail,
               PreviewLink, CopyLink, OpenLink, AskRollback, ConfirmRollback, Dismiss,
-              SpeakMessage, RetryTurn }
+              SpeakMessage, RetryTurn, ForkTurn }
 struct ChatOwner {
     group:i64, tab:i64, tree:i64, session:i64, message:i64, turn:i64,
     kind:MsgKind=MsgKind.AssistantText, body:Span, live:bool,
@@ -169,6 +169,10 @@ fn chat_action_with_clipboard<F>(app:AppState&,act:i64,now:i64) -> bool {
         let m=app.messages[i];
         if m.id!=o.message || m.session_id!=o.session { continue; }
         if chat_owner(app,o.group,m,ji)!=o { return false; }
+        if op==ChatOp.ForkTurn {
+            if o.live || o.kind!=MsgKind.AssistantText { return false; }
+            return fork_conversation(app,o.session,o.turn,o.message,now);
+        }
         let body=chat_body(app,m,ji);
         let span=if op==ChatOp.CopyMessage { Span {0,body.len} } else { cmd.span };
         if span.start<0 || span.len<0 || span.start+span.len>body.len { return false; }
@@ -195,12 +199,18 @@ fn chat_action_with_clipboard<F>(app:AppState&,act:i64,now:i64) -> bool {
         }
         if op==ChatOp.RetryTurn {
             if o.live || session_running(app,o.session) || o.group!=app.focused_group || talk_input_locked() { return false; }
+            // Retrying must never send an unrelated draft or its attachments.
+            if app.composer_session!=o.session || ed_composer.composing || ed_composer.text.len>0 ||
+               attachment_count(app,o.session)>0 || app.sessions[si].multitask {
+                show_toast(app,tr(zh,"请先处理当前草稿和附件，再重新生成","Finish your draft and attachments before retrying"),false,now);
+                return true;
+            }
             var prompt_txt:u8[>..]=[];
             var k=i;
             while k>0 {
                 k--;
                 let pm=app.messages[k];
-                if pm.session_id==o.session && pm.kind==MsgKind.UserPrompt && (o.turn<=0 || pm.kar_turn==o.turn || pm.kar_turn==0) {
+                if pm.session_id==o.session && pm.kind==MsgKind.UserPrompt && (o.turn<=0 || pm.kar_turn==o.turn) {
                     prompt_txt.append(app.txt(pm.body));
                     break;
                 }
@@ -248,7 +258,7 @@ fn chat_action_with_clipboard<F>(app:AppState&,act:i64,now:i64) -> bool {
             if !chat_can_rollback(app,o,si) || chat_question.turns!=app.sessions[si].kar_turns ||
                chat_question.chat!=app.sessions[si].kar_chat_id { return false; }
             let dir=str(app.txt(app.kar_store_dir),"/",app.txt(chat_question.chat));
-            if kar_last_turn(dir)!=chat_question.turns || !rollback_session_to_turn(app,o.session,o.turn-1,now) {
+            if kar_last_turn(dir)!=chat_question.turns || !rollback_session_to_turn(app,o.session,o.turn-1,now,false) {
                 show_toast(app,tr(zh,"未能回滚对话","Could not roll back this chat"),true,now);
             }
             return true;

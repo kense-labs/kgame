@@ -456,7 +456,7 @@ fn web_design_event(app:AppState&,tree:kgpui::Tree&,e:gfx::Event,now:i64) -> boo
         if !app.web_tabs[i].design.active || (motion && app.web_tabs[i].design.drag.mode==0) { continue; }
         let page=app.web_tabs[i];
         let d=page.design;
-        let focus=page.owner==app.active_worktree_id && page.tab==active_tab_id_for_group(app,app.focused_group);
+        let focus=page.owner==app.active_worktree_id && current_web(app)==i;
         if d.drag.mode!=0 && (!open || !focus || e.kind==gfx::EVENT_FOCUS_LOST || escape) {
             web_design_stop_drag(app.web_tabs[i].design);
             return true;
@@ -481,10 +481,8 @@ fn web_design_event(app:AppState&,tree:kgpui::Tree&,e:gfx::Event,now:i64) -> boo
         let p=design_point(r,e.x,e.y);
         if button && e.down {
             if !kgpui::inside(r,e.x,e.y) || app.text_drag.id!=ED_NONE { continue; }
-            let ti=find_tab_idx(app,page.tab);
-            if ti<0 || active_tab_id_for_group(app,app.tabs[ti].group)!=page.tab { continue; }
-            if !design_surface_at(tree,design_asset(d.frames[k].serial),app.tabs[ti].group,e.x,e.y) { return false; }
-            if !focus && !select_tab(app,page.tab,now) { return false; }
+            if !focus { continue; }
+            if !design_surface_at(tree,design_asset(d.frames[k].serial),app.focused_group,e.x,e.y) { return false; }
             let mode=if d.editing { design_drag_mode(d.draft.area,p,r) } else { DESIGN_DRAW };
             app.web_tabs[i].design.drag=DesignDrag {mode,p,d.draft.area};
             return true;

@@ -21,38 +21,44 @@ let AGENT_TOOL_OUT_LIMIT: i64 = 16384;
 struct StreamToolCall {
     session_id: i64 = -1,
     index: i64 = 0,
-    id: Span = Span { 0, 0 },
-    name: Span = Span { 0, 0 },
-    args: Span = Span { 0, 0 },
+    id: StreamBuffer,
+    name: StreamBuffer,
+    args: StreamBuffer,
+    invalid: bool = false,
 }
 
 let STREAM_TOOL_BUF_CAP: i64 = 262144;
-var stream_tool_buf: u8[262144] = [0; 262144];
-var stream_tool_pos: i64 = 0;
 var stream_tool_calls: StreamToolCall[>..<] = [];
 
-fn stc_txt(sp: Span) -> const u8[:] {
-    if sp.len <= 0 || sp.start < 0 || sp.start + sp.len > stream_tool_pos { return ""; }
-    stream_tool_buf[sp.start..sp.start + sp.len]
+// Each field grows geometrically. Recopying every prefix of every JSON
+// delta exhausted the former shared 256 KiB arena on a short file edit.
+fn stc_txt(buf: StreamBuffer) -> const u8[:] {
+    buf.data[..buf.len]
 }
 
-fn stc_put(s: const u8[:]) -> Span {
-    if s.len == 0 || stream_tool_pos + s.len > STREAM_TOOL_BUF_CAP { return Span { 0, 0 }; }
-    let start = stream_tool_pos;
-    for i in s.len { stream_tool_buf[start + i] = s[i]; }
-    stream_tool_pos += s.len;
-    Span { start, s.len }
+fn stc_write(index: i64, buf: StreamBuffer&, data: const u8[:], append: bool = false) {
+    if !append { buf.len = 0; }
+    if buf.len + data.len > STREAM_TOOL_BUF_CAP {
+        stream_tool_calls[index].invalid = true;
+        return;
+    }
+    stream_append(buf, data);
 }
 
-fn stc_append(sp: Span, extra: const u8[:]) -> Span {
-    if extra.len == 0 { return sp; }
-    if sp.len == 0 { return stc_put(extra); }
-    if stream_tool_pos + sp.len + extra.len > STREAM_TOOL_BUF_CAP { return sp; }
-    let start = stream_tool_pos;
-    for i in sp.len { stream_tool_buf[start + i] = stream_tool_buf[sp.start + i]; }
-    for i in extra.len { stream_tool_buf[start + sp.len + i] = extra[i]; }
-    stream_tool_pos += sp.len + extra.len;
-    Span { start, sp.len + extra.len }
+fn stream_tools_invalid(sid: i64) -> bool {
+    for tc in stream_tool_calls {
+        if tc.session_id != sid { continue; }
+        if tc.invalid || tc.name.len == 0 { return true; }
+        if tc.args.len > 0 {
+            let payload = trim_slice(stc_txt(tc.args));
+            if payload.len == 0 || payload[0] != '{' { return true; }
+            var nodes: json::Node[>..] = [];
+            var decoded: u8[>..] = [];
+            let _, err = json::parse(payload, nodes, decoded);
+            if err.len > 0 { return true; }
+        }
+    }
+    false
 }
 
 struct AgentToolCall {
@@ -65,6 +71,7 @@ struct AgentToolCall {
     is_error: bool = false,
     done: bool = false,
     mutating: bool = false,
+    approval_msg_id: i64 = -1,
 }
 
 struct AgentStepExchange {
@@ -78,7 +85,6 @@ struct LiveAgentLoop {
     active: bool = false,
     waiting_approval: bool = false,
     approval_msg_id: i64 = -1,
-    approval_call_idx: i64 = -1,
     step: i64 = 0,
     max_steps: i64 = AGENT_MAX_STEPS,
     backend: i64 = 0,
@@ -96,16 +102,19 @@ struct LiveAgentLoop {
 }
 
 fn clear_stream_tool_calls(sid: i64) {
-    var i = stream_tool_calls.len;
-    while i > 0 {
-        i--;
-        if stream_tool_calls[i].session_id == sid {
-            let last = stream_tool_calls.len - 1;
-            if i != last { stream_tool_calls[i] = stream_tool_calls[last]; }
-            let _ = stream_tool_calls.pop();
+    var keep = 0;
+    for i in stream_tool_calls.len {
+        let tc = stream_tool_calls[i];
+        if tc.session_id == sid {
+            stream_bytes.free_slice(tc.id.data);
+            stream_bytes.free_slice(tc.name.data);
+            stream_bytes.free_slice(tc.args.data);
+        } else {
+            if keep != i { stream_tool_calls[keep] = tc; }
+            keep++;
         }
     }
-    if stream_tool_calls.len == 0 { stream_tool_pos = 0; }
+    while stream_tool_calls.len > keep { let _ = stream_tool_calls.pop(); }
 }
 
 fn count_stream_tool_calls(sid: i64) -> i64 {
@@ -165,7 +174,9 @@ fn agent_safe_path(cwd_path: const u8[:], raw_path: const u8[:], allow_missing: 
         for _ in 0..32 {
             let next_parent = str(path_dirname(check_dir));
             if next_parent.len == 0 || str_eq(next_parent, check_dir) { break; }
-            if stat_kind(next_parent, false) == 2 {
+            let parent_kind = stat_kind(next_parent, false);
+            if parent_kind != 0 && parent_kind != 2 { return false; }
+            if parent_kind == 2 {
                 var par_real: u8[>..] = [];
                 if !realpath(next_parent, par_real) { return false; }
                 let inside = str_eq(par_real, root_real) ||
@@ -294,7 +305,13 @@ fn stream_tool_call_slot(sid: i64, index: i64) -> i64 {
             count++;
         }
     }
-    if count >= AGENT_MAX_CALLS_PER_STEP { return -1; }
+    if count >= AGENT_MAX_CALLS_PER_STEP {
+        // Never run a partial batch with missing operations.
+        for i in stream_tool_calls.len {
+            if stream_tool_calls[i].session_id == sid { stream_tool_calls[i].invalid = true; break; }
+        }
+        return -1;
+    }
     stream_tool_calls.push(StreamToolCall { session_id: sid, index: index, .. });
     stream_tool_calls.len - 1
 }
@@ -322,13 +339,13 @@ fn parse_sse_tool_calls(backend: i64, sid: i64, raw_line: const u8[:]) -> bool {
                 let name = kar_json_field(blk, "name");
                 let s = stream_tool_call_slot(sid, slot_idx);
                 if s >= 0 {
-                    stream_tool_calls[s].id = stc_put(id);
-                    stream_tool_calls[s].name = stc_put(name);
+                    stc_write(s, stream_tool_calls[s].id, id);
+                    stc_write(s, stream_tool_calls[s].name, name);
                     let inp = json::member(blk, "input");
                     if inp && inp.first {
                         var abuf: u8[>..] = [];
                         json_serialize_node(inp, abuf);
-                        stream_tool_calls[s].args = stc_put(abuf);
+                        stc_write(s, stream_tool_calls[s].args, abuf);
                     }
                     return true;
                 }
@@ -339,7 +356,7 @@ fn parse_sse_tool_calls(backend: i64, sid: i64, raw_line: const u8[:]) -> bool {
                 let pj = kar_json_field(delta, "partial_json");
                 let s = stream_tool_call_slot(sid, slot_idx);
                 if s >= 0 && pj.len > 0 {
-                    stream_tool_calls[s].args = stc_append(stream_tool_calls[s].args, pj);
+                    stc_write(s, stream_tool_calls[s].args, pj, true);
                     return true;
                 }
             }
@@ -363,13 +380,13 @@ fn parse_sse_tool_calls(backend: i64, sid: i64, raw_line: const u8[:]) -> bool {
             let s = stream_tool_call_slot(sid, if has_idx { idx } else { seq });
             if s >= 0 {
                 let id = kar_json_field(c, "id");
-                if id.len > 0 { stream_tool_calls[s].id = stc_put(id); }
+                if id.len > 0 { stc_write(s, stream_tool_calls[s].id, id); }
                 let fn_obj = json::member(c, "function");
                 if fn_obj {
                     let name = kar_json_field(fn_obj, "name");
-                    if name.len > 0 { stream_tool_calls[s].name = stc_append(stream_tool_calls[s].name, name); }
+                    if name.len > 0 { stc_write(s, stream_tool_calls[s].name, name, true); }
                     let args_s = kar_json_field(fn_obj, "arguments");
-                    if args_s.len > 0 { stream_tool_calls[s].args = stc_append(stream_tool_calls[s].args, args_s); }
+                    if args_s.len > 0 { stc_write(s, stream_tool_calls[s].args, args_s, true); }
                 }
                 got = true;
             }
@@ -396,14 +413,14 @@ fn parse_sse_tool_calls(backend: i64, sid: i64, raw_line: const u8[:]) -> bool {
                 if name.len > 0 {
                     let s = stream_tool_call_slot(sid, seq);
                     if s >= 0 {
-                        stream_tool_calls[s].id = stc_put(str("gem-", seq + 1));
-                        stream_tool_calls[s].name = stc_put(name);
+                        stc_write(s, stream_tool_calls[s].id, str("gem-", seq + 1));
+                        stc_write(s, stream_tool_calls[s].name, name);
                         let args_n = json::member(fc, "args");
                         if args_n {
                             var abuf: u8[>..] = [];
                             json_serialize_node(args_n, abuf);
-                            stream_tool_calls[s].args = stc_put(abuf);
-                        } else { stream_tool_calls[s].args = stc_put("{}"); }
+                            stc_write(s, stream_tool_calls[s].args, abuf);
+                        } else { stc_write(s, stream_tool_calls[s].args, "{}"); }
                         got = true;
                         seq++;
                     }
@@ -427,14 +444,14 @@ fn parse_sse_tool_calls(backend: i64, sid: i64, raw_line: const u8[:]) -> bool {
                 if name.len > 0 {
                     let s = stream_tool_call_slot(sid, seq);
                     if s >= 0 {
-                        stream_tool_calls[s].id = stc_put(str("oll-", seq + 1));
-                        stream_tool_calls[s].name = stc_put(name);
+                        stc_write(s, stream_tool_calls[s].id, str("oll-", seq + 1));
+                        stc_write(s, stream_tool_calls[s].name, name);
                         let args_n = json::member(fn_obj, "arguments");
                         if args_n {
                             var abuf: u8[>..] = [];
                             json_serialize_node(args_n, abuf);
-                            stream_tool_calls[s].args = stc_put(abuf);
-                        } else { stream_tool_calls[s].args = stc_put("{}"); }
+                            stc_write(s, stream_tool_calls[s].args, abuf);
+                        } else { stc_write(s, stream_tool_calls[s].args, "{}"); }
                         got = true;
                         seq++;
                     }
@@ -459,12 +476,22 @@ fn agent_ensure_dir_tree(dir: const u8[:]) {
     }
 }
 
+fn agent_write_text(path: const u8[:], body: const u8[:]) -> bool {
+    let kind = stat_kind(path, false);
+    if kind == 0 { return write_file_atomic(path, body); }
+    if kind != 1 { return false; }
+    let mode = stat_mode(path, false);
+    if mode < 0 || (mode & 146) == 0 { return false; }
+    write_file_atomic(path, body) && chmod(path, mode & 511)
+}
+
 fn agent_exec_tool(app: AppState&, session_id: i64, cwd_path: const u8[:], name: const u8[:],
                    args_json: const u8[:], now_ms: i64, out: u8[>..]&) -> bool {
     out.clear();
     var nodes: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root, _ = json::parse(if args_json.len > 0 { args_json } else { "{}" }, nodes, decoded);
+    let root, parse_err = json::parse(if args_json.len > 0 { args_json } else { "{}" }, nodes, decoded);
+    if parse_err.len > 0 { out.append("error: invalid tool arguments"); return false; }
 
     if str_eq(name, "read_file") {
         let rel = kar_json_field(root, "path");
@@ -474,7 +501,7 @@ fn agent_exec_tool(app: AppState&, session_id: i64, cwd_path: const u8[:], name:
             return false;
         }
         let sz = stat_size(abs, false);
-        if sz < 0 || sz > 2097152 {
+        if stat_kind(abs, false) != 1 || sz < 0 || sz > 2097152 {
             out.append("error: file unavailable or exceeds 2 MiB limit");
             return false;
         }
@@ -493,9 +520,11 @@ fn agent_exec_tool(app: AppState&, session_id: i64, cwd_path: const u8[:], name:
             if i == raw.len || raw[i] == '\n' {
                 if line_no >= start_ln && line_no <= end_ln {
                     format(out, line_no); out.append(": ");
-                    out.append(raw[ls..i]);
+                    let line = raw[ls..i];
+                    let room = max(0, AGENT_TOOL_OUT_LIMIT - out.len);
+                    out.append(line[..utf8_limit(line, room)]);
                     out.push('\n');
-                    if out.len >= AGENT_TOOL_OUT_LIMIT {
+                    if line.len > room || out.len >= AGENT_TOOL_OUT_LIMIT {
                         out.append("... (truncated)\n");
                         break;
                     }
@@ -510,7 +539,8 @@ fn agent_exec_tool(app: AppState&, session_id: i64, cwd_path: const u8[:], name:
 
     if str_eq(name, "write_file") {
         let rel = kar_json_field(root, "path");
-        let content = kar_json_field(root, "content");
+        let content, has_content = json::as_string(json::member(root, "content"));
+        if !has_content { out.append("error: content must be a string"); return false; }
         var abs: u8[>..] = [];
         if !agent_safe_path(cwd_path, rel, true, abs) {
             out.append("error: unsafe write target outside worktree");
@@ -518,7 +548,7 @@ fn agent_exec_tool(app: AppState&, session_id: i64, cwd_path: const u8[:], name:
         }
         let parent = path_dirname(abs);
         if parent.len > 0 && !is_dir(parent) { agent_ensure_dir_tree(parent); }
-        if !write_file_atomic(abs, content) {
+        if !agent_write_text(abs, content) {
             out.append("error: failed to write file atomically");
             return false;
         }
@@ -530,7 +560,8 @@ fn agent_exec_tool(app: AppState&, session_id: i64, cwd_path: const u8[:], name:
     if str_eq(name, "edit_file") {
         let rel = kar_json_field(root, "path");
         let target = kar_json_field(root, "target");
-        let replacement = kar_json_field(root, "replacement");
+        let replacement, has_replacement = json::as_string(json::member(root, "replacement"));
+        if !has_replacement { out.append("error: replacement must be a string"); return false; }
         if target.len == 0 { out.append("error: target must be non-empty"); return false; }
         var abs: u8[>..] = [];
         if !agent_safe_path(cwd_path, rel, false, abs) {
@@ -538,7 +569,7 @@ fn agent_exec_tool(app: AppState&, session_id: i64, cwd_path: const u8[:], name:
             return false;
         }
         var raw: u8[>..] = [];
-        if !read_file(abs, raw) || !kgpui::valid_utf8(raw) {
+        if stat_kind(abs, false) != 1 || stat_size(abs, false) > 2097152 || !read_file(abs, raw) || !kgpui::valid_utf8(raw) {
             out.append("error: could not read UTF-8 source file");
             return false;
         }
@@ -560,7 +591,7 @@ fn agent_exec_tool(app: AppState&, session_id: i64, cwd_path: const u8[:], name:
         updated.append(raw[..hit]);
         updated.append(replacement);
         updated.append(raw[hit + target.len..]);
-        if !write_file_atomic(abs, updated) {
+        if !agent_write_text(abs, updated) {
             out.append("error: failed to persist edited file");
             return false;
         }
@@ -586,7 +617,7 @@ fn agent_exec_tool(app: AppState&, session_id: i64, cwd_path: const u8[:], name:
             out.append("error: failed to list directory");
             return false;
         }
-        let take = min(entries.len, AGENT_TOOL_OUT_LIMIT);
+        let take = utf8_limit(entries, AGENT_TOOL_OUT_LIMIT);
         out.append(entries[..take]);
         return true;
     }
@@ -610,7 +641,7 @@ fn agent_exec_tool(app: AppState&, session_id: i64, cwd_path: const u8[:], name:
             out.append(if e.len > 0 { trim_slice(e) } else { "grep failed" });
             return false;
         }
-        let take = min(o.len, AGENT_TOOL_OUT_LIMIT);
+        let take = utf8_limit(o, AGENT_TOOL_OUT_LIMIT);
         out.append(o[..take]);
         if o.len > take { out.append("\n... (truncated)"); }
         return true;
@@ -621,7 +652,7 @@ fn agent_exec_tool(app: AppState&, session_id: i64, cwd_path: const u8[:], name:
         var e: u8[>..] = [];
         let code = run_cmd_sync(["/usr/bin/git", "status", "-sb"], cwd_path, o, e, 3000);
         if code != 0 { out.append(if e.len > 0 { trim_slice(e) } else { "git status failed" }); return false; }
-        out.append(o[..min(o.len, AGENT_TOOL_OUT_LIMIT)]);
+        out.append(o[..utf8_limit(o, AGENT_TOOL_OUT_LIMIT)]);
         return true;
     }
 
@@ -636,7 +667,7 @@ fn agent_exec_tool(app: AppState&, session_id: i64, cwd_path: const u8[:], name:
         };
         if code != 0 { out.append(if e.len > 0 { trim_slice(e) } else { "git diff failed" }); return false; }
         if o.len == 0 { out.append("(no unstaged diff)"); return true; }
-        out.append(o[..min(o.len, AGENT_TOOL_OUT_LIMIT)]);
+        out.append(o[..utf8_limit(o, AGENT_TOOL_OUT_LIMIT)]);
         if o.len > AGENT_TOOL_OUT_LIMIT { out.append("\n... (truncated)"); }
         return true;
     }
@@ -648,12 +679,12 @@ fn agent_exec_tool(app: AppState&, session_id: i64, cwd_path: const u8[:], name:
         var e: u8[>..] = [];
         let code = run_cmd_sync(["/bin/sh", "-c", cmd], cwd_path, o, e, 20000);
         format(out, "exit_code="); format(out, code); out.push('\n');
-        if o.len > 0 { out.append(o[..min(o.len, AGENT_TOOL_OUT_LIMIT - 256)]); }
+        if o.len > 0 { out.append(o[..utf8_limit(o, AGENT_TOOL_OUT_LIMIT - 256)]); }
         if e.len > 0 {
             if out.len > 0 && out[out.len - 1] != '\n' { out.push('\n'); }
             out.append("[stderr]\n");
             let rem = max(0, AGENT_TOOL_OUT_LIMIT - out.len);
-            if rem > 0 { out.append(e[..min(e.len, rem)]); }
+            if rem > 0 { out.append(e[..utf8_limit(e, rem)]); }
         }
         schedule_git_refresh(app, now_ms);
         return code == 0;
@@ -819,24 +850,21 @@ fn agent_loop_clear_state(app: AppState&, sid: i64) {
             let _ = app.agent_loops.pop();
         }
     }
-    var ci = app.agent_loop_calls.len;
-    while ci > 0 {
-        ci--;
-        if app.agent_loop_calls[ci].session_id == sid {
-            let last = app.agent_loop_calls.len - 1;
-            if ci != last { app.agent_loop_calls[ci] = app.agent_loop_calls[last]; }
-            let _ = app.agent_loop_calls.pop();
-        }
+    // Keep the provider's step and call order intact when another session finishes.
+    var keep = 0;
+    for j in app.agent_loop_calls.len {
+        if app.agent_loop_calls[j].session_id == sid { continue; }
+        if keep != j { app.agent_loop_calls[keep] = app.agent_loop_calls[j]; }
+        keep++;
     }
-    var si = app.agent_loop_steps.len;
-    while si > 0 {
-        si--;
-        if app.agent_loop_steps[si].session_id == sid {
-            let last = app.agent_loop_steps.len - 1;
-            if si != last { app.agent_loop_steps[si] = app.agent_loop_steps[last]; }
-            let _ = app.agent_loop_steps.pop();
-        }
+    while app.agent_loop_calls.len > keep { let _ = app.agent_loop_calls.pop(); }
+    keep = 0;
+    for j in app.agent_loop_steps.len {
+        if app.agent_loop_steps[j].session_id == sid { continue; }
+        if keep != j { app.agent_loop_steps[keep] = app.agent_loop_steps[j]; }
+        keep++;
     }
+    while app.agent_loop_steps.len > keep { let _ = app.agent_loop_steps.pop(); }
 }
 
 fn agent_loop_clear(app: AppState&, sid: i64) {
@@ -900,7 +928,7 @@ fn agent_loop_advance(app: AppState&, loop_idx: i64, now_ms: i64) -> bool {
             app.agent_loop_calls[ci].is_error = true;
             app.agent_loop_calls[ci].done = true;
             app.messages.push(ChatMsg {
-                id: alloc_id(app), session_id: sid, kar_turn: 0, kind: MsgKind.ToolRow, provider: prov,
+                id: alloc_id(app), session_id: sid, kar_turn: app.agent_loops[loop_idx].kar_turn, kind: MsgKind.ToolRow, provider: prov,
                 title: app.put_txt(tname), body: app.put_txt(msg), meta: app.put_txt("blocked"),
                 timestamp: app.put_txt("plan"), expanded: false, ..
             });
@@ -911,9 +939,9 @@ fn agent_loop_advance(app: AppState&, loop_idx: i64, now_ms: i64) -> bool {
             let mid = alloc_id(app);
             app.agent_loops[loop_idx].waiting_approval = true;
             app.agent_loops[loop_idx].approval_msg_id = mid;
-            app.agent_loops[loop_idx].approval_call_idx = ci;
+            app.agent_loop_calls[ci].approval_msg_id = mid;
             app.messages.push(ChatMsg {
-                id: mid, session_id: sid, kar_turn: 0, kind: MsgKind.ToolApproval, provider: prov,
+                id: mid, session_id: sid, kar_turn: app.agent_loops[loop_idx].kar_turn, kind: MsgKind.ToolApproval, provider: prov,
                 title: app.put_txt(str(tr(app.zh_locale, "允许智能体调用工具 ", "Allow agent tool "), tname, "?")),
                 body: app.put_txt(targs),
                 meta: app.put_txt(tname),
@@ -933,8 +961,8 @@ fn agent_loop_advance(app: AppState&, loop_idx: i64, now_ms: i64) -> bool {
         app.agent_loop_calls[ci].done = true;
         agent_loop_append_log(app, loop_idx, tname);
         app.messages.push(ChatMsg {
-            id: alloc_id(app), session_id: sid, kar_turn: 0, kind: MsgKind.ToolRow, provider: prov,
-            title: app.put_txt(tname), body: app.put_txt(out[..min(out.len, 2400)]),
+            id: alloc_id(app), session_id: sid, kar_turn: app.agent_loops[loop_idx].kar_turn, kind: MsgKind.ToolRow, provider: prov,
+            title: app.put_txt(tname), body: app.put_txt(out[..utf8_limit(out, 2400)]),
             meta: app.put_txt(if ok { "ok" } else { "error" }),
             timestamp: app.put_txt("tool"), expanded: false, ..
         });
@@ -943,23 +971,27 @@ fn agent_loop_advance(app: AppState&, loop_idx: i64, now_ms: i64) -> bool {
     if goal_budget_exceeded(app, sid) {
         let lp = app.agent_loops[loop_idx];
         let summary = str(tr(app.zh_locale, "已达到目标 Token 预算上限，自主循环暂停。", "Goal token budget reached; autonomous loop paused."));
-        let _ = kar_complete_turn_with_tree(app.txt(app.kar_store_dir), app.txt(lp.chat_id), lp.kar_turn,
+        let saved = kar_complete_turn_with_tree(app.txt(app.kar_store_dir), app.txt(lp.chat_id), lp.kar_turn,
             app.txt(lp.runtime_name), app.txt(lp.bin_name), cwd_path, app.txt(lp.model_name),
             app.txt(lp.thread_id), app.txt(lp.prompt_text), summary, app.txt(lp.tools_log),
-            capture_worktree_tree_sha(cwd_path));
+            capture_worktree_tree_sha(cwd_path, app.txt(app.kar_store_dir)));
         app.messages.push(ChatMsg {
             id: alloc_id(app), session_id: sid, kar_turn: lp.kar_turn, kind: MsgKind.SystemNote, provider: prov,
             title: app.put_txt(tr(app.zh_locale, "预算已达上限", "Budget limit reached")),
             body: app.put_txt(summary), meta: app.put_txt("goal"), timestamp: app.put_txt("now"), expanded: true, ..
         });
-        app.sessions[si].status = AgentStatus.NeedsYou;
+        if saved { kar_turn_saved(app, si, lp.kar_turn); }
+        app.sessions[si].status = if saved { AgentStatus.NeedsYou } else { AgentStatus.Error };
+        if app.sessions[si].task_group >= 0 && lp.kar_turn == 1 {
+            app.sessions[si].task_status = if saved { AgentStatus.Idle } else { AgentStatus.Error };
+            app.sessions[si].task_finished = true;
+        }
         agent_loop_clear(app, sid);
         return false;
     }
 
     app.agent_loops[loop_idx].waiting_approval = false;
     app.agent_loops[loop_idx].approval_msg_id = -1;
-    app.agent_loops[loop_idx].approval_call_idx = -1;
     app.agent_loops[loop_idx].step++;
     launch_agent_continuation_step(app, loop_idx, now_ms)
 }
@@ -969,9 +1001,19 @@ fn agent_loop_handle_approval(app: AppState&, msg_id: i64, allow: bool, always: 
         if !app.agent_loops[li].active || !app.agent_loops[li].waiting_approval ||
            app.agent_loops[li].approval_msg_id != msg_id { continue; }
         let sid = app.agent_loops[li].session_id;
-        let ci = app.agent_loops[li].approval_call_idx;
+        // An array offset can change when another chat finishes while this
+        // approval is on screen. Identify the call by its session and card.
+        var ci = -1;
+        for i in app.agent_loop_calls.len {
+            let tc = app.agent_loop_calls[i];
+            if tc.session_id == sid && tc.approval_msg_id == msg_id && !tc.done { ci = i; break; }
+        }
         let si = find_session_idx(app, sid);
-        if si < 0 || ci < 0 || ci >= app.agent_loop_calls.len { return false; }
+        if si < 0 || ci < 0 { return false; }
+        if allow && local_permission(app.sessions[si]) == PermissionMode.PlanOnly {
+            show_toast(app, tr(app.zh_locale, "仅规划模式下无法执行工具", "Cannot run tools in plan mode"), false, now_ms);
+            return true;
+        }
 
         for m in app.messages.len {
             if app.messages[m].id == msg_id { app.messages[m].approval_state = if allow { 1 } else { 2 }; break; }
@@ -991,8 +1033,8 @@ fn agent_loop_handle_approval(app: AppState&, msg_id: i64, allow: bool, always: 
             app.agent_loop_calls[ci].done = true;
             agent_loop_append_log(app, li, tname);
             app.messages.push(ChatMsg {
-                id: alloc_id(app), session_id: sid, kar_turn: 0, kind: MsgKind.ToolRow, provider: app.sessions[si].provider,
-                title: app.put_txt(tname), body: app.put_txt(out[..min(out.len, 2400)]),
+                id: alloc_id(app), session_id: sid, kar_turn: app.agent_loops[li].kar_turn, kind: MsgKind.ToolRow, provider: app.sessions[si].provider,
+                title: app.put_txt(tname), body: app.put_txt(out[..utf8_limit(out, 2400)]),
                 meta: app.put_txt(if ok { "ok" } else { "error" }), timestamp: app.put_txt("tool"), expanded: false, ..
             });
         } else {
@@ -1003,7 +1045,6 @@ fn agent_loop_handle_approval(app: AppState&, msg_id: i64, allow: bool, always: 
         }
         app.agent_loops[li].waiting_approval = false;
         app.agent_loops[li].approval_msg_id = -1;
-        app.agent_loops[li].approval_call_idx = -1;
         let _ = agent_loop_advance(app, li, now_ms);
         return true;
     }

@@ -232,7 +232,7 @@ fn build_web_pane(ui:kgpui::Elements&, parent:i64, app:AppState&, th:Theme, tab:
     let i=web_index(app,tab.id);
     if i<0 { return; }
     let page=app.web_tabs[i];
-    let g=tab.group;
+    let g=app.focused_group;
     let zh=app.zh_locale;
     if page.design.active { build_web_design(ui,parent,app,th,page,g,width); return; }
     let editing=app.web_editing==tab.id && app.focused_group==g;

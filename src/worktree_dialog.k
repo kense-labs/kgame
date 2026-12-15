@@ -43,7 +43,7 @@ fn tree_field_visible(app:AppState&,id:i64) -> bool {
             !app.palette_open && (id!=ED_FLOW_PROMPT || app.flow.draft.kind==FLOW_AGENT);
     }
     if id==ED_CUSTOMIZE_RULES {
-        return app.top_view==TopView.Customize && app.customize_tab==2 && !app.create_modal_open && !app.palette_open;
+        return app.top_view==TopView.Customize && app.customize_tab==4 && !app.create_modal_open && !app.palette_open;
     }
     if !app.create_modal_open { return id!=ED_CREATE_NAME && id!=ED_CREATE_PROMPT; }
     if tree_choice_open(app) { return id==ED_SEARCH; }

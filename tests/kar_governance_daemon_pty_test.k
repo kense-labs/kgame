@@ -115,6 +115,31 @@ fn test_governance_and_adapters(app: kwrok::AppState&, store: const u8[:], repo:
     let n_all = kwrok::search_kar_transcripts(app, store, "quantum", 20, hits);
     assert_true(n_all >= 6, str("expected >= 6 cross-project hits for 'quantum', got ", n_all));
 
+    // Bounded summaries must not skip unseen turns or split Chinese text.
+    var long_text: u8[>..] = [];
+    for _ in 0..100 { long_text.append("测试"); }
+    for k in 6..31 {
+        let question = str("question-", k, " ", long_text);
+        let response = str("response-", k, " ", long_text);
+        let n = kwrok::kar_reserve_turn(store, cid1, question, "openai", "", repo, "gpt-4o", "");
+        assert_true(n == k && kwrok::kar_complete_turn(store, cid1, n, "openai", "", repo, "gpt-4o", "", question, response, ""), "long history");
+        app.messages.push(kwrok::ChatMsg { id: kwrok::alloc_id(app), session_id: sid, kar_turn: k,
+            kind: kwrok::MsgKind.UserPrompt, body: app.put_txt(question), .. });
+        app.messages.push(kwrok::ChatMsg { id: kwrok::alloc_id(app), session_id: sid, kar_turn: k,
+            kind: kwrok::MsgKind.AssistantText, body: app.put_txt(response), .. });
+    }
+    app.sessions[sidx].kar_turns = 30;
+    assert_true(kwrok::compact_session_context(app, sid, 2, comp_rep), "compact long multilingual conversation");
+    let through = app.sessions[sidx].compacted_through_turn;
+    assert_true(through > 3 && through < 28 && kgpui::valid_utf8(app.txt(app.sessions[sidx].compact_summary)), "valid summary with actual cutoff");
+    kwrok::build_chat_payload(app, 1, sid, "gpt-4o", repo, payload);
+    assert_true(contains(payload, str("question-", through + 1, " ")) && contains(payload, "response-28 ") &&
+        kgpui::valid_utf8(payload), "context after summary limit retained");
+    assert_true(kwrok::rollback_session_to_turn(app, sid, 2, 1101), "truncate compacted history");
+    kwrok::load_session_compaction(app, sidx);
+    assert_true(app.sessions[sidx].compacted_through_turn == 0 && app.sessions[sidx].compact_summary.len == 0,
+        "rollback cannot revive a summary of removed turns");
+
     // Extensible CLI & ACP Adapter Registry + protocol parsers + real custom ACP adapter execution!
     let acp_sh = str(repo, "/mock_acp_cli.sh");
     assert_true(write_file_atomic(acp_sh, "#!/bin/sh\necho '{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"acp-9\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"text\":\"ACP_OK_RESPONSE\"}}}}'\n"), "write mock acp adapter");

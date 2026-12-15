@@ -112,10 +112,52 @@ fn title_and_dividers() {
     }
 }
 
+fn drag_divider(app:kwrok::AppState&,tree:kgpui::Tree&,id:i64,dx:f32) {
+    var host=desktop::Host {..};
+    let x=kwrok::element_rect(tree,id).x+0.5;
+    let down=gfx::Event {kind:gfx::EVENT_MOUSE_BUTTON,down:true,button:gfx::MOUSE_LEFT,clicks:1,x:x,y:66,..};
+    let move=gfx::Event {kind:gfx::EVENT_MOUSE_MOTION,x:x+dx,y:66,..};
+    let up=gfx::Event {kind:gfx::EVENT_MOUSE_BUTTON,down:false,button:gfx::MOUSE_LEFT,x:x+dx,y:66,..};
+    check(kwrok::handle_shortcuts_and_events(app,host,tree,[down,move,up],false,700) &&
+        app.drag_target==kwrok::DragTarget.None,"divider drag events");
+}
+
+fn clipped_dividers_and_focus() {
+    var app=kwrok::AppState {..}; setup(app,true,1);
+    var tree=kgpui::Tree {..}; var els=kgpui::Elements {..}; var st=kgpui::State {..}; var sem=kgpui::Semantics {..};
+    app.sidebar_width=350;
+    app.apps_panel_width=540;
+    mount(app,tree,els,st,sem,900,400);
+    let left=kwrok::element_rect(tree,kwrok::SIDEBAR_ROOT).w;
+    let right=kwrok::element_rect(tree,kwrok::APPS_PANEL_NODE).w;
+    check(left<app.sidebar_width && right<app.apps_panel_width,"clamped widths");
+    drag_divider(app,tree,kwrok::ID_DIV_LEFT,-8);
+    check(abs(app.sidebar_width-left+8)<0.1,"left drag used preferred rather than visible width");
+    drag_divider(app,tree,kwrok::ID_DIV_RIGHT,12);
+    check(abs(app.apps_panel_width-right+12)<0.1,"right drag did not follow pointer");
+    app.sidebar_open=false;
+    mount(app,tree,els,st,sem,900,800);
+    drag_divider(app,tree,kwrok::ID_DIV_RIGHT,-450);
+    check(abs(app.apps_panel_width-539.0)<0.1,"hidden sidebar constrained Apps width");
+
+    app.sessions.push(kwrok::SessionInfo {id:42,worktree_id:21,title:app.put_txt("Second draft"),..});
+    app.split_layout=kwrok::SplitLayout.SplitHorizontal;
+    let _=kwrok::ensure_pane_tab(app,1,kwrok::PaneKind.Chat,"Second draft",kwrok::ProviderKind.OpenAI,42,-1);
+    kwrok::editor_set(kwrok::ED_COMPOSER,"in group 2");
+    kwrok::apps_open_tab(app,kwrok::AppsTab.Browser,820);
+    kwrok::editor_set(kwrok::ED_ADDRESS,"pending");
+    kwrok::sync_visible_group(app);
+    check(app.focused_group==0 && app.composer_session==41 && app.active_editor_id==kwrok::ED_ADDRESS &&
+        kwrok::str_eq(kwrok::ed_address.text,"pending") && kwrok::str_eq(app.txt(app.sessions[1].draft),"in group 2"),
+        "collapsed group stole browser input or lost chat draft");
+    kwrok::release_web(app);
+}
+
 fn main() {
     kwrok::live_font_scale=2; kwrok::live_dpr=2;
     kwrok::load_system_fonts(kwrok::live_book); kwrok::init_editors();
     title_and_dividers();
+    clipped_dividers_and_focus();
     sweep(false,5);
     sweep(true,3);
     write_stdout("PASS pure Grok Build resize input, focus, dividers, and chrome across 900..1040\n");

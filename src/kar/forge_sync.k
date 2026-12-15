@@ -59,7 +59,9 @@ fn load_forge_config(app: AppState&) {
 
 fn save_forge_config(app: AppState&) -> bool {
     var out: u8[>..] = [];
-    out.append("{\n  \"github_token\": "); json::format_string(out, app.txt(app.forge_cfg.github_token));
+    // A signed-in session belongs in Keychain, never in integrations.json.
+    let token = if app.github_account.signed_in { "" } else { app.txt(app.forge_cfg.github_token) };
+    out.append("{\n  \"github_token\": "); json::format_string(out, token);
     out.append(",\n  \"linear_key\": "); json::format_string(out, app.txt(app.forge_cfg.linear_key));
     out.append(",\n  \"github_repo\": "); json::format_string(out, app.txt(app.forge_cfg.github_repo));
     out.append("\n}\n");
@@ -67,25 +69,33 @@ fn save_forge_config(app: AppState&) -> bool {
     write_file_atomic(path, out) && chmod(path, 384)
 }
 
-// Extract "owner/repo" from SSH or HTTPS GitHub remote URLs.
+fn forge_github_slug(slug: const u8[:]) -> bool {
+    var slash = -1;
+    for i in slug.len {
+        let c = slug[i];
+        if c == '/' {
+            if slash >= 0 { return false; }
+            slash = i;
+        } else if !(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') &&
+                  !(c >= '0' && c <= '9') && c != '-' && c != '_' && c != '.' { return false; }
+    }
+    slash > 0 && slash + 1 < slug.len && kar_valid_id(slug[..slash]) &&
+        !str_eq(slug[slash+1..], ".") && !str_eq(slug[slash+1..], "..")
+}
+
+// Match the actual host before deriving the authenticated repository path.
 fn forge_parse_github_remote(raw_url: const u8[:], out_slug: u8[>..]&) -> bool {
     out_slug.clear();
     let u = trim_slice(raw_url);
-    var pos: i64 = -1;
-    let marker = "github.com";
-    if u.len > marker.len {
-        for i in 0..u.len - marker.len {
-            if str_eq(u[i..i + marker.len], marker) { pos = i + marker.len; break; }
-        }
+    var pos = -1;
+    for prefix in ["git@github.com:", "ssh://git@github.com/", "ssh://github.com/", "https://github.com/", "git://github.com/"] {
+        if str_starts_with(u, prefix) { pos = prefix.len; break; }
     }
-    if pos < 0 || pos >= u.len { return false; }
-    if u[pos] == ':' || u[pos] == '/' { pos++; }
+    if pos < 0 { return false; }
     var slug = u[pos..];
-    if slug.len >= 4 && str_eq(slug[slug.len - 4..], ".git") { slug = slug[..slug.len - 4]; }
     while slug.len > 0 && slug[slug.len - 1] == '/' { slug = slug[..slug.len - 1]; }
-    var slash: i64 = -1;
-    for i in slug.len { if slug[i] == '/' { slash = i; break; } }
-    if slash <= 0 || slash + 1 >= slug.len { return false; }
+    if slug.len >= 4 && str_eq(slug[slug.len - 4..], ".git") { slug = slug[..slug.len - 4]; }
+    if !forge_github_slug(slug) { return false; }
     out_slug.append(slug);
     true
 }
@@ -93,7 +103,11 @@ fn forge_parse_github_remote(raw_url: const u8[:], out_slug: u8[>..]&) -> bool {
 fn forge_detect_github_repo(app: AppState&, dir: const u8[:], out_slug: u8[>..]&) -> bool {
     out_slug.clear();
     let ov = trim_slice(app.txt(app.forge_cfg.github_repo));
-    if ov.len > 0 { out_slug.append(ov); return true; }
+    if ov.len > 0 {
+        if !forge_github_slug(ov) { return false; }
+        out_slug.append(ov);
+        return true;
+    }
     if !is_dir(dir) { return false; }
     var o: u8[>..] = [];
     var e: u8[>..] = [];
@@ -108,14 +122,13 @@ fn forge_https_request(url: const u8[:], method: const u8[:], auth_header: const
     var tmp: u8[>..] = [];
     if !temp_dir(tmp) || tmp.len == 0 { tmp.append("/tmp"); }
     let stamp = time_ns();
-    let cfg_path = str(tmp, "/kwork-forge-cfg-", getpid(), "-", stamp, ".curl");
     let body_path = str(tmp, "/kwork-forge-body-", getpid(), "-", stamp, ".json");
     defer {
-        let _ = delete_file(cfg_path);
         let _ = delete_file(body_path);
     }
 
     var cfg: u8[>..] = [];
+    defer github_wipe(cfg);
     cfg.append("url = "); json::format_string(cfg, url); cfg.push('\n');
     cfg.append("request = "); json::format_string(cfg, method); cfg.push('\n');
     cfg.append("header = \"User-Agent: Kwork-Kar/0.3.0\"\n");
@@ -134,11 +147,9 @@ fn forge_https_request(url: const u8[:], method: const u8[:], auth_header: const
         cfg.append("header = \"Content-Type: application/json\"\n");
         cfg.append("data-binary = "); json::format_string(cfg, str("@", body_path)); cfg.push('\n');
     }
-    if !write_file_atomic(cfg_path, cfg) || !chmod(cfg_path, 384) {
-        err_out.append("failed to write curl config");
-        return false;
-    }
-    let code = run_cmd_sync(["/usr/bin/curl", "-sS", "-q", "-f", "--max-time", "12", "-K", cfg_path], "", out, err_out, 14000);
+    // The auth header goes through stdin. Never materialize an authenticated
+    // curl configuration in the temp directory or use the user's curlrc.
+    let code = run_cmd_sync(["/usr/bin/curl", "-q", "-sS", "-f", "--max-time", "12", "-K", "-"], "", out, err_out, 14000, cfg);
     code == 0
 }
 
@@ -233,7 +244,7 @@ fn forge_parse_linear_items(app: AppState&, raw_json: const u8[:]) -> i64 {
 fn forge_fetch_github(app: AppState&, dir: const u8[:], fetch_prs: bool, out_err: u8[>..]&) -> i64 {
     out_err.clear();
     var gh_bin: u8[>..] = [];
-    if find_tool_in_path("gh", gh_bin) {
+    if !app.github_account.signed_in && find_tool_in_path("gh", gh_bin) {
         let gh: const u8[:] = gh_bin[..];
         var o: u8[>..] = [];
         var e: u8[>..] = [];
@@ -374,7 +385,7 @@ fn forge_fetch_pr_comments(app: AppState&, dir: const u8[:], pr_number: i64, out
         return -1;
     }
     var gh_bin: u8[>..] = [];
-    if find_tool_in_path("gh", gh_bin) {
+    if !app.github_account.signed_in && find_tool_in_path("gh", gh_bin) {
         let gh: const u8[:] = gh_bin[..];
         var o: u8[>..] = [];
         var e: u8[>..] = [];
@@ -405,7 +416,7 @@ fn forge_create_pr(app: AppState&, dir: const u8[:], title: const u8[:], body: c
     let eff_title = if title.len > 0 { title } else { head[..] };
 
     var gh_bin: u8[>..] = [];
-    if find_tool_in_path("gh", gh_bin) {
+    if !app.github_account.signed_in && find_tool_in_path("gh", gh_bin) {
         let gh: const u8[:] = gh_bin[..];
         let hd: const u8[:] = head[..];
         var o: u8[>..] = [];

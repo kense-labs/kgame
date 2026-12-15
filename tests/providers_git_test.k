@@ -235,7 +235,9 @@ fn test_review(repo:const u8[:],store:const u8[:]) {
     let _=delete_file(exe);
     let _=kwrok::ensure_pane_tab(app,0,kwrok::PaneKind.Diff,"Diff",kwrok::ProviderKind.OpenAI,test_sid,-1);
     kwrok::out_line("PASS resolve/reopen, cancel, recipient scope and selected local process received one cross-file prompt");
+    let before_preview=app.split_layout;
     assert_true(kwrok::handle_action(app,kwrok::review_action(0,kwrok::REVIEW_PREVIEW,1),15) && app.web_tabs.len==1 &&
+        app.split_layout==before_preview && app.apps_tab==kwrok::AppsTab.Browser &&
         kwrok::str_eq(app.txt(app.web_tabs[0].url),"临时 page.html"),"local HTML preview");
     kwrok::begin_review(app,0);
     let _=kwrok::poll_review(app);
@@ -411,6 +413,22 @@ fn main() {
 
     // Stage & commit via pure K
     kwrok::git_stage_toggle_file(app, repo, 0, 0);
+    var hidden_tree=kgpui::Tree {..};
+    var hidden_host=desktop::Host {..};
+    app.apps_panel_open=true;
+    app.apps_tab=kwrok::AppsTab.Changes;
+    app.active_editor_id=kwrok::ED_COMMIT;
+    kwrok::editor_set(kwrok::ED_COMMIT,"unfinished");
+    kwrok::ed_commit.composing=true;
+    assert_true(!kwrok::handle_action(app,kwrok::ACT_GIT_COMMIT,0),"commit button accepted marked text");
+    kwrok::ed_commit.composing=false;
+    let enter_hidden=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Return") as i32,down:true,..};
+    let _=kwrok::handle_shortcuts_and_events(app,hidden_host,hidden_tree,[enter_hidden],false,0);
+    assert_true(app.active_editor_id!=kwrok::ED_COMMIT && kwrok::str_eq(kwrok::ed_commit.text,"unfinished") &&
+        kwrok::run_cmd_sync(["/usr/bin/git","rev-list","--count","HEAD"],repo,out,err,3000)==0 &&
+        kwrok::str_eq(kwrok::trim_slice(out),"1"),"hidden commit field handled Return");
+    app.apps_panel_open=false;
+    kwrok::editor_set(kwrok::ED_COMMIT,"");
     assert_true(kwrok::git_commit_staged(app, repo, "update greeting", 0), "git_commit_staged failed");
     assert_true(app.diff_files.len == 0, "working tree must be clean after commit");
 

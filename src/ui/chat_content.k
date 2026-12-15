@@ -141,7 +141,7 @@ fn chat_show_line(ui:kgpui::Elements&,parent:i64,th:Theme,o:ChatOwner,index:i64,
             var run=kgpui::div(id).absolute().left(p.x+shift).top(p.row*leading+(leading-h)/2).w(width).h(h)
                 .text_left().text_color(color).text_size(chat_size(line.style,p.marks)).line_height(h)
                 .font_weight(if code { 400 } else { chat_weight(line.style,p.marks) });
-            if code { run=run.rounded(4).bg(th.code_bg); }
+            if code { run=run.rounded(3).bg(th.bg_elevated); }
             if (p.marks&CHAT_STRIKE)!=0 { run=run.line_through(); }
             let first_link=link && last_link!=p.link.start;
             if act>0 {
@@ -194,18 +194,18 @@ fn chat_prompt(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner
     let zh=app.zh_locale;
     let max_width=min(w,min(560.0,max(164.0,w-82)));
     let first=chat_layouts[o.group].count;
-    let rows,widest=chat_literal_lines(o.group,body,max(10.0,max_width-30),ChatStyle {flow:ChatFlow.Literal,..});
+    let rows,widest=chat_literal_lines(o.group,body,max(10.0,max_width-24),ChatStyle {flow:ChatFlow.Literal,..});
     let limit=8;
     let toggle=ChatCommand {owner:o,op:ChatOp.TogglePrompt,..};
     let more=rows>limit;
     let expanded=more && chat_folded(toggle);
     let attachments=attachment_count(app,o.session,o.message);
-    let width=min(max_width,max(if more { 126.0 } else { 42.0 },max(ceil(widest)+32,attachments*40.0+16)));
+    let width=min(max_width,max(if more { 126.0 } else { 42.0 },max(ceil(widest)+24,attachments*40.0+16)));
     let rollback=chat_can_rollback(app,o,si);
     let asking=rollback && chat_asking(o,ChatOp.AskRollback,app.motion.now_ms);
     let _=ui.container(parent,kgpui::div(uid()).relative().flex_col().items_end().min_w(0).w_full().flex_shrink_0()) { u,row =>
-        let _=u.container(row,kgpui::div(uid()).flex_col().w(width).min_w(0).px(14).py(10).rounded(20)
-            .bg(th.user_bubble).border_1().border_color(th.border_subtle).overflow_hidden()) { v,bubble =>
+        let _=u.container(row,kgpui::div(uid()).flex_col().w(width).min_w(0).px(12).py(8).rounded(20)
+            .bg(th.user_bubble).overflow_hidden()) { v,bubble =>
             sent_attachments(v,bubble,app,th,o.group,o.session,o.message);
             if body.len>0 {
                 var left=if expanded { rows } else { limit };
@@ -260,7 +260,8 @@ fn chat_answer(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner
             if body.len>0 {
                 chat_copy(v,bar,app,th,o);
                 if !o.live && !literal && o.message>=0 {
-                    let _=el_icon_btn(v,bar,ICON_FORK,th,ACT_FORK_CHAT,false,26,13,tr(zh,"从此处分支对话","Fork chat"));
+                    chat_icon(v,bar,app,th,ChatCommand {owner:o,op:ChatOp.ForkTurn,..},ICON_FORK,
+                        tr(zh,"从此处分支对话","Fork chat here"));
                     chat_icon(v,bar,app,th,ChatCommand {owner:o,op:ChatOp.SpeakMessage,span:Span {0,body.len},..},
                         if speaking { ICON_STOP } else { ICON_VOLUME },
                         if speaking { tr(zh,"停止朗读","Stop speaking") } else { tr(zh,"朗读回复","Read aloud") });

@@ -101,7 +101,7 @@ fn main() {
     for invalid in ["javascript:alert(1)","file:///etc/passwd","../secret.html","https://user:pw@example.test","localhost:99999","data:text/html,x"] {
         check(kwrok::web_target(root,invalid).len==0,str("bad address accepted ",invalid));
     }
-    let _=kwrok::ensure_pane_tab(app,0,kwrok::PaneKind.Chat,"Chat",kwrok::ProviderKind.OpenAI,9,-1);
+    let chat=kwrok::ensure_pane_tab(app,0,kwrok::PaneKind.Chat,"Chat",kwrok::ProviderKind.OpenAI,9,-1);
     var tree=kgpui::Tree { .. };
     check(kwrok::handle_action(app,kwrok::ACT_BROWSER,1),"open browser in Right Apps Panel");
     let tid=app.web_tabs[0].tab;
@@ -176,6 +176,7 @@ fn main() {
             let _=macos::call(win,"makeFirstResponder:",view);
             let _=kwrok::web_responder(app,menu,30);
             check(kwrok::web_has_focus(view,win) && app.web_edit_target,"native page focus");
+            check(app.active_tab_g0==chat && app.composer_session==9,"native web focus replaced center chat");
             let location=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("L") as i32,mods:gfx::MOD_GUI,down:true, ..};
             check(kwrok::handle_shortcuts_and_events(app,host,tree,[location],false,31) &&
                 app.active_editor_id==kwrok::ED_ADDRESS && kwrok::ed_address.selection.anchor==0,"focus location");
@@ -186,7 +187,8 @@ fn main() {
             kwrok::editor_set(kwrok::ED_ADDRESS,"unsent draft");
             let fresh=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("T") as i32,mods:gfx::MOD_GUI,down:true, ..};
             check(kwrok::handle_shortcuts_and_events(app,host,tree,[fresh],false,32) && app.web_tabs.len==2 &&
-                kwrok::ed_address.text.len==0 && app.terminals.len==0,"contextual new browser");
+                kwrok::ed_address.text.len==0 && app.terminals.len==0 && kwrok::current_web(app)==1 &&
+                app.active_tab_g0==chat,"contextual new browser without switching the chat");
             kwrok::editor_set(kwrok::ED_ADDRESS,"home.html");
             check(kwrok::handle_shortcuts_and_events(app,host,tree,[enter],false,33),"HTML");
         } else if pass==4 {
@@ -200,7 +202,10 @@ fn main() {
             kwrok::switch_active_worktree(app,8,17,false);
             check(kwrok::web_new(app,0,str(base,"/one"),18),"second worktree");
         } else if pass==6 {
-            wait_page(app,listener,app.active_tab_g0,"Local Project");
+            let current=kwrok::current_web(app);
+            check(current>=0 && app.web_tabs[current].owner==8 && app.active_tab_g0!=app.web_tabs[current].tab &&
+                app.composer_session==10,"right panel replaced the second worktree's chat");
+            wait_page(app,listener,app.web_tabs[current].tab,"Local Project");
             check(app.web_profiles.len==2 && app.web_profiles[0].store!=app.web_profiles[1].store && kwrok::web_flag(view,"isHidden"),"cross-project data");
             kwrok::switch_active_worktree(app,7,19,false);
             let _=kwrok::select_tab(app,tid,20);

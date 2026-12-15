@@ -28,11 +28,15 @@ chmod +x "${APP_DIR}/Contents/MacOS/Kwrok"
 if [ -f "${ICON_SRC}" ]; then
   cp "${ICON_SRC}" "${APP_DIR}/Contents/Resources/Kwork.icns"
 fi
-for f in LICENSE LICENSE-MIT NOTICE PRIVACY.md; do
+for f in LICENSE LICENSE-MIT NOTICE; do
   if [ -f "${ROOT_DIR}/${f}" ]; then
     cp "${ROOT_DIR}/${f}" "${APP_DIR}/Contents/Resources/${f}"
   fi
 done
+# The inherited privacy file describes the upstream office suite.
+cp "${ROOT_DIR}/PRIVACY.md" "${APP_DIR}/Contents/Resources/Kantor-PRIVACY.md"
+cp "${ROOT_DIR}/KWORK_DATA.md" "${APP_DIR}/Contents/Resources/PRIVACY.md"
+cp "${ROOT_DIR}/GITHUB_LOGIN.zh.md" "${APP_DIR}/Contents/Resources/GITHUB_LOGIN.zh.md"
 
 cat > "${APP_DIR}/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

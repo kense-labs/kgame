@@ -113,6 +113,7 @@ fn find_action(app: AppState&, act: i64, now: i64) -> bool {
     }
     if app.review_doc>=0 || ed_code.composing { return false; }
     if act == ACT_FIND || act == ACT_FIND_REPLACE {
+        if apps_code { app.apps_compact_list = false; }
         let left = min(ed_code.selection.anchor,ed_code.selection.cursor);
         let right = max(ed_code.selection.anchor,ed_code.selection.cursor);
         if right>left && right-left<=256 {

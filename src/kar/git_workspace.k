@@ -121,13 +121,14 @@ fn is_hidden_personal_file(name: const u8[:]) -> bool {
     str_contains_ci(name, ".docx") || str_starts_with(name, "\xe6\x9c\xb1")
 }
 
-fn run_cmd_sync(args: const u8[:][:], cwd_path: const u8[:], out_buf: u8[>..]&, err_buf: u8[>..]&, timeout_ms: i64 = 3000) -> i32 {
+fn run_cmd_sync(args: const u8[:][:], cwd_path: const u8[:], out_buf: u8[>..]&, err_buf: u8[>..]&,
+                timeout_ms: i64 = 3000, stdin_data: const u8[:] = "") -> i32 {
     out_buf.clear();
     err_buf.clear();
     var argv: u8[>..] = [];
     for a in args { argv_push(argv, a); }
     argv_finish(argv);
-    let pid = proc_spawn_ex(argv, cwd_path, "", true, "", true, true);
+    let pid = proc_spawn_ex(argv, cwd_path, "", true, stdin_data, true, true);
     if pid < 0 { return -1; }
     let deadline = clock_ns() + timeout_ms * 1000000;
     var out_eof = false;
@@ -584,13 +585,13 @@ fn load_kar_chats_for_worktree(app: AppState&, wt_id: i64, wt_path: const u8[:])
                     if wi_t >= 0 { title_buf.append(app.txt(app.worktrees[wi_t].branch)); title_buf.append(" chat"); }
                     else { title_buf.append(path_basename(wt_path)); }
                 }
-                let age_s: u8[>..] = if last_t > 0 { str(last_t, "t") } else { str("new") };
+                let activity=stat_mtime(str(cdir,"/",last_t),false);
                 app.sessions.push(SessionInfo {
                     id: sid, worktree_id: wt_id,
                     kar_chat_id: app.put_txt(name), kar_thread_id: app.put_txt(latest_thread), kar_turns: last_t,
                     provider: backend_to_provider(latest_backend),
                     model: app.put_txt(latest_model), title: app.put_txt(title_buf),
-                    age: app.put_txt(age_s),
+                    age: app.put_txt("new"), last_activity_s: max(0,activity),
                     status: AgentStatus.Ready, permission: PermissionMode.FullAccess, worked_secs: 0, unread: false,
                 });
                 restore_model_choice(app,app.sessions.len-1,cdir);
@@ -614,7 +615,7 @@ fn load_kar_chats_for_worktree(app: AppState&, wt_id: i64, wt_path: const u8[:])
             kar_chat_id: app.put_txt(new_cid), kar_thread_id: arena_empty(), kar_turns: 0,
             provider: backend_to_provider(b), model: app.put_txt(model_s),
             title: app.put_txt(str(path_basename(wt_path), " session")),
-            age: app.put_txt("new"), status: AgentStatus.Ready,
+            age: app.put_txt("new"), last_activity_s: time_ns()/1000000000, status: AgentStatus.Ready,
             permission: PermissionMode.FullAccess, worked_secs: 0, unread: false,
         });
         let _=save_chat_preferences(app,app.sessions.len-1);
@@ -870,7 +871,8 @@ fn hydrate_real_workspace(app: AppState&, now_ms: i64, spawn_live_pty: bool) {
 
 fn git_create_worktree_core(app: AppState&, proj_idx: i64, raw_name: const u8[:], title_hint: const u8[:],
                             backend_id: i64, source: CreateFromTab, now_ms: i64,
-                            out_sess_id: i64&, out_dir: u8[>..]&, out_branch: u8[>..]&) -> i64 {
+                            out_sess_id: i64&, out_dir: u8[>..]&, out_branch: u8[>..]&,
+                            fork_source: const u8[:] = "") -> i64 {
     out_sess_id = -1;
     out_dir.clear();
     out_branch.clear();
@@ -902,10 +904,12 @@ fn git_create_worktree_core(app: AppState&, proj_idx: i64, raw_name: const u8[:]
         run_cmd_sync(["/usr/bin/git","show-ref","--verify","--quiet",str("refs/heads/",branch)],proj_path,out,err,1500)==0;
     // Pin a verified commit for new branches. No implicit fetch or fallback.
     if !existing {
-        let ref=if source==CreateFromTab.GitHub { str("refs/pull/",tree_pr_id(name),"/head") }
+        let ref=if fork_source.len>0 { str("HEAD") }
+            else if source==CreateFromTab.GitHub { str("refs/pull/",tree_pr_id(name),"/head") }
             else if app.create_base.len>0 { str(app.create_base) } else { str("HEAD") };
+        let ref_dir=if fork_source.len>0 { fork_source } else { proj_path[..] };
         if (!str_eq(ref,"HEAD") && !str_starts_with(ref,"refs/heads/") && !str_starts_with(ref,"refs/remotes/") && !tree_commit_id(ref) && source!=CreateFromTab.GitHub) ||
-           run_cmd_sync(["/usr/bin/git","rev-parse","--verify","--end-of-options",str(ref,"^{commit}")],proj_path,out,err,1500)!=0 {
+           run_cmd_sync(["/usr/bin/git","rev-parse","--verify","--end-of-options",str(ref,"^{commit}")],ref_dir,out,err,1500)!=0 {
             show_toast(app,str(tr(app.zh_locale,"本地找不到提交  ","Cannot resolve local commit  "),ref),true,now_ms);
             return -1;
         }
@@ -935,6 +939,11 @@ fn git_create_worktree_core(app: AppState&, proj_idx: i64, raw_name: const u8[:]
         name: app.put_txt(branch), branch: app.put_txt(branch), path: app.put_txt(target_dir),
         is_primary: false, status: AgentStatus.Ready, changed_files: 0, collapsed: false,
     });
+    out_dir.append(target_dir);
+    out_branch.append(branch);
+    // Forking supplies the session after its checkpoint has been restored.
+    // Switching now would create a second, empty chat and focus it.
+    if fork_source.len > 0 { return wt_id; }
 
     let store = app.txt(app.kar_store_dir);
     let chosen_model = default_model_span(app,backend_id);
@@ -959,8 +968,6 @@ fn git_create_worktree_core(app: AppState&, proj_idx: i64, raw_name: const u8[:]
     switch_active_worktree(app, wt_id, now_ms, true);
     app.top_view = TopView.Workspace;
     out_sess_id = sess_id;
-    out_dir.append(target_dir);
-    out_branch.append(branch);
     wt_id
 }
 

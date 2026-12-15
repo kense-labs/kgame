@@ -39,6 +39,7 @@ fn main() {
     assert_true(write_file_atomic(str(root, "/.env"), "SECRET_PORT=9876\n"), "write ignored .env");
     let _ = make_dir(str(root, "/cache_dir"));
     assert_true(write_file_atomic(str(root, "/cache_dir/item.dat"), "cached-blob"), "write cache_dir/item.dat");
+    assert_true(kwrok::capture_worktree_tree_sha(str(root, "/cache_dir")).len == 0, "a subfolder must not snapshot its parent repository");
     run_git(root, ["/usr/bin/git", "add", ".gitignore", "app.txt"], go);
     run_git(root, ["/usr/bin/git", "commit", "-m", "initial commit"], go);
 
@@ -66,6 +67,14 @@ fn main() {
     // Turn 1: before=version=0, after=version=1 + created untracked note.txt
     let tb1 = kwrok::capture_worktree_tree_sha(root);
     assert_true(tb1.len == 40, "capture before tree 1");
+    let nested = str(root, "/private-chats");
+    let marker = str(nested, "/keep");
+    assert_true(make_dir(nested) && write_file_atomic(marker, "private") &&
+        kwrok::capture_worktree_tree_sha(root, nested).len == 0 &&
+        !kwrok::restore_worktree_tree_sha(root, tb1, nested) && file_exists(marker),
+        "a nested Kar store must never be captured in Git or removed by restoring a checkpoint");
+    assert_true(delete_file(marker) && delete_dir(nested) &&
+        kwrok::capture_worktree_tree_sha(root, store) == tb1, "external store keeps normal checkpoints enabled");
     let t1 = kwrok::kar_reserve_turn_with_tree(store, cid, "Edit to v1", "openai", "", root, "gpt-4o", "", tb1);
     assert_true(t1 == 1, "reserve turn 1 with tree");
     // Verify real git index and commit count were NOT polluted!
@@ -90,6 +99,12 @@ fn main() {
     assert_true(write_file_atomic(str(root, "/broken.txt"), "oops\n"), "write broken.txt");
     let ta2 = kwrok::capture_worktree_tree_sha(root);
     assert_true(ta2.len == 40, "capture after tree 2");
+    var blocked: u8[>..] = [];
+    assert_true(!kwrok::kar_rollback_dual_track(store, cid, root, 1, true, blocked) &&
+        blocked.len == 0 && file_exists(str(root, "/broken.txt")) && !file_exists(str(root, "/app.txt")),
+        "pending rollback must not touch worktree files");
+    assert_true(!kwrok::kar_clone_chat_history(store, cid, 2, root, "openai", "", "gpt-4o", blocked) &&
+        blocked.len == 0 && kwrok::count_kar_store_chats(store) == 1, "pending fork must not publish a new chat");
     assert_true(kwrok::kar_complete_turn_with_tree(store, cid, t2, "openai", "", root, "gpt-4o", "", "Break app", "Broke it", "", ta2), "complete turn 2 with tree");
     app.sessions[0].kar_turns = 2;
 
@@ -99,11 +114,47 @@ fn main() {
     var sha2: u8[>..] = [];
     assert_true(kwrok::kar_checkpoint_sha_at(chat_dir, 1, sha1) && sha1.len == 40, "turn 1 tree SHA");
     assert_true(kwrok::kar_checkpoint_sha_at(chat_dir, 2, sha2) && sha2.len == 40 && !kwrok::str_eq(sha1, sha2), "turn 2 tree SHA distinct");
+    let lock = kwrok::kar_lock_dir(chat_dir);
+    assert_true(lock >= 0 && !kwrok::kar_rollback_dual_track(store, cid, root, 1, true, blocked) &&
+        blocked.len == 0 && file_exists(str(root, "/broken.txt")), "locked rollback must not mutate files");
+    kwrok::kar_unlock_fd(lock);
+    assert_true(write_file(str(root, "/keep.txt"), "newer local edit") &&
+        !kwrok::kar_rollback_dual_track(store, cid, root, 1, true, blocked) &&
+        file_exists(str(root, "/keep.txt")) && kwrok::kar_last_turn(chat_dir) == 2, "protect edits after the latest checkpoint");
+    assert_true(delete_file(str(root, "/keep.txt")), "clean up newer edit");
+    for invalid in ["/rollback typo", "/rollback -1", "/rollback 1x", "/rollback 9223372036854775808"] {
+        assert_true(kwrok::try_handle_slash_tool(app, sid, invalid, root, 999) && kwrok::kar_last_turn(chat_dir) == 2 &&
+            file_exists(str(root, "/broken.txt")), "invalid rollback target must never mean turn zero");
+    }
+    assert_true(kwrok::kar_parse_turn(" 0 ") == 0 && kwrok::kar_parse_turn("12") == 12, "valid turn numbers");
 
     // Fork at Turn 1 into an isolated Git worktree BEFORE rolling back primary!
     var forked_sid: i64 = -1;
+    let turn_path = str(chat_dir, "/1");
+    var good_turn: u8[>..] = [];
+    assert_true(read_file(turn_path, good_turn) && write_file_atomic(turn_path, "{"), "damaged turn fixture");
+    assert_true(!kwrok::kar_fork_chat_to_worktree(app, sid, 1, 0, "", 999, forked_sid) &&
+        app.worktrees.len == 1 && app.sessions.len == 1 && kwrok::count_kar_store_chats(store) == 1,
+        "failed fork must not publish partial history or create a worktree");
+    var missing = str(good_turn);
+    for i in 0..missing.len-ta1.len+1 {
+        if kwrok::str_eq(missing[i..i+ta1.len], ta1) {
+            for j in ta1.len { missing[i+j] = '0'; }
+            break;
+        }
+    }
+    assert_true(missing != good_turn && write_file_atomic(turn_path, missing), "simulate a pruned checkpoint tree");
+    assert_true(!kwrok::kar_fork_chat_to_worktree(app, sid, 1, 0, "", 999, forked_sid) &&
+        app.worktrees.len == 1 && app.sessions.len == 1 && kwrok::count_kar_store_chats(store) == 1,
+        "missing Git object must abort before creating the worktree");
+    run_git(root, ["/usr/bin/git", "branch", "--format=%(refname:short)"], go);
+    assert_true(kwrok::trim_slice(go) == "main", "missing Git object must not leave a branch behind");
+    assert_true(write_file_atomic(turn_path, good_turn), "repair source fixture");
+    app.sessions[0].permission = kwrok::PermissionMode.AskBeforeEdits;
     assert_true(kwrok::kar_fork_chat_to_worktree(app, sid, 1, 0, "claude-sonnet-4-5", 1000, forked_sid), "kar_fork_chat_to_worktree");
     assert_true(forked_sid > 0 && forked_sid != sid, "forked session created");
+    assert_true(app.sessions.len == 2 && kwrok::count_kar_store_chats(store) == 2 &&
+        kwrok::active_session_id(app) == forked_sid, "exactly one new, focused conversation per fork");
     let fsi = kwrok::find_session_idx(app, forked_sid);
     assert_true(fsi >= 0 && app.sessions[fsi].kar_turns == 1 && app.sessions[fsi].worktree_id != wid, "forked session in new worktree with 1 turn");
     let fwi = kwrok::find_worktree_idx(app, app.sessions[fsi].worktree_id);
@@ -116,6 +167,36 @@ fn main() {
     assert_true(stat_kind(str(fork_dir, "/broken.txt"), false) == 0, "forked worktree does not have turn 2 broken.txt");
     var fork_meta: u8[>..] = [];
     assert_true(read_file(str(store, "/", app.txt(app.sessions[fsi].kar_chat_id), "/0"), fork_meta) && contains(fork_meta, "forked_from"), "forked_from recorded in turn 0");
+    var restored = kwrok::AppState { .. };
+    restored.kar_store_dir = restored.put_txt(store);
+    let reloaded = kwrok::load_kar_chats_for_worktree(restored, 500, fork_dir);
+    assert_true(reloaded > 0 && restored.sessions.len == 1 && restored.sessions[0].custom_title &&
+        restored.txt(restored.sessions[0].title) == app.txt(app.sessions[fsi].title) &&
+        restored.sessions[0].permission == kwrok::PermissionMode.AskBeforeEdits &&
+        restored.sessions[0].kar_turns == 1 && restored.messages.len == 2 &&
+        restored.txt(restored.messages[1].body) == "Done v1", "fork title, permissions and exact history survive reload");
+    // Confirm the message-menu rollback on a real checkpoint with both a
+    // tracked edit and an untracked file. The dialog promises to keep both.
+    restored.zh_locale = true;
+    restored.active_worktree_id = 500;
+    restored.worktrees.push(kwrok::WorktreeInfo { id: 500, path: restored.put_txt(fork_dir), .. });
+    let _ = kwrok::ensure_pane_tab(restored, 0, kwrok::PaneKind.Chat, "Fork", restored.sessions[0].provider, restored.sessions[0].id, -1);
+    let owner = kwrok::chat_owner(restored, 0, restored.messages[0], -1);
+    let ask = kwrok::chat_bind(kwrok::ChatCommand { owner: owner, op: kwrok::ChatOp.AskRollback, .. });
+    assert_true(kwrok::chat_content_action(restored, ask, 1001), "ask for UI chat rollback");
+    let confirm = kwrok::chat_bind(kwrok::ChatCommand { owner: owner, op: kwrok::ChatOp.ConfirmRollback, nonce: kwrok::chat_question.nonce, .. });
+    assert_true(kwrok::chat_content_action(restored, confirm, 1002) && restored.sessions[0].kar_turns == 0 &&
+        kwrok::kar_last_turn(str(store, "/", restored.txt(restored.sessions[0].kar_chat_id))) == 0 &&
+        kwrok::capture_worktree_tree_sha(fork_dir) == ta1 &&
+        contains(restored.txt(restored.messages[restored.messages.len-1].body), "工作区文件未改动"),
+        "UI rollback must truncate only the chat and keep workspace files intact");
+    let stage = str(store, "/.stage-zero");
+    var zero_id: u8[>..] = [];
+    var zero_tree: u8[>..] = [];
+    assert_true(make_dir(stage) && kwrok::kar_stage_clone(store, cid, 0, root, "openai", "", "gpt-4o", stage, zero_id, zero_tree) &&
+        zero_tree == tb1 && kwrok::kar_last_turn(str(stage, "/", zero_id)) == 0,
+        "fork at turn zero uses turn one's pre-edit snapshot without copying turn one");
+    kwrok::kar_discard_clone_stage(stage, zero_id);
 
     // Dual-track rollback of primary session from Turn 2 -> Turn 1!
     var restored_sha: u8[>..] = [];
@@ -165,6 +246,18 @@ fn main() {
     assert_true(!kwrok::worktree_merge_into_primary(app, wt1, kwrok::WT_MERGE_SQUASH, false, 2100, rep), "dirty primary must reject merge");
     assert_true(contains(rep, "uncommitted"), str("expected dirty warning, got: ", rep));
     run_git(root, ["/usr/bin/git", "checkout", "--", "app.txt"], go);
+
+    // The generated symlink is an untracked file (the ignore rule covers only directories).
+    assert_true(delete_file(str(wt1_dir, "/cache_dir")), "remove fixture symlink before clean merge");
+    assert_true(write_file_atomic(str(wt1_dir, "/local.txt"), "untracked work"), "untracked source edit");
+    assert_true(!kwrok::worktree_merge_into_primary(app, wt1, kwrok::WT_MERGE_SQUASH, true, 2130, rep) &&
+                contains(rep,"source worktree") && stat_kind(str(wt1_dir, "/local.txt"),false)==1 &&
+                stat_kind(str(root,"/feat1.txt"),false)==0, "cleanup must preserve untracked source work before merge");
+    run_git(wt1_dir, ["/usr/bin/git", "add", "local.txt"], go);
+    assert_true(!kwrok::worktree_merge_into_primary(app, wt1, kwrok::WT_MERGE_SQUASH, true, 2140, rep) &&
+                stat_kind(str(wt1_dir, "/local.txt"),false)==1, "cleanup must preserve staged source work");
+    run_git(wt1_dir, ["/usr/bin/git", "reset", "HEAD", "--", "local.txt"], go);
+    assert_true(delete_file(str(wt1_dir,"/local.txt")), "remove staged fixture");
 
     // Squash merge + cleanup (must also execute teardown_commands and remove worktree!)
     assert_true(kwrok::worktree_merge_into_primary(app, wt1, kwrok::WT_MERGE_SQUASH, true, 2200, rep), str("squash merge failed: ", rep));

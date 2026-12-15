@@ -347,7 +347,7 @@ fn load_session_compaction(app: AppState&, sidx: i64) {
     if err.len > 0 { return; }
     let tt, ok = json::as_i64(json::member(root, "through_turn"));
     let sum = kar_json_field(root, "summary");
-    if ok && tt > 0 && sum.len > 0 {
+    if ok && tt > 0 && tt <= app.sessions[sidx].kar_turns && sum.len > 0 && kgpui::valid_utf8(sum) {
         app.sessions[sidx].compacted_through_turn = tt;
         app.sessions[sidx].compact_summary = app.put_txt(sum);
     }
@@ -371,11 +371,12 @@ fn compact_session_context(app: AppState&, session_id: i64, keep_recent: i64, ou
     var summary: u8[>..] = [];
     let prev = app.txt(app.sessions[si].compact_summary);
     if prev.len > 0 {
-        summary.append(prev[..min(prev.len, 2400)]);
+        summary.append(prev[..utf8_limit(prev, 2400)]);
         summary.push('\n');
     }
     var compacted_turns: i64 = 0;
     var saved_bytes: i64 = 0;
+    var through = app.sessions[si].compacted_through_turn;
     for t in (app.sessions[si].compacted_through_turn + 1)..(cutoff + 1) {
         var u_snip: u8[>..] = [];
         var a_snip: u8[>..] = [];
@@ -384,14 +385,15 @@ fn compact_session_context(app: AppState&, session_id: i64, keep_recent: i64, ou
             let b = trim_slice(app.txt(m.body));
             saved_bytes += b.len;
             if m.kind == MsgKind.UserPrompt && u_snip.len == 0 {
-                u_snip.append(b[..min(b.len, 160)]);
+                u_snip.append(b[..utf8_limit(b, 160)]);
             } else if m.kind == MsgKind.AssistantText && a_snip.len == 0 {
-                a_snip.append(b[..min(b.len, 240)]);
+                a_snip.append(b[..utf8_limit(b, 240)]);
             }
         }
         if u_snip.len > 0 || a_snip.len > 0 {
             summary.append(str("- Turn ", t, ": User: ", u_snip, " => Assistant: ", a_snip, "\n"));
             compacted_turns++;
+            through = t;
             if summary.len > 6000 { break; }
         }
     }
@@ -399,10 +401,18 @@ fn compact_session_context(app: AppState&, session_id: i64, keep_recent: i64, ou
         out_report.append("No eligible completed turns found to compact.");
         return false;
     }
-    app.sessions[si].compacted_through_turn = cutoff;
+    // Only hide turns actually covered by the bounded summary.
+    let old_through = app.sessions[si].compacted_through_turn;
+    let old_summary = app.sessions[si].compact_summary;
+    app.sessions[si].compacted_through_turn = through;
     app.sessions[si].compact_summary = app.put_txt(summary);
-    let _ = save_session_compaction(app, si);
-    out_report.append(str("Compacted turns 1..", cutoff, " (", compacted_turns, " turns, ~",
+    if !save_session_compaction(app, si) {
+        app.sessions[si].compacted_through_turn = old_through;
+        app.sessions[si].compact_summary = old_summary;
+        out_report.append("Could not save the conversation summary. The original context was kept.");
+        return false;
+    }
+    out_report.append(str("Compacted turns 1..", through, " (", compacted_turns, " turns, ~",
                           estimate_tokens(saved_bytes), " tokens condensed to ~", estimate_tokens(summary.len), " tokens). Raw ~/.kar-k logs preserved."));
     true
 }
@@ -439,7 +449,7 @@ fn search_kar_transcripts(app: AppState&, store_base: const u8[:], query: const 
         if i == entries.len || entries[i] == '\n' {
             let cid = trim_slice(entries[start..i]);
             start = i + 1;
-            if cid.len == 0 { continue; }
+            if !str_starts_with(cid, "chat-") || !kar_valid_id(cid) { continue; }
             let cdir = str(store_base, "/", cid);
             if !is_dir(cdir) || stat_kind(str(cdir, "/0"), false) != 1 { continue; }
             let last = kar_last_turn(cdir);
@@ -455,9 +465,9 @@ fn search_kar_transcripts(app: AppState&, store_base: const u8[:], query: const 
                     else if transcript_matches_all_terms(tl, q) { matched_role = 2; }
                     else if transcript_matches_all_terms(str(p, "\n", a), q) { matched_role = 0; }
                     if matched_role >= 0 {
-                        let snip = if matched_role == 0 { trim_slice(p[..min(p.len, 180)]) }
-                            else if matched_role == 1 { trim_slice(a[..min(a.len, 180)]) }
-                            else { trim_slice(tl[..min(tl.len, 180)]) };
+                        let snip = if matched_role == 0 { trim_slice(p[..utf8_limit(p, 180)]) }
+                            else if matched_role == 1 { trim_slice(a[..utf8_limit(a, 180)]) }
+                            else { trim_slice(tl[..utf8_limit(tl, 180)]) };
                         out_hits.push(TranscriptHit {
                             chat_id: app.put_txt(cid),
                             turn: t,

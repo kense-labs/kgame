@@ -1,9 +1,10 @@
 namespace kwrok;
 import kgpui;
 import std;
+import os;
 import math;
 
-// Pure Grok Build (Molten / Glass) Left Sidebar (`260px` default, `210..400px`):
+// Pure Grok Build (Molten / Glass) Left Sidebar (`248px` default, `210..400px`):
 // Pixel-matched to local Grok Build (`grok-local.png`):
 //   - 44px Header: Traffic lights inset | [Hide Sidebar] [Search] | spacer | [Back] [Forward]
 //   - Primary Nav: New Chat (agent) / Automations (robot) / Customize (extensions)
@@ -43,7 +44,7 @@ fn sidebar_project(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
         model_owner(app) < 0 && !app.palette_open && !app.create_modal_open && !app.floating_terminal_open;
     let _ = ui.container(parent, sidebar_row(id, th, selected).on_click(action), str("Project: ", name)) { u, row =>
         sidebar_icon(u, row, ICON_FOLDER, if selected { th.ink_primary } else { th.ink_muted }, 14);
-        let _ = el_label_grow(u, row, name, 13, if selected { th.ink_primary } else { th.ink_secondary }, 400);
+        let _ = el_label_grow(u, row, name, 14, if selected { th.ink_primary } else { th.ink_secondary }, 418);
         if !merged {
             let _ = el_icon(u, row, if proj.collapsed { ICON_CHEVRON_RIGHT } else { ICON_CHEVRON_DOWN }, 12, th.ink_muted);
         } else if app.worktrees[single].branch.len > 0 {
@@ -59,13 +60,64 @@ fn sidebar_project(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
         let _ = ui.container(parent, sidebar_row(SIDEBAR_WORKTREE_NODE + wt.id, th, active).pl(24)
             .on_click(ACT_SELECT_WT_BASE + wt.id), str("Worktree: ", app.txt(wt.name))) { u, row =>
             sidebar_icon(u, row, ICON_BRANCH, if active { th.ink_primary } else { th.ink_muted }, 13);
-            let _ = el_label_grow(u, row, title, 13, if active { th.ink_primary } else { th.ink_secondary }, 400);
+            let _ = el_label_grow(u, row, title, 14, if active { th.ink_primary } else { th.ink_secondary }, 418);
             if active { let _ = el_icon(u, row, ICON_CHECK, 12, th.ink_muted); }
         };
     }
 }
 
-fn sidebar_chat(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, s: SessionInfo, current: i64, empty: bool) {
+// Use the last turn's modification time, never the directory timestamp:
+// renaming, pinning and read receipts must not reorder the conversation.
+struct SidebarEntry { index:i64, bucket:i64, activity:i64 }
+fn sidebar_entries(app:AppState&,current:i64,rows:SidebarEntry[>..<]&) {
+    rows.clear();
+    for i in app.sessions.len {
+        let s=app.sessions[i];
+        if s.archived!=(app.sidebar_chat_filter==3) || find_worktree_idx(app,s.worktree_id)<0 { continue; }
+        if app.sidebar_chat_filter==1 && s.worktree_id!=app.active_worktree_id { continue; }
+        if app.sidebar_chat_filter==2 && !s.unread && s.status!=AgentStatus.Working && s.status!=AgentStatus.NeedsYou { continue; }
+        let draft=if s.id==app.composer_session { ed_composer.text.len>0 } else { s.draft.len>0 };
+        if s.id==current && s.kar_turns==0 && !s.custom_title && !s.pinned && !s.archived && !s.unread &&
+           s.status!=AgentStatus.Working && !draft && attachment_count(app,s.id)==0 && is_home_empty(app,s.id) { continue; }
+        let bucket=if s.pinned { 0 } else if s.worktree_id==app.active_worktree_id { 1 } else { 2 };
+        rows.push(SidebarEntry {i,bucket,s.last_activity_s});
+    }
+    sort(rows) { a,b =>
+        if a.bucket!=b.bucket { a.bucket<b.bucket }
+        else if a.activity!=b.activity { a.activity>b.activity }
+        else { a.index>b.index }
+    };
+}
+fn sidebar_age(activity:i64,now:i64,zh:bool) -> u8[>..] {
+    let elapsed=max(0,now-activity);
+    if elapsed<60 { return str(tr(zh,"刚刚","now")); }
+    if elapsed<3600 { return str(elapsed/60,"m"); }
+    if elapsed<86400 { return str(elapsed/3600,"h"); }
+    if elapsed<604800 { return str(elapsed/86400,"d"); }
+    if elapsed<2592000 { return str(elapsed/604800,"w"); }
+    if elapsed<31536000 { return str(elapsed/2592000,"mo"); }
+    str(elapsed/31536000,"y")
+}
+// Normalize civil dates in the system time zone, including 23/25-hour days.
+extern fn sidebar_mktime(fields:i32&) -> i64 = "mktime";
+fn sidebar_midnight(now:i64,days_ago:i32) -> i64 {
+    var t=now;
+    var tm:i32[32]=[0;32];
+    if flow_localtime(t,tm[0])==0 { return now-now%86400-days_ago*86400; }
+    tm[0]=0; tm[1]=0; tm[2]=0; tm[3]-=days_ago; tm[8]= -1;
+    sidebar_mktime(tm[0])
+}
+fn sidebar_section(entry:SidebarEntry,today:i64,yesterday:i64,week:i64,zh:bool) -> const u8[:] {
+    if entry.bucket==0 { return tr(zh,"置顶","Pinned"); }
+    if entry.bucket==2 { return tr(zh,"其他工作区","Other workspaces"); }
+    if entry.activity<=0 { return tr(zh,"聊天","Chats"); }
+    if entry.activity>=today { return tr(zh,"今天","Today"); }
+    if entry.activity>=yesterday { return tr(zh,"昨天","Yesterday"); }
+    if entry.activity>=week { return tr(zh,"过去 7 天","Previous 7 days"); }
+    tr(zh,"更早","Earlier")
+}
+
+fn sidebar_chat(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, s: SessionInfo, current: i64, empty: bool, now:i64) {
     let wi = find_worktree_idx(app, s.worktree_id);
     if wi < 0 { return; }
     let wt = app.worktrees[wi];
@@ -82,19 +134,22 @@ fn sidebar_chat(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, s:
             if s.status == AgentStatus.Working { let _ = el_spinner(a, slot, 13, th.working); }
             else if s.unread || s.status == AgentStatus.NeedsYou || s.status == AgentStatus.Error {
                 let _ = el_status_dot(a, slot, if s.unread { AgentStatus.Ready } else { s.status }, th);
+            } else if s.pinned || draft {
+                let _ = el_icon(a, slot, if s.pinned { ICON_PIN } else { ICON_EDIT }, 14, if active { th.ink_primary } else { th.ink_muted });
             } else {
-                let _ = el_icon(a, slot, if s.pinned { ICON_PIN } else if draft { ICON_EDIT } else { ICON_MSG_SQUARE },
-                    14, if active { th.ink_primary } else { th.ink_muted });
+                let _ = a.child(slot, kgpui::div(uid()).w(6).h(6).rounded_full().bg(th.border_strong));
             }
         };
-        let _ = el_label_grow(u, row, title, 13, if active { th.ink_primary } else { th.ink_secondary }, if s.unread { 500 } else { 400 });
-        if menu || app.sidebar_hover_session == s.id || current == s.id {
+        let _ = el_label_grow(u, row, title, 14, if active { th.ink_primary } else { th.ink_secondary }, if s.unread { 500 } else { 418 });
+        if menu || app.sidebar_hover_session == s.id || (current == s.id && empty) {
             let _ = el_icon_btn(u, row, ICON_MORE_H, th, ACT_CHAT_OPTIONS + s.id, menu, 22, 13,
                 str("Chat options: ", name), CHAT_OPTIONS_NODE + s.id);
         } else if draft && s.id != current {
             let _ = el_nowrap(u, row, tr(app.zh_locale, "草稿", "Draft"), 12, th.ink_muted, 400);
-        } else if s.age.len > 0 {
-            let _ = el_nowrap(u, row, app.txt(s.age), 12, th.ink_faint, 400);
+        } else if s.last_activity_s>0 {
+            let _ = el_nowrap(u,row,sidebar_age(s.last_activity_s,now,app.zh_locale),13,th.ink_muted,418);
+        } else if s.age.len>0 && app.txt(s.age)!="new" && app.txt(s.age)!="now" {
+            let _ = el_nowrap(u,row,app.txt(s.age),13,th.ink_muted,418);
         }
         let _ = u.aria_description(row, str(app.txt(wt.name), " · ", app.txt(s.model)));
     };
@@ -126,7 +181,7 @@ fn sidebar_footer(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme) 
                     let _ = el_icon(a, avatar, ICON_GITHUB, 13, th.ink_primary);
                 };
             }
-            let _ = el_label_grow(v, row, footer_label, 13, if acc_open || gh_on { th.ink_primary } else { th.ink_secondary }, if gh_on { 500 } else { 400 });
+            let _ = el_label_grow(v, row, footer_label, 14, if acc_open || gh_on { th.ink_primary } else { th.ink_secondary }, if gh_on { 500 } else { 418 });
         };
         // Right: ONLY Customize Sidebar (`funnel-simple`) — ZERO Orca Tasks or Crosshair buttons!
         let _ = u.container(ft, kgpui::div(SIDEBAR_TOOLS + 4).w(28).h(28).flex_row().items_center().justify_center().flex_shrink_0()
@@ -147,7 +202,7 @@ fn build_left_sidebar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: The
 
     let _ = ui.container(parent, outer) { u, sb =>
         // 44px Header: Traffic lights inset | [Hide Sidebar] [Search] | spacer | [Back] [Forward]
-        let pl_inset: f32 = if eff.traffic_in_sidebar { 80.0 } else { 10.0 };
+        let pl_inset: f32 = if eff.traffic_in_sidebar { min(88.0, sw - 136.0) } else { 10.0 };
         let _ = u.container(sb, kgpui::div(if eff.traffic_in_sidebar { ID_TITLE_DRAG } else { uid() })
             .flex_row().items_center().justify_between().w_full().h(HEADER_H).pl(pl_inset).pr(12).flex_shrink_0()) { u2, hdr =>
             let _ = u2.container(hdr, kgpui::div(uid()).flex_row().items_center().gap(4).min_w(0)) { u3, left =>
@@ -175,7 +230,7 @@ fn build_left_sidebar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: The
         let current = chat_session_for_group(app, app.focused_group);
         var empty = app.top_view == TopView.Workspace && current >= 0;
         if empty { for msg in app.messages { if msg.session_id == current { empty = false; break; } } }
-        let _ = u.container(sb, kgpui::div(uid()).flex_col().w_full().px(8).pt(8).pb(8).gap(1).flex_shrink_0()) { v, nav =>
+        let _ = u.container(sb, kgpui::div(uid()).flex_col().w_full().px(8).pt(8).pb(11).gap(1).flex_shrink_0()) { v, nav =>
             let titles = [tr(app.zh_locale, "新建聊天", "New Chat"), tr(app.zh_locale, "自动化", "Automations"), tr(app.zh_locale, "自定义", "Customize")];
             let labels = ["New chat", "Automations", "Customize"];
             let actions = [ACT_NEW_KAR_SESSION, ACT_NAV_AUTOMATIONS, ACT_NAV_CUSTOMIZE];
@@ -184,8 +239,8 @@ fn build_left_sidebar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: The
                 let on = if i == 0 { empty || (app.top_view == TopView.Workspace && current < 0) } else if i == 1 { app.top_view == TopView.Automations } else { app.top_view == TopView.Customize };
                 let ic_col = if on { th.ink_primary } else { th.ink_muted };
                 let _ = v.container(nav, sidebar_row(SIDEBAR_TOOLS + 5 + i, th, on).on_click(actions[i]), labels[i]) { a, row =>
-                    sidebar_icon(a, row, icons[i], ic_col, 14);
-                    let _ = el_label_grow(a, row, titles[i], 13, if on { th.ink_primary } else { th.ink_secondary }, 400);
+                    sidebar_icon(a, row, icons[i], ic_col, 16);
+                    let _ = el_label_grow(a, row, titles[i], 14, if on { th.ink_primary } else { th.ink_secondary }, 418);
                 };
             }
         };
@@ -194,21 +249,27 @@ fn build_left_sidebar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: The
         let _ = u.container(sb, kgpui::div(9001).track_scroll(app.sidebar_scroll)
             .flex_col().flex_1().min_h(0).w_full().px(8).pb(12).overflow_hidden()) { v, sc =>
             if app.sidebar_show_projects {
-                let _ = v.container(sc, kgpui::div(uid()).flex_row().items_center().w_full().h(30).pl(11).pr(4).flex_shrink_0()) { a, head =>
-                    let _ = el_label_grow(a, head, tr(app.zh_locale, "项目", "Projects"), 13, th.ink_muted, 400);
+                let _ = v.container(sc, kgpui::div(uid()).flex_row().items_center().w_full().h(32).pl(10).pr(4).flex_shrink_0()) { a, head =>
+                    let _ = el_label_grow(a, head, tr(app.zh_locale, "项目", "Projects"), 13, th.ink_muted, 418);
                 };
                 let _ = v.container(sc, kgpui::div(uid()).flex_col().gap(1).w_full().flex_shrink_0()) { a, projects =>
                     let _ = a.container(projects, sidebar_row(SIDEBAR_TOOLS + 8, th).on_click(ACT_OPEN_CREATE_MODAL), "New project") { b, row =>
-                        sidebar_icon(b, row, ICON_PLUS, th.ink_muted, 14);
-                        let _ = el_label_grow(b, row, tr(app.zh_locale, "新建项目", "New Project"), 13, th.ink_muted, 400);
+                        sidebar_icon(b, row, ICON_PLUS, th.ink_muted, 16);
+                        let _ = el_label_grow(b, row, tr(app.zh_locale, "新建项目", "New Project"), 14, th.ink_muted, 418);
                     };
                     for proj in app.projects { sidebar_project(a, projects, app, th, proj); }
                 };
             }
 
-            // Chats Section Header (`聊天` left, ONLY `[folder-plus]` Open Workspace on right — exact match to grok-local.png!)
-            let _ = v.container(sc, kgpui::div(uid()).flex_row().items_center().w_full().h(30).mt(if app.sidebar_show_projects { 12 } else { 0 }).pl(11).pr(4).gap(4).flex_shrink_0()) { a, head =>
-                let _ = el_label_grow(a, head, tr(app.zh_locale, "聊天", "Chats"), 13, th.ink_muted, 400);
+            var rows:SidebarEntry[>..<]=[];
+            sidebar_entries(app,current,rows);
+            let now=time_ns()/1000000000;
+            let today=sidebar_midnight(now,0);
+            let yesterday=sidebar_midnight(now,1);
+            let week=sidebar_midnight(now,6);
+            let heading=if rows.len>0 { sidebar_section(rows[0],today,yesterday,week,app.zh_locale) } else { tr(app.zh_locale,"聊天","Chats") };
+            let _ = v.container(sc, kgpui::div(uid()).flex_row().items_center().w_full().h(32).mt(if app.sidebar_show_projects { 12 } else { 0 }).pl(10).pr(4).gap(4).flex_shrink_0()) { a, head =>
+                let _ = el_label_grow(a, head, heading, 13, th.ink_muted, 418);
                 if app.sidebar_chat_filter != 0 {
                     let flbl = if app.sidebar_chat_filter == 1 { tr(app.zh_locale, "当前", "Local") }
                         else if app.sidebar_chat_filter == 3 { tr(app.zh_locale, "已归档", "Archived") }
@@ -223,23 +284,16 @@ fn build_left_sidebar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: The
                 let _ = el_icon_btn(a, head, ICON_FOLDER_PLUS, th, ACT_OPEN_FOLDER, false, 24, 14, "Open Workspace", SIDEBAR_TOOLS + 15);
             };
             let _ = v.container(sc, kgpui::div(uid()).flex_col().gap(1).w_full().min_w(0).flex_shrink_0()) { a, chats =>
-                var shown = 0;
-                for pass in 0..3 {
-                    for i in app.sessions.len {
-                        let s = app.sessions[app.sessions.len - 1 - i];
-                        if s.archived != (app.sidebar_chat_filter == 3) { continue; }
-                        let bucket = if s.pinned { 0 } else if s.worktree_id == app.active_worktree_id { 1 } else { 2 };
-                        if bucket != pass { continue; }
-                        if app.sidebar_chat_filter == 1 && s.worktree_id != app.active_worktree_id { continue; }
-                        if app.sidebar_chat_filter == 2 && !s.unread && s.status != AgentStatus.Working && s.status != AgentStatus.NeedsYou { continue; }
-                        // Keep blank 0-turn unsaved sessions out of the Chats list like grok-local.png
-                        let has_draft = if s.id == app.composer_session { ed_composer.text.len > 0 } else { s.draft.len > 0 };
-                        if s.kar_turns == 0 && !s.custom_title && !has_draft && !s.pinned && !s.archived && !s.unread && s.status != AgentStatus.Working && s.id == current { continue; }
-                        sidebar_chat(a, chats, app, th, s, current, empty);
-                        shown++;
+                for i in rows.len {
+                    let title=sidebar_section(rows[i],today,yesterday,week,app.zh_locale);
+                    if i>0 && title!=sidebar_section(rows[i-1],today,yesterday,week,app.zh_locale) {
+                        let _=a.container(chats,kgpui::div(uid()).flex_row().items_center().w_full().pl(10).h(32).mt(10).flex_shrink_0()) { b,section =>
+                            let _=el_label_grow(b,section,title,13,th.ink_muted,418);
+                        };
                     }
+                    sidebar_chat(a,chats,app,th,app.sessions[rows[i].index],current,empty,now);
                 }
-                if shown == 0 && app.sidebar_chat_filter != 0 {
+                if rows.len == 0 && app.sidebar_chat_filter != 0 {
                     let _ = a.container(chats, kgpui::div(uid()).flex_row().items_center().w_full().h(30).pl(11).pr(8)) { b, row =>
                         let _ = el_nowrap(b, row,
                             if app.sidebar_chat_filter == 3 { tr(app.zh_locale, "暂无已归档对话", "No archived chats") }

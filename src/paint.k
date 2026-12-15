@@ -367,35 +367,49 @@ fn paint_custom_node(app: AppState&, book: FontBook&, th: Theme, scene: kgpui::S
     }
 
     if slot.kind == PAINT_TEXT_SHIMMER {
-        if !app.reduced_motion && app.window_focused {
-            let label = paint_strings[slot.text_start..slot.text_start + slot.text_len];
-            if label.len == 0 { return true; }
-            let fsz = max(11.0, slot.val);
-            let ph_ms: f32 = app.motion.now_ms % 1050;
-            let ph = ph_ms / 1050.0;
-            let band_w = max(28.0, box.w * 0.42);
-            let sx = box.x - band_w + (box.w + band_w * 1.4) * ph;
-            let band = kgpui::intersection(mask, kgpui::Rect { sx, box.y, band_w, box.h });
-            if band.w > 1.0 && band.h > 1.0 {
-                scene.label(band, box, slot.color2.ink, label, fsz, false, false, false, 500);
-                scene.commands[scene.commands.len - 1].opacity = 0.95;
-            }
+        // Reuse the shaped line and its exact baseline. Disjoint clips keep the
+        // glyph edges antialiased once, even during the brightest part of the sweep.
+        if app.reduced_motion || !app.window_focused || scene.commands.len==0 || box.w<=0 { return true; }
+        let idx=scene.commands.len-1;
+        let glyph=scene.commands[idx];
+        match glyph.paint {
+            Text t => {
+                if t.length!=slot.text_len || t.size!=slot.val ||
+                    !str_eq(scene.bytes[t.start..t.start+t.length],paint_strings[slot.text_start..slot.text_start+slot.text_len]) { return true; }
+            },
+            _ => { return true; },
+        }
+        let phase:f32=app.motion.now_ms%1000;
+        let radius=max(14.0,box.w*0.32);
+        let center=box.x-radius+(box.w+radius*2.0)*phase/1000.0;
+        let clip=glyph.clip;
+        let end=clip.x+clip.w;
+        var x=clip.x;
+        for i in 0..18 {
+            let right=if i==17 { end } else { clamp(round(center-radius+2.0*radius*i/16.0),x,end) };
+            if right<=x { continue; }
+            let t=clamp(1.0-abs((x+right)*0.5-center)/radius,0.0,1.0);
+            var part=glyph;
+            part.clip=kgpui::Rect {x,clip.y,right-x,clip.h};
+            let col=lerp_rgba(slot.color,slot.color2,t*t*(3.0-2.0*t));
+            part.ink=col.ink;
+            if x==clip.x { scene.commands[idx]=part; } else { scene.commands.push(part); }
+            x=right;
         }
         return true;
     }
 
     if slot.kind == PAINT_SHIMMER_BAR {
-        // Codex luminous sweeping bar along top edge of active streaming Composer
-        let ph_ms: f32 = app.motion.now_ms % 1350;
-        let ph: f32 = if app.reduced_motion { 0.35 } else { ph_ms / 1350.0 };
-        let seg_w = box.w * 0.36;
-        let sx = box.x - seg_w + (box.w + seg_w) * ph;
-        scene.draw(mask, box, slot.color.ink, kgpui::Paint.Fill { 1.0 });
-        scene.commands[scene.commands.len - 1].opacity = 0.14;
-        scene.draw(mask, kgpui::Rect { sx, box.y, seg_w, box.h }, slot.color.ink, kgpui::Paint.Fill { 1.0 });
-        scene.commands[scene.commands.len - 1].opacity = 0.85;
-        scene.draw(mask, kgpui::Rect { sx + seg_w * 0.25, box.y, seg_w * 0.50, box.h }, slot.color2.ink, kgpui::Paint.Fill { 1.0 });
-        scene.commands[scene.commands.len - 1].opacity = 0.90;
+        let base=lerp_rgba(th.bg_composer,slot.color,0.14);
+        scene.draw(mask,box,base.ink,kgpui::Paint.Fill {1.0});
+        if !app.reduced_motion && app.window_focused {
+            let phase:f32=app.motion.now_ms%1350;
+            let half=box.w*0.18;
+            let center=box.x-half+(box.w+2*half)*phase/1350.0;
+            let peak=lerp_rgba(slot.color,slot.color2,0.8);
+            scene.draw(mask,kgpui::Rect {center-half,box.y,half,box.h},base.ink,kgpui::Paint.Gradient {peak.ink,false});
+            scene.draw(mask,kgpui::Rect {center,box.y,half,box.h},peak.ink,kgpui::Paint.Gradient {base.ink,false});
+        }
         return true;
     }
 

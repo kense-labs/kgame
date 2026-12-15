@@ -61,6 +61,7 @@ fn focus_shell(app: AppState&, tid: i64, leaf: i64, now: i64) -> bool {
         let key=selected_shell(app,tid);
         bind_terminal_input(app,key);
         app.pty_focused=true;
+        app.active_editor_id=ED_NONE;
         app.floating_terminal_open=false;
         return true;
     }
@@ -83,7 +84,10 @@ fn plan_shells(app: AppState&, g: i64, layout: TerminalLayout, plan: PanePlan&) 
     if app.apps_panel_open && app.apps_tab == AppsTab.Terminal {
         let eff = compute_effective_layout(app);
         let rw = if app.apps_fullscreen { max(320.0, app.viewport_w - eff.left_w - (if eff.left_w >= 4.0 { 1.0 } else { 0.0 })) } else { eff.right_w };
-        if rw >= 264.0 { w = rw; h = max(1.0, app.viewport_h - HEADER_H); }
+        if rw >= 4.0 {
+            w = rw;
+            h = max(1.0, app.viewport_h - apps_header_height(rw,apps_tab_count(app)));
+        }
     }
     var tree=layout.tree;
     if layout.zoom { tree.count=0; }
@@ -130,6 +134,7 @@ fn split_shell(app: AppState&, down: bool, now: i64) -> bool {
     if in_apps {
         bind_terminal_input(app,next);
         app.pty_focused=true;
+        app.active_editor_id=ED_NONE;
         return true;
     }
     select_tab(app,tid,now)

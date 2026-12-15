@@ -227,6 +227,16 @@ fn worktree_merge_into_primary(app: AppState&, wt_id: i64, mode: i64, cleanup_af
         out_report.append("primary worktree has uncommitted changes; commit or stash them first");
         return false;
     }
+    // --cleanup must never discard local edits in the source worktree.
+    // Check before merging and let Git recheck at removal time.
+    if cleanup_after {
+        st_out.clear(); st_err.clear();
+        if run_cmd_sync(["/usr/bin/git", "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"],
+                        wt_dir, st_out, st_err, 4000) != 0 || trim_slice(st_out).len > 0 {
+            out_report.append("cannot safely clean up source worktree; check for uncommitted or untracked files");
+            return false;
+        }
+    }
 
     // Check commits ahead of primary HEAD
     var ahead_out: u8[>..] = [];
@@ -279,12 +289,15 @@ fn worktree_merge_into_primary(app: AppState&, wt_id: i64, mode: i64, cleanup_af
     }
 
     if cleanup_after {
-        let removed = git_remove_worktree_real(app, wt_id, now_ms, true);
+        let removed = git_remove_worktree_real(app, wt_id, now_ms);
         if removed {
             o.clear(); e.clear();
             let flag = if mode == WT_MERGE_STANDARD { "-d" } else { "-D" };
-            let _ = run_cmd_sync(["/usr/bin/git", "branch", flag, "--", src_branch], primary_dir, o, e, 3000);
-            out_report.append(" Worktree and branch cleaned up.");
+            if run_cmd_sync(["/usr/bin/git", "branch", flag, "--", src_branch], primary_dir, o, e, 3000)==0 {
+                out_report.append(" Worktree and branch cleaned up.");
+            } else { out_report.append(" Worktree removed. Source branch retained."); }
+        } else {
+            out_report.append(" Cleanup skipped. Source worktree and branch retained.");
         }
     }
     schedule_git_refresh(app, now_ms);

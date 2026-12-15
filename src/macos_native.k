@@ -301,7 +301,7 @@ fn macos_install_app_menus(menu_host: macos::MenuHost&, zh: bool) -> bool {
     let _ = bar.add_menu_action(m_file, tr(zh, "打开本地文件夹...", "Open Folder..."), ACT_OPEN_FOLDER, "o", cmd);
     let _ = bar.add_menu_action(m_file, tr(zh, "新建聊天", "New Chat"), ACT_NEW_KAR_SESSION, "n", cmd);
     let _ = bar.add_menu_action(m_file, tr(zh, "新建 Git Worktree...", "New Worktree..."), ACT_OPEN_CREATE_MODAL, "n", cmd_shift);
-    let _ = bar.add_menu_action(m_file, tr(zh, "打开终端", "Open Terminal"), ACT_APPS_SELECT_BASE + 3, "t", cmd);
+    let _ = bar.add_menu_action(m_file, tr(zh, "新建网页或打开终端", "New Browser Tab or Open Terminal"), ACT_WEB_NEW_TAB, "t", cmd);
     let _ = bar.add_menu_action(m_file, tr(zh, "关闭当前标签", "Close Current Tab"), ACT_CLOSE_CURRENT_TAB, "w", cmd);
     let _ = bar.add_separator(m_file);
     let _ = bar.add_menu_action(m_file, tr(zh, "保存当前代码文件", "Save Code File"), ACT_SAVE_CODE_FILE, "s", cmd);

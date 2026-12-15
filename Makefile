@@ -1,9 +1,15 @@
 K := $(shell command -v k 2>/dev/null || echo $(HOME)/.local/bin/k)
 TESTS := $(patsubst tests/%.k,%,$(wildcard tests/*_test.k))
+# Include directory mtimes so removing a source also invalidates the cache.
+K_SOURCES := kwrok.k k.kcl $(shell find src vendor -type d -o -name '*.k' -o -name '*.kcl' -o -name '*.build')
 AGENT_DESKTOP ?= $(shell command -v agent-desktop 2>/dev/null || echo $(CURDIR)/target/photo/agent/agent-desktop)
-TEST_ENV = env -u ANTHROPIC_API_KEY -u OPENAI_API_KEY -u OPENROUTER_API_KEY -u DEEPSEEK_API_KEY -u GEMINI_API_KEY -u KAR_CHAT_DIR
+TEST_ENV = env -u ANTHROPIC_API_KEY -u OPENAI_API_KEY -u OPENROUTER_API_KEY -u DEEPSEEK_API_KEY -u GEMINI_API_KEY \
+	-u KAR_CHAT_DIR -u GITHUB_TOKEN -u GH_TOKEN -u KWORK_GITHUB_CLIENT_ID -u LINEAR_API_KEY \
+	-u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR -u GIT_OBJECT_DIRECTORY \
+	-u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS \
+	GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 
-.PHONY: check build run smoke test $(TESTS) desktop-test screenshots app install clean
+.PHONY: check build run smoke test $(TESTS) cli-test desktop-test desktop-driver screenshots app install clean
 
 check:
 	$(K) check main.k
@@ -15,21 +21,40 @@ build:
 run: build
 	./target/kwrok
 
+# Each invocation owns a fresh profile, even if the previous run aborted.
+define run_isolated
+	@mkdir -p target/test-home
+	@profile=$$(mktemp -d "$(CURDIR)/target/test-home/$@.XXXXXXXX") && \
+		$(TEST_ENV) HOME="$$profile" $(1)
+endef
+
 smoke: build
-	mkdir -p target/test-home/smoke
-	$(TEST_ENV) HOME="$(CURDIR)/target/test-home/smoke" ./target/kwrok --smoke
+	$(call run_isolated,./target/kwrok --smoke)
 
 test: $(TESTS)
 	@echo "PASS $(words $(TESTS)) pure K suites"
 
-$(TESTS): %: tests/%.k
-	mkdir -p "target/test-home/$@"
-	$(K) build --debug "$<" -o "target/$@"
-	$(TEST_ENV) HOME="$(CURDIR)/target/test-home/$@" ./target/$@
+# Reuse unchanged binaries only. Tests always execute. Use make -B test
+# after switching compilers, changing flags or upgrading external libraries.
+$(TESTS): %: target/%
+	@echo "RUN $@"
+	$(call run_isolated,./$<)
 
-desktop-test: build
+$(addprefix target/,$(TESTS)): target/%: tests/%.k $(K_SOURCES) $(K)
+	mkdir -p target
+	$(K) build --debug $(TEST_KFLAGS) "$<" -o "$@"
+
+cli-test: build
+	bash tests/kar_cli_e2e.sh
+
+desktop-driver: target/desktop_visual
+
+target/desktop_visual: tests/desktop_visual.k tests/desktop_suite.k $(K_SOURCES) $(K)
+	mkdir -p target
+	$(K) build --debug $(TEST_KFLAGS) "$<" -o "$@"
+
+desktop-test: build desktop-driver
 	bash scripts/macos-kwrok-app.sh --review
-	$(K) build --debug tests/desktop_visual.k -o target/desktop_visual
 	$(TEST_ENV) ./target/desktop_visual --suite "$(AGENT_DESKTOP)" "$(CURDIR)/target" $(SCENARIO)
 
 app: build
@@ -41,4 +66,4 @@ install: app
 	codesign --verify --deep --strict /Applications/Kwork.app
 
 clean:
-	rm -rf target/kwrok target/ui_gpu_test target/Kwork.app
+	rm -rf target/kwrok target/ui_gpu_test target/Kwork.app target/desktop_visual $(addprefix target/,$(TESTS))

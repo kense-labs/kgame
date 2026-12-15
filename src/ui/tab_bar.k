@@ -35,7 +35,9 @@ fn build_tab_bar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, e
                  group: i64, show_global_controls: bool, traffic_inset: bool, pane_w: f32, sid: i64) {
     let zh = app.zh_locale;
     let home = eff.groups == 1 && is_home_empty(app, sid);
-    let pl_inset: f32 = if traffic_inset { 80.0 } else { 12.0 };
+    // The title button contributes the remaining 6pt to the 16pt text inset.
+    let pl_inset: f32 = if traffic_inset { 88.0 } else if home { 12.0 } else { 10.0 };
+    let menu_action=if group==app.focused_group { ACT_HEADER_CHAT_MENU } else { ACT_HEADER_PANE+group };
     let menu_open = grok_pop.kind == GROK_POP_HEADER && grok_pop.group == group;
 
     let bar = kgpui::div(if traffic_inset { ID_TITLE_DRAG } else { uid() })
@@ -59,12 +61,12 @@ fn build_tab_bar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, e
                 } else { str(tr(zh, "新聊天", "New chat")) };
                 let _ = u2.container(left, kgpui::div(HEADER_TITLE_NODE + group).flex_row().items_center().gap(6).h(28).px(6).rounded(7).min_w(0)
                     .hover(th.bg_hover).pressed(th.bg_active)
-                    .on_click(if si >= 0 { ACT_CHAT_OPTIONS + sid } else { ACT_HEADER_CHAT_MENU }), str("Chat Title: ", title)) { a, btn =>
+                    .on_click(if si >= 0 { ACT_CHAT_OPTIONS + sid } else { menu_action }), str("Chat Title: ", title)) { a, btn =>
                     if si >= 0 && app.sessions[si].status == AgentStatus.Working {
                         let _ = el_spinner(a, btn, 12, th.working);
                     }
                     let _ = a.child(btn, kgpui::div(uid()).min_w(0).max_w(min(280.0, max(80.0, pane_w * 0.42)))
-                        .text_size(13).font_weight(500).text_color(th.ink_primary).whitespace_nowrap().truncate(), title);
+                        .text_size(14).line_height(20).font_weight(418).text_color(th.ink_primary).whitespace_nowrap().truncate(), title);
                 };
                 if wi >= 0 && pane_w >= 460.0 {
                     let wt = app.worktrees[wi];
@@ -101,7 +103,7 @@ fn build_tab_bar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, e
                     };
                 }
             }
-            let _ = el_icon_btn(u2, ctrls, ICON_MORE_H, th, ACT_HEADER_CHAT_MENU, menu_open, 28, 14, "Chat actions", HEADER_MENU_NODE + group);
+            let _ = el_icon_btn(u2, ctrls, ICON_MORE_H, th, menu_action, menu_open, 28, 14, "Chat actions", HEADER_MENU_NODE + group);
             if show_global_controls && app.viewport_w >= 760.0 {
                 let _ = el_icon_btn(u2, ctrls, ICON_SIDEBAR_RIGHT, th, ACT_APPS_TOGGLE, app.apps_panel_open, 28, 14,
                     if app.apps_panel_open { "Hide Apps" } else { "Show Apps" }, TAB_TOOLS + 1);
@@ -120,12 +122,13 @@ struct ComposerHint {
 var composer_hint = ComposerHint { .. };
 
 fn composer_hint_action(action: i64) -> i64 {
+    if action>=ACT_HEADER_PANE && action<ACT_COMPOSER_PANE_END { return ACT_HEADER_CHAT_MENU; }
     if action >= ACT_PANE_MODELS && action < ACT_PANE_MENTION { return ACT_TOGGLE_MODEL_MENU; }
     if action >= ACT_STOP_SESSION_BASE && action < ACT_STOP_SESSION_BASE + 1000000 { return ACT_STOP_CHAT; }
     if action == ACT_COMPOSER_MENU || action == ACT_TOGGLE_MODEL_MENU || action == ACT_SEND_CHAT || action == ACT_STOP_CHAT ||
        action == ACT_MULTITASK || action == ACT_PLAN_MODE || action == ACT_REVIEW_PLAN_PERM || action == ACT_TASK_REVIEW || action == ACT_TASK_EXIT ||
        action == ACT_TOGGLE_SIDEBAR || action == ACT_OPEN_PALETTE || action == ACT_WT_BACK || action == ACT_WT_FORWARD ||
-       action == ACT_APPS_TOGGLE || action == ACT_HEADER_CHAT_MENU || action == ACT_OPEN_FOLDER ||
+       (action >= ACT_APPS_TOGGLE && action <= ACT_APPS_TOGGLE_CHANGES_LIST) || action == ACT_HEADER_CHAT_MENU || action == ACT_OPEN_FOLDER ||
        action == ACT_GROK_PROJECT || action == ACT_GROK_ENV || action == ACT_GROK_SIDEBAR ||
        (action >= DICTATE && action <= VOICE_TRANSCRIPT) || action == VOICE_REPLAY || action == VOICE_CANCEL_REPLY { return action; }
     0
@@ -147,6 +150,15 @@ fn composer_hint_label(app: AppState&, action: i64) -> const u8[:] {
     if action == ACT_WT_BACK { return tr(zh, "返回", "Go Back"); }
     if action == ACT_WT_FORWARD { return tr(zh, "前进", "Go Forward"); }
     if action == ACT_APPS_TOGGLE { return if app.apps_panel_open { tr(zh, "隐藏应用", "Hide Apps") } else { tr(zh, "显示应用", "Show Apps") }; }
+    if action == ACT_APPS_FULLSCREEN { return if app.apps_fullscreen { tr(zh,"退出全屏","Exit Full Screen") } else { tr(zh,"全屏显示","Enter Full Screen") }; }
+    if action == ACT_APPS_LAUNCHER { return tr(zh,"打开应用","Open App"); }
+    if action == ACT_APPS_TOGGLE_FILES_TREE { return tr(zh,"切换文件树","Toggle File Tree"); }
+    if action == ACT_APPS_TOGGLE_CHANGES_LIST { return tr(zh,"切换变更列表","Toggle Changes List"); }
+    if action > ACT_APPS_CLOSE_BASE && action <= ACT_APPS_CLOSE_BASE + 4 { return tr(zh,"关闭标签页","Close Tab"); }
+    if action == ACT_APPS_SELECT_BASE + 1 { return tr(zh,"变更","Changes"); }
+    if action == ACT_APPS_SELECT_BASE + 2 { return tr(zh,"文件","Files"); }
+    if action == ACT_APPS_SELECT_BASE + 3 { return tr(zh,"终端","Terminal"); }
+    if action == ACT_APPS_SELECT_BASE + 4 { return tr(zh,"浏览器","Browser"); }
     if action == ACT_HEADER_CHAT_MENU { return tr(zh, "聊天操作", "Chat actions"); }
     if action == ACT_GROK_PROJECT { return tr(zh, "选择项目或工作区", "Choose workspace"); }
     if action == ACT_GROK_ENV { return tr(zh, "运行环境", "Run environment"); }

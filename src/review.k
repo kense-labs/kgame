@@ -489,9 +489,7 @@ fn handle_review(app:AppState&, act:i64, now:i64) -> bool {
             if !document_path_ok(active_worktree_dir(app),path) { return false; }
             if cmd==REVIEW_OPEN { return open_document(app,path,0,1,now); }
             if cmd==REVIEW_PREVIEW && web_html(path) {
-                let dst=split_leaf(app,group,false,now);
-                if dst<0 { return true; }
-                return web_new(app,dst,path,now);
+                return web_new(app,group,path,now);
             }
             return false;
         }

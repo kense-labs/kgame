@@ -51,9 +51,8 @@ struct LiveAiStream {
     err_buf: StreamBuffer,
     answer: StreamBuffer,
     thinking: StreamBuffer,
-    req_file: Span,
-    cfg_file: Span,
     turn_dir: Span,
+    has_attachments: bool,
     in_tokens: i64 = 0,
     out_tokens: i64 = 0,
 }
@@ -63,7 +62,18 @@ fn stream_index(app: AppState&, sid: i64) -> i64 {
     -1
 }
 fn session_running(app: AppState&, sid: i64) -> bool {
-    stream_index(app,sid) >= 0
+    stream_index(app,sid) >= 0 || agent_loop_idx(app,sid) >= 0
+}
+fn kar_turn_saved(app: AppState&, si: i64, turn: i64) {
+    app.sessions[si].kar_turns = turn;
+    app.sessions[si].last_activity_s = time_ns() / 1000000000;
+}
+fn first_task_turn_active(app: AppState&, s: SessionInfo) -> bool {
+    if s.task_finished || s.task_group < 0 { return false; }
+    let j = stream_index(app, s.id);
+    if j >= 0 { return app.streams[j].kar_turn == 1; }
+    let li = agent_loop_idx(app, s.id);
+    li >= 0 && app.agent_loops[li].kar_turn == 1 && app.agent_loops[li].waiting_approval
 }
 fn expanded_macos_path() -> u8[>..] {
     var out: u8[>..] = [];
@@ -459,7 +469,8 @@ fn in_chat_context(app: AppState&, m: ChatMsg, sid: i64) -> bool {
     if m.session_id != sid || m.kar_turn <= 0 || m.body.len == 0 ||
        (m.kind != MsgKind.UserPrompt && m.kind != MsgKind.AssistantText) { return false; }
     let status = app.txt(m.timestamp);
-    status != "error" && status != "streaming" && status != "stopped"
+    // Intermediate prose is already included in the structured tool exchange.
+    status != "error" && status != "streaming" && status != "stopped" && !str_starts_with(status, "step ")
 }
 
 fn build_chat_payload(app: AppState&, backend: i64, session_id: i64, model: const u8[:],
@@ -479,6 +490,7 @@ fn build_turn_payload(app:AppState&,backend:i64,session_id:i64,model:const u8[:]
     var sys_prompt = build_system_context(app, cwd_path);
     let si = find_session_idx(app, session_id);
     let plan_on = si >= 0 && active_plan(app.sessions[si]);
+    let read_only = si >= 0 && local_permission(app.sessions[si]) == PermissionMode.PlanOnly;
     let compact_cutoff = if si >= 0 { app.sessions[si].compacted_through_turn } else { 0 };
     if si >= 0 && app.sessions[si].goal.status == GoalStatus.Active && app.sessions[si].goal.objective.len > 0 {
         sys_prompt.append("\n\nActive Persistent Goal: ");
@@ -499,7 +511,7 @@ fn build_turn_payload(app:AppState&,backend:i64,session_id:i64,model:const u8[:]
         out.append("{\"model\":"); json::format_string(out, model);
         out.append(",\"max_tokens\":4096,\"stream\":true,\"system\":");
         json::format_string(out, sys_prompt);
-        append_agent_tools_schema(app, backend, plan_on, out);
+        append_agent_tools_schema(app, backend, read_only, out);
         out.append(",\"messages\":[");
         var first = true;
         for m in app.messages {
@@ -525,7 +537,7 @@ fn build_turn_payload(app:AppState&,backend:i64,session_id:i64,model:const u8[:]
         out.append("{\"systemInstruction\":{\"parts\":[{\"text\":");
         json::format_string(out, sys_prompt);
         out.append("}]}");
-        append_agent_tools_schema(app, backend, plan_on, out);
+        append_agent_tools_schema(app, backend, read_only, out);
         out.append(",\"contents\":[");
         var first = true;
         for m in app.messages {
@@ -549,7 +561,7 @@ fn build_turn_payload(app:AppState&,backend:i64,session_id:i64,model:const u8[:]
     // OpenAI / OpenRouter / DeepSeek / Ollama (/chat/completions or /api/chat)
     out.append("{\"model\":"); json::format_string(out, model);
     out.append(",\"stream\":true");
-    append_agent_tools_schema(app, backend, plan_on, out);
+    append_agent_tools_schema(app, backend, read_only, out);
     out.append(",\"messages\":[{\"role\":\"system\",\"content\":");
     json::format_string(out, sys_prompt);
     out.push('}');
@@ -571,10 +583,6 @@ fn build_turn_payload(app:AppState&,backend:i64,session_id:i64,model:const u8[:]
 
 fn cleanup_stream(app: AppState&, job: LiveAiStream) {
     if job.turn_dir.len>0 { turn_cleanup(app.txt(job.turn_dir)); }
-    else {
-        if job.req_file.len > 0 { let _ = delete_file(app.txt(job.req_file)); }
-        if job.cfg_file.len > 0 { let _ = delete_file(app.txt(job.cfg_file)); }
-    }
     stream_bytes.free_slice(job.line_buf.data);
     stream_bytes.free_slice(job.err_buf.data);
     stream_bytes.free_slice(job.answer.data);
@@ -598,7 +606,8 @@ fn finish_stream(app: AppState&, index: i64, now_ms: i64, stopped: bool, exit_co
 
     // Autonomous Direct-Model Tool-Calling Loop continuation!
     let tc_count = count_stream_tool_calls(job.session_id);
-    if !stopped && !job.failed && exit_code == 0 && job.backend < 6 && tc_count > 0 && app.agent_tools_enabled {
+    let invalid_tools = job.backend < 6 && stream_tools_invalid(job.session_id);
+    if !stopped && !job.failed && exit_code == 0 && !invalid_tools && job.backend < 6 && tc_count > 0 && app.agent_tools_enabled {
         let li = agent_loop_begin_or_get(app, job);
         if li >= 0 && app.agent_loops[li].step < app.agent_loops[li].max_steps {
             for i in app.messages.len {
@@ -644,7 +653,10 @@ fn finish_stream(app: AppState&, index: i64, now_ms: i64, stopped: bool, exit_co
         }
     }
 
-    let failed = !stopped && (job.failed || exit_code != 0 || answer.len == 0);
+    // A remaining tool batch was not executed. Do not count it as a success,
+    // even if the model streamed some text before sending the invalid call.
+    let incomplete_tools = invalid_tools || tc_count > 0;
+    let failed = !stopped && (job.failed || exit_code != 0 || answer.len == 0 || incomplete_tools);
     let li_done = agent_loop_idx(app, job.session_id);
     var tools_meta: u8[>..] = [];
     if stopped { tools_meta.append("stopped_by_user"); }
@@ -653,7 +665,7 @@ fn finish_stream(app: AppState&, index: i64, now_ms: i64, stopped: bool, exit_co
 
     let store = app.txt(app.kar_store_dir);
     let cid = app.txt(job.chat_id);
-    let tree_after = if answer.len > 0 && !stopped { capture_worktree_tree_sha(cwd_str) } else { str("") };
+    let tree_after = if answer.len > 0 && !stopped { capture_worktree_tree_sha(cwd_str, store) } else { str("") };
     let saved = if answer.len > 0 {
         kar_complete_turn_with_tree(store, cid, job.kar_turn, app.txt(job.runtime_name), app.txt(job.bin_name),
             cwd_str, model_str, app.txt(job.thread_id), app.txt(job.prompt_text), answer, tools_meta, tree_after)
@@ -661,7 +673,7 @@ fn finish_stream(app: AppState&, index: i64, now_ms: i64, stopped: bool, exit_co
     agent_loop_clear(app, job.session_id);
 
     if sidx >= 0 {
-        if saved { app.sessions[sidx].kar_turns = job.kar_turn; }
+        if saved { kar_turn_saved(app, sidx, job.kar_turn); }
         app.sessions[sidx].status = if !saved || failed { AgentStatus.Error } else if stopped { AgentStatus.Idle } else { AgentStatus.Ready };
         // The parent task card describes its first turn, even if a user
         // subsequently continues the child chat or rolls it back.
@@ -693,7 +705,11 @@ fn finish_stream(app: AppState&, index: i64, now_ms: i64, stopped: bool, exit_co
         if app.messages[i].id != job.msg_id { continue; }
         if answer.len > 0 { app.messages[i].body = app.put_txt(answer); }
         else if stopped { app.messages[i].body = app.put_txt(tr(app.zh_locale,"已停止生成","Stopped generating")); }
-        else if job.turn_dir.len>0 {
+        else if invalid_tools {
+            app.messages[i].body = app.put_txt(tr(app.zh_locale,"工具请求不完整或超出限制，本批工具未执行。","Invalid or oversized tool request. No tools in this batch ran."));
+        } else if tc_count > 0 {
+            app.messages[i].body = app.put_txt(tr(app.zh_locale,"工具已关闭或达到调用上限。","Tool use is disabled or the step limit was reached."));
+        } else if job.has_attachments {
             // Provider diagnostics can echo request fields, including an
             // entire base64 image or CLI input. Never copy them into chat.
             app.messages[i].body=app.put_txt(tr(app.zh_locale,"模型未返回文本，请检查附件及模型支持。","No response. Check attachment and model support."));
@@ -714,7 +730,32 @@ fn finish_stream(app: AppState&, index: i64, now_ms: i64, stopped: bool, exit_co
 
 fn stop_live_ai_stream(app: AppState&, sid: i64, now_ms: i64) {
     let i = stream_index(app,sid);
-    if i < 0 { return; }
+    if i < 0 {
+        // Between HTTP steps an approval still owns a pending Kar turn.
+        let li = agent_loop_idx(app, sid);
+        if li < 0 || !app.agent_loops[li].waiting_approval { return; }
+        let lp = app.agent_loops[li];
+        let saved = kar_acknowledge_uncertain(app.txt(app.kar_store_dir), app.txt(lp.chat_id), lp.kar_turn);
+        let si = find_session_idx(app, sid);
+        if si >= 0 {
+            if saved { kar_turn_saved(app, si, lp.kar_turn); }
+            app.sessions[si].status = if saved { AgentStatus.Idle } else { AgentStatus.Error };
+            if app.sessions[si].task_group >= 0 && lp.kar_turn == 1 {
+                app.sessions[si].task_status = app.sessions[si].status;
+                app.sessions[si].task_finished = true;
+            }
+        }
+        for j in app.messages.len {
+            let m = app.messages[j];
+            if m.session_id != sid { continue; }
+            if m.id == lp.approval_msg_id { app.messages[j].approval_state = 2; }
+            if m.kar_turn == lp.kar_turn { app.messages[j].timestamp = app.put_txt("stopped"); }
+        }
+        agent_loop_clear(app, sid);
+        if !saved { show_toast(app,tr(app.zh_locale,"会话记录未写入磁盘","Could not save this turn to disk"),true,now_ms); }
+        else { show_toast(app,tr(app.zh_locale,"已停止生成","Stopped generating"),false,now_ms); }
+        return;
+    }
     let pid = app.streams[i].proc_id;
     if pid >= 0 {
         let _ = proc_kill(pid,9);
@@ -722,6 +763,15 @@ fn stop_live_ai_stream(app: AppState&, sid: i64, now_ms: i64) {
         proc_close(pid);
     }
     finish_stream(app,i,now_ms,true,0);
+}
+
+fn cancel_pending_agent_loops(app: AppState&, now_ms: i64) {
+    var i = app.agent_loops.len;
+    while i > 0 {
+        i--;
+        let lp = app.agent_loops[i];
+        if lp.waiting_approval { stop_live_ai_stream(app, lp.session_id, now_ms); }
+    }
 }
 
 fn ensure_session_kar_chat(app: AppState&, sidx: i64, cwd_path: const u8[:]) -> u8[>..] {
@@ -753,7 +803,7 @@ fn execute_shell_tool_now(app: AppState&, session_id: i64, prov: ProviderKind, s
     });
     var clean: u8[>..] = [];
     strip_ansi(if out.len > 0 { out } else { err }, clean);
-    let preview = if clean.len > 2400 { clean[..2400] } else { clean };
+    let preview = clean[..utf8_limit(clean, 2400)];
     app.messages.push(ChatMsg {
         id: alloc_id(app), session_id: session_id, kar_turn: 0, kind: MsgKind.AssistantText, provider: prov,
         title: arena_empty(),
@@ -828,7 +878,7 @@ fn try_handle_slash_tool(app: AppState&, session_id: i64, prompt: const u8[:], c
                 "/git <args>      Run any git command (e.g. /git log -n 5 --oneline)\n",
                 "/diff            Summarize unstaged and staged Git changes\n",
                 "/check           Auto-detect & run build check (k build / cargo / npm)\n",
-                "/rollback <N>    Rollback persisted ~/.kar-k/k-v1 chat history to turn N"
+                "/rollback <N>    Restore chat and file checkpoint at turn N (requires no newer edits)"
             )),
             meta: app.put_txt("kar local"), delta_add: 0, delta_del: 0, timestamp: app.put_txt("now"),
             expanded: true, approval_cmd: arena_empty(), approval_state: 0,
@@ -948,11 +998,11 @@ fn try_handle_slash_tool(app: AppState&, session_id: i64, prompt: const u8[:], c
         return true;
     }
 
-    if str_starts_with(prompt, "/rollback ") {
-        let target_turn = parse_i64_prefix(trim_slice(prompt[10..]));
+    if str_eq(prompt, "/rollback") || str_starts_with(prompt, "/rollback ") {
+        let target_turn = if prompt.len > 10 { kar_parse_turn(prompt[10..]) } else { -1 };
         let ok = rollback_session_to_turn(app, session_id, target_turn, now_ms);
         if !ok {
-            show_toast(app, tr(app.zh_locale, "无法回滚到指定轮次", "Could not rollback to that Kar turn"), true, now_ms);
+            show_toast(app, tr(app.zh_locale, "回滚失败，请检查轮次、未完成的请求和新增的本地修改", "Rollback failed. Check the turn number, pending requests and newer local edits."), true, now_ms);
         }
         if sidx >= 0 { app.sessions[sidx].status = AgentStatus.Ready; }
         return true;
@@ -1098,9 +1148,9 @@ fn try_handle_workspace_slash_cmd(app: AppState&, session_id: i64, prompt: const
 
     if str_eq(prompt, "/fork") || str_starts_with(prompt, "/fork ") {
         let arg = if prompt.len > 6 { trim_slice(prompt[6..]) } else { "" };
-        let at = if arg.len > 0 { parse_i64_prefix(arg) } else { app.sessions[sidx].kar_turns };
+        let at = if arg.len > 0 { kar_parse_turn(arg) } else { app.sessions[sidx].kar_turns };
         var nsid: i64 = -1;
-        let ok = kar_fork_chat_to_worktree(app, session_id, at, -1, "", now_ms, nsid);
+        let ok = at >= 0 && kar_fork_chat_to_worktree(app, session_id, at, -1, "", now_ms, nsid);
         if !ok { show_toast(app, tr(app.zh_locale, "分叉对话失败", "Failed to fork chat"), true, now_ms); }
         return true;
     }
@@ -1140,7 +1190,7 @@ fn try_handle_workspace_slash_cmd(app: AppState&, session_id: i64, prompt: const
     false
 }
 
-fn rollback_session_to_turn(app: AppState&, session_id: i64, keep_turn: i64, now_ms: i64) -> bool {
+fn rollback_session_to_turn(app: AppState&, session_id: i64, keep_turn: i64, now_ms: i64, restore_files: bool = true) -> bool {
     let sidx = find_session_idx(app, session_id);
     if sidx < 0 || session_running(app,session_id) || keep_turn < 0 { return false; }
     let cid = app.txt(app.sessions[sidx].kar_chat_id);
@@ -1149,13 +1199,14 @@ fn rollback_session_to_turn(app: AppState&, session_id: i64, keep_turn: i64, now
     let wi = find_worktree_idx(app, app.sessions[sidx].worktree_id);
     let cwd = if wi >= 0 { str(app.txt(app.worktrees[wi].path)) } else { str("") };
     var restored_sha: u8[>..] = [];
-    if !kar_rollback_dual_track(store, cid, cwd, keep_turn, true, restored_sha) { return false; }
+    if !kar_rollback_dual_track(store, cid, cwd, keep_turn, restore_files, restored_sha, app.sessions[sidx].kar_turns) { return false; }
     agent_loop_clear(app, session_id);
-    app.sessions[sidx].kar_turns = keep_turn;
+    kar_turn_saved(app, sidx, keep_turn);
     app.sessions[sidx].kar_thread_id = arena_empty();
     if app.sessions[sidx].compacted_through_turn > keep_turn {
         app.sessions[sidx].compacted_through_turn = 0;
         app.sessions[sidx].compact_summary = arena_empty();
+        let _ = save_session_compaction(app, sidx);
     }
     // Remember that the truncated CLI thread must not resume after relaunch.
     if app.sessions[sidx].model.len>0 { let _=save_model_choice(app,sidx); }
@@ -1169,19 +1220,24 @@ fn rollback_session_to_turn(app: AppState&, session_id: i64, keep_turn: i64, now
     app.messages.clear();
     for m in kept { app.messages.push(m); }
 
+    let zh = app.zh_locale;
     let file_note = if restored_sha.len >= 7 {
-        str(" Restored worktree files to checkpoint `", restored_sha[..7], "`.")
-    } else { str("") };
+        if zh { str("工作区文件已还原到检查点 `", restored_sha[..7], "`。") }
+        else { str("Workspace files restored to checkpoint `", restored_sha[..7], "`.") }
+    } else { str(tr(zh, "工作区文件未改动。", "Workspace files were left unchanged.")) };
+    let note = if zh { str("对话已回滚至第 ", keep_turn, " 轮。", file_note) }
+        else { str("Chat rolled back to turn ", keep_turn, ". ", file_note) };
     app.messages.push(ChatMsg {
         id: alloc_id(app), session_id: session_id, kar_turn: keep_turn, kind: MsgKind.SystemNote,
         provider: app.sessions[sidx].provider,
-        title: app.put_txt(tr(app.zh_locale, "Kar 断点回滚完成", "Kar Checkpoint Rollback Complete")),
-        body: app.put_txt(str("Rolled back persisted chat `", cid, "` in ~/.kar-k/k-v1 to turn #", keep_turn, ".", file_note)),
+        title: app.put_txt(tr(zh, "对话回滚完成", "Chat rollback complete")),
+        body: app.put_txt(note),
         meta: app.put_txt(str("turn #", keep_turn)), delta_add: 0, delta_del: 0,
         timestamp: app.put_txt("now"), expanded: true, approval_cmd: arena_empty(), approval_state: 0,
     });
     if restored_sha.len > 0 { schedule_git_refresh(app, now_ms); }
-    show_toast(app, tr(app.zh_locale, "已回滚 Kar 对话与代码检查点", "Rolled back Kar conversation & file checkpoint"), false, now_ms);
+    show_toast(app, if restored_sha.len > 0 { tr(zh, "已回滚对话并还原工作区文件", "Chat and workspace files restored") }
+        else { tr(zh, "已回滚对话，工作区文件未改动", "Chat rolled back. Workspace files unchanged.") }, false, now_ms);
     true
 }
 
@@ -1197,14 +1253,23 @@ fn discard_unsent_prompt(app: AppState&, sid: i64, prompt: const u8[:]) {
 
 fn stream_launch_error(app: AppState&, job: LiveAiStream, mi: i64, si: i64, detail: const u8[:]) {
     cleanup_stream(app,job);
-    let _ = kar_acknowledge_uncertain(app.txt(app.kar_store_dir),app.txt(job.chat_id),job.kar_turn);
+    if kar_acknowledge_uncertain(app.txt(app.kar_store_dir),app.txt(job.chat_id),job.kar_turn) {
+        kar_turn_saved(app, si, job.kar_turn);
+    }
     let error_stamp = app.put_txt("error");
-    if mi > 0 && app.messages[mi-1].session_id == job.session_id && app.messages[mi-1].kar_turn == job.kar_turn {
-        app.messages[mi-1].timestamp = error_stamp;
+    for i in mi {
+        let m = app.messages[i];
+        if m.session_id == job.session_id && m.kar_turn == job.kar_turn && m.kind == MsgKind.UserPrompt {
+            app.messages[i].timestamp = error_stamp;
+        }
     }
     app.messages[mi].timestamp = error_stamp;
     app.messages[mi].body = app.put_txt(detail);
     app.sessions[si].status = AgentStatus.Error;
+    if app.sessions[si].task_group >= 0 && job.kar_turn == 1 {
+        app.sessions[si].task_status = AgentStatus.Error;
+        app.sessions[si].task_finished = true;
+    }
 }
 
 fn run_assistant_turn(app: AppState&, session_id: i64, prompt: const u8[:], cwd_path: const u8[:], now_ms: i64) -> bool {
@@ -1285,7 +1350,7 @@ fn run_turn_direct(app: AppState&, session_id: i64, prompt: const u8[:], cwd_pat
     let thread_str = str(app.txt(app.sessions[sidx].kar_thread_id));
     let rt_name = backend_name(backend);
     let bin_str = str(runtime_bin_for_backend(app, backend));
-    let tree_before = capture_worktree_tree_sha(cwd_path);
+    let tree_before = capture_worktree_tree_sha(cwd_path, store);
 
     let reserved_turn = if cid.len > 0 { kar_reserve_turn_with_tree(store,cid,clean_prompt,rt_name,bin_str,cwd_path,model_str,thread_str,tree_before) } else { -1 };
     if reserved_turn <= 0 {
@@ -1296,12 +1361,19 @@ fn run_turn_direct(app: AppState&, session_id: i64, prompt: const u8[:], cwd_pat
         return false;
     }
 
-    // Tag the last UserPrompt message with this persisted Kar turn number
-    if reserved_turn > 0 && app.messages.len > 0 {
-        let last_i = app.messages.len - 1;
-        if app.messages[last_i].session_id == session_id && app.messages[last_i].kind == MsgKind.UserPrompt {
-            app.messages[last_i].kar_turn = reserved_turn;
-        }
+    // UI callers add their prompt before launch. Headless callers may not,
+    // and HTTP backends build their input entirely from the transcript.
+    let last_i = app.messages.len - 1;
+    if last_i >= 0 && app.messages[last_i].session_id == session_id &&
+       app.messages[last_i].kind == MsgKind.UserPrompt && app.messages[last_i].kar_turn == 0 &&
+       str_eq(trim_slice(app.txt(app.messages[last_i].body)), clean_prompt) {
+        app.messages[last_i].kar_turn = reserved_turn;
+    } else if backend < 6 {
+        app.messages.push(ChatMsg {
+            id: alloc_id(app), session_id: session_id, kar_turn: reserved_turn, kind: MsgKind.UserPrompt,
+            provider: prov, title: app.put_txt("You"), body: app.put_txt(clean_prompt),
+            timestamp: app.put_txt("now"), expanded: true, ..
+        });
     }
 
     // Push live streaming AssistantText placeholder message
@@ -1324,13 +1396,16 @@ fn run_turn_direct(app: AppState&, session_id: i64, prompt: const u8[:], cwd_pat
     };
 
     var argv: u8[>..] = [];
-    let private_dir=if files.len>0 { turn_private_dir() } else { str("") };
-    if files.len>0 {
+    // A custom chat store may be inside the repository. Never stage
+    // credentials or HTTP request bodies alongside chat records.
+    let private_dir=if backend<6 || files.len>0 { turn_private_dir() } else { str("") };
+    if backend<6 || files.len>0 {
         if private_dir.len==0 {
-            stream_launch_error(app,job,msg_idx,sidx,"Could not create private attachment storage.");
+            stream_launch_error(app,job,msg_idx,sidx,"Could not create private request storage.");
             return false;
         }
         job.turn_dir=app.put_txt(private_dir);
+        job.has_attachments=files.len>0;
     }
     if backend>=6 {
         if !turn_cli_argv(argv,private_dir,backend,bin_str,model_str,thread_str,clean_prompt,files,data,
@@ -1342,8 +1417,8 @@ fn run_turn_direct(app: AppState&, session_id: i64, prompt: const u8[:], cwd_pat
         // Real HTTPS/SSE via `/usr/bin/curl -sS -N --no-buffer -K <cfg_file>` (API key never in argv!)
         var payload: u8[>..] = [];
         build_turn_payload(app,backend,session_id,model_str,cwd_path,payload,user_msg_id,reserved_turn,files,data);
-        let req_path = if files.len>0 { str(private_dir,"/payload") } else { str(store, "/.req-", getpid(), "-", now_ms, "-", job.msg_id, ".json") };
-        let cfg_path = if files.len>0 { str(private_dir,"/config") } else { str(store, "/.cfg-", getpid(), "-", now_ms, "-", job.msg_id, ".curl") };
+        let req_path = str(private_dir,"/payload");
+        let cfg_path = str(private_dir,"/config");
         if !write_file_atomic(req_path,payload) || !chmod(req_path,384) {
             let _ = delete_file(req_path);
             stream_launch_error(app,job,msg_idx,sidx,"error: failed to write request payload file");
@@ -1393,15 +1468,10 @@ fn run_turn_direct(app: AppState&, session_id: i64, prompt: const u8[:], cwd_pat
             stream_launch_error(app,job,msg_idx,sidx,"error: failed to write curl config file");
             return false;
         }
-        job.req_file = app.put_txt(req_path);
-        job.cfg_file = app.put_txt(cfg_path);
-
         argv_push(argv, "/usr/bin/curl");
-        if files.len>0 {
-            argv_push(argv,"-q"); // Ignore user curl configuration for private, single-target requests.
-            argv_push(argv,"--globoff");
-            argv_push(argv,"--proto"); argv_push(argv,"=https,http");
-        }
+        argv_push(argv,"-q"); // Ignore user curl configuration for private, single-target requests.
+        argv_push(argv,"--globoff");
+        argv_push(argv,"--proto"); argv_push(argv,"=https,http");
         argv_push(argv, "-sS");
         argv_push(argv, "-N");
         argv_push(argv, "--no-buffer");
@@ -1432,7 +1502,6 @@ fn launch_agent_continuation_step(app: AppState&, loop_idx: i64, now_ms: i64) ->
     if si < 0 || lp.backend >= 6 { return false; }
     let cwd_path = str(app.txt(lp.cwd_path));
     let model_str = str(app.txt(lp.model_name));
-    let store = str(app.txt(app.kar_store_dir));
     let prov = backend_to_provider(lp.backend);
 
     let msg_idx = app.messages.len;
@@ -1454,8 +1523,15 @@ fn launch_agent_continuation_step(app: AppState&, loop_idx: i64, now_ms: i64) ->
 
     var payload: u8[>..] = [];
     build_turn_payload(app, lp.backend, lp.session_id, model_str, cwd_path, payload, -1, lp.kar_turn, [], "");
-    let req_path = str(store, "/.req-", getpid(), "-", now_ms, "-", job.msg_id, ".json");
-    let cfg_path = str(store, "/.cfg-", getpid(), "-", now_ms, "-", job.msg_id, ".curl");
+    let private_dir = turn_private_dir();
+    if private_dir.len == 0 {
+        stream_launch_error(app, job, msg_idx, si, "Could not create private request storage.");
+        agent_loop_clear(app, lp.session_id);
+        return false;
+    }
+    job.turn_dir = app.put_txt(private_dir);
+    let req_path = str(private_dir, "/payload");
+    let cfg_path = str(private_dir, "/config");
     if !write_file_atomic(req_path, payload) || !chmod(req_path, 384) {
         let _ = delete_file(req_path);
         stream_launch_error(app, job, msg_idx, si, "error: failed to write continuation payload");
@@ -1501,10 +1577,8 @@ fn launch_agent_continuation_step(app: AppState&, loop_idx: i64, now_ms: i64) ->
         agent_loop_clear(app, lp.session_id);
         return false;
     }
-    job.req_file = app.put_txt(req_path);
-    job.cfg_file = app.put_txt(cfg_path);
     var argv: u8[>..] = [];
-    for a in ["/usr/bin/curl", "-sS", "-N", "--no-buffer", "--max-time", "180", "-K", cfg_path] { argv_push(argv, a); }
+    for a in ["/usr/bin/curl", "-q", "--globoff", "--proto", "=https,http", "-sS", "-N", "--no-buffer", "--max-time", "180", "-K", cfg_path] { argv_push(argv, a); }
     argv_finish(argv);
     let pid = proc_spawn_ex(argv, cwd_path, "", true, "", true, true);
     if pid < 0 {

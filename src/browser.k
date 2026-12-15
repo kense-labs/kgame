@@ -81,18 +81,10 @@ fn web_index(app:AppState&, tid:i64) -> i64 {
 }
 
 fn current_web(app:AppState&) -> i64 {
-    if app.top_view!=TopView.Workspace || app.floating_terminal_open { return -1; }
-    let direct=web_index(app,active_tab_id_for_group(app,app.focused_group));
-    if direct>=0 { return direct; }
-    if app.apps_panel_open && app.apps_tab==AppsTab.Browser {
-        for t in app.tabs {
-            if t.worktree_id==app.active_worktree_id && t.kind==PaneKind.Browser {
-                let wi=web_index(app,t.id);
-                if wi>=0 { return wi; }
-            }
-        }
-    }
-    -1
+    if app.top_view!=TopView.Workspace || app.floating_terminal_open ||
+       !app.apps_panel_open || app.apps_tab!=AppsTab.Browser { return -1; }
+    let ti=apps_find_tab_of_kind(app,PaneKind.Browser);
+    if ti>=0 { web_index(app,app.tabs[ti].id) } else { -1 }
 }
 
 fn web_http(text:const u8[:]) -> bool {
@@ -262,15 +254,10 @@ fn web_new(app:AppState&, group:i64, url:const u8[:], now:i64) -> bool {
     close_popovers(app);
     app.top_view=TopView.Workspace;
     let g=if group_visible(compute_effective_layout(app),group) { group } else { 0 };
-    let tid=ensure_pane_tab(app,g,PaneKind.Browser,tr(app.zh_locale,"新标签页","New Tab"),ProviderKind.Shell,active_session_id(app),-1,true);
-    app.web_tabs.push(WebTab {tab:tid,owner:app.active_worktree_id, ..});
-    app.apps_panel_open=true;
-    app.apps_tab=AppsTab.Browser;
-    app.apps_open_mask |= (1 << 4);
-    let _=select_tab(app,tid,now);
+    let ti=apps_create_browser(app,g);
+    if ti<0 || !select_tab(app,app.tabs[ti].id,now) { return false; }
     let i=app.web_tabs.len-1;
     if input.len>0 { return web_navigate(app,i,input,now); }
-    web_address(app,i);
     true
 }
 
@@ -331,18 +318,9 @@ fn web_action(app:AppState&, action:i64, now:i64) -> bool {
     let group=app.focused_group;
     if action==ACT_BROWSER || action==ACT_WEB_NEW_TAB { return web_new(app,group,"",now); }
     if action==ACT_BROWSER_RIGHT || action==ACT_WEB_PREVIEW {
-        var origin=group;
-        if action==ACT_WEB_PREVIEW {
-            if app.editor_doc<0 || !web_html(app.txt(app.editor_file_path)) { return false; }
-            for t in app.tabs {
-                if t.kind==PaneKind.Editor && t.worktree_id==app.active_worktree_id && t.file_idx==app.editor_doc &&
-                    active_tab_id_for_group(app,t.group)==t.id { origin=t.group; break; }
-            }
-        }
+        if action==ACT_WEB_PREVIEW && (app.editor_doc<0 || !web_html(app.txt(app.editor_file_path))) { return false; }
         let path=if action==ACT_WEB_PREVIEW { str(app.txt(app.editor_file_path)) } else { str("") };
-        let dst=split_leaf(app,origin,false,now);
-        if dst<0 { return true; }
-        return web_new(app,dst,path,now);
+        return web_new(app,group,path,now);
     }
     if action==ACT_WEB_REFRESH_PORTS {
         scan_listening_ports(app);

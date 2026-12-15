@@ -480,9 +480,14 @@ fn open_document(app: AppState&, path: const u8[:], line: i64, column: i64, now_
         return true;
     }
     app.top_view = TopView.Workspace;
-    let doc=if image { picture_document(app,dir,rel) } else { app.editor_doc };
-    app.editor_doc = doc;
+    // Image previews share the Files slot, but must never inherit the text
+    // buffer (or its autosave target) from the previous document.
+    if image {
+        park_document(app);
+        app.editor_doc = picture_document(app,dir,rel);
+    }
     // Open file directly inside Grok Build's Right Apps Panel (`Files` tab), preserving the center chat!
+    app.apps_compact_list = false;
     apps_open_tab(app, AppsTab.Files, now_ms);
     if image {
         app.active_editor_id=ED_NONE;

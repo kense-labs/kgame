@@ -193,6 +193,7 @@ fn web_load(page:WebTab&, root:const u8[:], text:const u8[:]) {
 }
 
 fn web_blocked(app:AppState&) -> bool {
+    app.github_login_open || app.motion.cur_github_modal>0.02 ||
     grok_pop_open() || grok_pop.motion.value>0.001 ||
     app.file_view.open || mention_menu.open || composer_menu.open || talk.settings ||
     app.top_view!=TopView.Workspace || app.create_modal_open || app.palette_open ||
@@ -562,7 +563,7 @@ fn web_responder(app:AppState&, menu:macos::MenuHost&, now:i64) -> bool {
             }
         }
     }
-    if !active || (app.active_editor_id==ED_NONE && active_tab_id_for_group(app,app.focused_group)==focused) { return false; }
+    if !active || (app.active_editor_id==ED_NONE && current_web(app)==web_index(app,focused)) { return false; }
     if app.web_editing==focused { web_cancel_edit(app); }
     select_tab(app,focused,now)
 }

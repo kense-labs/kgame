@@ -28,7 +28,8 @@ let ACT_MIC_PANE:i64=ACT_ENV_PANE+PANE_LIMIT;
 let ACT_VOICE_PANE:i64=ACT_MIC_PANE+PANE_LIMIT;
 let ACT_SEND_PANE:i64=ACT_VOICE_PANE+PANE_LIMIT;
 let ACT_TASK_REVIEW_PANE:i64=ACT_SEND_PANE+PANE_LIMIT;
-let ACT_COMPOSER_PANE_END:i64=ACT_TASK_REVIEW_PANE+PANE_LIMIT;
+let ACT_HEADER_PANE:i64=ACT_TASK_REVIEW_PANE+PANE_LIMIT;
+let ACT_COMPOSER_PANE_END:i64=ACT_HEADER_PANE+PANE_LIMIT;
 
 fn composer_pane_action(app:AppState&,act:i64,now:i64) -> i64 {
     let group=(act-ACT_COMPOSER_PANE)%PANE_LIMIT;
@@ -40,7 +41,7 @@ fn composer_pane_action(app:AppState&,act:i64,now:i64) -> i64 {
     if ti<0 || app.tabs[ti].kind!=PaneKind.Chat || app.tabs[ti].worktree_id!=app.active_worktree_id { return -1; }
     if group!=app.focused_group && !select_tab(app,tid,now) { return -1; }
     if model_owner(app)!=app.tabs[ti].session_id || app.composer_session!=app.tabs[ti].session_id { return -1; }
-    let actions=[ACT_COMPOSER_MENU,ACT_GROK_PROJECT,ACT_GROK_ENV,DICTATE,VOICE_OPEN,ACT_SEND_CHAT,ACT_TASK_REVIEW];
+    let actions=[ACT_COMPOSER_MENU,ACT_GROK_PROJECT,ACT_GROK_ENV,DICTATE,VOICE_OPEN,ACT_SEND_CHAT,ACT_TASK_REVIEW,ACT_HEADER_CHAT_MENU];
     actions[(act-ACT_COMPOSER_PANE)/PANE_LIMIT]
 }
 
@@ -64,7 +65,10 @@ fn workspace_menu_valid(app:AppState&) -> bool {
             grok_pop.owner==app.composer_session && grok_pop.tree==app.active_worktree_id &&
             workspace_session(app,grok_pop.owner) && !task_review_open(app,grok_pop.owner);
     }
-    if k==GROK_POP_HEADER { return app.top_view==TopView.Workspace; }
+    if k==GROK_POP_HEADER {
+        return app.top_view==TopView.Workspace && app.focused_group==grok_pop.group &&
+            grok_pop.tree==app.active_worktree_id && grok_pop.owner==model_owner(app);
+    }
     if k==GROK_POP_CHAT || k==GROK_POP_RENAME {
         return workspace_session(app,grok_pop.owner) && (app.sidebar_open || app.top_view==TopView.Workspace);
     }

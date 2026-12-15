@@ -2,6 +2,7 @@ namespace kwrok;
 import kgpui;
 import kgpui.desktop;
 import std;
+import os;
 
 // Complete action dispatch table wiring every button, native macOS menu command,
 // sidebar item, Kar turn rollback, tool approval, PTY control, provider setting,
@@ -115,7 +116,7 @@ let ACT_PALETTE_EXEC_BASE: i64 = 17000000;
 let ACT_STOP_SESSION_BASE: i64 = 21000000;
 let ACT_STOP_TASK_BASE:i64=22000000;
 let ACT_APPROVE_ALWAYS_BASE:i64=18000000;
-let ACT_CHAT_SCROLL_END:i64=4280; // + group
+let ACT_CHAT_SCROLL_END:i64=4456; // + group, outside every per-pane menu range
 
 fn active_worktree_dir(app: AppState&) -> const u8[:] {
     let widx = find_worktree_idx(app, app.active_worktree_id);
@@ -228,12 +229,13 @@ fn new_chat(app: AppState&, now_ms: i64, backend: i64 = -1) -> bool {
         kar_chat_id: app.put_txt(cid), kar_thread_id: arena_empty(), kar_turns: 0,
         provider: prov, model: app.put_txt(model_s),
         title: app.put_txt(str("Chat #", app.kar_total_chats)),
-        age: app.put_txt("new"), status: AgentStatus.Ready, permission: PermissionMode.FullAccess,
+        age: app.put_txt("new"), last_activity_s: time_ns()/1000000000, status: AgentStatus.Ready, permission: PermissionMode.FullAccess,
         worked_secs: 0, unread: false,
     });
     let _=save_chat_preferences(app,app.sessions.len-1);
     let _ = ensure_pane_tab(app, app.focused_group, PaneKind.Chat, str("Chat #", app.kar_total_chats), prov, sid, -1);
     app.top_view = TopView.Workspace;
+    app.apps_fullscreen = false;
     app.active_editor_id = ED_COMPOSER;
     app.pty_focused = false;
     return true;
@@ -266,6 +268,16 @@ fn select_tab(app: AppState&, tid: i64, now_ms: i64) -> bool {
             switch_active_worktree(app, t.worktree_id, now_ms, true);
         }
         app.top_view = TopView.Workspace;
+        if t.kind == PaneKind.Browser {
+            if web_index(app, tid) < 0 { return false; }
+            // WebKit owns the right-hand panel. Selecting a page must not
+            // replace the chat binding that handles send, paste and models.
+            apps_leave_input(app);
+            app.visit_order++;
+            app.tabs[idx].visited = app.visit_order;
+            apps_open_tab(app, AppsTab.Browser, now_ms);
+            return true;
+        }
         if t.kind != PaneKind.Editor || is_photo(app,t.file_idx) { close_find(app); close_disk_review(app); }
         if t.kind==PaneKind.Diff && !app.review.all && app.parts.len==0 && app.diff_files.len>0 {
             let _ = git_load_diff_for_file(app,str(active_worktree_dir(app)),app.active_diff_file);
@@ -294,6 +306,7 @@ fn select_tab(app: AppState&, tid: i64, now_ms: i64) -> bool {
             app.active_editor_id = ED_NONE;
         }
         else if t.kind == PaneKind.Chat {
+            app.apps_fullscreen = false;
             bind_composer(app,t.session_id);
             app.pty_focused=false;
             app.active_editor_id=if task_review_open(app,t.session_id) { ED_NONE } else { ED_COMPOSER };
@@ -311,6 +324,61 @@ fn restore_workspace_focus(app: AppState&, now_ms: i64) {
     if !app.pty_focused && app.top_view == TopView.Workspace {
         let _ = select_tab(app,active_tab_id_for_group(app,app.focused_group),now_ms);
     }
+}
+
+// Menu actions follow the selected row. Transcript actions additionally
+// carry a validated message id, so a fork cannot include later replies.
+fn fork_conversation(app:AppState&,sid:i64,turn:i64,message:i64,now:i64) -> bool {
+    let si=find_session_idx(app,sid);
+    if si<0 || talk_input_locked() || ed_composer.composing { return false; }
+    let s=app.sessions[si];
+    if session_running(app,sid) {
+        show_toast(app,tr(app.zh_locale,"请等待当前回复结束后再分支","Wait for the current reply before forking"),false,now);
+        return true;
+    }
+    let through=if message<0 { s.kar_turns } else { turn };
+    let backend=chat_backend(app,sid);
+    if s.kar_turns>0 {
+        var dst:i64= -1;
+        if through<=0 || through>s.kar_turns || !kar_valid_id(app.txt(s.kar_chat_id)) ||
+           !kar_fork_chat_to_worktree(app,sid,through,backend,"",now,dst) {
+            show_toast(app,tr(app.zh_locale,"无法从这一轮创建分支","Could not fork this turn"),true,now);
+        }
+        return true;
+    }
+    // Unsaved local output has no Kar history to clone. Keep it in the
+    // original workspace, and never duplicate live command approvals.
+    if find_worktree_idx(app,s.worktree_id)<0 { return false; }
+    if s.worktree_id!=app.active_worktree_id { switch_active_worktree(app,s.worktree_id,now,true); }
+    if s.worktree_id!=app.active_worktree_id { return false; }
+    let before=app.sessions.len;
+    let _=new_chat(app,now,backend);
+    if app.sessions.len==before { return true; }
+    let dst=app.sessions[before].id;
+    let title=app.put_txt(str(app.txt(s.title),tr(app.zh_locale," (分支)"," (Fork)")));
+    app.sessions[before].title=title;
+    app.sessions[before].custom_title=true;
+    app.sessions[before].permission=s.permission;
+    for ti in app.tabs.len {
+        if app.tabs[ti].kind==PaneKind.Chat && app.tabs[ti].session_id==dst { app.tabs[ti].title=title; }
+    }
+    let n=app.messages.len;
+    for mi in n {
+        let m=app.messages[mi];
+        if m.session_id!=sid { continue; }
+        if m.kind==MsgKind.UserPrompt || m.kind==MsgKind.AssistantText || m.kind==MsgKind.ReasoningFold || m.kind==MsgKind.ToolRow {
+            var copy=m;
+            copy.id=alloc_id(app);
+            copy.session_id=dst;
+            copy.kar_turn=0;
+            app.messages.push(copy);
+        }
+        if m.id==message { break; }
+    }
+    let saved=save_chat_preferences(app,before) && save_chat_listing(app,before);
+    show_toast(app,if saved { tr(app.zh_locale,"已创建分支对话","Forked chat") }
+        else { tr(app.zh_locale,"无法保存分支设置","Could not save fork preferences") },!saved,now);
+    true
 }
 
 fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
@@ -508,48 +576,12 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
     if app.palette_open && act != ACT_FOCUS_ED_BASE + ED_SEARCH && act != ACT_MENU_NOOP { return false; }
     if act <= 0 || act == ACT_MENU_NOOP { return false; }
     if act >= ACT_APPS_TOGGLE && act < ACT_APPS_END {
-        if act == ACT_FORK_CHAT {
-            let src_sid = active_session_id(app);
-            let src_idx = find_session_idx(app, src_sid);
-            if src_idx < 0 { return false; }
-            if app.sessions[src_idx].kar_chat_id.len > 0 && app.sessions[src_idx].kar_turns > 0 {
-                var new_sid: i64 = -1;
-                if kar_fork_chat_to_worktree(app, src_sid, app.sessions[src_idx].kar_turns, chat_backend(app, src_sid), "", now_ms, new_sid) {
-                    return true;
-                }
-            }
-            let src_title = str(app.txt(app.sessions[src_idx].title));
-            let b = chat_backend(app, src_sid);
-            let before = app.sessions.len;
-            let _ = new_chat(app, now_ms, b);
-            if app.sessions.len > before {
-                let dst_idx = app.sessions.len - 1;
-                let dst_sid = app.sessions[dst_idx].id;
-                let fork_title = str(src_title, tr(app.zh_locale, " (分支)", " (Fork)"));
-                let sp = app.put_txt(fork_title);
-                app.sessions[dst_idx].title = sp;
-                app.sessions[dst_idx].custom_title = true;
-                for ti in app.tabs.len {
-                    if app.tabs[ti].kind == PaneKind.Chat && app.tabs[ti].session_id == dst_sid {
-                        app.tabs[ti].title = sp;
-                    }
-                }
-                let orig_n = app.messages.len;
-                for mi in 0..orig_n {
-                    let m = app.messages[mi];
-                    if m.session_id == src_sid {
-                        var copy = m;
-                        copy.id = alloc_id(app);
-                        copy.session_id = dst_sid;
-                        copy.kar_turn = 0;
-                        app.messages.push(copy);
-                    }
-                }
-                show_toast(app, tr(app.zh_locale, "已创建分支对话", "Forked chat"), false, now_ms);
-            }
-            return true;
-        }
+        if act == ACT_FORK_CHAT { return fork_conversation(app,active_session_id(app),-1,-1,now_ms); }
         return apps_panel_dispatch(app, act, now_ms);
+    }
+    if act==ACT_SAVE_CODE_FILE && app.active_editor_id==ED_CUSTOMIZE_RULES && tree_field_visible(app,ED_CUSTOMIZE_RULES) {
+        if ed_customize_rules.composing { return false; }
+        act=ACT_CUSTOMIZE_SAVE_RULES;
     }
     if act >= ACT_FOCUS_CUSTOMIZE_RULES && act < ACT_CUSTOMIZE_END {
         let next = customize_dispatch(app, act, now_ms);
@@ -646,6 +678,9 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
     }
     if act==ACT_WEB_NEW_TAB && current_web(app)<0 { act=ACT_NEW_TERMINAL; }
     if act==ACT_WEB_RELOAD && current_web(app)<0 { act=ACT_GIT_REFRESH; }
+    if (act==ACT_WEB_BACK || act==ACT_WEB_FORWARD) && current_web(app)<0 {
+        act=if act==ACT_WEB_BACK { ACT_WT_BACK } else { ACT_WT_FORWARD };
+    }
     if act==ACT_BROWSER || act==ACT_BROWSER_RIGHT {
         app.top_view = TopView.Workspace;
         apps_open_tab(app, AppsTab.Browser, now_ms);
@@ -659,7 +694,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
     if act>=ACT_PANE_AGENT && act<ACT_PANE_AGENT+8 { return new_chat(app,now_ms,act-ACT_PANE_AGENT); }
     if (act>=REVIEW_ALL && act<=REVIEW_LAST) || (act>=REVIEW_ACTION && act<REVIEW_ACTION+REVIEW_GROUP*PANE_LIMIT) {
         let ok = handle_review(app,act,now_ms);
-        if ok && act == REVIEW_ALL { apps_open_tab(app, AppsTab.Changes, now_ms); }
+        if ok && act == REVIEW_ALL && app.diff_annotating_line < 0 { app.apps_compact_list = false; }
         return ok;
     }
     if act>=ACT_SPLIT_RIGHT && act<=ACT_JOIN_PANE {
@@ -674,6 +709,11 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         if app.apps_panel_open && app.apps_tab == AppsTab.Browser {
             let wi = current_web(app);
             if wi >= 0 { act = ACT_CLOSE_TAB_BASE + app.web_tabs[wi].tab; }
+        }
+        if act == ACT_CLOSE_CURRENT_TAB && app.apps_panel_open && app.apps_tab != AppsTab.Empty &&
+           (app.apps_fullscreen || app.active_editor_id != ED_COMPOSER) {
+            apps_close_tab(app, apps_tab_slot(app.apps_tab), now_ms);
+            return true;
         }
         if act == ACT_CLOSE_CURRENT_TAB {
             let tid=active_tab_id_for_group(app,app.focused_group);
@@ -800,6 +840,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
                     if !has_msgs && draft_len == 0 && attachment_count(app, sid) == 0 && !s.planning && !s.multitask {
                         close_popovers(app);
                         bind_composer(app, sid);
+                        app.apps_fullscreen = false;
                         app.active_editor_id = ED_COMPOSER;
                         app.pty_focused = false;
                         return true;
@@ -999,8 +1040,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
     if act>=ACT_STOP_TASK_BASE && act<ACT_STOP_TASK_BASE+1000000 {
         let sid=act-ACT_STOP_TASK_BASE;
         let si=find_session_idx(app,sid);
-        let j=stream_index(app,sid);
-        if si<0 || j<0 || app.sessions[si].task_group<0 || app.sessions[si].task_finished || app.streams[j].kar_turn!=1 { return false; }
+        if si<0 || !first_task_turn_active(app,app.sessions[si]) { return false; }
         stop_live_ai_stream(app,sid,now_ms);
         return true;
     }
@@ -1182,6 +1222,8 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         return true;
     }
     if act == ACT_GIT_COMMIT {
+        if ed_commit.composing || app.top_view!=TopView.Workspace || !app.apps_panel_open ||
+           app.apps_tab!=AppsTab.Changes || trim_slice(ed_commit.text).len==0 { return false; }
         var msg: u8[>..] = [];
         editor_text_copy(ED_COMMIT, msg);
         let dir = str(active_worktree_dir(app));
@@ -1370,6 +1412,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
             }
             let _=mark_chat_read(app,idx);
             app.top_view = TopView.Workspace;
+            app.apps_fullscreen = false;
             for t in app.tabs {
                 if t.worktree_id == s.worktree_id && t.kind == PaneKind.Chat && t.session_id == sid { return select_tab(app,t.id,now_ms); }
             }
@@ -1397,7 +1440,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         let mid = act - ACT_ROLLBACK_MSG_BASE;
         for m in app.messages {
             if m.id == mid && m.kar_turn > 0 {
-                return rollback_session_to_turn(app, m.session_id, max(0, m.kar_turn - 1), now_ms);
+                return rollback_session_to_turn(app, m.session_id, max(0, m.kar_turn - 1), now_ms, false);
             }
         }
         return false;
@@ -1468,7 +1511,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
     }
     if act >= ACT_DIFF_FILE_BASE && act < ACT_DIFF_STAGE_BASE {
         let ok = open_diff_file(app,act-ACT_DIFF_FILE_BASE);
-        if ok { apps_open_tab(app, AppsTab.Changes, now_ms); }
+        if ok { app.apps_compact_list = false; }
         return ok;
     }
     if act >= ACT_DIFF_STAGE_BASE && act < ACT_DIFF_NOTE_SEND_BASE {
@@ -1511,6 +1554,21 @@ fn close_tab(app: AppState&, tid: i64, now_ms: i64) -> bool {
         let wt = app.tabs[idx].worktree_id;
         let tab = app.tabs[idx];
         if tab.pinned { return true; }
+        // Background Apps share the tab store, but cannot own the chat editor.
+        var chat_replacement:i64= -1;
+        if tab.kind==PaneKind.Chat && active_tab_id_for_group(app,g)==tid {
+            if ed_composer.composing || talk_input_locked() { return false; }
+            var latest:i64= -1;
+            for candidate in app.tabs {
+                if candidate.id==tid || candidate.group!=g || candidate.worktree_id!=wt ||
+                   candidate.kind!=PaneKind.Chat || candidate.visited<=latest { continue; }
+                let si=find_session_idx(app,candidate.session_id);
+                if si<0 || app.sessions[si].archived { continue; }
+                chat_replacement=candidate.id;
+                latest=candidate.visited;
+            }
+            if chat_replacement<0 { return true; }
+        }
         if tab.kind == PaneKind.Editor && app.auto_save && tab.file_idx>=0 && app.documents[tab.file_idx].due>0 {
             let _ = save_document(app,tab.file_idx,now_ms,false);
         }
@@ -1526,9 +1584,17 @@ fn close_tab(app: AppState&, tid: i64, now_ms: i64) -> bool {
             if tab.file_idx == app.editor_doc { park_document(app); }
         }
         remove_tab_at(app.tabs, idx);
+        if wt == app.active_worktree_id && app.apps_panel_open &&
+           ((tab.kind == PaneKind.Browser && app.apps_tab == AppsTab.Browser) ||
+            (tab.kind == PaneKind.Terminal && app.apps_tab == AppsTab.Terminal)) {
+            if apps_find_tab_of_kind(app, tab.kind) < 0 { apps_close_tab(app, apps_tab_slot(app.apps_tab), now_ms); }
+            else if tab.kind == PaneKind.Browser { apps_open_tab(app, AppsTab.Browser, now_ms); }
+        }
         if active_tab_id_for_group(app, g) == tid {
-            var repl: i64 = -1;
-            for t in app.tabs { if t.group == g && t.worktree_id == wt { repl = t.id; break; } }
+            var repl=chat_replacement;
+            if repl<0 {
+                for t in app.tabs { if t.group==g && t.worktree_id==wt { repl=t.id; break; } }
+            }
             set_active_tab_for_group(app, g, repl);
             if g!=app.focused_group { return true; }
             if repl > 0 { return select_tab(app, repl, now_ms); }

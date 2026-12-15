@@ -2,9 +2,15 @@
 
 Kwork is a macOS workbench written in [K](https://kense.ai) with [KGPUI](vendor/kgpui) and Metal. It combines Kar chat history, an interactive zsh terminal, Git worktrees, source control, a text editor and per-worktree browser tabs.
 
+## GitHub sign-in
+
+Use the account menu at the bottom of the sidebar to sign in with a local GitHub credential or a personal access token. For browser sign-in, enable Device Flow on your GitHub OAuth app and put its public client ID in `KWORK_GITHUB_CLIENT_ID` or `~/.kwrok/github_client_id`. See [data storage and network access](KWORK_DATA.md) and the [Chinese setup guide](GITHUB_LOGIN.zh.md). Model providers use their own credentials.
+
 ## Navigation and editing
 
-A fresh profile opens with the composer centered, inspector closed and status bar hidden. Saved layout preferences take precedence. The **⋯** button on an empty chat opens the tab menu. Shift+Tab in the composer selects Plan only. Press it again to choose permissions explicitly.
+A new chat opens with the composer centered. Use **⋯** to split a pane, start a conversation or fork a chat. On wide windows, open Files, Changes, Terminal, Browser or Side chat directly from the conversation. Switch the sidebar with ⌘B and the Apps panel with ⌘⌥B. Scrolling up pauses automatic following while replies arrive.
+
+**Fork chat here** copies the conversation through the selected reply. Removing turns from the chat UI keeps workspace files intact. An explicit `/rollback` command can also restore files from a checkpoint.
 
 Return sends a message. Shift+Return adds a line. To use ⌘Return to send, open **+ → Chat settings**. The same menu has permission modes, multitask review and file references. Follow-ups start in one row and expand as you type. Newlines inside a fenced code block stay in the draft.
 
@@ -25,14 +31,14 @@ The gear lets you reorder or hide the five shortcuts. Hidden actions remain sear
 | ⌘J | Jump to a worktree, session or tab |
 | ⌘K | Search commands and workspace items, or settings while in Settings |
 | ⌘T | Open a browser tab in the browser or a zsh tab elsewhere |
-| ⌘⌥B / ⇧⌘B | Open a browser on the right / toggle the inspector |
+| ⌘⌥B / ⇧⌘B | Toggle the Apps panel |
 | ⌘L / ⌘F | Select the address / find text in the page |
 | ⌘[ / ⌘] | Back / forward |
 | ⌘R / ⇧⌘R | Reload / reload from origin |
 | ⇧⌘T | Reopen the last browser tab closed in this worktree |
 | ⌘⌥T | Open a new AI chat tab |
 | ⌘D / ⇧⌘D | Split the focused terminal to the right or below |
-| ⌘W | Close the current unpinned tab, including all its shells |
+| ⌘W | Close an unpinned tab and its shells. Keep the last chat in each pane open |
 | ⌘⇧[ / ⌘⇧] | Select the previous or next tab in this group |
 | ⌘⌥[ / ⌘⌥] | Cycle through tabs of the same kind |
 | Ctrl+Tab | Return to the most recently visited visible tab |
@@ -106,15 +112,17 @@ Open **Automations**, choose a template or **New automation**, and select a work
 - **`src/kar/pty.k`, `src/kar/terminals.k` and `src/terminal_splits.k`** manage independent macOS `forkpty` sessions, nonblocking I/O, grid resizing, keyboard input and 2,048 lines of scrollback. Basic ANSI sequences work. Full-screen terminal applications have limited support.
 - **`src/kar/providers.k`** — Real HTTPS/SSE & NDJSON streaming AI engine (Anthropic Messages, OpenAI, OpenRouter, DeepSeek with `reasoning_content`, Google Gemini, local Ollama auto-probe) + local Agent CLI discovery (`claude`, `codex`) + built-in offline pure-K workspace tools (`/sh`, `/read`, `/grep`, `/git`, `/diff`, `/check`, `/rollback`, `/help`) honoring `Full access` / `Ask before edits` / `Plan only`.
 - **`src/kar/git_workspace.k`** — Real multi-repo Git engine (`git worktree list --porcelain`, `worktree add/remove`, `status`/`diff`/`stage`/`commit`, `git grep` search, live editable Code Editor with `⌘S` save-to-disk, `lsof` listening ports, local Companion TCP HTTP server).
-- **`src/macos_native.k`** — True native macOS AppKit chrome via KGPUI v1.0.0 `macos` FFI: `NSWindowStyleMaskFullSizeContentView` unified 38px titlebar with integrated traffic lights, synced Dark/Light `NSAppearance`, native Application Menu Bar (`MenuHost`), native `NSOpenPanel` folder picker (`⌘O`), and smooth window dragging.
+- **`src/macos_native.k`** — True native macOS AppKit chrome via KGPUI v1.0.0 `macos` FFI: `NSWindowStyleMaskFullSizeContentView` unified 44pt titlebar with integrated traffic lights, synced Dark/Light `NSAppearance`, native Application Menu Bar (`MenuHost`), native `NSOpenPanel` folder picker (`⌘O`), and smooth window dragging.
 - **`src/ui/*.k` + `src/motion.k`** — Responsive breakpoints (`820×540` to `4K 3840×2160`), combined diffs with inline notes, and KGPUI v1.0.0 critically-damped springs.
 
 ## Build, Test & Install
 ```bash
-make test      # Runs 25 pure-K suites, including resize, inspector, IME, voice and files
+make test      # Runs all K suites, including Kar, GitHub sign-in, IME and Metal
+make cli-test  # Checks Kar CLI history, forks and rollback in a disposable Git repo
+make desktop-test  # Runs Agent Desktop against an isolated KworkReview bundle
 make app       # Build and sign target/Kwork.app
 make install   # Builds -O2 release binary, packages & signs /Applications/Kwork.app
 open /Applications/Kwork.app
 ```
 
-The [68-step desktop scenario](tests/desktop_visual.k) for tasks and automations runs separately with Agent Desktop. See the [isolated test setup](ORCA_ALIGNMENT.zh.md#复测) before running it.
+The [desktop suite](tests/desktop_suite.k) exercises workspaces, chat turns, the composer, attachments, parallel tasks, worktrees, automations and the workbench. See the [isolated test setup](ORCA_ALIGNMENT.zh.md#复测) before running it.

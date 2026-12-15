@@ -69,10 +69,27 @@ fn restore_groups(app: AppState&, wi: i64) {
     }
 }
 
+// Collapsing a split must rebind the visible chat without taking input away
+// from a terminal, file or browser that just opened beside it.
+fn sync_visible_group(app: AppState&) {
+    if app.top_view != TopView.Workspace || app.apps_fullscreen || app.focused_group == 0 ||
+       group_visible(compute_effective_layout(app), app.focused_group) { return; }
+    app.focused_group = 0;
+    if app.apps_panel_open && (app.pty_focused || app.active_editor_id != ED_COMPOSER) ||
+       app.palette_open || app.create_modal_open || app.github_login_open || app.floating_terminal_open {
+        let ti = find_tab_idx(app, app.active_tab_g0);
+        if ti >= 0 && app.tabs[ti].kind == PaneKind.Chat { bind_composer(app, app.tabs[ti].session_id); }
+    } else {
+        let _ = handle_action(app, ACT_FOCUS_GROUP_BASE, app.motion.now_ms);
+    }
+}
+
 fn cycle_tab(app: AppState&, act: i64, now: i64) -> bool {
     if app.create_modal_open || app.top_view != TopView.Workspace { return false; }
     let g = app.focused_group;
-    let current = active_tab_id_for_group(app,g);
+    let web = current_web(app);
+    let browser = web >= 0 && app.active_editor_id != ED_COMPOSER;
+    let current = if browser { app.web_tabs[web].tab } else { active_tab_id_for_group(app,g) };
     let idx = find_tab_idx(app,current);
     if idx < 0 { return false; }
     let same = act == ACT_TAB_KIND_NEXT || act == ACT_TAB_KIND_PREVIOUS;
@@ -83,12 +100,15 @@ fn cycle_tab(app: AppState&, act: i64, now: i64) -> bool {
         let i = (idx+app.tabs.len+step*d)%app.tabs.len;
         let tab = app.tabs[i];
         if tab.worktree_id != app.active_worktree_id { continue; }
+        // Apps live in the same backing store but not in the chat tab order.
+        if browser && tab.kind != PaneKind.Browser { continue; }
+        if app.tabs[idx].kind == PaneKind.Chat && tab.kind != PaneKind.Chat { continue; }
         if act == ACT_TAB_RECENT {
-            if group_visible(compute_effective_layout(app),tab.group) && tab.visited > latest {
+            if (browser || group_visible(compute_effective_layout(app),tab.group)) && tab.visited > latest {
                 latest = tab.visited;
                 recent = tab.id;
             }
-        } else if tab.group == g && (!same || tab.kind == app.tabs[idx].kind) {
+        } else if (browser || tab.group == g) && (!same || tab.kind == app.tabs[idx].kind) {
             return select_tab(app,tab.id,now);
         }
     }

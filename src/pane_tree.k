@@ -238,9 +238,26 @@ fn pane_command(app: AppState&, group: i64, act: i64, now: i64) -> bool {
     close_popovers(app);
     if app.top_view!=TopView.Workspace || !group_visible(compute_effective_layout(app),group) { return false; }
     if act==ACT_JOIN_PANE { return join_leaf(app,group,now); }
+    if ed_composer.composing || talk_input_locked() { return false; }
+    let previous_layout=app.split_layout;
+    let previous_tree=app.pane_tree;
+    let previous_focus=app.focused_group;
     let next=split_leaf(app,group,act==ACT_SPLIT_DOWN,now);
     if next<0 { return true; }
+    let tab=find_tab_idx(app,active_tab_id_for_group(app,next));
     app.focused_group=next;
+    if tab<0 || app.tabs[tab].kind!=PaneKind.Chat || app.tabs[tab].worktree_id!=app.active_worktree_id {
+        // A painted fallback chat has no input owner. Create a real independent
+        // session or undo the split when the Kar store is unavailable.
+        let before=app.sessions.len;
+        let _=new_chat(app,now);
+        if app.sessions.len==before {
+            app.split_layout=previous_layout;
+            app.pane_tree=previous_tree;
+            app.focused_group=previous_focus;
+            return true;
+        }
+    }
     restore_workspace_focus(app,now);
     remember_groups(app);
     true

@@ -112,7 +112,7 @@ fn launch(tool:const u8[:],target:const u8[:],dir:const u8[:],studio:bool,w:i64,
     let bin=str(target,"/KworkReview.app/Contents/MacOS/Kwrok");
     var argv:u8[>..]=[];
     for a in ["/usr/bin/env",str("HOME=",home),str("KAR_CHAT_DIR=",home,"/.kar-k"),str("ZDOTDIR=",home),
-        "SDL_MAC_BACKGROUND_APP=1",
+        "SDL_MAC_BACKGROUND_APP=1","GITHUB_TOKEN=","GH_TOKEN=","KWORK_GITHUB_CLIENT_ID=",
         "ANTHROPIC_API_KEY=","OPENAI_API_KEY=","OPENROUTER_API_KEY=","DEEPSEEK_API_KEY=","GEMINI_API_KEY=",
         "NO_PROXY=127.0.0.1,localhost",bin,"--size",str(w),str(h)] { kwrok::argv_push(argv,a); }
     if studio { kwrok::argv_push(argv,"--preset"); kwrok::argv_push(argv,"build_dark"); }
@@ -173,7 +173,7 @@ fn respond(listener:i64,seen:i64&) -> bool {
 
 // Run the scenario in its own process so a failed assertion still closes
 // just the window whose identity the driver verified at launch.
-fn scenario(exe:const u8[:],tool:const u8[:],target:const u8[:],dir:const u8[:],mode:const u8[:],w:i64,h:i64,listener:i64=0) {
+fn scenario(exe:const u8[:],tool:const u8[:],target:const u8[:],dir:const u8[:],mode:const u8[:],w:i64,h:i64,listener:i64=0) -> bool {
     let win,app_pid=launch(tool,target,dir,mode=="studio",w,h);
     let output=str(dir,"/out-",mode);
     require(make_dir(output),"artifact directory");
@@ -214,10 +214,15 @@ fn scenario(exe:const u8[:],tool:const u8[:],target:const u8[:],dir:const u8[:],
         if probe_review_window(tool,dir,rem).len==0 { break; }
         sleep_ms(60);
     }
-    if !success { write_stdout(log); abort(str("Desktop scenario failed: ",mode,", offline request mask ",seen)); }
+    if !success {
+        write_stdout(log);
+        write_stdout(str("FAIL ",mode," ",w,"x",h,", offline request mask ",seen," ",output,"\n"));
+        return false;
+    }
     var checks=0;
     for c in log { if c=='\n' { checks++; } }
     write_stdout(str("PASS ",mode," ",w,"x",h," (",checks," checks) ",output,"\n"));
+    true
 }
 
 fn run(tool:const u8[:],target:const u8[:],which:const u8[:]) {
@@ -228,13 +233,14 @@ fn run(tool:const u8[:],target:const u8[:],which:const u8[:]) {
     require(make_dir(root) && chmod(root,448),"fixture root");
     write_stdout(str("Desktop artifacts: ",root,"\n"));
     var ran=false;
+    var failed=0;
     for name in ["workspace","turns","composer","attachments","multitask","worktree","automations","studio"] {
-        if which!="all" && which!=name { continue; }
-        ran=true;
         let repeat=name=="workspace" || name=="composer" || name=="multitask" || name=="attachments";
         let count=if repeat { 2 } else { 1 };
         for k in count {
             let wide=repeat && k==1;
+            if which!="all" && which!=name && (!repeat || which!=str(name,if wide { "-wide" } else { "-narrow" })) { continue; }
+            ran=true;
             let dir=str(root,"/",name,if wide { "-wide" } else { "" });
             let medium=name=="studio" || name=="turns";
             let width=if wide { 1806 } else if medium { 1130 } else { 820 };
@@ -242,15 +248,17 @@ fn run(tool:const u8[:],target:const u8[:],which:const u8[:]) {
             let listener=if name=="turns" { net::listen_tcp("127.0.0.1",0) } else { 0 };
             if name=="turns" { require(listener>0,"fixture listener"); }
             prepare(dir,name,if listener>0 { net::local_port(listener) } else { 0 });
-            scenario(exe,tool,target,dir,name,width,height,listener);
+            let ok=scenario(exe,tool,target,dir,name,width,height,listener);
             if listener>0 { net::close(listener); }
-            if name=="automations" { scenario(exe,tool,target,dir,"automations-restart",width,height); }
-            if name=="workspace" { scenario(exe,tool,target,dir,"workspace-restart",width,height); }
+            if !ok { failed++; continue; }
+            if name=="automations" { if !scenario(exe,tool,target,dir,"automations-restart",width,height) { failed++; } }
+            if name=="workspace" { if !scenario(exe,tool,target,dir,"workspace-restart",width,height) { failed++; } }
             if name=="studio" {
-                scenario(exe,tool,target,dir,"check-restart",width,height);
-                scenario(exe,tool,target,dir,"check-approval",width,height);
+                if !scenario(exe,tool,target,dir,"check-restart",width,height) { failed++; }
+                if !scenario(exe,tool,target,dir,"check-approval",width,height) { failed++; }
             }
         }
     }
     require(ran,"unknown desktop scenario");
+    require(failed==0,str(failed," desktop scenarios failed, see ",root));
 }

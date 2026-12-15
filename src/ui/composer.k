@@ -15,7 +15,7 @@ fn composer_field(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,group:i6
     }
     let text=if focused && heard.len>0 { heard[..] } else if focused { ed_composer.text[..] }
         else if si>=0 { app.txt(app.sessions[si].draft) } else { "" };
-    let el=kgpui::div(uid()).flex_row().w_full().min_w(0).h(h).px(4).py(1).overflow_hidden();
+    let el=kgpui::div(uid()).flex_row().w_full().min_w(0).h(h).px(3).py(1).overflow_hidden();
     let _=ui.container(parent,el_maybe_click(el,if focused { 0 } else { ACT_FOCUS_GROUP_BASE+group })) { u,row =>
         let _=el_label_grow(u,row,if text.len>0 { text } else { ph },15,if text.len>0 { th.ink_primary } else { th.ink_muted });
     };
@@ -47,7 +47,7 @@ fn build_composer(ui:kgpui::Elements&,root:i64,app:AppState&,th:Theme,group:i64,
     let inline=!card && phase<=0.001;
     let reveal=if card { 1.0 } else { clamp(phase*1.45,0.0,1.0) };
     let focus=if focused { app.motion.cur_composer_focus } else { 0.0 };
-    let edge=if th.dark { lerp_rgba(c_rgb(0x393939),c_rgb(0x3e3e3e),focus) } else { lerp_rgba(th.border,th.border_strong,0.62*focus) };
+    let edge=if th.dark { lerp_rgba(c_rgb(0x393939),c_rgb(0x3a3a3a),focus) } else { lerp_rgba(th.border,th.border_strong,0.62*focus) };
     let ph=if recording && talk.phase==SPEECH_PENDING { tr(zh,"等待授权…","Waiting for permission…") }
         else if recording { tr(zh,"正在听…","Listening…") } else if multi { tr(zh,"协调任务，每行一项","Coordinate tasks, one per line") }
         else if plan { tr(zh,"规划更改","Plan changes") } else if !entry { tr(zh,"发送后续消息","Send a follow-up") }
@@ -57,10 +57,10 @@ fn build_composer(ui:kgpui::Elements&,root:i64,app:AppState&,th:Theme,group:i64,
         .pb(if welcome { 0 } else if !entry { 4.0+settling } else { 16.0+settling }).flex_shrink_0()) { u,wrap =>
         if call || (focused && talk_exit.owner==sid && talk_exit.owner>=0) { talk_panel(u,wrap,app,th,w,welcome); }
         if focused && talk.owner==sid && talk.error<0 { voice_notice(u,wrap,app,th,w); }
-        var box=kgpui::div(COMPOSER_BOX+group).relative().flex_col().w_full().max_w(w).min_w(0).rounded(20).overflow_hidden()
+        var box=kgpui::div(COMPOSER_BOX+group).relative().flex_col().w_full().max_w(w).min_w(0).rounded(22).overflow_hidden()
             .bg(th.bg_composer).border_1().border_color(if focused && file_drag_sid()==sid && sid>=0 { c_rgb(0x71aeff) } else { edge })
             .px(8).pt(7.0-reveal).pb(7).gap(if attached { 0.0 } else { 8.0*reveal });
-        if !entry { box=box.shadow(kgpui::elevation(2,8,0,if th.dark { 0.14 } else { 0.08 })); }
+        if !entry { box=box.shadow(kgpui::elevation(2,8,0,0.12)); }
         else if !th.dark { box=box.shadow(kgpui::elevation(1,4,0,0.05)); }
         let _=u.container(wrap,box) { v,inner =>
             if running && !app.reduced_motion {
@@ -141,7 +141,7 @@ fn build_composer(ui:kgpui::Elements&,root:i64,app:AppState&,th:Theme,group:i64,
                     if !call {
                         let _=a.container(right,kgpui::div(COMPOSER_MIC+group).w(28).h(28).rounded_full().items_center().justify_center()
                             .hover(th.bg_hover).pressed(th.bg_active).on_click(if focused { DICTATE } else { ACT_MIC_PANE+group }),"Dictate") { b,mic =>
-                            let _=el_icon(b,mic,ICON_MIC,17,th.ink_muted);
+                            let _=el_icon(b,mic,ICON_MIC,16,th.ink_secondary);
                         };
                     }
                     let typed=if attached { !pending } else if focused { trim_slice(ed_composer.text).len>0 } else { si>=0 && app.sessions[si].draft.len>0 };

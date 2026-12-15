@@ -265,6 +265,7 @@ fn terminal_control(app: AppState&, action: i64, now_ms: i64) -> bool {
     if action == ACT_SWITCH_TERM_CHAT {
         let sid = active_session_id(app);
         let _ = ensure_pane_tab(app,app.focused_group,PaneKind.Chat,"Chat",backend_to_provider(chat_backend(app,sid)),sid,-1);
+        app.apps_fullscreen = false;
         app.active_editor_id = ED_COMPOSER;
         app.pty_focused = false;
         return true;

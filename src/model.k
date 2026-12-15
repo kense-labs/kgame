@@ -54,11 +54,13 @@ struct SessionInfo {
     model: Span,
     title: Span,
     age: Span,
+    last_activity_s: i64 = 0,
     status: AgentStatus = AgentStatus.Ready,
     permission: PermissionMode = PermissionMode.FullAccess,
     worked_secs: i64,
     unread: bool,
     new_output: bool = false,
+    reading_offset:f32=1.0, // Scroll offsets are nonpositive. A positive value follows the latest message.
     planning:bool=false,
     multitask: bool = false,
     composer_card: bool = false,
@@ -216,6 +218,7 @@ root struct AppState {
     apps_open_mask: i64 = 0, // bit 1=Changes, bit 2=Files, bit 3=Terminal, bit 4=Browser
     apps_files_tree_open: bool = true,
     apps_changes_list_open: bool = true,
+    apps_compact_list: bool = false, // Temporary list-only view in a narrow Apps panel.
     palette_tab: i64 = 0, // 0=All, 1=Chats, 2=Files
     split_ratio: f32 = 0.54,
     right_split_ratio: f32 = 0.50,
@@ -281,6 +284,11 @@ root struct AppState {
     // Overlays, modals, popovers & drag state
     github_account: GitHubAccount = GitHubAccount { .. },
     github_login_open: bool = false,
+    github_client_id: Span,
+    github_job: GitHubJob = GitHubJob { .. },
+    github_pending_token: u8[>..],
+    github_device_code: u8[>..],
+    github_reply: u8[>..],
     create_modal_open: bool = false,
     tree_choice: TreeChoice = TreeChoice.Closed,
     create_return_field: i64 = ED_NONE,
@@ -365,6 +373,7 @@ root struct AppState {
     last_pop_kind: i64 = 0,
     last_removing: bool = false,
     chat_off_bottom_mask: i64 = 0,
+    chat_scroll_owner:i64[PANE_LIMIT]=[-1;PANE_LIMIT],
     chat_scroll_to_end_mask: i64 = 0,
     speaking_msg_id: i64 = -1,
     tab_drag: kgpui::DragSession = kgpui::DragSession { .. },

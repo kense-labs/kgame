@@ -196,7 +196,11 @@ fn grok_pop_dispatch(app: AppState&, act: i64, now: i64) -> i64 {
         return act;
     }
     if grok_pop.kind==GROK_POP_CHAT || grok_pop.kind==GROK_POP_RENAME {
-        if act == ACT_FORK_CHAT { grok_pop_hide(app, now); return ACT_FORK_CHAT; }
+        if act == ACT_FORK_CHAT {
+            let source=grok_pop.owner;
+            grok_pop_hide(app,now);
+            return if fork_conversation(app,source,-1,-1,now) { 0 } else { -1 };
+        }
         return if chat_listing_action(app,act,now) { 0 } else { -1 };
     }
     if (act>=ACT_GROK_FILTER_ALL && act<=ACT_GROK_FILTER_UNREAD) || act==ACT_GROK_ARCHIVED {

@@ -17,6 +17,12 @@ fn contains(hay: const u8[:], needle: const u8[:]) -> bool {
     kwrok::str_contains_ci(hay, needle)
 }
 
+fn occurrences(hay: const u8[:], needle: const u8[:]) -> i64 {
+    var n = 0;
+    for i in hay.len { if kwrok::str_starts_with(hay[i..], needle) { n++; } }
+    n
+}
+
 // Pure-K loopback mock HTTP server for BOTH MCP HTTP JSON-RPC and multi-step OpenAI SSE Tool-Calling!
 fn run_mock_http_server(port_file: const u8[:], mode: const u8[:]) -> i64 {
     let listener = net::listen_tcp("127.0.0.1", 0);
@@ -26,8 +32,8 @@ fn run_mock_http_server(port_file: const u8[:], mode: const u8[:]) -> i64 {
     let _ = write_file_atomic(port_file, str(port));
 
     var served: i64 = 0;
-    let deadline = clock_ns() + 15000000000;
-    while clock_ns() < deadline && served < 16 {
+    let deadline = clock_ns() + 30000000000;
+    while clock_ns() < deadline && served < 24 {
         let client = net::accept(listener, 50);
         if client <= 0 { continue; }
         var req: u8[>..] = [];
@@ -85,10 +91,16 @@ fn run_mock_http_server(port_file: const u8[:], mode: const u8[:]) -> i64 {
         } else {
             // Mock OpenAI-compatible SSE server driving a real 2-step Agent Loop!
             var sse: u8[>..] = [];
-            if contains(req, "\"role\":\"tool\"") {
+            if occurrences(req, "\"role\":\"user\"") != 1 {
+                sse.append("data: {\"error\":{\"message\":\"expected exactly one prompt\"}}\n\n");
+            } else if contains(req, "\"role\":\"tool\"") {
                 // Step 2: tool result arrived -> respond with final answer + usage!
-                if contains(req, "Blocked by PlanOnly") {
+                if occurrences(req, "Editing hello.txt...") != 1 {
+                    sse.append("data: {\"error\":{\"message\":\"duplicate intermediate text\"}}\n\n");
+                } else if contains(req, "Blocked by PlanOnly") {
                     sse.append("data: {\"choices\":[{\"delta\":{\"content\":\"PlanOnly blocked the edit as expected.\"}}]}\n\n");
+                } else if contains(req, "Tool execution rejected by user") {
+                    sse.append("data: {\"choices\":[{\"delta\":{\"content\":\"Understood, no changes.\"}}]}\n\n");
                 } else {
                     sse.append("data: {\"choices\":[{\"delta\":{\"content\":\"Edited hello.txt via autonomous tool loop!\"}}]}\n\n");
                 }
@@ -261,17 +273,43 @@ fn test_schemas_sse_and_sandbox(app: kwrok::AppState&, repo: const u8[:]) {
     assert_true(kwrok::count_stream_tool_calls(703) == 1, "Gemini parsed 1 call");
     kwrok::clear_stream_tool_calls(703);
 
+    // An ordinary file streamed in many tiny deltas must not exhaust a
+    // shared arena or lose arguments from another concurrent stream.
+    let prefix = "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":";
+    let suffix = "}}]}}]}";
+    for sid in [704, 705] {
+        assert_true(kwrok::parse_sse_tool_calls(1, sid,
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"name\":\"write_file\",\"arguments\":\"{\\\"content\\\":\\\"\"}}]}}]}"), "split tool prefix");
+    }
+    for _ in 0..512 {
+        assert_true(kwrok::parse_sse_tool_calls(1, 705, str(prefix, "\"示例文本\"", suffix)), "split tool content");
+    }
+    assert_true(kwrok::stream_tools_invalid(704), "truncated tool request must not run");
+    kwrok::clear_stream_tool_calls(704);
+    assert_true(kwrok::parse_sse_tool_calls(1, 705, str(prefix, "\"\\\"}\"", suffix)) &&
+        !kwrok::stream_tools_invalid(705), "completed tool arguments remain valid");
+    let call = kwrok::stream_tool_calls[kwrok::stream_tool_call_slot(705, 0)];
+    assert_true(occurrences(kwrok::stc_txt(call.args), "示例文本") == 512, "no argument truncation or cross-session corruption");
+    kwrok::clear_stream_tool_calls(705);
+
     // 3. Workspace path confinement & built-in tools
     var abs: u8[>..] = [];
     assert_true(!kwrok::agent_safe_path(repo, "../escape.txt", true, abs), "reject parent traversal");
     assert_true(!kwrok::agent_safe_path(repo, "/etc/passwd", false, abs), "reject outside absolute path");
     assert_true(kwrok::agent_safe_path(repo, "sub/new.txt", true, abs), "allow new file in workspace");
+    assert_true(symlink(kwrok::path_dirname(repo), str(repo, "/outside-link")) &&
+        !kwrok::agent_safe_path(repo, "outside-link/new-folder/write.txt", true, abs), "reject missing child under an external symlink");
 
     var out: u8[>..] = [];
     assert_true(kwrok::agent_exec_tool(app, 10, repo, "write_file", "{\"path\":\"sub/demo.txt\",\"content\":\"line1\\nline2\\nline3\\n\"}", 100, out), "write_file tool");
+    assert_true(!kwrok::agent_exec_tool(app, 10, repo, "write_file", "{\"path\":\"sub/demo.txt\"}", 100, out) &&
+        !kwrok::agent_exec_tool(app, 10, repo, "edit_file", "{\"path\":\"sub/demo.txt\",\"target\":\"line2\"}", 100, out),
+        "missing content/replacement must not erase existing text");
+    assert_true(chmod(str(repo, "/sub/demo.txt"), 448), "mark test file executable");
     assert_true(kwrok::agent_exec_tool(app, 10, repo, "read_file", "{\"path\":\"sub/demo.txt\",\"start_line\":2,\"end_line\":2}", 100, out), "read_file line range");
     assert_true(contains(out, "line2") && !contains(out, "line1"), str("read_file slice wrong: ", out));
     assert_true(kwrok::agent_exec_tool(app, 10, repo, "edit_file", "{\"path\":\"sub/demo.txt\",\"target\":\"line2\",\"replacement\":\"LINE_TWO\"}", 100, out), "edit_file tool");
+    assert_true((stat_mode(str(repo, "/sub/demo.txt"), false) & 511) == 448, "editing preserves executable permissions");
     assert_true(kwrok::agent_exec_tool(app, 10, repo, "grep_search", "{\"query\":\"LINE_TWO\"}", 100, out), "grep_search tool");
     assert_true(contains(out, "demo.txt"), "grep_search matched edited file");
     assert_true(kwrok::agent_exec_tool(app, 10, repo, "load_skill", "{\"name\":\"deploy-check\"}", 100, out), "load_skill tool");
@@ -289,6 +327,100 @@ fn pump_streams_until_idle(app: kwrok::AppState&, max_iters: i64) {
         if app.streams.len == 0 { return; }
         sleep_ms(20);
     }
+}
+
+fn private_http_step_dir(app: kwrok::AppState&) -> u8[>..] {
+    assert_true(app.streams.len == 1, "one model step is active");
+    let dir = str(app.txt(app.streams[0].turn_dir));
+    assert_true(kwrok::str_starts_with(dir, "/tmp/kwork-turn-") && (stat_mode(dir, false) & 511) == 448 &&
+        (stat_mode(str(dir, "/config"), false) & 511) == 384 &&
+        (stat_mode(str(dir, "/payload"), false) & 511) == 384, "private request files outside the chat store");
+    dir
+}
+
+fn paused_chat(app: kwrok::AppState&, repo: const u8[:], prompt: const u8[:]) -> i64 {
+    let sid = kwrok::alloc_id(app);
+    app.sessions.push(kwrok::SessionInfo {
+        id: sid, worktree_id: app.active_worktree_id, provider: kwrok::ProviderKind.OpenAI,
+        model: app.put_txt("gpt-4o-mini"), title: app.put_txt(prompt),
+        permission: kwrok::PermissionMode.AskBeforeEdits, task_group: 800, ..
+    });
+    assert_true(kwrok::run_assistant_turn(app, sid, prompt, repo, clock_ns() / 1000000), "start approval turn");
+    let request = private_http_step_dir(app);
+    pump_streams_until_idle(app, 250);
+    assert_true(!is_dir(request), "request files removed before waiting for approval");
+    let li = kwrok::agent_loop_idx(app, sid);
+    let si = kwrok::find_session_idx(app, sid);
+    assert_true(li >= 0 && app.agent_loops[li].waiting_approval && kwrok::session_running(app, sid) &&
+        kwrok::first_task_turn_active(app, app.sessions[si]), "waiting for approval still owns the first task turn");
+    sid
+}
+
+fn test_parallel_approvals(app: kwrok::AppState&, repo: const u8[:]) {
+    let target = str(repo, "/hello.txt");
+    assert_true(write_file_atomic(target, "before OLD_VALUE after\n"), "seed concurrent edits");
+    let left = paused_chat(app, repo, "Left pending");
+    let right = paused_chat(app, repo, "Right pending");
+    let ls = kwrok::find_session_idx(app, left);
+    let rs = kwrok::find_session_idx(app, right);
+    let lid = app.agent_loops[kwrok::agent_loop_idx(app, left)].approval_msg_id;
+    let rid = app.agent_loops[kwrok::agent_loop_idx(app, right)].approval_msg_id;
+    assert_true(!kwrok::run_assistant_turn(app, right, "Do not overlap", repo, 4), "reject overlapping prompt");
+    assert_true(kwrok::handle_action(app, kwrok::ACT_STOP_TASK_BASE + left, 5) && app.sessions[ls].task_finished &&
+        app.sessions[ls].task_status == kwrok::AgentStatus.Idle && !kwrok::session_running(app, left) &&
+        !kwrok::agent_loop_handle_approval(app, lid, true, false, 6), "cancel one task and invalidate its approval");
+    var raw: u8[>..] = [];
+    let cid = str(app.txt(app.sessions[ls].kar_chat_id));
+    assert_true(read_file(str(app.txt(app.kar_store_dir), "/", cid, "/1"), raw) &&
+        contains(raw, "\"status\":\"acknowledged\"") && contains(raw, "tree_before"), "cancel releases reservation and preserves checkpoint");
+    app.sessions[rs].planning = true;
+    assert_true(kwrok::agent_loop_handle_approval(app, rid, true, true, 7) &&
+        app.sessions[rs].permission == kwrok::PermissionMode.AskBeforeEdits && kwrok::agent_loop_idx(app, right) >= 0,
+        "switching to plan mode blocks an old Always Run action");
+    var before: u8[>..] = [];
+    assert_true(read_file(target, before) && contains(before, "OLD_VALUE"), "neither pending edit ran");
+    app.sessions[rs].planning = false;
+    assert_true(kwrok::agent_loop_handle_approval(app, rid, true, false, clock_ns() / 1000000), "approve after another chat finished");
+    let continuation = private_http_step_dir(app);
+    pump_streams_until_idle(app, 250);
+    assert_true(!is_dir(continuation), "continuation request files removed after completion");
+    var after: u8[>..] = [];
+    assert_true(read_file(target, after) && contains(after, "NEW_VALUE") && app.sessions[rs].task_finished &&
+        app.sessions[rs].task_status == kwrok::AgentStatus.Ready, "surviving tool call executed and resumed");
+    assert_true(!kwrok::agent_loop_handle_approval(app, rid, true, false, 9), "a completed card cannot run twice");
+
+    let quit_sid = paused_chat(app, repo, "Pending at exit");
+    let qs = kwrok::find_session_idx(app, quit_sid);
+    let quit_cid = str(app.txt(app.sessions[qs].kar_chat_id));
+    kwrok::cancel_pending_agent_loops(app, clock_ns() / 1000000);
+    assert_true(app.agent_loops.len == 0 && app.agent_loop_calls.len == 0 && app.agent_loop_steps.len == 0, "no leaked approvals after exit");
+    var resumed = kwrok::AppState { .. };
+    resumed.kar_store_dir = resumed.put_txt(app.txt(app.kar_store_dir));
+    resumed.active_worktree_id = 600;
+    resumed.worktrees.push(kwrok::WorktreeInfo { id: 600, path: resumed.put_txt(repo), .. });
+    let _ = kwrok::load_kar_chats_for_worktree(resumed, 600, repo);
+    var retry = -1;
+    for s in resumed.sessions {
+        if resumed.txt(s.kar_chat_id) == quit_cid { retry = s.id; break; }
+    }
+    let si = kwrok::find_session_idx(resumed, retry);
+    assert_true(si >= 0 && resumed.sessions[si].kar_turns == 1 &&
+        resumed.sessions[si].permission == kwrok::PermissionMode.AskBeforeEdits, "reloaded interrupted chat with approval policy");
+    resumed.provider_cfg.endpoints[1] = resumed.put_txt(app.txt(app.provider_cfg.endpoints[1]));
+    kwrok::set_provider_key_for_backend(resumed, 1, "sk-local-test-key");
+    resumed.agent_tools_enabled = true;
+    assert_true(kwrok::run_assistant_turn(resumed, retry, "After restart", repo, clock_ns() / 1000000), "turn 2 starts after interrupted approval");
+    pump_streams_until_idle(resumed, 250);
+    let li = kwrok::agent_loop_idx(resumed, retry);
+    assert_true(li >= 0 && kwrok::agent_loop_handle_approval(resumed, resumed.agent_loops[li].approval_msg_id,
+        false, false, clock_ns() / 1000000), "reject tool after restart");
+    pump_streams_until_idle(resumed, 250);
+    var payload: u8[>..] = [];
+    kwrok::build_chat_payload(resumed, 1, retry, "gpt-4o-mini", repo, payload);
+    assert_true(resumed.sessions[si].kar_turns == 2 && resumed.sessions[si].status == kwrok::AgentStatus.Ready &&
+        contains(payload, "Understood, no changes.") && contains(payload, "After restart") &&
+        !contains(payload, "Pending at exit") && !contains(payload, "Editing hello.txt..."), "cancelled and intermediate text excluded from context");
+    kwrok::out_line("PASS independent approvals, stop, shutdown, reload, retry, denial and continued Kar history");
 }
 
 fn test_live_autonomous_agent_loop(app: kwrok::AppState&, self_bin: const u8[:], repo: const u8[:]) {
@@ -372,6 +504,8 @@ fn test_live_autonomous_agent_loop(app: kwrok::AppState&, self_bin: const u8[:],
     pump_streams_until_idle(app, 250);
     var content_c: u8[>..] = [];
     assert_true(read_file(target_file, content_c) && contains(content_c, "OLD_VALUE") && !contains(content_c, "NEW_VALUE"), "PlanOnly must never mutate files");
+    assert_true(app.sessions[kwrok::find_session_idx(app, sid_c)].status == kwrok::AgentStatus.Ready, "PlanOnly loop answered");
+    test_parallel_approvals(app, repo);
 
     let _ = proc_kill(pid, 15);
     let _ = proc_wait(pid);
@@ -404,7 +538,7 @@ fn main() {
 
     var app = kwrok::AppState { .. };
     kwrok::init_editors();
-    let store = str(root, "/.kar-store");
+    let store = str(home, "/.kar-store");
     kwrok::agent_ensure_dir_tree(store);
     app.kar_store_dir = app.put_txt(store);
     let pid = kwrok::alloc_id(app);

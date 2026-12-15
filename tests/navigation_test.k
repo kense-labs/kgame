@@ -211,6 +211,9 @@ fn worktree_history() {
     kwrok::editor_set(kwrok::ED_COMPOSER,"preserve this draft");
     check(kwrok::handle_action(app,kwrok::ACT_SELECT_SESS_BASE+b_chat,2) && app.wt_history_prev==a &&
         app.wt_history_next<0 && app.composer_session==b_chat,"cross-project chat visit");
+    check(kwrok::handle_action(app,kwrok::ACT_WEB_BACK,2) && app.active_worktree_id==a &&
+        kwrok::handle_action(app,kwrok::ACT_WEB_FORWARD,2) && app.active_worktree_id==b,
+        "native bracket shortcuts should use worktree history when the browser is hidden");
     let c=kwrok::git_create_worktree_real(app,0,"history-one","",0,3);
     let d=kwrok::git_create_worktree_real(app,0,"history-two","",0,4);
     check(c>0 && d>0 && app.active_worktree_id==d && app.wt_history_prev==c,"new worktree history");
@@ -502,14 +505,53 @@ fn command_palette_and_apps_panel(root:const u8[:]) {
     check(state.apps_panel_open && state.apps_tab==kwrok::AppsTab.Files && state.active_editor_id==kwrok::ED_CODE,"opened file in Right Apps Panel");
     check(kwrok::ed_code.insert_text("unsaved"),"dirty editor");
     kwrok::code_changed(state);
+    let draft=str(kwrok::ed_code.text);
+    let original=state.editor_doc;
+    let preview=str(root,"/sample.ppm");
+    check(write_file(preview,"P3\n1 1\n255\n255 200 0\n"),"preview fixture");
+    defer delete_file(preview);
+    check(kwrok::open_document(state,"sample.ppm",0,1,2011) && kwrok::is_photo(state,state.editor_doc) &&
+        state.documents[original].dirty && kwrok::str_eq(state.documents[original].draft,draft) &&
+        kwrok::ed_code.text.len==0 && !state.editor_file_dirty && state.editor_file_path.len==0,"image preview stole dirty buffer");
+    check(kwrok::open_document(state,"B.k",0,1,2012) && state.editor_file_dirty &&
+        kwrok::str_eq(kwrok::ed_code.text,draft),"unsaved source lost on return from preview");
 
     // Switch through Apps Panel tabs & fullscreen without losing code draft
-    check(kwrok::handle_action(state,kwrok::ACT_APPS_SELECT_BASE+1,2020) && state.apps_tab==kwrok::AppsTab.Changes,"changes tab");
+    check(kwrok::handle_action(state,kwrok::ACT_APPS_SELECT_BASE+1,2020) && state.apps_tab==kwrok::AppsTab.Changes &&
+        state.active_editor_id==kwrok::ED_NONE,"hidden code editor kept focus in Changes");
     check(kwrok::handle_action(state,kwrok::ACT_APPS_SELECT_BASE+4,2030) && state.apps_tab==kwrok::AppsTab.Browser && state.web_tabs.len==1,"browser tab");
+    kwrok::editor_set(kwrok::ED_ADDRESS,"unsubmitted query");
     check(kwrok::handle_action(state,kwrok::ACT_APPS_FULLSCREEN,2040) && state.apps_fullscreen,"apps fullscreen on");
-    check(kwrok::handle_action(state,kwrok::ACT_APPS_SELECT_BASE+2,2050) && state.apps_tab==kwrok::AppsTab.Files,"return to files tab");
+    check(kwrok::handle_action(state,kwrok::ACT_APPS_SELECT_BASE+2,2050) && state.apps_tab==kwrok::AppsTab.Files &&
+        state.active_editor_id==kwrok::ED_CODE && state.web_editing<0 && kwrok::current_web(state)<0,"return to files tab");
     check(kwrok::str_contains_ci(kwrok::ed_code.text,"unsaved"),"dirty draft preserved across Apps tabs");
     check(kwrok::handle_action(state,kwrok::ACT_APPS_TOGGLE,2060) && !state.apps_panel_open && !state.apps_fullscreen,"hide apps panel");
+    check(state.active_editor_id==kwrok::ED_COMPOSER && kwrok::str_eq(kwrok::ed_composer.text,"pending"),"hidden file kept keyboard");
+    check(kwrok::handle_action(state,kwrok::ACT_APPS_TOGGLE,2061) && state.active_editor_id==kwrok::ED_CODE,"reopen files focus");
+    check(kwrok::handle_action(state,kwrok::ACT_CLOSE_CURRENT_TAB,2062) && state.apps_tab==kwrok::AppsTab.Browser &&
+        state.active_editor_id==kwrok::ED_ADDRESS && kwrok::str_eq(kwrok::ed_address.text,"unsubmitted query") &&
+        kwrok::active_session_id(state)==43,"Cmd+W failed to focus adjacent app or preserve browser draft");
+    check(kwrok::handle_action(state,kwrok::ACT_APPS_SELECT_BASE+3,2063) && state.pty_focused,"open terminal");
+    check(kwrok::handle_action(state,kwrok::ACT_APPS_CLOSE_BASE+1,2064) && state.pty_focused,"closing inactive tab lost terminal focus");
+    check(kwrok::handle_action(state,kwrok::ACT_APPS_TOGGLE,2065) && !state.pty_focused &&
+        state.active_editor_id==kwrok::ED_COMPOSER,"hidden PTY consumed keys");
+    check(kwrok::handle_action(state,kwrok::ACT_APPS_TOGGLE,2066) && state.pty_focused,"terminal not focused after re-opening");
+    check(kwrok::handle_action(state,kwrok::ACT_APPS_FULLSCREEN,2066) &&
+        kwrok::handle_action(state,kwrok::ACT_SWITCH_TERM_CHAT,2066) && !state.apps_fullscreen &&
+        !state.pty_focused && state.active_editor_id==kwrok::ED_COMPOSER,"terminal sent input to obscured chat");
+    check(kwrok::handle_action(state,kwrok::ACT_APPS_FULLSCREEN,2067) &&
+        kwrok::handle_action(state,kwrok::ACT_SELECT_SESS_BASE+43,2068) && !state.apps_fullscreen && !state.pty_focused &&
+        state.active_editor_id==kwrok::ED_COMPOSER,"selected chat hidden by fullscreen app");
+    check(kwrok::handle_action(state,kwrok::ACT_NAV_SETTINGS,2069) &&
+        kwrok::handle_action(state,kwrok::ACT_APPS_SELECT_BASE+2,2070) && state.top_view==kwrok::TopView.Workspace &&
+        kwrok::str_eq(kwrok::ed_code.text,draft),"opening Files from settings left the editor hidden");
+    let html=str(root,"/sample.html");
+    check(write_file(html,"<!doctype html><title>preview</title>"),"HTML fixture");
+    defer delete_file(html);
+    check(kwrok::open_document(state,"sample.html",0,1,2071) && kwrok::handle_action(state,kwrok::ACT_WEB_PREVIEW,2072) &&
+        state.apps_tab==kwrok::AppsTab.Browser && state.split_layout==kwrok::SplitLayout.Single &&
+        kwrok::current_web(state)>=0 && kwrok::str_eq(state.txt(state.web_tabs[kwrok::current_web(state)].url),"sample.html") &&
+        kwrok::active_session_id(state)==43,"HTML preview should not create a second chat pane");
     kwrok::out_line("PASS Grok Build 3-tab command palette and Right Apps Panel lifecycle with draft preservation");
 }
 

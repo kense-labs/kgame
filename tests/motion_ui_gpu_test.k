@@ -112,15 +112,18 @@ fn main() {
     app.apps_panel_width = 480.0;
     kwrok::init_motion(app.motion, true, 260.0, true, 480.0);
 
-    let widths = [365.0, 535.0, 679.0, 759.0, 790.0, 820.0, 960.0, 1100.0, 1440.0, 1920.0];
+    let widths = [365.0, 535.0, 679.0, 759.0, 760.0, 790.0, 792.0, 820.0, 960.0, 1100.0, 1440.0, 1920.0];
     for w in widths {
         app.viewport_w = w as f32;
         let eff = kwrok::compute_effective_layout(app);
         assert_true(eff.center_w<=w,"pane wider than window");
         assert_true(eff.center_w >= 320.0, "center width dropped below 320px");
         assert_true(eff.traffic_in_sidebar != eff.traffic_in_center, "traffic light inset must live in exactly one header");
-        if w < 792.0 { assert_true(eff.right_w == 0.0, "apps panel shown below minimum 3-column width"); }
-        else { assert_true(eff.right_w >= 220.0, "apps panel collapsed below minimum on wide viewport"); }
+        let seams:f32=(if eff.left_w>0 { 1.0 } else { 0.0 })+(if eff.right_w>0 { 1.0 } else { 0.0 });
+        assert_true(abs(eff.left_w+eff.center_w+eff.right_w+seams-w)<0.5,"panels overflowed the available width");
+        if w < 760.0 { assert_true(eff.right_w == 0.0, "Apps shown without its header control"); }
+        else { assert_true(eff.right_w >= 220.0, "Apps collapsed despite room for a 320pt chat"); }
+        if w==760.0 || w==790.0 { assert_true(eff.right_w==220.0,"Apps squeezed below the compact minimum"); }
         if eff.split == kwrok::SplitLayout.SplitHorizontal { assert_true(eff.center_w >= 720.0, "SplitHorizontal allowed on narrow center"); }
     }
 
@@ -663,14 +666,23 @@ fn test_panes() {
     var actions: i64[>..<]=[];
     for zh in [false,true] {
         assert_true(kwrok::macos_install_app_menus(menu,zh),"install native menus");
-        for command in [kwrok::ACT_APPS_TOGGLE,kwrok::ACT_NEW_KAR_SESSION,kwrok::ACT_NEW_TERMINAL,kwrok::ACT_APPS_SELECT_BASE+3,kwrok::ACT_APPS_SELECT_BASE+4,
+        for command in [kwrok::ACT_APPS_TOGGLE,kwrok::ACT_NEW_KAR_SESSION,kwrok::ACT_NEW_TERMINAL,kwrok::ACT_WEB_NEW_TAB,kwrok::ACT_APPS_SELECT_BASE+4,
+                        kwrok::ACT_CLOSE_CURRENT_TAB,kwrok::ACT_SAVE_CODE_FILE,kwrok::ACT_WEB_REOPEN,
                         kwrok::ACT_WEB_LOCATION,kwrok::ACT_WEB_RELOAD,kwrok::ACT_WEB_BACK,kwrok::ACT_WEB_FORWARD,
                         kwrok::ACT_TERM_RIGHT,kwrok::ACT_TERM_DOWN,kwrok::ACT_TOGGLE_FLOATING_TERM] {
             actions.clear();
             for i in menu.items.len {
                 if menu.items[i].action==command { assert_true(menu.perform(i),"AppKit command failed"); }
             }
-            assert_true(menu.drain(actions)==1 && actions[0]==command,"wrong native menu action");
+            assert_true(menu.drain(actions)==1 && actions[0]==command,str("wrong native menu action ",command));
+            if command==kwrok::ACT_WEB_NEW_TAB {
+                // Cmd+T follows the keyboard route. Without an active browser it opens Terminal.
+                let tabs=app.web_tabs.len;
+                assert_true(kwrok::current_web(app)<0,"expected a non-browser context");
+                app.apps_panel_open=false;
+                assert_true(kwrok::handle_action(app,actions[0],9000) && app.apps_panel_open &&
+                    app.apps_tab==kwrok::AppsTab.Terminal && app.web_tabs.len==tabs,"native Cmd+T did not open Terminal");
+            }
         }
     }
     kwrok::out_line("PASS native English and Chinese AppKit Grok Build menu actions");

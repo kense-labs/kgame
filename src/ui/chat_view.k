@@ -24,6 +24,48 @@ let MODEL_BUTTON: i64 = 70000300;
 let PERMISSION_POPOVER: i64 = 9460;
 let MODEL_POPOVER: i64 = 9461;
 
+let CHAT_SHORTCUTS:i64=73000600;
+
+// Keep the feed anchored while the full Apps panel replaces the shortcuts.
+// The extra column only consumes space outside the 764pt reading width.
+fn build_chat_surface(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,eff:EffectiveLayout,group:i64,sid:i64,width:f32) {
+    let wi=find_worktree_idx(app,app.active_worktree_id);
+    let eligible=eff.groups==1 && wi>=0 && !is_home_empty(app,sid) && !task_review_open(app,sid) && app.viewport_h>=440;
+    let phase=if app.motion.dock_session==sid && !app.reduced_motion { app.motion.cur_dock } else { 0.0 };
+    let room=width+eff.right_w;
+    let space=if eligible && room>=1024.0 { clamp(room-836.0,188.0,260.0) } else { 0.0 };
+    let rail=max(0.0,space*(1.0-phase)-eff.right_w);
+    if rail<1 {
+        build_chat_pane(ui,parent,app,th,group,sid,width);
+        return;
+    }
+    let _=ui.container(parent,kgpui::div(uid()).flex_row().flex_1().w_full().min_w(0).min_h(0).overflow_hidden()) { u,body =>
+        let _=u.container(body,kgpui::div(uid()).flex_col().flex_1().min_w(0).h_full().overflow_hidden()) { v,center =>
+            build_chat_pane(v,center,app,th,group,sid,width-rail);
+        };
+        let fade=clamp((rail-140.0)/60.0,0.0,1.0);
+        let _=u.container(body,kgpui::div(CHAT_SHORTCUTS).w(rail).flex_shrink_0().h_full().pl(4).pr(12).pt(4)
+            .flex_col().overflow_hidden().opacity(fade)) { v,col =>
+            if fade<=0 || app.apps_panel_open { return; }
+            let zh=app.zh_locale;
+            let label=str(tr(zh,"工作位置：","Working in: "),app.txt(app.worktrees[wi].name));
+            let _=v.child(col,kgpui::div(uid()).w_full().h(24).pl(8).text_size(13).line_height(18)
+                .text_color(th.ink_muted).font_weight(418).text_left().truncate(),label);
+            let names=[tr(zh,"文件","Files"),tr(zh,"变更","Changes"),tr(zh,"终端","Terminal"),tr(zh,"浏览器","Browser"),tr(zh,"侧边对话","Side chat")];
+            let labels=["Open files","Open changes","Open terminal","Open browser","Open side chat"];
+            let icons=[ICON_FILE,ICON_DIFF,ICON_TERMINAL,ICON_BROWSER,ICON_MSG_SQUARE];
+            let actions=[ACT_APPS_SELECT_BASE+2,ACT_APPS_SELECT_BASE+1,ACT_APPS_SELECT_BASE+3,ACT_APPS_SELECT_BASE+4,ACT_SPLIT_RIGHT];
+            for i in names.len {
+                let _=v.container(col,kgpui::div(CHAT_SHORTCUTS+1+i).w_full().h(28).flex_row().items_center().px(8).gap(6)
+                    .rounded(7).hover(th.bg_hover).pressed(th.bg_active).focus_visible(th.focus_ring).on_click(actions[i]),labels[i]) { z,row =>
+                    let _=el_icon(z,row,icons[i],14,th.ink_muted);
+                    let _=el_label_grow(z,row,names[i],14,th.ink_secondary,418);
+                };
+            }
+        };
+    };
+}
+
 fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, group: i64, session_id: i64, pane_w: f32) {
     let sidx = find_session_idx(app, session_id);
     let short_pane=app.plan.frames[group].h<480;
@@ -88,7 +130,7 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                         let title=if wi>=0 && app.worktrees[wi].name.len>0 { app.txt(app.worktrees[wi].name) } else { tr(zh,"打开项目","Open project") };
                         let proj_open = grok_pop.kind == GROK_POP_PROJECT && grok_pop.group == group;
                         let env_open = grok_pop.kind == GROK_POP_ENV && grok_pop.group == group;
-                        let _=v.container(wrap,kgpui::div(uid()).flex_row().items_center().w_full().max_w(608).h(28).px(4).gap(2)) { a,row =>
+                        let _=v.container(wrap,kgpui::div(uid()).flex_row().items_center().w_full().max_w(608).h(28).px(7).gap(2)) { a,row =>
                             let _=a.container(row,kgpui::div(COMPOSER_PROJECT_BTN+group).flex_row().items_center().h(26).gap(4).px(6).rounded(6)
                                 .bg(if proj_open { th.bg_hover } else { rgba(0,0,0,0) })
                                 .hover(th.bg_hover).pressed(th.bg_active).aria_expanded(proj_open)
@@ -283,34 +325,49 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                     let _=u2.container(lower,kgpui::div(uid()).flex_row().pt(12).max_w(608).w_full().gap(8).min_w(0).overflow_hidden()) { v,row =>
                         let plan=sidx>=0 && active_plan(app.sessions[sidx]);
                         let label=if plan { tr(zh,"退出规划","Exit plan mode") } else { tr(zh,"规划新想法","Plan an idea") };
-                        let _=v.container(row,kgpui::div(uid()).flex_row().items_center().h(28).gap(4).pl(10).pr(8).rounded_full().border_1().border_color(th.border)
+                        let _=v.container(row,kgpui::div(uid()).flex_row().items_center().h(28).gap(4).pl(10).pr(if compact { 10 } else { 8 }).rounded_full().border_1().border_color(th.border)
                             .bg(if plan { th.bg_active } else { rgba(0,0,0,0) }).hover(th.bg_hover).pressed(th.bg_active).aria_selected(plan).on_click(ACT_PLAN_MODE),label) { a,chip =>
-                            let _=el_nowrap(a,chip,label,13,th.ink_secondary,418);
+                            let _=el_nowrap(a,chip,label,14,th.ink_secondary,418);
                             if !compact { let _=el_nowrap(a,chip,"⇧Tab",13,th.ink_muted); }
                         };
-                        let _=v.container(row,kgpui::div(9620).flex_row().items_center().h(28).px(10).rounded_full().border_1()
+                        let _=v.container(row,kgpui::div(9620).flex_row().items_center().h(28).px(9).rounded_full().border_1()
                             .border_color(lerp_rgba(th.border,purple,mix*0.55)).bg(lerp_rgba(th.bg_canvas,purple,mix*0.12))
                             .hover(th.bg_hover).pressed(th.bg_active).aria_selected(multi).on_click(if multi { ACT_TASK_EXIT } else { ACT_MULTITASK }),
                             if multi { "Exit multitask" } else { "Multitask" }) { a,chip =>
-                            let _=el_nowrap(a,chip,tr(zh,"多任务","Multitask"),13,lerp_rgba(th.ink_secondary,purple,mix),418);
+                            let _=el_nowrap(a,chip,tr(zh,"多任务","Multitask"),14,lerp_rgba(th.ink_secondary,purple,mix),418);
                         };
                     };
                 }
             };
         } else if !empty_thread {
-            // Inline 24px Grok Build `glass-chat-status-bar` directly under active conversation composer (NEVER on Home!)
-            let wi = find_worktree_idx(app, app.active_worktree_id);
-            let branch = if wi >= 0 && app.worktrees[wi].branch.len > 0 { app.txt(app.worktrees[wi].branch) } else { tr(zh, "本地", "local") };
-            let _ = u.container(root, kgpui::div(uid()).flex_row().items_center().justify_center().w_full().px(comp_px).pb(8).flex_shrink_0()) { u2, wrap =>
-                let _ = u2.container(wrap, kgpui::div(uid()).flex_row().items_center().justify_between().w_full().max_w(764).h(24).px(6).gap(8)) { v, bar =>
-                    let _ = v.container(bar, kgpui::div(COMPOSER_ENV_BTN+group).flex_row().items_center().gap(5).h(22).px(6).rounded(6)
-                        .hover(th.bg_hover).pressed(th.bg_active).on_click(ACT_ENV_PANE+group), "Run environment") { a, env =>
-                        let _ = el_icon(a, env, ICON_LAPTOP, 12, th.ink_faint);
-                        let _ = el_nowrap(a, env, str(tr(zh, "这台 Mac", "This Mac"), " · ", branch), 12, th.ink_muted, 400);
-                        let _ = el_icon(a, env, ICON_CHEVRON_DOWN, 10, th.ink_faint);
+            let wi=find_worktree_idx(app,app.active_worktree_id);
+            let branch=if wi>=0 && app.worktrees[wi].branch.len>0 { app.txt(app.worktrees[wi].branch) } else { tr(zh,"本地","local") };
+            let _=u.container(root,kgpui::div(uid()).flex_row().justify_center().w_full().px(comp_px).pb(8).flex_shrink_0()) { v,wrap =>
+                let _=v.container(wrap,kgpui::div(uid()).flex_row().items_center().w_full().min_w(0).max_w(764).h(24).px(6).gap(8)
+                    .overflow_hidden()) { z,bar =>
+                    let narrow=pane_w<445;
+                    let branch_open=grok_pop.kind==GROK_POP_PROJECT && grok_pop.group==group;
+                    let env_open=grok_pop.kind==GROK_POP_ENV && grok_pop.group==group;
+                    let _=z.container(bar,kgpui::div(COMPOSER_PROJECT_BTN+group).flex_row().items_center().gap(5).h(24).px(6)
+                        .rounded(6).min_w(0).max_w(max(72.0,min(300.0,pane_w-270.0))).overflow_hidden().aria_expanded(branch_open)
+                        .hover(th.bg_hover).pressed(th.bg_active).on_click(ACT_PROJECT_PANE+group),"Choose workspace") { a,btn =>
+                        let _=el_icon(a,btn,ICON_BRANCH,14,th.ink_secondary);
+                        let _=a.child(btn,kgpui::div(uid()).min_w(0).text_size(14).line_height(20).font_weight(418)
+                            .text_color(if branch_open { th.ink_primary } else { th.ink_secondary }).truncate(),branch);
+                        let _=el_icon(a,btn,ICON_CHEVRON_DOWN,11,th.ink_muted);
                     };
-                    let _ = v.container(bar, kgpui::div(uid()).flex_row().items_center().gap(8).flex_shrink_0()) { a, right =>
-                        let _ = el_nowrap(a, right, permission_label(perm, zh), 12, th.ink_faint, 400);
+                    let _=z.container(bar,kgpui::div(COMPOSER_ENV_BTN+group).flex_row().items_center().gap(5).h(24).px(6)
+                        .rounded(6).flex_shrink_0().aria_expanded(env_open).hover(th.bg_hover).pressed(th.bg_active)
+                        .on_click(ACT_ENV_PANE+group),"Run environment") { a,btn =>
+                        let _=el_icon(a,btn,ICON_LAPTOP,14,th.ink_secondary);
+                        if !narrow { let _=el_nowrap(a,btn,tr(zh,"这台 Mac","This Mac"),14,if env_open { th.ink_primary } else { th.ink_secondary },418); }
+                        let _=el_icon(a,btn,ICON_CHEVRON_DOWN,11,th.ink_muted);
+                    };
+                    let _=z.child(bar,kgpui::div(uid()).flex_1().min_w(0));
+                    let _=z.container(bar,kgpui::div(uid()).flex_row().items_center().min_w(0).h(24).px(6).gap(5).rounded(6)
+                        .hover(th.bg_hover).pressed(th.bg_active).on_click(ACT_PANE_PERMISSIONS+group),"Change permissions") { a,btn =>
+                        let _=el_icon(a,btn,ICON_SHIELD,13,th.ink_muted);
+                        if !narrow { let _=el_nowrap(a,btn,permission_label(perm,zh),12,th.ink_muted,418); }
                     };
                 };
             };
@@ -388,16 +445,18 @@ fn task_group_rows(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,m:ChatM
         for s in app.sessions {
             if s.task_group!=m.task_group { continue; }
             let wi=find_worktree_idx(app,s.worktree_id);
-            let job=stream_index(app,s.id);
-            let busy=!s.task_finished && job>=0 && app.streams[job].kar_turn==1;
-            let state=if busy { tr(zh,"运行中","Running") } else if s.task_status==AgentStatus.Ready { tr(zh,"已完成","Done") }
+            let busy=first_task_turn_active(app,s);
+            let waiting=busy && s.status==AgentStatus.NeedsYou;
+            let state=if waiting { tr(zh,"等待确认","Needs approval") }
+                else if busy { tr(zh,"运行中","Running") } else if s.task_status==AgentStatus.Ready { tr(zh,"已完成","Done") }
                 else if s.task_status==AgentStatus.Idle { tr(zh,"已停止","Stopped") } else { tr(zh,"失败","Failed") };
             let _=u.container(box,kgpui::div(uid()).flex_row().items_center().w_full().min_w(0).gap(4)) { v,row =>
                 let isolated=wi>=0 && app.worktrees[wi].id!=app.active_worktree_id;
                 let line=kgpui::div(uid()).flex_row().flex_1().min_w(0).items_center().gap(8).h(if isolated { 52 } else { 34 })
                     .px(6).rounded(8).hover(th.bg_hover).pressed(th.bg_active);
                 let _=v.container(row,el_maybe_click(line,if wi>=0 { ACT_SELECT_SESS_BASE+s.id } else { 0 }),str("Open task: ",app.txt(s.title))) { w,item =>
-                    if busy { let _=el_spinner(w,item,13,th.working); } else { let _=el_status_dot(w,item,s.task_status,th); }
+                    if busy && !waiting { let _=el_spinner(w,item,13,th.working); }
+                    else { let _=el_status_dot(w,item,if waiting { AgentStatus.NeedsYou } else { s.task_status },th); }
                     let _=w.container(item,kgpui::div(uid()).flex_col().flex_1().min_w(0).gap(2)) { a,labels =>
                         let _=a.child(labels,kgpui::div(uid()).w_full().text_size(14).line_height(20).text_color(th.ink_primary).truncate(),app.txt(s.title));
                         if isolated {

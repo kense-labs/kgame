@@ -538,7 +538,7 @@ fn editor_inset(id: i64, box: kgpui::Rect, line_h: f32) -> kgpui::Rect {
     if id == ED_CODE || (id >= 30 && id < 30+PANE_LIMIT) {
         return kgpui::Rect { box.x+50.0,box.y+4.0,max(1.0,box.w-60.0),max(line_h,box.h-8.0) };
     }
-    let pad_x: f32 = if id == ED_COMPOSER { 4.0 } else if id == ED_SEARCH || id==ED_FLOW_FILTER { 2.0 } else if id==ED_FLOW_PROMPT { 6.0 } else { 10.0 };
+    let pad_x: f32 = if id == ED_COMPOSER { 3.0 } else if id == ED_SEARCH || id==ED_FLOW_FILTER { 2.0 } else if id==ED_FLOW_PROMPT { 6.0 } else { 10.0 };
     let pad_y: f32 = if editor_is_single_line(id) { max(0.0,(box.h-line_h)/2.0) } else if id==ED_COMPOSER { 1.0 } else if id==ED_FLOW_PROMPT { 3.0 } else { 4.0 };
     kgpui::Rect { box.x+pad_x, box.y+pad_y, max(1.0,box.w-2*pad_x), max(line_h,box.h-2*pad_y) }
 }

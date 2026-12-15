@@ -46,6 +46,17 @@ fn main() {
     // 4. Uncertain pending turn -> acknowledge recovery
     let t13 = kwrok::kar_reserve_turn(base, cid, "crashed prompt", "Anthropic", "curl", "/tmp", "claude-sonnet-4-5", "th-1");
     assert_true(t13 == 13, "turn 13 reserve failed");
+    let busy = kwrok::kar_lock_dir(cdir);
+    assert_true(busy >= 0, "hold the chat lock while finalizing a reserved turn");
+    let start = clock_ns();
+    assert_true(!kwrok::kar_complete_turn(base,cid,t13,"Anthropic","curl","/tmp","","","crashed prompt","blocked","") &&
+        clock_ns()-start >= 10000000, "completion retries briefly and respects the writer lock");
+    let stopping = clock_ns();
+    assert_true(!kwrok::kar_acknowledge_uncertain(base,cid,t13) &&
+        clock_ns()-stopping >= 10000000, "acknowledgment retries briefly and respects the writer lock");
+    kwrok::kar_unlock_fd(busy);
+    assert_true(!kwrok::kar_complete_turn(base,cid,t13,"Anthropic","curl","/tmp","","","different","bad",""),
+        "retry still validates the pending prompt");
     assert_true(!kwrok::kar_rollback_to_turn(base,cid,3),"cannot remove active pending turn");
     assert_true(kwrok::kar_acknowledge_uncertain(base, cid, 13), "acknowledge failed");
     assert_true(!kwrok::kar_complete_turn(base,cid,13,"Anthropic","curl","/tmp","","","crashed prompt","late",""),"late writer must not replace acknowledged turn");

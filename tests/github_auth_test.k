@@ -1,5 +1,7 @@
 import kgpui from "../vendor/kgpui";
 import kgpui.desktop;
+import kgpui.macos;
+import ffi;
 import gfx;
 import ui from "../vendor/ui";
 import kwrok from "..";
@@ -14,6 +16,56 @@ fn check(ok: bool, msg: const u8[:]) {
     }
 }
 
+// Interpose only the final SecItem calls. The production code still loads
+// Security.framework, builds real NSDictionary queries and decodes NSData.
+// No test may read or modify the user's macOS Keychain.
+var saved_key: u64 = 0;
+var saved_data: u64 = 0;
+var reject_save = false;
+var reject_remove = false;
+fn sec_attr(query: u64, name: const u8[:]) -> u64 {
+    macos::call(query, "objectForKey:", kwrok::github_sec_symbol(name))
+}
+fn sec_match(query: u64) -> bool {
+    saved_key != 0 && macos::flag1(macos::system.msg, saved_key, macos::selector("isEqual:"), sec_attr(query, "kSecAttrAccount")) != 0
+}
+export raw "github_mock_add" fn mock_add(query: u64, result: u64) -> i32 {
+    if reject_save || saved_key != 0 || sec_attr(query, "kSecClass") != kwrok::github_sec_symbol("kSecClassGenericPassword") ||
+       !kwrok::str_eq(kwrok::web_string(sec_attr(query, "kSecAttrService")), "Kwork GitHub") { return -1; }
+    saved_key = macos::get(sec_attr(query, "kSecAttrAccount"), "retain");
+    saved_data = macos::get(sec_attr(query, "kSecValueData"), "retain");
+    if saved_data == 0 || saved_key == 0 { return -1; }
+    0
+}
+export raw "github_mock_read" fn mock_read(query: u64, result: u64) -> i32 {
+    if !sec_match(query) || sec_attr(query, "kSecReturnData") == 0 || result == 0 { return -25300; }
+    ffi::store_u64(result, macos::get(saved_data, "retain"));
+    0
+}
+export raw "github_mock_delete" fn mock_delete(query: u64) -> i32 {
+    if reject_remove { return -1; }
+    if !sec_match(query) { return -25300; }
+    macos::notify0(macos::system.msg, saved_key, macos::selector("release"));
+    macos::notify0(macos::system.msg, saved_data, macos::selector("release"));
+    saved_key = 0;
+    saved_data = 0;
+    0
+}
+
+fn complete_login(app: kwrok::AppState&, now: i64) {
+    let end = clock_ns() + 5000000000;
+    while clock_ns() < end && app.github_job.pid >= 0 {
+        let _ = kwrok::poll_github_login(app, now);
+        sleep_ms(3);
+    }
+    check(app.github_job.pid < 0, "GitHub operation completed without a timeout");
+}
+
+fn respond(client: i64, status: const u8[:], body: const u8[:]) {
+    let _ = net::write_all(client, str("HTTP/1.1 ", status, "\r\nContent-Type: application/json\r\nContent-Length: ",
+        body.len, "\r\nConnection: close\r\n\r\n", body));
+}
+
 // Pure-K loopback mock GitHub REST API server (`/user` & `/user/emails`)
 fn run_mock_github_server(port_file: const u8[:]) -> i64 {
     let listener = net::listen_tcp("127.0.0.1", 0);
@@ -23,8 +75,10 @@ fn run_mock_github_server(port_file: const u8[:]) -> i64 {
     let _ = write_file_atomic(port_file, str(port));
 
     var served: i64 = 0;
-    let deadline = clock_ns() + 15000000000;
-    while clock_ns() < deadline && served < 12 {
+    let deadline = clock_ns() + 90000000000;
+    var polls = 0;
+    var env_count = 0;
+    while clock_ns() < deadline && served < 60 {
         let client = net::accept(listener, 50);
         if client <= 0 { continue; }
         var req: u8[>..] = [];
@@ -35,12 +89,36 @@ fn run_mock_github_server(port_file: const u8[:]) -> i64 {
                 let n = net::read_some(client, chunk, 16384);
                 if n <= 0 { break; }
                 req.append(chunk);
-                if kwrok::str_contains_ci(req, "\r\n\r\n") { break; }
+                if kwrok::str_contains_ci(req, "\r\n\r\n") && (!kwrok::str_starts_with(req, "POST ") ||
+                    kwrok::str_contains_ci(req, "scope=") || kwrok::str_contains_ci(req, "grant_type=")) { break; }
             }
         }
         if req.len > 0 {
             let valid_auth = kwrok::str_contains_ci(req, "Authorization: Bearer ghp_kwork_valid_999");
-            if !valid_auth {
+            let client_ok = kwrok::str_contains_ci(req, "client_id=fixture-client") && !kwrok::str_contains_ci(req, "Authorization:");
+            if client_ok && kwrok::str_contains_ci(req, "POST /login/device/code ") &&
+               kwrok::str_contains_ci(req, "scope=read%3Auser+user%3Aemail") && !kwrok::str_contains_ci(req, "repo") {
+                respond(client, "200 OK", "{\"device_code\":\"server-secret\",\"user_code\":\"KWRK-ABCD\",\"verification_uri\":\"https://github.com/login/device\",\"expires_in\":900,\"interval\":5}");
+            } else if client_ok && kwrok::str_contains_ci(req, "POST /login/oauth/access_token ") &&
+                kwrok::str_contains_ci(req, "device_code=server-secret") &&
+                kwrok::str_contains_ci(req, "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code") {
+                polls++;
+                if polls == 1 { respond(client, "200 OK", "{\"error\":\"authorization_pending\"}"); }
+                else if polls == 2 { respond(client, "200 OK", "{\"error\":\"slow_down\",\"interval\":12}"); }
+                else if polls == 3 { respond(client, "200 OK", "{\"access_token\":\"ghp_kwork_valid_999\",\"expires_in\":3600}"); }
+                else { respond(client, "200 OK", "{\"error\":\"access_denied\"}"); }
+            } else if kwrok::str_contains_ci(req, "Authorization: Bearer ghp_test_local") {
+                if kwrok::str_contains_ci(req, "GET /user/emails ") {
+                    respond(client, "403 Forbidden", "{}");
+                } else {
+                    env_count++;
+                    if env_count == 1 { respond(client, "200 OK", "{\"login\":\"leondev\",\"name\":null,\"email\":null}"); }
+                    else if env_count == 2 { respond(client, "503 Unavailable", "{}"); }
+                    else { respond(client, "401 Unauthorized", "{}"); }
+                }
+            } else if kwrok::str_contains_ci(req, "Authorization: Bearer ghp_bad_response") {
+                respond(client, "200 OK", "{\"message\":\"ghp_bad_response\"}");
+            } else if !valid_auth {
                 let body = "{\"message\":\"Bad credentials\"}";
                 let resp = str("HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: ", body.len, "\r\nConnection: close\r\n\r\n", body);
                 let _ = net::write_all(client, resp);
@@ -135,10 +213,20 @@ fn main() {
     kwrok::github_auth_path_override.clear();
     kwrok::github_auth_path_override.append(str(sandbox, "/github_auth.json"));
 
+    check(kwrok::github_load_security(), "Security.framework loaded");
+    kwrok::github_security.add = c_fn_ptr(mock_add);
+    kwrok::github_security.read = c_fn_ptr(mock_read);
+    kwrok::github_security.remove = c_fn_ptr(mock_delete);
+    let _ = unsetenv("KWORK_GITHUB_CLIENT_ID");
+    let _ = unsetenv("GITHUB_TOKEN");
+    let _ = unsetenv("GH_TOKEN");
+
     // Spawn pure-K mock GitHub REST API server
     let port_file = str(sandbox, "/gh_port.txt");
     var argv_srv: u8[>..] = [];
-    kwrok::argv_push(argv_srv, arg0);
+    var executable: u8[>..] = [];
+    check(realpath(arg0, executable), "resolve test executable before switching to sandbox");
+    kwrok::argv_push(argv_srv, executable);
     kwrok::argv_push(argv_srv, "--mock-gh");
     kwrok::argv_push(argv_srv, port_file);
     kwrok::argv_finish(argv_srv);
@@ -203,6 +291,8 @@ fn main() {
 
     // 3. Invalid token returns HTTP 401 -> clean error banner, stays signed out, nothing saved
     check(kwrok::handle_action(app, kwrok::ACT_GH_SUBMIT_TOKEN, 450), "submit invalid token");
+    check(app.github_job.pid >= 0 && !kwrok::handle_action(app, kwrok::ACT_GH_SUBMIT_TOKEN, 451), "pending login ignores a duplicate submit");
+    complete_login(app, 460);
     check(!app.github_account.signed_in, "401 keeps signed_in false");
     check(kwrok::str_contains_ci(app.txt(app.github_account.error), "401"), "401 error stored");
     check(stat_kind(kwrok::github_auth_path(), false) != 1, "401 must not persist auth file");
@@ -212,6 +302,7 @@ fn main() {
     var host = desktop::Host { .. };
     let ret = gfx::Event { kind: gfx::EVENT_KEY, scancode: gfx::scancode("Return") as i32, down: true, .. };
     check(kwrok::handle_shortcuts_and_events(app, host, tree, [ret], false, 500), "Return submits GitHub token");
+    complete_login(app, 510);
     check(app.github_account.signed_in, "signed in after valid token");
     check(!app.github_login_open, "modal closed after sign-in");
     check(kwrok::ed_github_token.text.len == 0, "token editor cleared after sign-in");
@@ -222,6 +313,22 @@ fn main() {
     check(kwrok::str_eq(app.txt(app.github_account.plan), "pro"), "plan parsed");
     check(kwrok::str_eq(app.txt(app.forge_cfg.github_token), "ghp_kwork_valid_999"), "synced to forge_cfg.github_token");
     check(stat_kind(kwrok::github_auth_path(), false) == 1, "persisted github_auth.json");
+
+    var meta: u8[>..] = [];
+    check(stat_mode(kwrok::github_auth_path(), false) == 384 && read_file(kwrok::github_auth_path(), meta), "owner-only profile file");
+    check(!kwrok::str_contains_ci(meta, "ghp_kwork_valid_999") && kwrok::str_contains_ci(meta, "keychain_id"), "no credential in the profile file");
+    check(!kwrok::str_contains_ci(kwrok::serialize_state_json(app), "ghp_kwork_valid_999"), "no credential in saved workspace state");
+
+    var forge_out: u8[>..] = [];
+    var forge_err: u8[>..] = [];
+    check(kwrok::forge_https_request(str(kwrok::github_api_base_override, "/user"), "GET",
+        str("Authorization: Bearer ", app.txt(app.forge_cfg.github_token)), "", "", forge_out, forge_err) &&
+        kwrok::str_contains_ci(forge_out, "leondev"), "Forge requests use the signed-in token");
+    var slug: u8[>..] = [];
+    check(!kwrok::forge_parse_github_remote("https://notgithub.com/user/project", slug) &&
+          !kwrok::forge_parse_github_remote("https://github.com/user/project/extra", slug) &&
+          kwrok::forge_parse_github_remote("ssh://git@github.com/user/project.git/", slug) &&
+          kwrok::str_eq(slug, "user/project"), "GitHub repository validation");
 
     // 5. Cold reload into fresh AppState (zero network!) restores profile + forge token
     var cold = kwrok::AppState { .. };
@@ -249,6 +356,9 @@ fn main() {
     check(!app.github_account.signed_in, "signed out");
     check(app.forge_cfg.github_token.len == 0, "cleared forge_cfg token");
     check(stat_kind(kwrok::github_auth_path(), false) != 1, "deleted github_auth.json");
+
+    check(saved_data == 0 && saved_key == 0, "sign out deleted the Keychain item");
+    check(!kwrok::str_contains_ci(app.arena_bytes, "ghp_kwork_valid_999"), "discarded profile token after sign out");
 
     // 8. Verify Step 2 fixes:
     //    (a) Customize persistence (plugins/mcps/hooks/rules_always) & Model Settings -> Providers
@@ -294,7 +404,104 @@ fn main() {
     check(kwrok::handle_shortcuts_and_events(app, host, tree, [tab_ev], false, 1140) && app.palette_tab == 2, "Tab cycles palette tab to Files");
     check(kwrok::handle_shortcuts_and_events(app, host, tree, [stab_ev], false, 1150) && app.palette_tab == 1, "Shift+Tab cycles back to Chats");
 
+    check(kwrok::handle_action(app, kwrok::ACT_CLOSE_MODALS, 1160) && !app.palette_open, "close palette before signing in");
+
+    // Browser login uses a real local HTTP client and mocked GitHub endpoints.
+    // Advance the monotonic clock rather than sleep for the polling interval.
+    check(setenv("KWORK_GITHUB_CLIENT_ID", "fixture-client"), "set test OAuth client ID");
+    check(kwrok::handle_action(app, kwrok::ACT_GH_OPEN_LOGIN, 1200), "open configured login");
+    check(app.github_client_id.len > 0 && kwrok::web_blocked(app), "login dialog hides WebKit content");
+    check(kwrok::handle_action(app, kwrok::ACT_GH_DEVICE, 1201), "request GitHub device code");
+    complete_login(app, 1210);
+    check(app.github_job.stage == kwrok::GitHubStage.Poll && kwrok::str_eq(app.txt(app.github_job.user_code), "KWRK-ABCD"),
+          "OAuth device code response");
+    mount(app, tree, els, state, scene, book);
+    check(els.describe_elements(tree, state, sem) && !kwrok::str_contains_ci(sem.bytes, "server-secret") &&
+          kwrok::str_contains_ci(sem.bytes, "Open GitHub Device Page"), "private device code is not exposed via accessibility");
+    check(!kwrok::poll_github_login(app, 6209) && app.github_job.pid < 0, "do not poll early");
+    check(kwrok::poll_github_login(app, 6210), "first OAuth poll");
+    complete_login(app, 6220);
+    check(app.github_job.poll_at == 11220 && !app.github_account.signed_in, "pending authorization re-arms timer");
+    check(kwrok::poll_github_login(app, 11220), "second OAuth poll");
+    complete_login(app, 11230);
+    check(app.github_job.poll_at == 23230 && !kwrok::poll_github_login(app, 23229), "slow_down respects server interval");
+    check(kwrok::poll_github_login(app, 23230), "final OAuth poll");
+    complete_login(app, 23240);
+    check(app.github_account.signed_in && kwrok::str_eq(app.txt(app.github_account.source), "device") &&
+          kwrok::str_eq(app.txt(app.github_account.login), "leondev"), "device token verified against /user");
+    check(app.github_account.expires_at > time_ns() / 1000000000 && app.github_device_code.len == 0 &&
+          app.github_pending_token.len == 0 && app.github_reply.len == 0, "temporary credentials cleared after OAuth");
+    app.github_account.expires_at = time_ns() / 1000000000 - 1;
+    check(kwrok::poll_github_login(app, 24000) && !app.github_account.signed_in && saved_key == 0,
+          "expired access token removed");
+
+    check(kwrok::handle_action(app, kwrok::ACT_GH_OPEN_LOGIN, 25000), "open after expiration");
+    check(kwrok::handle_action(app, kwrok::ACT_GH_DEVICE, 25001), "request code before denial");
+    complete_login(app, 25010);
+    check(kwrok::poll_github_login(app, 30010), "poll after denial");
+    complete_login(app, 30020);
+    check(!app.github_account.signed_in && app.github_login_open && app.github_account.error.len > 0 &&
+          app.github_device_code.len == 0, "authorization declined, ready to retry");
+    check(kwrok::handle_action(app, kwrok::ACT_GH_DEVICE, 31000), "retry authorization");
+    complete_login(app, 31010);
+    check(kwrok::poll_github_login(app, 931010) && app.github_job.stage == kwrok::GitHubStage.Idle &&
+          app.github_device_code.len == 0, "expired device code stops all polling");
+
+    kwrok::editor_set(kwrok::ED_GITHUB_TOKEN, "ghp_bad_response");
+    check(kwrok::handle_action(app, kwrok::ACT_GH_SUBMIT_TOKEN, 931020), "submit malformed response fixture");
+    complete_login(app, 931030);
+    check(!app.github_account.signed_in && !kwrok::str_contains_ci(app.txt(app.github_account.error), "ghp_bad_response"),
+          "do not expose an untrusted server message");
+    kwrok::editor_set(kwrok::ED_GITHUB_TOKEN, "ghp_kwork_valid_999");
+    check(kwrok::handle_action(app, kwrok::ACT_GH_SUBMIT_TOKEN, 931040), "start cancelled login");
+    let esc = gfx::Event { kind: gfx::EVENT_KEY, scancode: gfx::scancode("Escape") as i32, down: true, .. };
+    check(kwrok::handle_shortcuts_and_events(app, host, tree, [esc], false, 931041) && app.github_job.pid < 0 &&
+          app.github_pending_token.len == 0 && !app.github_login_open && kwrok::ed_github_token.text.len == 0 &&
+          !kwrok::poll_github_login(app, 931050), "Escape cancels a pending request and clears the field");
+
+    check(setenv("GITHUB_TOKEN", "ghp_test_local"), "set fixture environment token");
+    check(kwrok::handle_action(app, kwrok::ACT_GH_IMPORT_LOCAL, 932000), "local token import");
+    complete_login(app, 932010);
+    let _ = unsetenv("GITHUB_TOKEN");
+    check(app.github_account.signed_in && app.github_account.email.len == 0 &&
+          kwrok::str_eq(app.txt(app.github_account.name), "leondev"), "email scope optional, account name falls back to login");
+    check(kwrok::handle_action(app, kwrok::ACT_GH_REFRESH, 933000), "refresh during service outage");
+    complete_login(app, 933010);
+    check(app.github_account.signed_in && saved_key != 0 && app.toast_is_warning, "transient failure retains existing session");
+    check(kwrok::handle_action(app, kwrok::ACT_GH_REFRESH, 934000), "refresh revoked token");
+    complete_login(app, 934010);
+    check(!app.github_account.signed_in && saved_key == 0 && app.forge_cfg.github_token.len == 0,
+          "profile 401 invalidates local session and forge token");
+
+    let path = kwrok::github_auth_path();
+    let legacy = "{\"version\":1,\"login\":\"legacy\",\"token\":\"ghp_legacy_fixture\"}";
+    check(write_file_atomic(path, legacy) && chmod(path, 420), "fixture with excessive permissions");
+    kwrok::load_github_auth(app);
+    check(!app.github_account.signed_in && saved_key == 0, "reject over-permissive session file");
+    check(chmod(path, 384), "repair fixture mode");
+    kwrok::load_github_auth(app);
+    meta.clear();
+    check(app.github_account.signed_in && saved_key != 0 && read_file(path, meta) &&
+          !kwrok::str_contains_ci(meta, "ghp_legacy_fixture"), "migrate owner-only v1 to Keychain");
+    reject_remove = true;
+    check(kwrok::handle_action(app, kwrok::ACT_GH_SIGN_OUT, 935000) && app.toast_is_warning && stat_kind(path, false) == 0,
+          "failed Keychain deletion must warn and remove the local login reference");
+    reject_remove = false;
+    macos::notify0(macos::system.msg, saved_key, macos::selector("release"));
+    macos::notify0(macos::system.msg, saved_data, macos::selector("release"));
+    saved_key = 0;
+    saved_data = 0;
+    reject_save = true;
+    check(kwrok::handle_action(app, kwrok::ACT_GH_OPEN_LOGIN, 936000), "open session-only login");
+    kwrok::editor_set(kwrok::ED_GITHUB_TOKEN, "ghp_kwork_valid_999");
+    check(kwrok::handle_action(app, kwrok::ACT_GH_SUBMIT_TOKEN, 936010), "submit when Keychain unavailable");
+    complete_login(app, 936020);
+    check(app.github_account.signed_in && app.toast_is_warning && saved_data == 0 && stat_kind(path, false) == 0,
+          "no fallback to plaintext if Keychain is unavailable");
+    check(kwrok::handle_action(app, kwrok::ACT_GH_SIGN_OUT, 936030), "session-only sign out");
+
     let _ = proc_kill(srv_pid, 15);
     let _ = proc_wait(srv_pid);
-    kwrok::out_line("PASS GitHub real loopback auth, 0600 persistence, AX redaction, UI surfaces, customize persistence, header chat menu & palette Tab cycling");
+    proc_close(srv_pid);
+    kwrok::out_line("PASS GitHub loopback OAuth, PAT and local login, mocked Keychain migration, sign-out, retry, cancellation, AX redaction, UI surfaces, customize, header menu, palette");
 }

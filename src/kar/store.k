@@ -38,6 +38,21 @@ fn kar_valid_id(s: const u8[:]) -> bool {
     true
 }
 
+// Never interpret malformed or overflowing input as a request to delete
+// the entire conversation (turn zero).
+fn kar_parse_turn(value: const u8[:]) -> i64 {
+    let s = trim_slice(value);
+    if s.len == 0 { return -1; }
+    var n: i64 = 0;
+    for c in s {
+        if c < '0' || c > '9' { return -1; }
+        let digit = (c - '0') as i64;
+        if n > (9223372036854775807 - digit) / 10 { return -1; }
+        n = n * 10 + digit;
+    }
+    n
+}
+
 fn kar_lock_dir(path: const u8[:]) -> i32 {
     var name = str(path);
     name.push(0);
@@ -53,6 +68,19 @@ fn kar_lock_dir(path: const u8[:]) -> i32 {
 
 fn kar_unlock_fd(fd: i32) {
     if fd >= 0 { let _ = kar_c_close(fd); }
+}
+
+// Finalizing an existing reservation is the one operation we should
+// briefly retry when another process is saving this chat's preferences.
+// Keep new reservations and destructive operations non-blocking.
+fn kar_lock_reserved_turn(dir: const u8[:]) -> i32 {
+    var fd = kar_lock_dir(dir);
+    for delay in [2, 4, 8, 16, 32] {
+        if fd >= 0 { break; }
+        sleep_ms(delay);
+        fd = kar_lock_dir(dir);
+    }
+    fd
 }
 
 fn kar_store_root() -> u8[>..] {
@@ -97,20 +125,24 @@ fn kar_last_turn(dir: const u8[:]) -> i64 {
 
 fn kar_create_chat(store_base: const u8[:], runtime: const u8[:], bin: const u8[:],
                    cwd_path: const u8[:], model: const u8[:], out_id: u8[>..]&) -> bool {
-    let _ = make_dir(store_base);
     out_id.clear();
-    format(out_id, "chat-", time_ns(), "-", getpid());
-    let chat_dir = str(store_base, "/", out_id);
-    if is_dir(chat_dir) || !make_dir(chat_dir) { return false; }
+    if store_base.len == 0 || !make_dir(store_base) { return false; }
+    let id = str("chat-", time_ns(), "-", getpid());
+    let chat_dir = str(store_base, "/", id);
+    if stat_kind(chat_dir, false) != 0 || !make_dir(chat_dir) { return false; }
     let meta = str(
-        "{\"chat\":", kar_json_quote(out_id),
+        "{\"chat\":", kar_json_quote(id),
         ",\"runtime\":", kar_json_quote(runtime),
         ",\"bin\":", kar_json_quote(bin),
         ",\"cwd\":", kar_json_quote(cwd_path),
         ",\"model\":", kar_json_quote(model),
         ",\"thread\":\"\",\"turn\":0,\"status\":\"ready\"}\n"
     );
-    if !write_file_atomic(str(chat_dir, "/0"), meta) { return false; }
+    if !chmod(chat_dir, 448) || !write_file_atomic(str(chat_dir, "/0"), meta) {
+        let _ = delete_dir(chat_dir);
+        return false;
+    }
+    out_id.append(id);
     let _ = write_file_atomic(str(store_base, "/latest"), out_id);
     true
 }
@@ -119,7 +151,8 @@ fn kar_create_chat(store_base: const u8[:], runtime: const u8[:], bin: const u8[
 // Returns the reserved turn number (>0), or -1 if locked / previous turn is unresolved pending.
 fn kar_reserve_turn(store_base: const u8[:], chat_id: const u8[:], prompt: const u8[:],
                     runtime: const u8[:], bin: const u8[:], cwd_path: const u8[:],
-                    model: const u8[:], thread: const u8[:]) -> i64 {
+                    model: const u8[:], thread: const u8[:], tree_before: const u8[:] = "") -> i64 {
+    if store_base.len == 0 || !kar_valid_id(chat_id) { return -1; }
     let chat_dir = str(store_base, "/", chat_id);
     let fd = kar_lock_dir(chat_dir);
     if fd < 0 { return -1; }
@@ -134,7 +167,7 @@ fn kar_reserve_turn(store_base: const u8[:], chat_id: const u8[:], prompt: const
     let root, err = json::parse(prev_data, nodes, decoded);
     if err.len > 0 { return -1; }
     let st = kar_json_field(root, "status");
-    if st == "pending" { return -1; }
+    if st != "ready" && st != "completed" && st != "acknowledged" { return -1; }
 
     let next_n = n + 1;
     let rec = str(
@@ -146,6 +179,7 @@ fn kar_reserve_turn(store_base: const u8[:], chat_id: const u8[:], prompt: const
         ",\"turn\":", next_n,
         ",\"prompt\":", kar_json_quote(prompt),
         ",\"thread\":", kar_json_quote(thread),
+        kar_tree_field("tree_before", tree_before),
         ",\"status\":\"pending\"}\n"
     );
     if !write_file_atomic(str(chat_dir, "/", next_n), rec) { return -1; }
@@ -155,9 +189,10 @@ fn kar_reserve_turn(store_base: const u8[:], chat_id: const u8[:], prompt: const
 fn kar_complete_turn(store_base: const u8[:], chat_id: const u8[:], turn_num: i64,
                      runtime: const u8[:], bin: const u8[:], cwd_path: const u8[:],
                      model: const u8[:], thread: const u8[:], prompt: const u8[:],
-                     answer: const u8[:], tools_summary: const u8[:]) -> bool {
+                     answer: const u8[:], tools_summary: const u8[:], tree_after: const u8[:] = "") -> bool {
+    if store_base.len == 0 || !kar_valid_id(chat_id) { return false; }
     let chat_dir = str(store_base, "/", chat_id);
-    let fd = kar_lock_dir(chat_dir);
+    let fd = kar_lock_reserved_turn(chat_dir);
     if fd < 0 { return false; }
     defer kar_unlock_fd(fd);
 
@@ -167,7 +202,7 @@ fn kar_complete_turn(store_base: const u8[:], chat_id: const u8[:], turn_num: i6
     var nodes: json::Node[>..] = [];
     var decoded: u8[>..] = [];
     let root, err = json::parse(data,nodes,decoded);
-    if err.len > 0 || kar_json_field(root,"status") != "pending" ||
+    if err.len > 0 || kar_json_field(root,"chat") != chat_id || kar_json_field(root,"status") != "pending" ||
         !str_eq(kar_json_field(root,"prompt"),prompt) || !str_eq(kar_json_field(root,"runtime"),runtime) { return false; }
 
     let rec = str(
@@ -179,6 +214,8 @@ fn kar_complete_turn(store_base: const u8[:], chat_id: const u8[:], turn_num: i6
         ",\"turn\":", turn_num,
         ",\"prompt\":", kar_json_quote(prompt),
         ",\"thread\":", kar_json_quote(thread),
+        kar_tree_field("tree_before", kar_json_field(root, "tree_before")),
+        kar_tree_field("tree_after", tree_after),
         ",\"status\":\"completed\"",
         ",\"tools\":", kar_json_quote(tools_summary),
         ",\"answer\":", kar_json_quote(answer), "}\n"
@@ -189,8 +226,9 @@ fn kar_complete_turn(store_base: const u8[:], chat_id: const u8[:], turn_num: i6
 }
 
 fn kar_acknowledge_uncertain(store_base: const u8[:], chat_id: const u8[:], turn_num: i64) -> bool {
+    if store_base.len == 0 || !kar_valid_id(chat_id) { return false; }
     let chat_dir = str(store_base, "/", chat_id);
-    let fd = kar_lock_dir(chat_dir);
+    let fd = kar_lock_reserved_turn(chat_dir);
     if fd < 0 { return false; }
     defer kar_unlock_fd(fd);
 
@@ -202,7 +240,7 @@ fn kar_acknowledge_uncertain(store_base: const u8[:], chat_id: const u8[:], turn
     var decoded: u8[>..] = [];
     let root, err = json::parse(data, nodes, decoded);
     if err.len > 0 { return false; }
-    if kar_json_field(root, "status") != "pending" { return false; }
+    if kar_json_field(root, "chat") != chat_id || kar_json_field(root, "status") != "pending" { return false; }
 
     let rec = str(
         "{\"chat\":", kar_json_quote(kar_json_field(root, "chat")),
@@ -213,6 +251,7 @@ fn kar_acknowledge_uncertain(store_base: const u8[:], chat_id: const u8[:], turn
         ",\"turn\":", n,
         ",\"prompt\":", kar_json_quote(kar_json_field(root, "prompt")),
         ",\"thread\":", kar_json_quote(kar_json_field(root, "thread")),
+        kar_tree_field("tree_before", kar_json_field(root, "tree_before")),
         ",\"status\":\"acknowledged\"}\n"
     );
     write_file_atomic(str(chat_dir, "/", n), rec)
@@ -220,26 +259,8 @@ fn kar_acknowledge_uncertain(store_base: const u8[:], chat_id: const u8[:], turn
 
 // Checkpoint Rollback: delete turns strictly after `keep_turn` (preserving contiguous 0..keep_turn).
 fn kar_rollback_to_turn(store_base: const u8[:], chat_id: const u8[:], keep_turn: i64) -> bool {
-    if keep_turn < 0 { return false; }
-    let chat_dir = str(store_base, "/", chat_id);
-    let fd = kar_lock_dir(chat_dir);
-    if fd < 0 { return false; }
-    defer kar_unlock_fd(fd);
-
-    let n = kar_last_turn(chat_dir);
-    if n < 0 || keep_turn >= n { return false; }
-    var data: u8[>..] = [];
-    if !read_file(str(chat_dir,"/",n),data) { return false; }
-    var nodes: json::Node[>..] = [];
-    var decoded: u8[>..] = [];
-    let root, err = json::parse(data,nodes,decoded);
-    if err.len > 0 || kar_json_field(root,"status") == "pending" { return false; }
-    var k = n;
-    while k > keep_turn {
-        if !delete_file(str(chat_dir, "/", k)) { return false; }
-        k--;
-    }
-    true
+    var unused: u8[>..] = [];
+    kar_rollback_dual_track(store_base, chat_id, "", keep_turn, false, unused)
 }
 
 fn kar_read_turn(chat_dir: const u8[:], turn_num: i64, out_prompt: u8[>..]&, out_answer: u8[>..]&,

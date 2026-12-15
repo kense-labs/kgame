@@ -194,6 +194,18 @@ fn exercise_messages(app:kwrok::AppState&,prompt:const u8[:],answer:const u8[:],
     mount(app,320,390);
     check(app.chat0_scroll.is_scrolled_to_end(tree) && frame_contains("尾标"),"tail unreachable after scrolling");
     check(app.chat0_scroll.scroll_to_top(tree),"scroll to top");
+    mount(app,320,390);
+    check(kwrok::chat_scroll_mask(app,tree)==1 && kwrok::chat_follow_output(app,tree,app.messages.len-1)==0,
+        "tool row moved reader away from history");
+    app.chat_scroll_owner[0]=11;
+    app.chat_off_bottom_mask=1;
+    check(kwrok::ACT_CHAT_SCROLL_END>=kwrok::ACT_COMPOSER_PANE_END &&
+        kwrok::handle_action(app,kwrok::ACT_CHAT_SCROLL_END,110) && app.chat_scroll_to_end_mask==1 &&
+        !kwrok::grok_pop_open(),"scroll command aliased an inactive pane menu");
+    kwrok::prepare_chat_scroll(app,tree);
+    mount(app,320,390);
+    check(app.chat0_scroll.is_scrolled_to_end(tree) && kwrok::chat_scroll_mask(app,tree)==0,"jump did not settle in one frame");
+    check(app.chat0_scroll.scroll_to_top(tree),"return to top");
     mount(app);
     kwrok::out_line("PASS KGPUI geometry, physical clicks, full-fidelity copies, folds, scrolling, stale controls");
 }
@@ -320,6 +332,35 @@ fn exercise_rollback(app:kwrok::AppState&,chat_dir:const u8[:]) {
     kwrok::out_line("PASS isolated Kar rollback, cancellation, stale confirmation and other-session preservation");
 }
 
+fn exercise_history(root:const u8[:],cid:const u8[:]) {
+    check(kwrok::kar_reserve_turn(root,cid,"later","test","",root,"local","")==1 &&
+        kwrok::kar_complete_turn(root,cid,1,"test","",root,"local","","later","first answer","") &&
+        kwrok::kar_reserve_turn(root,cid,"last","test","",root,"local","")==2 &&
+        kwrok::kar_complete_turn(root,cid,2,"test","",root,"local","","last","second answer",""),"two-turn Kar history");
+    var app=kwrok::AppState {reduced_motion:true,active_worktree_id:1,composer_session:11,..};
+    app.kar_store_dir=app.put_txt(root);
+    app.projects.push(kwrok::ProjectInfo {id:2,path:app.put_txt(root),is_git:false,..});
+    app.worktrees.push(kwrok::WorktreeInfo {id:1,project_id:2,path:app.put_txt(root),..});
+    app.sessions.push(kwrok::SessionInfo {id:11,worktree_id:1,kar_chat_id:app.put_txt(cid),kar_turns:2,..});
+    let _=kwrok::ensure_pane_tab(app,0,kwrok::PaneKind.Chat,"History",kwrok::ProviderKind.OpenAI,11,-1);
+    for i in 0..4 {
+        let body=if i==0 { "later" } else if i==1 { "first answer" } else if i==2 { "last" } else { "second answer" };
+        app.messages.push(kwrok::ChatMsg {id:30+i,session_id:11,kar_turn:1+i/2,
+            kind:if i%2==0 { kwrok::MsgKind.UserPrompt } else { kwrok::MsgKind.AssistantText },body:app.put_txt(body),..});
+    }
+    kwrok::editor_set(kwrok::ED_COMPOSER,"unsent");
+    mount(app,720,960);
+    press(app,kwrok::ChatOp.RetryTurn,33);
+    check(kwrok::str_eq(kwrok::ed_composer.text,"unsent") && app.streams.len==0 && app.messages.len==4,"retry sent a draft");
+    press(app,kwrok::ChatOp.ForkTurn,31);
+    check(app.sessions.len==2 && app.sessions[1].kar_turns==1 && app.messages.len==6 &&
+        kwrok::active_session_id(app)==app.sessions[1].id,"forked the wrong reply");
+    let forked=str(root,"/",app.txt(app.sessions[1].kar_chat_id));
+    check(kwrok::kar_last_turn(forked)==1 && kwrok::kar_last_turn(str(root,"/",cid))==2 &&
+        kwrok::str_eq(app.txt(app.messages[5].body),"first answer"),"fork changed original or retained future turns");
+    kwrok::out_line("PASS retry preserves unsent input and fork copies only the selected Kar history");
+}
+
 fn main() {
     let name=str("target/chat-content-",getpid(),"-",time_ns());
     var root:u8[>..]=[];
@@ -367,5 +408,6 @@ fn main() {
     exercise_stream(app);
     exercise_long_line(app);
     exercise_rollback(app,chat_dir);
+    exercise_history(root,cid);
     check(app.streams.len==0 && app.web_tabs.len==0,"unexpected external operation");
 }

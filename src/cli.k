@@ -222,7 +222,7 @@ fn run_cli(start_idx: i64) -> i32 {
             return 0;
         }
         if str_eq(sub, "rollback") && arg2.len > 0 && arg3.len > 0 {
-            let turn = parse_i64_prefix(arg3);
+            let turn = kar_parse_turn(arg3);
             var sha: u8[>..] = [];
             let ok = kar_rollback_dual_track(app.txt(app.kar_store_dir), arg2, act_dir, turn, true, sha);
             if ok {
@@ -234,7 +234,7 @@ fn run_cli(start_idx: i64) -> i32 {
             return if ok { 0 } else { 1 };
         }
         if str_eq(sub, "fork") && arg2.len > 0 {
-            let turn = if arg3.len > 0 { parse_i64_prefix(arg3) } else { 0 };
+            let turn = if arg3.len > 0 { kar_parse_turn(arg3) } else { 0 };
             var new_cid: u8[>..] = [];
             let ok = kar_clone_chat_history(app.txt(app.kar_store_dir), arg2, turn, act_dir,
                 backend_name(app.provider_cfg.active_backend), "", app.txt(app.provider_cfg.active_model), new_cid);

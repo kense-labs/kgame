@@ -4,7 +4,7 @@ import math;
 import std;
 
 // Pure Grok Build (Molten / Glass) 3-column workbench shell:
-//   [ Left Sidebar (260px, 210..400px) | Center Main (Chat / Home / Cover Page) | Right Apps Panel (optional, 10..90%) ]
+//   [ Left Sidebar (248px, 210..400px) | Center Main (Chat / Home / Cover Page) | Right Apps Panel (optional, 10..90%) ]
 // Zero window-wide bottom status bar. Zero Orca empty pane or center tab strip.
 
 struct EffectiveLayout {
@@ -16,6 +16,13 @@ struct EffectiveLayout {
     compact: bool,
     traffic_in_sidebar: bool,
     traffic_in_center: bool,
+}
+
+let APPS_MIN_W: f32 = 220.0;
+fn apps_max_width(viewport: f32, left: f32) -> f32 {
+    let remaining = viewport - left - (if left >= 4.0 { 1.0 } else { 0.0 }) - 1.0;
+    if remaining < 320.0 + APPS_MIN_W { return 0.0; }
+    max(APPS_MIN_W, remaining - 360.0)
 }
 
 fn compute_effective_layout(app: AppState&) -> EffectiveLayout {
@@ -36,8 +43,8 @@ fn compute_effective_layout(app: AppState&) -> EffectiveLayout {
         if app.apps_fullscreen {
             rw = avail;
         } else {
-            let max_r = max(0.0, avail - 360.0 - 1.0);
-            if max_r >= 220.0 {
+            let max_r = apps_max_width(vw, lw);
+            if max_r >= APPS_MIN_W {
                 rw = round(clamp(app.motion.cur_right_w, 0.0, max_r) * 2.0) / 2.0;
             }
         }
@@ -99,7 +106,7 @@ fn build_pane_group(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme
 
     let _ = ui.container(parent, box_el) { u, box =>
         build_tab_bar(u, box, app, th, eff, group, show_global_controls, traffic_inset, pane_w, sid);
-        build_chat_pane(u, box, app, th, group, sid, pane_w);
+        build_chat_surface(u, box, app, th, eff, group, sid, pane_w);
     };
 }
 
@@ -138,7 +145,7 @@ fn build_root_ui(ui: kgpui::Elements&, app: AppState&) {
         .bg(th.bg_shell).text_color(th.ink_primary).text_size(FS_BODY)
         .accessible(kgpui::Role.Group);
 
-    let _ = ui.container(-1, root_el, "Grok Build") { u, root =>
+    let _ = ui.container(-1, root_el, "Kwork") { u, root =>
         if app.top_view == TopView.Settings {
             let _ = u.container(root, kgpui::div(uid())
                 .flex_row().flex_1().w_full().min_w(0).min_h(0).overflow_hidden()) { u2, body =>

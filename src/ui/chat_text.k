@@ -124,7 +124,7 @@ recursive fn chat_inline(s:const u8[:],a:i64,b:i64,marks:i64,link:Span,runs:Chat
 
 enum ChatFlow { Prose, Literal, Code }
 struct ChatStyle {
-    size:f32=15, weight:i64=400, flow:ChatFlow=ChatFlow.Prose, grammar:Grammar=Grammar.Plain,
+    size:f32=15, weight:i64=418, flow:ChatFlow=ChatFlow.Prose, grammar:Grammar=Grammar.Plain,
 }
 struct ChatPiece {
     first:i64, end:i64, marks:i64, link:Span, tone:u8, row:i64, x:f32, width:f32,

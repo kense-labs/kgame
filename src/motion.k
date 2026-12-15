@@ -110,6 +110,7 @@ struct MotionState {
     view_fade: kgpui::AnimatedValue = kgpui::AnimatedValue { .. },
     last_view_key: i64 = -1,
     press_id: i64 = 0,
+    press_action: i64 = 0,
     press_at: i64 = -60,
     press_start: f32 = 0.0,
     press_val: f32 = 0.0,
@@ -441,6 +442,25 @@ fn button_sample(track: ButtonMotion&, hovered: bool, now: i64, reduced: bool) -
 fn update_button_feedback(app: AppState&, tree: kgpui::Tree&, ui: kgpui::Elements&, state: kgpui::State, rebuilt: bool = true) -> bool {
     app.review.hover_action=ui.element_action(tree,state.hover);
     if app.reduced_motion || app.tab_drag.phase == kgpui::DragPhase.Active {
+        if !rebuilt {
+            for track in app.hover_tracks {
+                let found=tree.ids.get(track.id);
+                if found {
+                    let idx:i64=found;
+                    if ui.records[idx].element.action==track.action {
+                        ui.records[idx].element.background.first=track.original;
+                        ui.records[idx].element.hover_fill=track.highlight;
+                    }
+                }
+            }
+        }
+        if app.motion.press_id>0 {
+            let found=tree.ids.get(app.motion.press_id);
+            if found { let idx:i64=found; ui.records[idx].element.visual_scale=1.0; }
+            app.motion.press_id=0;
+            app.motion.press_val=0;
+            app.motion.press_down=false;
+        }
         app.hover_tracks.clear();
         return false;
     }
@@ -460,6 +480,7 @@ fn update_button_feedback(app: AppState&, tree: kgpui::Tree&, ui: kgpui::Element
     var active = false;
     // Grok Build tactile --ui-press-scale: 0.98 over 50ms --ease-sharp on active pointer capture
     var captured_id: i64 = 0;
+    var captured_action:i64=0;
     if state.capture > 0 && tree.contains_target(state.capture, state.hover) {
         let cap_found = tree.ids.get(state.capture);
         if cap_found {
@@ -467,16 +488,18 @@ fn update_button_feedback(app: AppState&, tree: kgpui::Tree&, ui: kgpui::Element
             let ce = ui.records[cidx].element;
             if ce.action > 0 && !ce.disabled && !ce.busy {
                 captured_id = ce.id;
+                captured_action = ce.action;
             }
         }
     }
     let want_down = captured_id > 0;
-    if want_down && app.motion.press_id != captured_id {
+    if want_down && (app.motion.press_id != captured_id || app.motion.press_action != captured_action) {
         if app.motion.press_id > 0 {
             let old_p = tree.ids.get(app.motion.press_id);
             if old_p { let oidx: i64 = old_p; ui.records[oidx].element.visual_scale = 1.0; }
         }
         app.motion.press_id = captured_id;
+        app.motion.press_action = captured_action;
         app.motion.press_start = 0.0;
         app.motion.press_val = 0.0;
         app.motion.press_at = now;
@@ -497,7 +520,7 @@ fn update_button_feedback(app: AppState&, tree: kgpui::Tree&, ui: kgpui::Element
             if pfound {
                 let pidx: i64 = pfound;
                 let pe = ui.records[pidx].element;
-                if pe.action > 0 && !pe.disabled {
+                if pe.action == app.motion.press_action && !pe.disabled && !pe.busy {
                     let bw = tree.nodes[pidx].bounds.w;
                     let shrink: f32 = if bw > 0 && bw <= 42.0 { 0.03 } else if bw <= 260.0 { 0.02 } else { 0.01 };
                     ui.records[pidx].element.visual_scale = clamp(1.0 - shrink * app.motion.press_val, 0.95, 1.0);

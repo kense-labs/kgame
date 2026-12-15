@@ -262,7 +262,7 @@ fn chat_list_item(ui:kgpui::Elements&,parent:i64,th:Theme,o:ChatOwner,s:const u8
             else { let _=v.child(mark,kgpui::div(uid()).mr(6).w(5).h(5).rounded_full().bg(ink)); }
         };
         let _=u.container(item,kgpui::div(uid()).flex_col().flex_1().min_w(0)) { v,col =>
-            chat_prose(v,col,th,o,s,line.body,w-indent-gutter,15,24,400,ink);
+            chat_prose(v,col,th,o,s,line.body,w-indent-gutter,15,24,418,ink);
         };
     };
 }
@@ -296,7 +296,7 @@ fn chat_markdown(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwn
         let gap=if first { 0.0 } else { chat_gap(prev,prev_level,line,blank) };
         if gap>0 { let _=ui.child(parent,kgpui::div(uid()).h(gap).flex_shrink_0()); }
         match line.kind {
-            Text => chat_prose(ui,parent,th,o,s,line.body,w,15,24,400,ink),
+            Text => chat_prose(ui,parent,th,o,s,line.body,w,15,24,418,ink),
             Heading => {
                 let sizes:f32[6]=[22,19,17,15,13,13];
                 let leads:f32[6]=[28,26,24,24,18,18];
@@ -308,7 +308,7 @@ fn chat_markdown(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwn
                 let inset=min(24.0*line.level,max(12.0,w-100));
                 let _=ui.container(parent,kgpui::div(uid()).w_full().min_w(0).flex_col().pl(inset-2)
                     .border_l_2().border_color(th.border_strong)) { u,quote =>
-                    chat_prose(u,quote,th,o,s,line.body,w-inset,15,24,400,th.ink_secondary);
+                    chat_prose(u,quote,th,o,s,line.body,w-inset,15,24,418,th.ink_secondary);
                 };
             },
             Item => chat_list_item(ui,parent,th,o,s,line,w,ink),

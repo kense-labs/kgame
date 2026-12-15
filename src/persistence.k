@@ -398,7 +398,7 @@ fn apply_state_json(app: AppState&, raw: const u8[:]) -> bool {
     let ro, ok_ro = json::as_bool(json::member(root, "apps_panel_open"));
     if ok_ro { app.apps_panel_open = ro; }
     let rw, ok_rw = json::as_i64(json::member(root, "apps_panel_width"));
-    if ok_rw && rw >= 320 && rw <= 1600 { app.apps_panel_width = rw; }
+    if ok_rw && rw >= APPS_MIN_W && rw <= 1600 { app.apps_panel_width = rw; }
     let sp, ok_sp = json::as_i64(json::member(root, "split_ratio_pct"));
     if ok_sp && sp >= 28 && sp <= 72 { app.split_ratio = sp / 100.0; }
     let rtree,ok_tree=json::as_bool(json::member(root,"diff_tree"));

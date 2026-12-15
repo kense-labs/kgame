@@ -62,6 +62,7 @@ struct SessionInfo {
     cursor: kgpui::Selection = kgpui::Selection { 0, 0 },
     provider: ProviderKind = ProviderKind.Anthropic,
     model: Span,
+    model_mode:i64=0, // 0 legacy, 1 Auto, 2 explicit model
     title: Span,
     age: Span,
     last_activity_s: i64 = 0,
@@ -102,6 +103,7 @@ struct ChatMsg {
     session_id: i64,
     kar_turn: i64 = 0, // >0 if tied to a persisted ~/.kar-k/k-v1 turn (enables Checkpoint Rollback!)
     kind: MsgKind = MsgKind.AssistantText,
+    sent_at_s:i64=0,
     provider: ProviderKind = ProviderKind.Anthropic,
     title: Span,
     body: Span,
@@ -382,7 +384,6 @@ root struct AppState {
     model_menu: ModelMenu = ModelMenu { .. },
     permission_index: i64 = 0,
     permission_owner:i64= -1,
-    permission_from_plan:bool=false,
     permission_menu_open: bool = false,
     model_menu_open: bool = false,
     last_pop_kind: i64 = 0,

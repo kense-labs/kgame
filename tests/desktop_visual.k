@@ -117,19 +117,21 @@ fn model_controls(raw:const u8[:],step:i64) -> bool {
         if kwrok::str_starts_with(name,"Edit model: ") { edits++; }
     }
     if step==51 || step==59 { return rows==0 && edits==0; }
-    if step==50 || step==53 || step==58 { return rows==1 && edits==1; }
-    if step==63 { return rows>1 && edits==1; }
-    rows>0 && edits==1
+    if step==50 || step==53 || step==58 || step==64 { return rows==1 && edits==1; }
+    if step==63 { return rows==0 && edits==0 && find_control(raw,"Auto",true).len>0; }
+    rows>1 && edits==0 && find_control(raw,"Auto",true).len>0 &&
+        find_control(raw,"Configure Providers",false).len==0 && find_control(raw,"Close models",false).len==0 &&
+        find_control(raw,"Clear model search",false).len==0
 }
 fn observed(raw:const u8[:],name:const u8[:],step:i64) -> bool {
     if find_control(raw,name,false).len==0 { return false; }
-    if step==50 || step==51 || step==53 || step==55 || step==58 || step==59 || step==66 {
+    if step==50 || step==51 || step==53 || step==55 || step==58 || step==59 || step==63 || step==64 || step==66 {
         if !flow_value(raw,"Model search",model_query(step)) { return false; }
     }
-    if ((step>=49 && step<=53) || (step>=57 && step<=60) || (step>=62 && step<=64)) && !model_controls(raw,step) { return false; }
+    if (step==4 || (step>=49 && step<=53) || (step>=57 && step<=60) || (step>=62 && step<=64)) && !model_controls(raw,step) { return false; }
     if step==56 { return (find_control(raw,"local-fixture",false).len>0 || kwrok::str_contains_ci(raw,"local-fixture")) && find_control(raw,"Model Menu",false).len==0; }
-    if step==62 || step==64 { return find_control(raw,"More models",true).len>0 && find_control(raw,"Fewer models",false).len==0; }
-    if step==63 { return find_control(raw,"Fewer models",true).len>0 && find_control(raw,"More models",false).len==0; }
+    if step==5 { return flow_value(raw,"Settings: AI Providers","1") && find_control(raw,"Provider configuration",false).len>0; }
+    if step==63 || step==64 { return find_control(raw,"More models",true).len>0 && find_control(raw,"Fewer models",false).len==0; }
     if step==66 { return find_control(raw,"Apply model",true).len==0 && find_control(raw,"Apply model",false).len>0; }
     if step==67 { return find_control(raw,"Apply model",true).len>0; }
     if step==61 || step==69 { return find_control(raw,"Model Menu",false).len==0; }
@@ -198,7 +200,8 @@ fn permission_entry(tool:const u8[:],win:const u8[:],raw:u8[>..]&) {
 }
 fn model_query(step:i64) -> const u8[:] {
     if step==66 { return "invalid id"; }
-    if step==50 || step==53 { return "codex"; }
+    if step==63 { return "Auto"; }
+    if step==50 || step==53 || step==64 { return "codex"; }
     if step==55 || step==58 { return "local-fixture"; }
     "no-matching-model-xyz"
 }
@@ -370,7 +373,11 @@ fn flow_observed(raw:const u8[:],idx:i64,expect:const u8[:],name:const u8[:],val
     if value.len>0 && !flow_value(raw,name,value) { return false; }
     if idx==114 || idx==116 || idx==118 {
         return flow_value(raw,"Chat Composer","读代码\n检查测试") && find_control(raw,"Model Menu",false).len==0 &&
-            find_control(raw,"Permission Menu",false).len==0 && (find_control(raw,"Review plan permissions",true).len>0)==(idx!=118);
+            find_control(raw,"Permission Menu",false).len==0 && find_control(raw,"Environment Picker Menu",false).len==0 &&
+            find_control(raw,"Plan draft",false).len==0 && (find_control(raw,"仅规划",false).len>0)==(idx!=118);
+    }
+    if idx==100 || idx==105 {
+        return find_control(raw,"Multitask",true).len==0 && find_control(raw,"Multitask draft",true).len>0;
     }
     if idx==102 || idx==110 {
         return find_control(raw,"读代码",false).len>0 && find_control(raw,"检查测试",false).len>0 &&
@@ -515,22 +522,24 @@ fn multitask_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:]) {
     flow_step(tool,win,dir,100,"Multitask","Remove multitask mode");
     flow_step(tool,win,dir,101,"Chat Composer","Review tasks","读代码\n检查测试");
     flow_step(tool,win,dir,102,"Review tasks","Edit tasks");
-    flow_step(tool,win,dir,103,"Edit tasks","Exit multitask");
-    flow_step(tool,win,dir,104,"Exit multitask","Multitask");
+    flow_step(tool,win,dir,103,"Edit tasks","Remove multitask mode");
+    flow_step(tool,win,dir,104,"Remove multitask mode","Multitask");
     flow_step(tool,win,dir,105,"Multitask","Remove multitask mode");
     flow_step(tool,win,dir,106,"Remove multitask mode","Multitask");
     flow_step(tool,win,dir,107,"Permission Mode","Permission: Plan only");
     flow_step(tool,win,dir,108,"Permission: Plan only","仅规划");
     flow_step(tool,win,dir,109,"Multitask","Review tasks");
     flow_step(tool,win,dir,110,"Review tasks","Edit tasks");
-    flow_step(tool,win,dir,111,"Edit tasks","Exit multitask");
-    flow_step(tool,win,dir,112,"Exit multitask","Multitask");
+    flow_step(tool,win,dir,111,"Edit tasks","Remove multitask mode");
+    flow_step(tool,win,dir,112,"Remove multitask mode","Multitask");
     flow_step(tool,win,dir,113,"Select Model","Model Menu");
     flow_step(tool,win,dir,114,"Dismiss Popover","Chat Composer");
-    flow_step(tool,win,dir,115,"Review plan permissions","Permission: Ask before edits");
-    flow_step(tool,win,dir,116,"Dismiss Popover","Review plan permissions");
-    flow_step(tool,win,dir,117,"Review plan permissions","Permission: Ask before edits");
-    flow_step(tool,win,dir,118,"Permission: Ask before edits","规划新想法");
+    flow_step(tool,win,dir,115,"Run environment","This Mac permissions");
+    flow_step(tool,win,dir,119,"This Mac permissions","Env Permission Plan");
+    flow_step(tool,win,dir,116,"Dismiss Popover","仅规划");
+    flow_step(tool,win,dir,117,"Run environment","This Mac permissions");
+    flow_step(tool,win,dir,120,"This Mac permissions","Env Permission Ask");
+    flow_step(tool,win,dir,118,"Env Permission Ask","规划新想法");
 }
 // This path is intentionally offline. The voice button opens the disclosure
 // panel only. The call, dictation, playback and send controls are never invoked.
@@ -624,6 +633,7 @@ fn composer_expected(raw:const u8[:],idx:i64,name:const u8[:],expect:const u8[:]
     if idx==211 { return find_control(raw,"Permission Menu",false).len==0; }
     if idx==213 { return find_control(raw,"Command Palette Dialog",false).len>0 && find_control(raw,"Composer menu",false).len==0; }
     if idx==214 { return find_control(raw,"Command Search",false).len==0 && find_control(raw,"Close Palette",false).len==0; }
+    if idx==217 { return flow_value(raw,"Settings: Chat","1") && find_control(raw,"Chat voice settings",true).len>0; }
     if idx==218 || idx==219 { return flow_value(raw,name,"1"); }
     if idx==220 { return find_control(raw,"Installed voices",false).len>0 && find_control(raw,"Voice Default",false).len>0; }
     if idx==221 || idx==231 {
@@ -739,7 +749,7 @@ fn composer_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:]) {
         let value:const u8[:]=if idx==208 || idx==227 { "permission" } else if idx==216 || idx==230 || idx==251 { "settings" }
             else if idx==224 { "第一行，检查输入框。\n第二行，保留草稿。" } else if idx==225 { draft[..] } else { "" };
         if idx==218 {
-            fixture_control_click(tool,win,raw,"Settings: Voice",find_control(raw,"Settings: Voice",true));
+            fixture_control_click(tool,win,raw,"Chat voice settings",find_control(raw,"Chat voice settings",true));
             let vpage=visual_ready(tool,win,"Voice language English",true);
             raw.clear(); raw.append(vpage);
         }
@@ -770,8 +780,8 @@ fn composer_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:]) {
             if idx==233 && !flow_value(raw,"Chat Composer",draft) { abort("Refusing to clear an unexpected draft"); }
             if idx==231 {
                 fixture_control_click(tool,win,raw,name,ref);
-                let apage=visual_ready(tool,win,"Settings: Voice",true);
-                fixture_control_click(tool,win,apage,"Settings: Voice",find_control(apage,"Settings: Voice",true));
+                let apage=visual_ready(tool,win,"Chat voice settings",true);
+                fixture_control_click(tool,win,apage,"Chat voice settings",find_control(apage,"Chat voice settings",true));
             } else if value.len>0 || idx==233 { set_field_once(tool,ref,value); }
             else { fixture_control_click(tool,win,raw,name,ref); }
         }
@@ -976,7 +986,7 @@ fn workspace_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:],restart:b
     }
     desktop_step(tool,win,dir,400,"","Choose workspace");
     desktop_step(tool,win,dir,401,"Chat Composer","Send Message","保留草稿");
-    desktop_step(tool,win,dir,402,"Choose workspace","Pick workspace: FlowFixture");
+    desktop_step(tool,win,dir,402,"Choose workspace","Pick workspace: FlowFixture","","Picker Remote");
     desktop_step(tool,win,dir,403,"Command Search","Clear workspace search","no-match","Pick workspace: FlowFixture");
     desktop_step(tool,win,dir,404,"Clear workspace search","Pick workspace: FlowFixture");
     desktop_step(tool,win,dir,439,"Picker This Mac","Back to Project Picker");
@@ -986,11 +996,12 @@ fn workspace_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:],restart:b
     desktop_step(tool,win,dir,442,"Command Search","Clear branch search","no-match","Pick branch: main");
     desktop_step(tool,win,dir,443,"Clear branch search","Pick branch: main");
     desktop_step(tool,win,dir,444,"Pick branch: main","Send Message","","Branch Picker Menu");
-    desktop_step(tool,win,dir,406,"Run environment","This Mac permissions");
+    desktop_step(tool,win,dir,406,"Run environment","This Mac permissions","","Cloud execution unavailable");
     desktop_step(tool,win,dir,446,"This Mac permissions","Env Permission Ask");
     desktop_step(tool,win,dir,407,"Env Permission Ask","Send Message","","Environment Picker Menu");
     desktop_step(tool,win,dir,408,"规划新想法","Remove plan mode","","规划新想法");
-    desktop_step(tool,win,dir,409,"Remove plan mode","规划新想法","","Review plan permissions");
+    desktop_step(tool,win,dir,447,"Plan draft","Remove plan mode","","Permission Menu");
+    desktop_step(tool,win,dir,409,"Remove plan mode","规划新想法","","Plan draft");
     desktop_step(tool,win,dir,430,"Composer actions","Command Search");
     desktop_step(tool,win,dir,431,"Command Search","Ask Mode","ask mode","Debug Mode");
     desktop_step(tool,win,dir,432,"Ask Mode","Remove ask mode","","Composer menu");
@@ -1070,7 +1081,7 @@ fn main() {
     }
     let steps=[
         "","规划新想法","Permission Mode","Permission: Plan only","Select Model",
-        "Configure Providers","Back to App","Customize","Customize MCPs","Customize Rules",
+        "More models","Back to App","Customize","Customize MCPs","Customize Rules",
         "Back to Chat","Automations","Back to Chat","Search","Close Palette",
         "Show Apps","Launch Changes","Review All Changes","滑动","叠加",
         "并排","Line 2","添加批注 · Line 2","Cancel Note","Diff: dashboard.png",
@@ -1081,11 +1092,11 @@ fn main() {
         "Dark Theme","Back to App","Toggle Left Sidebar","Toggle Left Sidebar","Select Model",
         "Model search","Model search","Clear model search","Model search","Edit model: Codex CLI",
         "Model search","Apply model","Select Model","Model search","Model search",
-        "Clear model search","Close models","Select Model","More models","Fewer models",
-        "Edit model: Codex CLI","Model search","Use default model","Back to models","Close models"
+        "Clear model search","Dismiss Popover","Select Model","Model search","Model search",
+        "Edit model: Codex CLI","Model search","Use default model","Back to models","Dismiss Popover"
     ];
     let expect=[
-        "Chat Composer","Remove plan mode","Permission: Plan only","Chat Composer","Configure Providers",
+        "Chat Composer","Remove plan mode","Permission: Plan only","仅规划","Model search",
         "Back to App","Chat Composer","Customize MCPs","Customize Rules","Back to Chat",
         "Chat Composer","Back to Chat","Chat Composer","Command Search","Chat Composer",
         "Launch Changes","Review All Changes","Line 2","滑动","叠加",
@@ -1095,9 +1106,9 @@ fn main() {
         "Exit Full Screen","Hide Apps","Show Apps","Close Modal","Worktree Prompt",
         "Chat Composer","Back to App","Open Terminal","Voice language English","Dark Theme",
         "Chinese UI","Chat Composer","Chat Composer","Automations","Model search",
-        "Edit model: Codex CLI","Clear model search","More models","Edit model: Codex CLI","Use default model",
+        "Edit model: Codex CLI","Clear model search","Auto","Edit model: Codex CLI","Use default model",
         "Apply model","Chat Composer","Model: Codex CLI · local-fixture","Edit model: Codex CLI","Clear model search",
-        "Edit model: Codex CLI","Chat Composer","More models","Fewer models","Edit model: Codex CLI",
+        "Auto","Chat Composer","Model search","More models","Edit model: Codex CLI",
         "Use default model","Use default model","Apply model","Model: Codex CLI · local-fixture","Chat Composer"
     ];
     var raw=run([tool,"snapshot","--window-id",win,"--app","KworkReview"]);
@@ -1113,13 +1124,20 @@ fn main() {
                 raw.clear(); raw.append(editor);
                 permission_entry(tool,win,raw);
             }
+            if i==5 {
+                // The settings link is the last item in the scrollable list.
+                set_field_once(tool,find_control(raw,"Model search",true),"codex");
+                let filtered=visual_ready(tool,win,"Edit model: Codex CLI",true);
+                if !flow_value(filtered,"Model search","codex") { abort("Model filter not applied"); }
+                raw.clear(); raw.append(filtered);
+            }
             if i==41 {
                 let _=run([tool,"click",find_control(raw,"Account Menu",true)]);
                 let panel=visual_ready(tool,win,"Account Open Settings",true);
                 raw.clear(); raw.append(panel);
             }
             if i==62 {
-                // Exercise the model disclosure and compact viewport together.
+                // Exercise model search after resizing the viewport.
                 let _=run([tool,"resize-window","--window-id",win,"--app","KworkReview","--width","1130","--height","764"]);
                 sleep_ms(360);
                 let sized=run([tool,"snapshot","--window-id",win,"--app","KworkReview"]);
@@ -1142,11 +1160,23 @@ fn main() {
             if kwrok::str_eq(step,"Model search") {
                 set_field_once(tool,ref,model_query(i));
             } else {
-                let _=run([tool,"click",ref]);
-                if kwrok::str_eq(step,"Select Model") {
+                if step=="Select Model" {
+                    if find_control(raw,"Project: Studio",false).len==0 ||
+                       !kwrok::str_starts_with(fixture_control_id(raw,step,ref),str("button/kgpui-",kwrok::MODEL_BUTTON,"/")) {
+                        abort("Unexpected model trigger");
+                    }
+                    let _=run([tool,"click",ref]);
                     let primary=visual_ready(tool,win,"Choose model",true);
-                    fixture_control_click(tool,win,primary,"Choose model",find_control(primary,"Choose model",true));
-                }
+                    let submenu=find_control(primary,"Choose model",true);
+                    if find_control(primary,"Model Menu",false).len==0 || find_control(primary,"Project: Studio",false).len==0 ||
+                       !kwrok::str_starts_with(fixture_control_id(primary,"Choose model",submenu),str("menuitem/kgpui-",72000000+kwrok::MODEL_OPEN,"/")) {
+                        abort("Unexpected model submenu");
+                    }
+                    // Pointer hover may have already opened the child automatically.
+                    if find_control(primary,"Model search",true).len==0 {
+                        fixture_control_click(tool,win,primary,"Choose model",submenu);
+                    }
+                } else { let _=run([tool,"click",ref]); }
             }
         }
         let key=str(dir,"/",i);

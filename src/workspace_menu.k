@@ -17,7 +17,6 @@ let ACT_GROK_BRANCH:i64=4113;
 let ACT_GROK_MORE_BRANCHES:i64=4114;
 let ACT_PICK_START:i64=4115;
 let ACT_PICK_LOCAL:i64=4116;
-let ACT_PICK_REMOTE:i64=4117;
 let ACT_PICK_EXISTING:i64=4118;
 let ACT_PICK_BACK:i64=4119;
 let ACT_PICK_LOCAL_PR:i64=4120;
@@ -101,6 +100,9 @@ fn account_main_action(app:AppState&,act:i64) -> bool {
 // The same ordered list drives keys, pointer selection and validation of
 // late AX presses. The workspace slice can contain any number of worktrees.
 var workspace_rows:i64[>..<]=[];
+fn project_page_action(act:i64) -> bool {
+    act==ACT_PICK_LOCAL || act==ACT_PICK_EXISTING
+}
 fn project_page(app:AppState&,page:i64) {
     let previous=grok_pop.project_page;
     grok_pop.project_page=page;
@@ -156,8 +158,6 @@ fn workspace_choices(app:AppState&) {
         workspace_rows.push(ACT_PICK_BACK);
         if grok_pop.project_page==ACT_PICK_LOCAL {
             workspace_rows.append([ACT_GROK_OPEN_FOLDER,ACT_GROK_CREATE_WT,ACT_GROK_JUMP]);
-        } else if grok_pop.project_page==ACT_PICK_REMOTE {
-            workspace_rows.append([ACT_PICK_LOCAL_PR,ACT_GROK_OPEN_FOLDER]);
         } else {
             workspace_rows.append([ACT_GROK_OPEN_FOLDER,ACT_PICK_LOCAL_BRANCH,ACT_PICK_LOCAL_PR,ACT_GROK_JUMP]);
         }
@@ -171,7 +171,7 @@ fn workspace_choices(app:AppState&) {
         }
         for i in app.worktrees.len { project_offer(app,i,q); }
         if q.len>0 && workspace_rows.len>first { grok_pop.cursor=first; }
-        workspace_rows.append([ACT_PICK_LOCAL,ACT_PICK_REMOTE,ACT_PICK_EXISTING]);
+        workspace_rows.append([ACT_PICK_LOCAL,ACT_PICK_EXISTING]);
         grok_pop.reveal=true;
     }
 }
@@ -304,7 +304,7 @@ fn workspace_menu_events(app:AppState&,tree:kgpui::Tree&,events:const gfx::Event
                 }
                 if sc==gfx::scancode("Right") && grok_pop.cursor>=0 && grok_pop.cursor<workspace_rows.len {
                     let act=workspace_rows[grok_pop.cursor];
-                    if act>=ACT_PICK_LOCAL && act<=ACT_PICK_EXISTING {
+                    if project_page_action(act) {
                         project_page(app,act);
                         return true;
                     }

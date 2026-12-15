@@ -55,8 +55,7 @@ fn popup(action:i64,box:kgpui::Rect) -> kgpui::Rect {
     if action==0 { return kgpui::Rect {..}; }
     let model=action==kwrok::ACT_TOGGLE_MODEL_MENU;
     let actions=action==kwrok::ACT_COMPOSER_MENU;
-    let anchor=if actions { box } else if model { rect(kwrok::MODEL_BUTTON) }
-        else if action==kwrok::ACT_REVIEW_PLAN_PERM { rect(9621) } else { rect(kwrok::COMPOSER_PLUS) };
+    let anchor=if actions { box } else if model { rect(kwrok::MODEL_BUTTON) } else { rect(kwrok::COMPOSER_PLUS) };
     let saved=if actions { kwrok::composer_menu.anchor } else if model { app.model_anchor } else { app.permission_anchor };
     check(saved==anchor,"popup used a stale anchor");
     let r=rect(if actions { kwrok::COMPOSER_MENU } else if model { kwrok::MODEL_POPOVER } else { kwrok::PERMISSION_POPOVER });
@@ -179,6 +178,14 @@ fn check_home(w:f32,h:f32,sidebar:f32) {
     // Allow half a physical pixel for fractional system font advances.
     check(abs(plan.w-133.5)<=0.25 && abs(multi.w-63.5)<=0.25,
         str("mode button widths ",plan.w," and ",multi.w));
+    check(kwrok::handle_action(app,kwrok::ACT_PLAN_MODE,tick),"activate plan draft");
+    mount();
+    let draft=rect(9621);
+    near(draft.w,85.5,"plan draft width");
+    near(draft.x,edge(rect(kwrok::COMPOSER_PLUS))+4,"plan draft gap");
+    near(edge(draft)-edge(rect(9622)),5.5,"dismiss inset");
+    check(kwrok::handle_action(app,kwrok::ACT_PLAN_MODE,tick),"dismiss plan draft");
+    mount();
 }
 fn check_attachment_dock() {
     // Four file tiles need two rows. At 480pt the draft is already docked.
@@ -223,7 +230,10 @@ fn main() {
     sweep(false);
     sweep(true);
     kwrok::out_line("PASS widths 820–1200 and heights 540–900 at 2x in both directions");
-    for action in [kwrok::ACT_TOGGLE_MODEL_MENU,kwrok::ACT_TOGGLE_PERM_MENU,kwrok::ACT_REVIEW_PLAN_PERM,kwrok::ACT_COMPOSER_MENU] {
+    for request in [kwrok::ACT_TOGGLE_MODEL_MENU,kwrok::ACT_TOGGLE_PERM_MENU,kwrok::ACT_PLAN_MODE,kwrok::ACT_COMPOSER_MENU] {
+        let draft=request==kwrok::ACT_PLAN_MODE;
+        if draft { check(kwrok::handle_action(app,request,tick),"enter plan draft"); }
+        let action=if draft { kwrok::ACT_TOGGLE_PERM_MENU } else { request };
         check(kwrok::handle_action(app,action,tick),"open menu");
         kwrok::settle_viewport(app,tick);
         tick+=250;
@@ -234,6 +244,11 @@ fn main() {
         }
         check(layout(960,720,action)==initial,"popup drift after resizing");
         kwrok::close_popovers(app);
+        if draft {
+            check(rect(9621).h==28 && rect(9622).w==16,"plan chip clipped after resizing");
+            check(kwrok::handle_action(app,request,tick) && !kwrok::active_plan(app.sessions[0]) &&
+                kwrok::local_permission(app.sessions[0])==kwrok::PermissionMode.PlanOnly,"lost plan-only policy on resize");
+        }
         tick+=250;
         let _=layout(960,720);
     }

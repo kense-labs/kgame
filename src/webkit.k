@@ -558,7 +558,7 @@ fn web_responder(app:AppState&, menu:macos::MenuHost&, now:i64) -> bool {
         // A nil target asks AppKit to use the first responder for standard
         // cut/copy/paste, select-all and undo while the page owns the focus.
         for item in menu.items {
-            if item.action==ACT_MENU_NOOP || item.action==ACT_MENU_PASTE {
+            if macos_edit_action(item.action) {
                 macos::set_value(item.item,"setTarget:",if active { 0 } else { macos::menu_target });
             }
         }

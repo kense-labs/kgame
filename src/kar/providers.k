@@ -288,6 +288,7 @@ fn set_chat_backend(app: AppState&, sid: i64, b: i64) -> bool {
     if si < 0 || b < 0 || b > 7 || session_running(app,sid) { return false; }
     if app.sessions[si].provider != backend_to_provider(b) { app.sessions[si].kar_thread_id = arena_empty(); }
     app.sessions[si].provider = backend_to_provider(b);
+    app.sessions[si].model_mode = 0;
     let model = default_model_span(app,b);
     app.sessions[si].model = if model.len > 0 { model } else { app.put_txt(backend_default_model(b)) };
     for i in app.tabs.len {
@@ -1486,7 +1487,7 @@ fn run_turn_direct(app: AppState&, session_id: i64, prompt: const u8[:], cwd_pat
         app.messages[last_i].kar_turn = reserved_turn;
     } else if backend < 6 {
         app.messages.push(ChatMsg {
-            id: alloc_id(app), session_id: session_id, kar_turn: reserved_turn, kind: MsgKind.UserPrompt,
+            id: alloc_id(app), session_id: session_id, kar_turn: reserved_turn, kind: MsgKind.UserPrompt, sent_at_s:time_ns()/1000000000,
             provider: prov, title: app.put_txt("You"), body: app.put_txt(clean_prompt),
             timestamp: app.put_txt("now"), expanded: true, ..
         });

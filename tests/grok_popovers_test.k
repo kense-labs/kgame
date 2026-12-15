@@ -382,9 +382,11 @@ fn main() {
     let _ = kwrok::grok_pop_tick(app, 920);
     mount(app, tree, els, state, scene, book);
     let pr_r = kwrok::element_rect(tree, kwrok::GROK_POP_NODE);
-    check(pr_r.w == 300 && pr_r.h==332 && pr_r.x >= 8 && pr_r.y >= 8, "project picker bounds");
+    check(pr_r.w == 300 && pr_r.h==300 && pr_r.x >= 8 && pr_r.y >= 8, "project picker bounds");
     check_rows(tree,els);
-    for page in [kwrok::ACT_PICK_LOCAL,kwrok::ACT_PICK_REMOTE,kwrok::ACT_PICK_EXISTING] {
+    check(kwrok::workspace_rows.len==5 && kwrok::workspace_rows[3]==kwrok::ACT_PICK_LOCAL &&
+        kwrok::workspace_rows[4]==kwrok::ACT_PICK_EXISTING,"unexpected project locations");
+    for page in [kwrok::ACT_PICK_LOCAL,kwrok::ACT_PICK_EXISTING] {
         click(app,tree,els,state,kwrok::WORKSPACE_ROW+page,923);
         mount(app,tree,els,state,scene,book);
         check(kwrok::grok_pop.project_page==page && app.active_editor_id==kwrok::ED_NONE,"missing project submenu");
@@ -396,7 +398,7 @@ fn main() {
     kwrok::editor_set(kwrok::ED_SEARCH,"feat-grok");
     check(!kwrok::ui_action(app,kwrok::ACT_GROK_WT_SELECT_BASE+10,932),"accepted stale search action");
     let _=kwrok::grok_pop_tick(app,949);
-    check(kwrok::workspace_rows.len==4 && kwrok::workspace_rows[0]==kwrok::ACT_GROK_WT_SELECT_BASE+11,"worktree search");
+    check(kwrok::workspace_rows.len==3 && kwrok::workspace_rows[0]==kwrok::ACT_GROK_WT_SELECT_BASE+11,"worktree search");
     check(!kwrok::ui_action(app,kwrok::ACT_GROK_WT_SELECT_BASE+10,951),"accepted hidden worktree");
     kwrok::editor_set(kwrok::ED_SEARCH,"no-worktree-matches-this");
     let _=kwrok::grok_pop_tick(app,953);
@@ -418,7 +420,9 @@ fn main() {
     let _ = kwrok::grok_pop_tick(app, 1220);
     mount(app, tree, els, state, scene, book);
     let env_r = kwrok::element_rect(tree, kwrok::GROK_POP_NODE);
-    check(env_r.w==220 && env_r.h==181 && env_r.x >= 8.0 && env_r.y >= 8.0, "env picker bounds");
+    check(env_r.w==220 && env_r.h==149 && env_r.x >= 8.0 && env_r.y >= 8.0, "env picker bounds");
+    check(kwrok::workspace_rows.len==3 && kwrok::workspace_rows[0]==kwrok::ACT_ENV_LOCAL &&
+        kwrok::workspace_rows[1]==kwrok::ACT_ENV_REMOTE && kwrok::workspace_rows[2]==kwrok::ACT_GROK_CREATE_WT,"run location actions");
     check_rows(tree,els);
     check(!kwrok::ui_action(app,kwrok::ACT_GROK_ENV_PERM_BASE,1221),"permissions active on run location page");
     click(app,tree,els,state,kwrok::WORKSPACE_ROW+kwrok::ACT_ENV_LOCAL,1222);
@@ -471,18 +475,22 @@ fn main() {
     app.sessions[0].pinned=false;
     let _=kwrok::save_chat_listing(app,0);
 
-    // Plan chip: main opens permission menu; × exits draft plan (ORCA / Grok Build)
+    // Clicking the label focuses the draft. Only × removes it, even under a saved restriction.
     app.sessions[0].planning=true;
     app.sessions[0].permission=kwrok::PermissionMode.AskBeforeEdits;
+    app.active_editor_id=kwrok::ED_NONE;
     mount(app, tree, els, state, scene, book);
     click(app,tree,els,state,9621,1700);
-    check(app.permission_menu_open && app.permission_from_plan && app.permission_owner==20,"plan chip must open permission menu");
-    kwrok::close_popovers(app);
+    check(!app.permission_menu_open && app.active_editor_id==kwrok::ED_COMPOSER && app.sessions[0].planning &&
+        app.sessions[0].permission==kwrok::PermissionMode.AskBeforeEdits,"plan label must only focus the editor");
+    app.sessions[0].permission=kwrok::PermissionMode.PlanOnly;
     mount(app, tree, els, state, scene, book);
     click(app,tree,els,state,9622,1710);
-    check(!app.sessions[0].planning && !app.permission_menu_open,"plan dismiss must exit draft plan");
+    check(!app.sessions[0].planning && !app.permission_menu_open &&
+        kwrok::local_permission(app.sessions[0])==kwrok::PermissionMode.PlanOnly,"dismiss changed the saved restriction");
     mount(app, tree, els, state, scene, book);
     check(kwrok::element_rect(tree,9621).h==0,"plan chip lingered after exit");
+    app.sessions[0].permission=kwrok::PermissionMode.AskBeforeEdits;
 
     let _=kwrok::grok_pop_tick(app,1600);
     app.sessions.push(kwrok::SessionInfo {id:22,worktree_id:10,title:app.put_txt("Other"),..});

@@ -300,7 +300,7 @@ fn grok_pop_dispatch(app: AppState&, act: i64, now: i64) -> i64 {
         return branch_activate(app,act,now);
     }
     if grok_pop.kind==GROK_POP_PROJECT {
-        if act>=ACT_PICK_LOCAL && act<=ACT_PICK_EXISTING { project_page(app,act); return 0; }
+        if project_page_action(act) { project_page(app,act); return 0; }
         if act==ACT_PICK_BACK { project_page(app,0); return 0; }
         if act==ACT_PICK_START { grok_pop_hide(app,now); return ACT_NEW_KAR_SESSION; }
         if act==ACT_PICK_LOCAL_BRANCH || act==ACT_PICK_LOCAL_PR {
@@ -455,7 +455,7 @@ fn chat_options_panel(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,rena
 fn picker_search(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,branch:bool) {
     let zh=app.zh_locale;
     let placeholder=if branch { tr(zh,"搜索分支…","Search branches…") }
-        else { tr(zh,"搜索仓库、工作树或分支…","Search repositories, worktrees, branches…") };
+        else { tr(zh,"搜索本地工作区…","Search local workspaces…") };
     let _=ui.container(parent,kgpui::div(uid()).w_full().h(44).px(13).gap(7).flex_row().items_center()
         .border_b_1().border_color(th.border_subtle).flex_shrink_0()) { u,row =>
         let _=el_icon(u,row,ICON_SEARCH,16,th.ink_muted);
@@ -477,7 +477,7 @@ fn picker_caption(ui:kgpui::Elements&,parent:i64,th:Theme,text:const u8[:],h:f32
 
 fn picker_row(ui:kgpui::Elements&,parent:i64,th:Theme,act:i64,icon:i64,label:const u8[:],ax:const u8[:],
     checked:bool=false,detail:const u8[:] = "") {
-    let nested=(act>=ACT_PICK_LOCAL && act<=ACT_PICK_EXISTING) || act==ACT_ENV_REMOTE;
+    let nested=project_page_action(act) || act==ACT_ENV_REMOTE;
     let _=ui.container(parent,workspace_line(th,act).aria_selected(checked),ax) { u,row =>
         if detail.len>0 { let _=u.aria_description(row,detail); }
         if icon>0 { let _=el_icon(u,row,icon,16,if th.dark { c_rgb(0xacacac) } else { th.ink_secondary }); }
@@ -490,13 +490,9 @@ fn picker_row(ui:kgpui::Elements&,parent:i64,th:Theme,act:i64,icon:i64,label:con
 fn project_submenu(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
     let zh=app.zh_locale;
     let page=grok_pop.project_page;
-    let title=if page==ACT_PICK_LOCAL { tr(zh,"这台 Mac","This Mac") }
-        else if page==ACT_PICK_REMOTE { tr(zh,"远程","Remote") } else { tr(zh,"使用现有项","Use existing") };
+    let title=if page==ACT_PICK_LOCAL { tr(zh,"这台 Mac","This Mac") } else { tr(zh,"使用现有项","Use existing") };
     picker_row(ui,parent,th,ACT_PICK_BACK,ICON_ARROW_LEFT,title,"Back to Project Picker");
     grok_pop_divider(ui,parent,th);
-    if page==ACT_PICK_REMOTE {
-        picker_caption(ui,parent,th,tr(zh,"暂不支持云端执行，可使用本地副本","Cloud execution unavailable. Use a local copy."),32);
-    }
     for i in 1..workspace_rows.len {
         let act=workspace_rows[i];
         if act==ACT_GROK_OPEN_FOLDER {
@@ -532,7 +528,6 @@ fn project_rows(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,count:i64)
     grok_pop_divider(ui,parent,th);
     picker_caption(ui,parent,th,tr(zh,"工作区","Workspace"),28);
     picker_row(ui,parent,th,ACT_PICK_LOCAL,ICON_LAPTOP,tr(zh,"这台 Mac","This Mac"),"Picker This Mac");
-    picker_row(ui,parent,th,ACT_PICK_REMOTE,ICON_CLOUD,tr(zh,"远程","Remote"),"Picker Remote");
 }
 
 fn branch_rows(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,count:i64) {
@@ -555,14 +550,14 @@ fn picker_popover(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,p:f32,op
     let zh=app.zh_locale;
     let a=grok_pop.anchor;
     let page=if branch { 0 } else { grok_pop.project_page };
-    let extra=if branch { if branch_picker.more { 1 } else { 0 } } else if page==0 { 3 } else { 0 };
+    let extra=if branch { if branch_picker.more { 1 } else { 0 } } else if page==0 { 2 } else { 0 };
     let count=max(0,workspace_rows.len-extra);
     let header=if page==0 { 44 } else { 0 };
     let footer=if extra>0 { 44 } else { 0 };
     let chrome=header+footer+14;
     let rows=max(1,count)*32;
-    let natural=if branch { min(400,chrome+rows) } else if page==0 { min(460,chrome+rows+29+13+28+64) }
-        else { chrome+rows+13+(if page==ACT_PICK_REMOTE { 32 } else { 0 }) };
+    let natural=if branch { min(400,chrome+rows) } else if page==0 { min(460,chrome+rows+29+13+28+32) }
+        else { chrome+rows+13 };
     let width=min(if branch { 260.0 } else { 300.0 },app.viewport_w-16);
     let below=app.viewport_h-a.y-a.h-12.0;
     let above=a.y-12.0;
@@ -739,7 +734,7 @@ fn build_grok_popovers(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Th
         else if kind==GROK_POP_RENAME { 12+24+38+40 }
         else if kind==GROK_POP_HEADER { 12+7*32+13+(if app.split_layout!=SplitLayout.Single { 32 } else { 0 }) }
         else if grok_pop.local_options { 12+5*32+2*13 }
-        else { 12+28+4*32+13 };
+        else { 12+28+3*32+13 };
     let h=min(content_h,app.viewport_h-16);
     let footer=kind==GROK_POP_SIDEBAR;
     let context=kind==GROK_POP_CHAT || kind==GROK_POP_RENAME;
@@ -798,12 +793,6 @@ fn build_grok_popovers(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Th
             grok_pop_row(u, box, th, ICON_SETTINGS, tr(zh, "设置…", "Settings…"), "⌘,", false, ACT_GROK_OPEN_SETTINGS, "Sidebar Open Settings");
         } else if !grok_pop.local_options {
             picker_caption(u,box,th,tr(zh,"运行位置","Run location"),28);
-            let _=u.container(box,kgpui::div(uid()).flex_row().w_full().items_center().h(32).px(8).gap(9)
-                .flex_shrink_0().accessible(kgpui::Role.Group),"Cloud execution unavailable") { v,row =>
-                let _=el_icon(v,row,ICON_CLOUD,16,th.ink_muted);
-                let _=el_label_grow(v,row,tr(zh,"云端","Cloud"),14,th.ink_muted);
-                let _=el_nowrap(v,row,tr(zh,"不可用","Unavailable"),12,th.ink_faint);
-            };
             picker_row(u,box,th,ACT_ENV_LOCAL,ICON_LAPTOP,tr(zh,"这台 Mac","This Mac"),"This Mac permissions",true,
                 tr(zh,"查看本机执行权限","Review local execution permissions"));
             picker_row(u,box,th,ACT_ENV_REMOTE,ICON_SERVER,tr(zh,"远程控制","Remote control"),"Remote control settings");

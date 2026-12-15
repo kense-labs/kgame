@@ -155,6 +155,47 @@ fn check_layout(app:kwrok::AppState&,width:f32) {
         }
     }
 }
+fn exercise_prompt_hover(app:kwrok::AppState&) {
+    app.zh_locale=true;
+    app.messages.push(kwrok::ChatMsg {id:31,session_id:11,kar_turn:1,kind:kwrok::MsgKind.UserPrompt,
+        sent_at_s:time_ns()/1000000000,body:app.put_txt("short prompt"),..});
+    app.messages.push(kwrok::ChatMsg {id:32,session_id:11,kar_turn:1,kind:kwrok::MsgKind.AssistantText,
+        body:app.put_txt("short answer"),..});
+    mount(app,800,640);
+    let cp=action(kwrok::ChatOp.CopyMessage,31);
+    let bubble=kwrok::element_rect(tree,kwrok::CHAT_PROMPT_NODE+cp);
+    let button=tree.ids.get(kwrok::CHAT_CONTROL+cp);
+    guard button else { abort("prompt copy missing"); }
+    check(bubble.h==40 && label_style("short prompt",15,418) && !frame_contains("刚刚") &&
+        elements.records[button].element.alpha==0 && kwrok::str_contains_ci(ax.bytes,"回滚选项"),
+        "idle bubble height, text or accessible actions");
+    let reply=kwrok::CHAT_CONTROL+action(kwrok::ChatOp.CopyMessage,32);
+    let copy=kwrok::element_rect(tree,reply);
+    let fork=kwrok::element_rect(tree,kwrok::CHAT_CONTROL+action(kwrok::ChatOp.ForkTurn,32));
+    var last_line=0.0;
+    for i in elements.records.len {
+        if elements.records[i].element.semantic_role==kgpui::Role.Paragraph {
+            let r=tree.nodes[i].bounds;
+            last_line=max(last_line,r.y+r.h/2);
+        }
+    }
+    check(copy.w==24 && copy.h==24 && fork.x==copy.x+26 && abs(copy.y+12-last_line-40)<0.5,
+        "reply controls or last-line spacing");
+    let hit=tree.hit_target(kgpui::Point {bubble.x+bubble.w/2,bubble.y+20});
+    check(hit==kwrok::CHAT_PROMPT_NODE+cp,"message does not receive pointer hover");
+    kwrok::live_host.state.hover=hit;
+    mount(app,800,640);
+    let hovered_button=tree.ids.get(kwrok::CHAT_CONTROL+cp);
+    guard hovered_button else { abort("hovered prompt copy missing"); }
+    check(frame_contains("刚刚") && elements.records[hovered_button].element.alpha==1 &&
+        kwrok::element_rect(tree,reply)==copy,"hover moved reply or failed to show time and controls");
+    app.messages[0].sent_at_s=0;
+    mount(app,800,640);
+    check(!frame_contains("刚刚"),"unknown send time was invented");
+    kwrok::live_host.state.hover=0;
+    app.messages.clear();
+}
+
 fn exercise_messages(app:kwrok::AppState&,prompt:const u8[:],answer:const u8[:],code:const u8[:]) {
     for width in [320,428,764,1100] {
         app.dark_mode=width<764;
@@ -419,6 +460,7 @@ fn main() {
     app.sessions.push(kwrok::SessionInfo {id:11,worktree_id:1,kar_chat_id:app.put_txt(cid),kar_turns:1,..});
     app.sessions.push(kwrok::SessionInfo {id:12,worktree_id:1,..});
     let _=kwrok::ensure_pane_tab(app,0,kwrok::PaneKind.Chat,"Conversation",kwrok::ProviderKind.OpenAI,11,-1);
+    exercise_prompt_hover(app);
     app.messages.push(kwrok::ChatMsg {id:21,session_id:11,kar_turn:1,kind:kwrok::MsgKind.UserPrompt,body:app.put_txt(prompt),expanded:true,..});
     app.messages.push(kwrok::ChatMsg {id:22,session_id:11,kar_turn:1,kind:kwrok::MsgKind.AssistantText,body:app.put_txt(answer),..});
     app.messages.push(kwrok::ChatMsg {id:25,session_id:12,kar_turn:1,body:app.put_txt("other-session"),..});

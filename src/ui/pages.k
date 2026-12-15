@@ -518,6 +518,8 @@ fn settings_terminals(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
         };
         let _=u.container(group,settings_card(th)) { v,card =>
             var first=true;
+            let tab=apps_find_tab_of_kind(app,PaneKind.Terminal);
+            let panel_key=if tab>=0 { selected_shell(app,app.tabs[tab].id) } else { 0 };
             for t in app.terminals {
                 if !t.attempted { continue; }
                 let drawer=t.key<0 && t.key== -app.active_worktree_id && t.worktree_id==app.active_worktree_id;
@@ -528,8 +530,11 @@ fn settings_terminals(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
                     let kind=if t.key<0 { tr(zh,"悬浮终端","Drawer") } else { "zsh" };
                     let state=if t.running { str("PID ",t.child_pid," · ",t.cols," × ",t.rows) } else { str(tr(zh,"已退出","Exited")) };
                     setting_text(w,row,str(kind," · ",state),t.cwd_bytes,th);
-                    let act=if drawer { ACT_TOGGLE_FLOATING_TERM } else { ACT_APPS_SELECT_BASE+3 };
-                    let _=el_icon_btn(w,row,ICON_ARROW_RIGHT,th,act,false,28,14,"Go to terminal");
+                    // These actions can only focus the current workspace's drawer or selected shell.
+                    if t.running && t.worktree_id==app.active_worktree_id && (drawer || (panel_key>0 && t.key==panel_key)) {
+                        let act=if drawer { ACT_TOGGLE_FLOATING_TERM } else { ACT_APPS_SELECT_BASE+3 };
+                        let _=el_icon_btn(w,row,ICON_ARROW_RIGHT,th,act,false,28,14,"Go to terminal");
+                    }
                 };
             }
             if first {

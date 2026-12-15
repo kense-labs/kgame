@@ -22,7 +22,7 @@ The microphone requires a signed app bundle with usage descriptions, macOS 27 or
 
 In a new chat, click the project name to choose a workspace or the Git branch name to search local branches. Selecting a branch opens its existing worktree or creates an isolated worktree, keeping edits in the original directory. Press ⌘, to open settings and Esc to go back.
 
-Click the model name and expand **Model** to filter by provider or model ID. Auto uses the active provider’s built-in default. A custom model displays its actual ID. The pencil edits the ID for this chat. Use ↑/↓ and Return to select, Esc to go back, or ⌘/ to open or close the model menu. Availability reflects local configuration and CLI detection. It does not verify account access to a specific model.
+Click the model name, then hover over or select **Model** to search by provider or model ID. Auto uses the model configured for the default provider. A manual selection shows the actual ID. Use ↑/↓ and Return to select and Esc to go back. Edit the ID for this chat using the pencil in search results or ⌘↵ on a model. **More models** opens model settings. Availability reflects local configuration and CLI detection. The provider determines account access.
 
 Use **+** on a tab strip to search the current worktree’s tabs, files, browsing history and agents. Type `src/navigation.k:120` to jump to a line. Open documents keep their drafts and original tabs. Enter a URL or prefix a query with `?` for a DuckDuckGo search. Multiword queries may also put web search first. Matching stays local until you press Return or click a result. Escape restores focus.
 
@@ -106,7 +106,7 @@ Choose **Multitask** on a new chat or type `/multitask`. Enter up to eight tasks
 
 Tasks run in separate Kar chats and share a worktree by default. To avoid conflicting edits, choose a separate worktree for each task in the preview. Background CLI tasks that require interactive approval start in read-only mode when they cannot prompt. Open each chat or stop its first turn from the group card. Child chats persist across restarts. The group card and mode last for the current app session.
 
-**Plan an idea** enables **Plan only**. You can preview tasks. Kwork blocks batch launches and shell or build commands in this mode. Click the yellow tag to open the permissions menu, or remove it to return to the previous mode. Kwork requests read-only tools from supported CLI providers. Check the permissions of any external tools before use.
+**Plan an idea** starts a planning draft. Click **Plan** to focus the editor or × to exit. Planning blocks local shell and build commands and requests read-only tools from supported CLI providers. Manage the saved session policy under **This Mac**. If you selected **Plan only**, it continues to block commands and batch launches after you close the draft tag.
 
 ## Automations
 

@@ -1,6 +1,7 @@
 namespace kwrok;
 import kgpui;
 import math;
+import os;
 import std;
 
 // Kar reserves the assistant placeholder before it receives any reasoning.
@@ -31,15 +32,17 @@ fn chat_repair_text(s:const u8[:],out:u8[>..<]&) {
     }
 }
 
-fn chat_icon(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,cmd:ChatCommand,icon:i64,name:const u8[:]) {
-    let act=chat_bind(cmd);
+fn chat_bound_icon(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,cmd:ChatCommand,act:i64,icon:i64,name:const u8[:],size:f32) {
     if act==0 { return; }
     let done=chat_is_copy(cmd.op) && chat_copied==cmd && app.motion.now_ms<chat_copied_until;
-    let _=el_icon_btn(ui,parent,if done { ICON_CHECK } else { icon },th,act,false,26,13,
+    let _=el_icon_btn(ui,parent,if done { ICON_CHECK } else { icon },th,act,false,size,13,
         if done { tr(app.zh_locale,"已复制","Copied") } else { name },CHAT_CONTROL+act);
 }
-fn chat_copy(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner) {
-    chat_icon(ui,parent,app,th,ChatCommand {owner:o,op:ChatOp.CopyMessage,..},ICON_COPY,tr(app.zh_locale,"复制消息","Copy message"));
+fn chat_icon(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,cmd:ChatCommand,icon:i64,name:const u8[:],size:f32=26) {
+    chat_bound_icon(ui,parent,app,th,cmd,chat_bind(cmd),icon,name,size);
+}
+fn chat_copy(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner,size:f32=26) {
+    chat_icon(ui,parent,app,th,ChatCommand {owner:o,op:ChatOp.CopyMessage,..},ICON_COPY,tr(app.zh_locale,"复制消息","Copy message"),size);
 }
 fn chat_toggle_button(cmd:ChatCommand,expanded:bool) -> kgpui::Element {
     let act=chat_bind(cmd);
@@ -190,11 +193,16 @@ fn chat_literal(ui:kgpui::Elements&,parent:i64,th:Theme,o:ChatOwner,body:const u
         for i in first..chat_layouts[o.group].count { chat_show_line(u,col,th,o,i,0,size+7,ink); }
     };
 }
-fn chat_prompt(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner,body:const u8[:],w:f32,si:i64) {
+let CHAT_PROMPT_NODE:i64=520000000;
+let CHAT_PROMPT_TOOLS:i64=530000000;
+fn chat_prompt_control(id:i64,copy:i64,rollback:i64) -> bool {
+    (copy>0 && id==CHAT_CONTROL+copy) || (rollback>0 && id==CHAT_CONTROL+rollback)
+}
+fn chat_prompt(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner,body:const u8[:],w:f32,si:i64,sent_at_s:i64=0) {
     let zh=app.zh_locale;
     let max_width=min(w,min(560.0,max(164.0,w-82)));
     let first=chat_layouts[o.group].count;
-    let rows,widest=chat_literal_lines(o.group,body,max(10.0,max_width-24),ChatStyle {flow:ChatFlow.Literal,..});
+    let rows,widest=chat_literal_lines(o.group,body,max(10.0,max_width-24),ChatStyle {size:15,flow:ChatFlow.Literal,..});
     let limit=8;
     let toggle=ChatCommand {owner:o,op:ChatOp.TogglePrompt,..};
     let more=rows>limit;
@@ -203,9 +211,21 @@ fn chat_prompt(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner
     let width=min(max_width,max(if more { 126.0 } else { 42.0 },max(ceil(widest)+24,attachments*40.0+16)));
     let rollback=chat_can_rollback(app,o,si);
     let asking=rollback && chat_asking(o,ChatOp.AskRollback,app.motion.now_ms);
+    let copy_cmd=ChatCommand {owner:o,op:ChatOp.CopyMessage,..};
+    let back_cmd=ChatCommand {owner:o,op:ChatOp.AskRollback,..};
+    let cp=if body.len>0 { chat_bind(copy_cmd) } else { 0 };
+    let back=if rollback { chat_bind(back_cmd) } else { 0 };
+    // The action slot is scoped to this pane and message, unlike raw Kar IDs.
+    let key=if cp>0 { cp } else { back };
+    let bubble_id=if key>0 { CHAT_PROMPT_NODE+key } else { uid() };
+    let tools_id=if key>0 { CHAT_PROMPT_TOOLS+key } else { uid() };
+    let state=live_host.state;
+    let hot=state.hover==bubble_id || state.hover==tools_id || chat_prompt_control(state.hover,cp,back);
+    let reveal=hot || asking || chat_prompt_control(state.focus,cp,back) || chat_prompt_control(state.capture,cp,back);
     let _=ui.container(parent,kgpui::div(uid()).relative().flex_col().items_end().min_w(0).w_full().flex_shrink_0()) { u,row =>
-        let _=u.container(row,kgpui::div(uid()).flex_col().w(width).min_w(0).px(12).py(8).rounded(20)
-            .bg(th.user_bubble).overflow_hidden()) { v,bubble =>
+        let _=u.container(row,kgpui::div(bubble_id).flex_col().w(width).min_w(0).px(12).py(8).rounded(20)
+            .bg(th.user_bubble).hover(if th.dark { c_rgb(0x292929) } else { c_rgb(0xeeeeee) })
+            .track_pointer().overflow_hidden()) { v,bubble =>
             sent_attachments(v,bubble,app,th,o.group,o.session,o.message);
             if body.len>0 {
                 var left=if expanded { rows } else { limit };
@@ -223,17 +243,21 @@ fn chat_prompt(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner
                 };
             }
         };
-        // Keep the message actions in the bubble's 82px start gutter so the
-        // transcript width stays fixed while the controls stay hittable.
-        if body.len>0 || rollback {
-            var tools=kgpui::div(uid()).relative().flex_row().items_center().justify_end().w(54).h(28).gap(2)
-                .accessible(kgpui::Role.Toolbar);
-            if w-width>=60 { tools=tools.absolute().right(width+5).top(6); }
+        // Keep keyboard and accessibility actions mounted. The toolbar's
+        // padding bridges the pointer path between the bubble and buttons.
+        if key>0 {
+            var tools=kgpui::div(tools_id).relative().flex_row().items_center().justify_end().w(56).pr(6).h(24).gap(2)
+                .track_pointer().opacity(if reveal { 1.0 } else { 0.0 }).accessible(kgpui::Role.Toolbar);
+            if w-width>=56 { tools=tools.absolute().right(width).top(8); }
             let _=u.container(row,tools,"Message actions") { v,bar =>
-                if body.len>0 { chat_copy(v,bar,app,th,o); }
-                if rollback {
-                    chat_icon(v,bar,app,th,ChatCommand {owner:o,op:ChatOp.AskRollback,..},ICON_MORE_H,tr(zh,"回滚选项","Rollback options"));
-                }
+                chat_bound_icon(v,bar,app,th,copy_cmd,cp,ICON_COPY,tr(zh,"复制消息","Copy message"),24);
+                chat_bound_icon(v,bar,app,th,back_cmd,back,ICON_MORE_H,tr(zh,"回滚选项","Rollback options"),24);
+            };
+        }
+        if sent_at_s>0 {
+            // Reserve the line while idle so a hover cannot move the reply.
+            let _=u.container(row,kgpui::div(uid()).flex_row().items_center().justify_end().w_full().h(24).pt(8).flex_shrink_0()) { v,time =>
+                if hot { let _=el_nowrap(v,time,sidebar_age(sent_at_s,time_ns()/1000000000,zh),15,th.ink_muted,418); }
             };
         }
         if asking { chat_question_panel(u,row,app,th,o,body); }
@@ -255,19 +279,19 @@ fn chat_answer(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner
         tr(zh,"助手回复","Assistant message")) { u,answer =>
         if literal { chat_code_body(u,answer,th,o,body,w,Grammar.Plain); }
         else if body.len>0 { chat_markdown(u,answer,app,th,o,body,w); }
-        let _=u.container(answer,kgpui::div(uid()).flex_row().items_center().min_w(0).w_full().gap(4).h(28)
-            .mt(if body.len>0 { 4 } else { 0 }).accessible(kgpui::Role.Toolbar),"Turn actions") { v,bar =>
+        let _=u.container(answer,kgpui::div(uid()).flex_row().items_center().min_w(0).w_full().gap(2).h(24)
+            .mt(if body.len>0 { 16 } else { 0 }).accessible(kgpui::Role.Toolbar),"Turn actions") { v,bar =>
             if body.len>0 {
-                chat_copy(v,bar,app,th,o);
+                chat_copy(v,bar,app,th,o,24);
                 if !o.live && !literal && o.message>=0 {
                     chat_icon(v,bar,app,th,ChatCommand {owner:o,op:ChatOp.ForkTurn,..},ICON_FORK,
-                        tr(zh,"从此处分支对话","Fork chat here"));
+                        tr(zh,"从此处分支对话","Fork chat here"),24);
                     chat_icon(v,bar,app,th,ChatCommand {owner:o,op:ChatOp.SpeakMessage,span:Span {0,body.len},..},
                         if speaking { ICON_STOP } else { ICON_VOLUME },
-                        if speaking { tr(zh,"停止朗读","Stop speaking") } else { tr(zh,"朗读回复","Read aloud") });
+                        if speaking { tr(zh,"停止朗读","Stop speaking") } else { tr(zh,"朗读回复","Read aloud") },24);
                 }
                 if can_retry && !o.live && !literal && o.message>=0 {
-                    chat_icon(v,bar,app,th,ChatCommand {owner:o,op:ChatOp.RetryTurn,..},ICON_REFRESH,tr(zh,"重新生成","Retry"));
+                    chat_icon(v,bar,app,th,ChatCommand {owner:o,op:ChatOp.RetryTurn,..},ICON_REFRESH,tr(zh,"重新生成","Retry"),24);
                 }
             }
             if o.live {

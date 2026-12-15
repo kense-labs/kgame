@@ -275,7 +275,45 @@ fn check_locked_input() {
         app.messages.len==0 && app.streams.len==0 && kwrok::voice_synth==0,"unlock did not restore editing");
     kwrok::out_line("PASS guarded input, ignored Enter and preedit while locked, and recovery after unlock");
 }
+fn check_native_edit_menu() {
+    var app=kwrok::AppState {..};
+    setup(app);
+    var host=desktop::Host {..};
+    var tree=kgpui::Tree {..};
+    let _=mount(tree,host,300,98);
+    var events:gfx::Event[>..<]=[];
+    kwrok::editor_set(kwrok::ED_COMPOSER,"保留🙂");
+    kwrok::macos_forward_edits(app,tree,[kwrok::ACT_MENU_SELECT_ALL],events);
+    check(dispatch(app,host,tree,events) && kwrok::ed_composer.selection==(kgpui::Selection {0,3}),"menu select all");
+    events.clear();
+    kwrok::macos_forward_edits(app,tree,[kwrok::ACT_MENU_COPY,kwrok::ACT_MENU_CUT],events);
+    var writes=0;
+    let _=desktop::edit_with_clipboard(kwrok::ed_composer,events,false) { write,bytes =>
+        check(write && bytes=="保留🙂","incorrect clipboard selection");
+        writes++;
+        true
+    };
+    check(writes==2 && kwrok::ed_composer.text.len==0,"menu copy and cut order");
+    events.clear();
+    events.push(key("Z",gfx::MOD_GUI));
+    kwrok::macos_forward_edits(app,tree,[kwrok::ACT_MENU_UNDO],events);
+    check(events.len==1 && dispatch(app,host,tree,events) && kwrok::ed_composer.text=="保留🙂","duplicate menu undo");
+    events.clear();
+    kwrok::macos_forward_edits(app,tree,[kwrok::ACT_MENU_REDO],events);
+    check(dispatch(app,host,tree,events) && kwrok::ed_composer.text.len==0,"menu redo lost Shift");
+    events.clear();
+    app.web_edit_target=true;
+    kwrok::macos_forward_edits(app,tree,[kwrok::ACT_MENU_UNDO],events);
+    app.web_edit_target=false;
+    app.active_editor_id=kwrok::ED_MODEL;
+    kwrok::macos_forward_edits(app,tree,[kwrok::ACT_MENU_CUT],events);
+    app.active_editor_id=kwrok::ED_COMPOSER;
+    app.permission_menu_open=true;
+    kwrok::macos_forward_edits(app,tree,[kwrok::ACT_MENU_SELECT_ALL],events);
+    check(events.len==0,"native menu reached a hidden editor");
+}
 fn main() {
+    check_native_edit_menu();
     check_card();
     check_wrap_and_drafts();
     check_keys_and_ime();

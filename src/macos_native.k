@@ -284,6 +284,52 @@ fn macos_open_folder_panel(out_path: u8[>..]&) -> bool {
     out_path.len > 0
 }
 
+let ACT_MENU_UNDO:i64=1981;
+let ACT_MENU_REDO:i64=1982;
+let ACT_MENU_CUT:i64=1983;
+let ACT_MENU_COPY:i64=1984;
+let ACT_MENU_SELECT_ALL:i64=1985;
+
+fn macos_edit_action(act:i64) -> bool {
+    act>=ACT_MENU_PASTE && act<=ACT_MENU_SELECT_ALL
+}
+
+// AppKit and SDL can deliver the same key equivalent. Only synthesize the
+// missing presses, in menu order, for the currently visible editor.
+fn macos_forward_edits(app:AppState&,tree:kgpui::Tree&,actions:const i64[:],events:gfx::Event[>..<]&) {
+    if actions.len==0 || !app.window_focused || app.web_edit_target || app.file_view.open ||
+       app.remove_target>=0 || app.permission_menu_open { return; }
+    let id=app.active_editor_id;
+    let terminal=app.pty_focused && !app.create_modal_open && !app.palette_open &&
+        (app.floating_terminal_open || (app.apps_panel_open && app.apps_tab==AppsTab.Terminal));
+    if !terminal {
+        if id<=ED_NONE || !tree_field_visible(app,id) || app.github_login_open!=(id==ED_GITHUB_TOKEN) ||
+           app.model_menu_open!=(id==ED_MODEL_FILTER) || (app.palette_open && id!=ED_SEARCH) { return; }
+        let box=element_rect(tree,9200+id);
+        if box.w<=0 || box.h<=0 { return; }
+    }
+    let physical=events.len;
+    for i in physical {
+        let e=events[i];
+        if e.kind==gfx::EVENT_FOCUS_LOST || (e.kind==gfx::EVENT_MOUSE_BUTTON && e.down) { return; }
+    }
+    for act in actions {
+        if !macos_edit_action(act) || (terminal && act!=ACT_MENU_PASTE) { continue; }
+        if (id==ED_GITHUB_TOKEN || id==ED_API_KEY) && (act==ACT_MENU_COPY || act==ACT_MENU_CUT) { continue; }
+        let key=if act==ACT_MENU_PASTE { "V" } else if act==ACT_MENU_CUT { "X" } else if act==ACT_MENU_COPY { "C" }
+            else if act==ACT_MENU_SELECT_ALL { "A" } else { "Z" };
+        let sc=gfx::scancode(key) as i32;
+        let mods=if act==ACT_MENU_REDO { gfx::MOD_GUI | gfx::MOD_SHIFT } else { gfx::MOD_GUI };
+        var duplicate=false;
+        for i in physical {
+            let e=events[i];
+            if e.kind==gfx::EVENT_KEY && e.down && e.scancode==sc &&
+               (e.mods & (gfx::MOD_GUI | gfx::MOD_SHIFT | gfx::MOD_CTRL | gfx::MOD_ALT))==mods { duplicate=true; break; }
+        }
+        if !duplicate { events.push(gfx::Event {kind:gfx::EVENT_KEY,scancode:sc,mods:mods,down:true,..}); }
+    }
+}
+
 fn macos_install_app_menus(menu_host: macos::MenuHost&, zh: bool) -> bool {
     var bar = kgpui::MenuBar { .. };
     let cmd = kgpui::MenuOptions { modifiers: kgpui::MENU_COMMAND, .. };
@@ -310,13 +356,13 @@ fn macos_install_app_menus(menu_host: macos::MenuHost&, zh: bool) -> bool {
 
     // Edit Menu (standard Cocoa responder roles)
     let m_edit = bar.add_menu(-1, tr(zh, "编辑", "Edit"));
-    let _ = bar.add_menu_action(m_edit, tr(zh, "撤销", "Undo"), ACT_MENU_NOOP, "z", kgpui::MenuOptions { role: kgpui::MenuRole.Undo, modifiers: kgpui::MENU_COMMAND, .. });
-    let _ = bar.add_menu_action(m_edit, tr(zh, "重做", "Redo"), ACT_MENU_NOOP, "Z", kgpui::MenuOptions { role: kgpui::MenuRole.Redo, modifiers: kgpui::MENU_COMMAND | kgpui::MENU_SHIFT, .. });
+    let _ = bar.add_menu_action(m_edit, tr(zh, "撤销", "Undo"), ACT_MENU_UNDO, "z", kgpui::MenuOptions { role: kgpui::MenuRole.Undo, modifiers: kgpui::MENU_COMMAND, .. });
+    let _ = bar.add_menu_action(m_edit, tr(zh, "重做", "Redo"), ACT_MENU_REDO, "Z", kgpui::MenuOptions { role: kgpui::MenuRole.Redo, modifiers: kgpui::MENU_COMMAND | kgpui::MENU_SHIFT, .. });
     let _ = bar.add_separator(m_edit);
-    let _ = bar.add_menu_action(m_edit, tr(zh, "剪切", "Cut"), ACT_MENU_NOOP, "x", kgpui::MenuOptions { role: kgpui::MenuRole.Cut, modifiers: kgpui::MENU_COMMAND, .. });
-    let _ = bar.add_menu_action(m_edit, tr(zh, "拷贝", "Copy"), ACT_MENU_NOOP, "c", kgpui::MenuOptions { role: kgpui::MenuRole.Copy, modifiers: kgpui::MENU_COMMAND, .. });
+    let _ = bar.add_menu_action(m_edit, tr(zh, "剪切", "Cut"), ACT_MENU_CUT, "x", kgpui::MenuOptions { role: kgpui::MenuRole.Cut, modifiers: kgpui::MENU_COMMAND, .. });
+    let _ = bar.add_menu_action(m_edit, tr(zh, "拷贝", "Copy"), ACT_MENU_COPY, "c", kgpui::MenuOptions { role: kgpui::MenuRole.Copy, modifiers: kgpui::MENU_COMMAND, .. });
     let _ = bar.add_menu_action(m_edit, tr(zh, "粘贴", "Paste"), ACT_MENU_PASTE, "v", kgpui::MenuOptions { role: kgpui::MenuRole.Paste, modifiers: kgpui::MENU_COMMAND, .. });
-    let _ = bar.add_menu_action(m_edit, tr(zh, "全选", "Select All"), ACT_MENU_NOOP, "a", kgpui::MenuOptions { role: kgpui::MenuRole.SelectAll, modifiers: kgpui::MENU_COMMAND, .. });
+    let _ = bar.add_menu_action(m_edit, tr(zh, "全选", "Select All"), ACT_MENU_SELECT_ALL, "a", kgpui::MenuOptions { role: kgpui::MenuRole.SelectAll, modifiers: kgpui::MENU_COMMAND, .. });
 
     let _ = bar.add_separator(m_edit);
     let _ = bar.add_menu_action(m_edit,tr(zh,"查找","Find"),ACT_FIND,"f",cmd);

@@ -69,7 +69,8 @@ fn main() {
         "malformed preferences accepted");
     check(!kwrok::handle_action(app,kwrok::ACT_MOD_SUBMIT,25) &&
         kwrok::handle_action(app,kwrok::ACT_CHAT_SETTINGS,26) &&
-        app.top_view==kwrok::TopView.Settings && app.settings_section==kwrok::SettingsSection.Chat,"open Chat settings");
+        app.top_view==kwrok::TopView.Settings && app.settings_section==kwrok::SettingsSection.Chat &&
+        kwrok::settings_current_page(app).id==kwrok::SET_CONVERSATIONS,"open Chat settings");
     change(app,kwrok::ACT_MOD_SUBMIT);
     check(app.submit_with_mod,"send modifier");
     change(app,kwrok::ACT_VOICE_LANG+2);

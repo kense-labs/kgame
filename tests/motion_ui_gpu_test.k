@@ -673,7 +673,9 @@ fn test_panes() {
         for command in [kwrok::ACT_APPS_TOGGLE,kwrok::ACT_NEW_KAR_SESSION,kwrok::ACT_NEW_TERMINAL,kwrok::ACT_WEB_NEW_TAB,kwrok::ACT_APPS_SELECT_BASE+4,
                         kwrok::ACT_CLOSE_CURRENT_TAB,kwrok::ACT_SAVE_CODE_FILE,kwrok::ACT_WEB_REOPEN,
                         kwrok::ACT_WEB_LOCATION,kwrok::ACT_WEB_RELOAD,kwrok::ACT_WEB_BACK,kwrok::ACT_WEB_FORWARD,
-                        kwrok::ACT_TERM_RIGHT,kwrok::ACT_TERM_DOWN,kwrok::ACT_TOGGLE_FLOATING_TERM] {
+                        kwrok::ACT_TERM_RIGHT,kwrok::ACT_TERM_DOWN,kwrok::ACT_TOGGLE_FLOATING_TERM,
+                        kwrok::ACT_MENU_UNDO,kwrok::ACT_MENU_REDO,kwrok::ACT_MENU_CUT,kwrok::ACT_MENU_COPY,
+                        kwrok::ACT_MENU_PASTE,kwrok::ACT_MENU_SELECT_ALL] {
             actions.clear();
             for i in menu.items.len {
                 if menu.items[i].action==command { assert_true(menu.perform(i),"AppKit command failed"); }

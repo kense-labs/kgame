@@ -42,10 +42,10 @@ fn composer_item_name(slot:i64,zh:bool) -> const u8[:] {
     tr(zh,"聊天设置","Chat settings")
 }
 fn composer_mode_color(th:Theme,slot:i64) -> kgpui::Rgba {
-    if slot==0 { return th.amber; }
-    if slot==1 { return if th.dark { c_rgb(0xad90ff) } else { c_rgb(0x6c48ca) }; }
-    if slot==7 { return if th.dark { c_rgb(0xff606d) } else { c_rgb(0xb2293a) }; }
-    if slot==8 { return if th.dark { c_rgb(0x52c692) } else { c_rgb(0x19714e) }; }
+    if slot==0 { return if th.dark { c_rgb(0xf69f16) } else { th.amber }; }
+    if slot==1 { return if th.dark { c_rgb(0xae90ff) } else { c_rgb(0x6c48ca) }; }
+    if slot==7 { return if th.dark { c_rgb(0xff6161) } else { c_rgb(0xb2293a) }; }
+    if slot==8 { return if th.dark { c_rgb(0x42cb7e) } else { c_rgb(0x19714e) }; }
     th.ink_muted
 }
 fn composer_item_hint(slot:i64,zh:bool) -> const u8[:] {
@@ -318,7 +318,7 @@ fn composer_menu_row(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,i:i64
     let current=if slot==0 { active_plan(s) } else if slot==7 { s.draft_mode==DraftMode.Debug }
         else if slot==8 { s.draft_mode==DraftMode.Ask } else { slot==1 && s.multitask };
     let hint=composer_item_hint(slot,app.zh_locale);
-    let icons=[ICON_PLAN,ICON_TASKS,ICON_FILES,ICON_SHIELD,ICON_BRANCH,ICON_SETTINGS,ICON_PAPERCLIP,ICON_BUG,ICON_HELP,ICON_PLUG,ICON_FILES];
+    let icons=[ICON_PLAN_DRAFT,ICON_MULTI_DRAFT,ICON_FILES,ICON_SHIELD,ICON_BRANCH,ICON_SETTINGS,ICON_PAPERCLIP,ICON_BUG,ICON_ASK_DRAFT,ICON_PLUG,ICON_FILES];
     let icon_ink=composer_mode_color(th,slot);
     let selected=i==composer_menu.cursor && (i!=0 || ed_search.text.len>0 || composer_menu.highlight);
     var item=kgpui::div(COMPOSER_ITEM+slot).flex_row().items_center().w(max(0.0,w-14.0)).mx(6).min_w(0).h(32)

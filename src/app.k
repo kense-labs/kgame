@@ -378,11 +378,7 @@ fn sync_composer_anchors(app:AppState&,tree:kgpui::Tree&) -> bool {
         if box.w>0 && slash_menu.open && slash_menu.anchor!=box { slash_menu.anchor=box; moved=true; }
     }
     if app.permission_menu_open {
-        var r=element_rect(tree,COMPOSER_PLUS+app.focused_group);
-        if app.permission_from_plan {
-            let tag=element_rect(tree,9621);
-            if tag.w>0 { r=tag; }
-        }
+        let r=element_rect(tree,COMPOSER_PLUS+app.focused_group);
         if r.w>0 && r!=app.permission_anchor { app.permission_anchor=r; moved=true; }
     }
     if app.model_menu_open {
@@ -595,9 +591,7 @@ fn open_popover_trigger(app: AppState&) -> i64 {
     }
     if composer_menu.open { return COMPOSER_PLUS + app.focused_group; }
     if app.model_menu_open { return MODEL_BUTTON + app.focused_group; }
-    if app.permission_menu_open {
-        return if app.permission_from_plan { 9621 } else { COMPOSER_PLUS + app.focused_group };
-    }
+    if app.permission_menu_open { return COMPOSER_PLUS + app.focused_group; }
     if app.review.options >= 0 { return REVIEW_MENU_NODE + app.review.options; }
     if talk.settings { return VOICE_SETTINGS_BUTTON; }
     0
@@ -1700,11 +1694,12 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
         if web_responder(live_app,menu_host,now_ms) { need_rebuild=true; }
         if poll_web(live_app,now_ms) { need_rebuild=true; }
         // Drain native macOS Menu Bar actions
-        var native_paste=false;
+        var native_edits=true;
         menu_acts.clear();
         if menu_host.drain(menu_acts) > 0 {
             for act in menu_acts {
-                if act==ACT_MENU_PASTE { native_paste=true; continue; }
+                if macos_edit_action(act) { continue; }
+                native_edits=false;
                 if ui_action(live_app, act, now_ms) { need_rebuild = true; }
             }
         }
@@ -1770,11 +1765,9 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
             active_events.append(raw_events);
         }
 
-        if native_paste && !live_app.file_view.open {
-            for e in active_events {
-                if e.kind==gfx::EVENT_KEY && e.down && e.scancode==gfx::scancode("V") && (e.mods & gfx::MOD_GUI)!=0 { native_paste=false; }
-            }
-            if native_paste { active_events.push(gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("V") as i32,mods:gfx::MOD_GUI,down:true,..}); }
+        // A navigation command or AX press may have changed the active editor.
+        if native_edits && !had_ax && menu_acts.len>0 {
+            macos_forward_edits(live_app,live_tree,menu_acts,active_events);
         }
         if live_dpr > 1.01 {
             for i in active_events.len {

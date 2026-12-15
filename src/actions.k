@@ -36,7 +36,6 @@ let ACT_SPLIT_V: i64               = 132;
 
 let ACT_FOCUS_ED_BASE: i64         = 200; // + ED_*
 
-let ACT_REVIEW_PLAN_PERM:i64=4050;
 let ACT_PLAN_MODE:i64=864;
 let ACT_ASK_MODE:i64=4051;
 let ACT_DEBUG_MODE:i64=4052;
@@ -196,7 +195,6 @@ fn close_popovers(app: AppState&) {
     }
     app.review.options= -1;
     app.permission_menu_open = false;
-    app.permission_from_plan=false;
     app.model_menu_open = false;
 }
 
@@ -507,15 +505,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         show_toast(app,tr(app.zh_locale,"请先发送或移除当前附件","Send or remove the current attachments first"),false,now_ms);
         return true;
     }
-    if act==ACT_CHAT_SETTINGS {
-        close_popovers(app);
-        app.settings_section=SettingsSection.Chat;
-        enter_settings(app);
-        app.active_editor_id=ED_NONE;
-        app.pty_focused=false;
-        app.reset_changes_scroll=true;
-        return true;
-    }
+    if act==ACT_CHAT_SETTINGS { return settings_action(app,SET_CONVERSATIONS,now_ms); }
     if act>=ACT_MOD_SUBMIT && act<1900 {
         if app.top_view!=TopView.Settings || (app.settings_section!=SettingsSection.Chat && app.settings_section!=SettingsSection.Voice) { return false; }
         return chat_preference_action(app,act,now_ms);
@@ -1019,7 +1009,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         let prov = if sidx >= 0 { app.sessions[sidx].provider } else { ProviderKind.Anthropic };
         dock_composer(app,sid,now_ms);
         app.messages.push(ChatMsg {
-            id: alloc_id(app), session_id: sid, kar_turn: 0, kind: MsgKind.UserPrompt,
+            id: alloc_id(app), session_id: sid, kar_turn: 0, kind: MsgKind.UserPrompt, sent_at_s:time_ns()/1000000000,
             provider: prov, title: app.put_txt("You"), body: app.put_txt(clean),
             meta: arena_empty(), delta_add: 0, delta_del: 0, timestamp: app.put_txt("now"),
             expanded: true, approval_cmd: arena_empty(), approval_state: 0,
@@ -1056,7 +1046,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         stop_live_ai_stream(app,sid,now_ms);
         return true;
     }
-    if act == ACT_TOGGLE_PERM_MENU || act == ACT_REVIEW_PLAN_PERM {
+    if act == ACT_TOGGLE_PERM_MENU {
         let owner=model_owner(app);
         let i=find_session_idx(app,owner);
         if i<0 || owner!=app.composer_session { return false; }
@@ -1066,7 +1056,6 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         if next {
             let perm=app.sessions[i].permission;
             app.permission_owner=owner;
-            app.permission_from_plan=act==ACT_REVIEW_PLAN_PERM;
             app.permission_index=if perm==PermissionMode.FullAccess { 0 } else if perm==PermissionMode.AskBeforeEdits { 1 } else { 2 };
         }
         return true;
@@ -1189,7 +1178,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         if !select_tab(app,target,now_ms) { return false; }
         dock_composer(app,sid,now_ms);
         app.messages.push(ChatMsg {
-            id: alloc_id(app), session_id: sid, kar_turn: 0, kind: MsgKind.UserPrompt,
+            id: alloc_id(app), session_id: sid, kar_turn: 0, kind: MsgKind.UserPrompt, sent_at_s:time_ns()/1000000000,
             provider: prov, title: app.put_txt("You"), body: app.put_txt(cmds[q]),
             meta: arena_empty(), delta_add: 0, delta_del: 0, timestamp: app.put_txt("now"),
             expanded: true, approval_cmd: arena_empty(), approval_state: 0,
@@ -1290,7 +1279,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         if sid > 0 {
             let prompt = "Reply with exactly one concise line confirming the model name and that streaming works.";
             app.messages.push(ChatMsg {
-                id: alloc_id(app), session_id: sid, kar_turn: 0, kind: MsgKind.UserPrompt,
+                id: alloc_id(app), session_id: sid, kar_turn: 0, kind: MsgKind.UserPrompt, sent_at_s:time_ns()/1000000000,
                 provider: backend_to_provider(b), title: app.put_txt("You (Connection Test)"),
                 body: app.put_txt(prompt), meta: arena_empty(), delta_add: 0, delta_del: 0,
                 timestamp: app.put_txt("now"), expanded: true, approval_cmd: arena_empty(), approval_state: 0,

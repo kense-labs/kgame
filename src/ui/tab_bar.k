@@ -126,7 +126,7 @@ fn composer_hint_action(action: i64) -> i64 {
     if action >= ACT_PANE_MODELS && action < ACT_PANE_MENTION { return ACT_TOGGLE_MODEL_MENU; }
     if action >= ACT_STOP_SESSION_BASE && action < ACT_STOP_SESSION_BASE + 1000000 { return ACT_STOP_CHAT; }
     if action == ACT_COMPOSER_MENU || action == ACT_TOGGLE_MODEL_MENU || action == ACT_SEND_CHAT || action == ACT_STOP_CHAT ||
-       action == ACT_MULTITASK || action == ACT_PLAN_MODE || action == ACT_REVIEW_PLAN_PERM || action == ACT_TASK_REVIEW || action == ACT_TASK_EXIT ||
+       action == ACT_MULTITASK || action == ACT_PLAN_MODE || action == ACT_TASK_REVIEW || action == ACT_TASK_EXIT ||
        action == ACT_TOGGLE_SIDEBAR || action == ACT_OPEN_PALETTE || action == ACT_WT_BACK || action == ACT_WT_FORWARD ||
        (action >= ACT_APPS_TOGGLE && action <= ACT_APPS_TOGGLE_CHANGES_LIST) || action == ACT_HEADER_CHAT_MENU || action == ACT_OPEN_FOLDER ||
        action == ACT_GROK_PROJECT || action == ACT_GROK_ENV || action == ACT_GROK_SIDEBAR ||
@@ -143,7 +143,6 @@ fn composer_hint_label(app: AppState&, action: i64) -> const u8[:] {
     if action == ACT_MULTITASK { return tr(zh, "并行处理多个任务", "Run and coordinate multiple tasks"); }
     if action == ACT_TASK_EXIT { return tr(zh, "退出多任务模式", "Exit multitask mode"); }
     if action == ACT_TASK_REVIEW { return tr(zh, "检查任务列表", "Review tasks"); }
-    if action == ACT_REVIEW_PLAN_PERM { return tr(zh, "查看规划权限", "Review plan permissions"); }
     if action == ACT_TOGGLE_SIDEBAR { return if app.sidebar_open { tr(zh, "隐藏侧边栏", "Hide Sidebar") } else { tr(zh, "显示侧边栏", "Show Sidebar") }; }
     if action == ACT_OPEN_PALETTE { return tr(zh, "搜索", "Search"); }
     if action == ACT_OPEN_FOLDER { return tr(zh, "打开工作区", "Open Workspace"); }

@@ -146,11 +146,11 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
     let ji = stream_index(app,session_id);
     let is_streaming = ji >= 0;
     let multi=sidx>=0 && app.sessions[sidx].multitask;
-    let mix=task_mix(app,session_id,multi,app.motion.now_ms);
     let purple=if th.dark { c_rgb(0xad90ff) } else { c_rgb(0x6c48ca) };
 
     let backend = chat_backend(app,session_id);
     let perm = if sidx >= 0 { local_permission(app.sessions[sidx]) } else { PermissionMode.FullAccess };
+    let restricted=sidx>=0 && app.sessions[sidx].permission==PermissionMode.PlanOnly;
 
     var msg_count = 0;
     for m in app.messages {
@@ -202,7 +202,8 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                         // Reserve the chevrons and the Mac control before truncating either name.
                         let available=min(608.0,pane_w-composer_inset(pane_w)*2)-14;
                         let compact_env=available<380;
-                        let labels=max(0.0,available-(if compact_env { 48.0 } else { 114.0 })-(if branch.len>0 { 58.0 } else { 29.0 }));
+                        let policy_w=if restricted { if zh { 42.0 } else { 61.0 } } else { 0.0 };
+                        let labels=max(0.0,available-(if compact_env { 48.0 } else { 114.0 })-policy_w-(if branch.len>0 { 58.0 } else { 29.0 }));
                         let project_w=if branch.len>0 { labels*0.48 } else { min(265.0,labels) };
                         let proj_open = grok_pop.kind == GROK_POP_PROJECT && grok_pop.group == group;
                         let branch_open=grok_pop.kind==GROK_POP_BRANCH && grok_pop.group==group;
@@ -231,6 +232,7 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                                 .on_click(ACT_ENV_PANE+group),"Run environment") { b,device =>
                                 let _=el_icon(b,device,ICON_LAPTOP,14,if env_open { th.ink_primary } else { th.ink_muted });
                                 if !compact_env { let _=el_nowrap(b,device,tr(zh,"这台 Mac","This Mac"),14,if env_open { th.ink_primary } else { th.ink_muted }); }
+                                if restricted { let _=el_nowrap(b,device,permission_label(perm,zh),12,th.ink_muted); }
                                 let _=el_icon(b,device,ICON_CHEVRON_DOWN,11,if env_open { th.ink_primary } else { th.ink_muted });
                             };
                         };
@@ -266,7 +268,7 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                         let m_meta = app.txt(m.meta);
 
                         match m.kind {
-                            UserPrompt => chat_prompt(u3,feed,app,th,owner,m_body,transcript_w,sidx),
+                            UserPrompt => chat_prompt(u3,feed,app,th,owner,m_body,transcript_w,sidx,m.sent_at_s),
                             ReasoningFold => chat_detail(u3,feed,app,th,owner,m,m_body,transcript_w),
                             ToolRow => chat_detail(u3,feed,app,th,owner,m,m_body,transcript_w),
                             ToolApproval => {
@@ -325,7 +327,7 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                                     };
                                     chat_literal(u4,card,th,owner,m_body,transcript_w-32,FS_SMALL,th.ink_muted);
                                     let _ = u4.container(card, kgpui::div(uid()).flex_row().flex_wrap().w_full().items_center().gap(8)) { u5, row =>
-                                        let _ = el_pill_btn(u5, row, tr(app.zh_locale, "配置 Provider", "Provider Settings"), ICON_SETTINGS, th, ACT_NAV_SETTINGS, true, false, 28);
+                                        let _ = el_pill_btn(u5, row, tr(app.zh_locale, "模型设置", "Provider Settings"), ICON_SETTINGS, th, SET_MODELS, true, false, 28);
                                         let _ = el_pill_btn(u5, row, tr(app.zh_locale, "重新扫描", "Rescan"), ICON_REFRESH, th, ACT_REFRESH_PROVIDERS, false, false, 28);
                                     };
                                 };
@@ -394,13 +396,14 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                                 if !compact { let _=el_nowrap(a,chip,"⇧Tab",13,th.ink_muted); }
                             };
                         }
-                        let inset=if zh { 8.0 } else { 8.5 };
-                        let _=v.container(row,kgpui::div(9620).flex_row().items_center().h(28).pl(inset+2).pr(inset-1).rounded_full().border_1()
-                            .border_color(lerp_rgba(th.border,purple,mix*0.55)).bg(lerp_rgba(th.bg_canvas,purple,mix*0.12))
-                            .hover(th.bg_hover).pressed(th.bg_active).aria_selected(multi).on_click(if multi { ACT_TASK_EXIT } else { ACT_MULTITASK }),
-                            if multi { "Exit multitask" } else { "Multitask" }) { a,chip =>
-                            let _=el_nowrap(a,chip,tr(zh,"多任务","Multitask"),14,lerp_rgba(th.ink_secondary,purple,mix),418);
-                        };
+                        if !multi {
+                            let inset=if zh { 8.0 } else { 8.5 };
+                            let _=v.container(row,kgpui::div(9620).flex_row().items_center().h(28).pl(inset+2).pr(inset-1).rounded_full()
+                                .border_1().border_color(th.border).hover(th.bg_hover).pressed(th.bg_active)
+                                .on_click(ACT_MULTITASK),"Multitask") { a,chip =>
+                                let _=el_nowrap(a,chip,tr(zh,"多任务","Multitask"),14,th.ink_secondary,418);
+                            };
+                        }
                     };
                 }
             };

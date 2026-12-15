@@ -217,15 +217,37 @@ fn sidebar_motion() {
     app.sidebar_open=true;
     app.apps_panel_open=false;
     mount(app,tree,els,st,sem,1200,760);
-    for width in [498,248,210,177,149,103,54,12,0] {
-        app.motion.cur_sidebar_w=width;
-        check(els.render_elements(tree,st,kgpui::Rect {0,0,1200,800}) { u =>
-            kwrok::build_root_ui(u,app);
-            let _=u.measure_fonts(kwrok::live_book.ui_faces,14,2);
-        },"sidebar motion frame");
-        for i in 0..2 {
-            let r=kwrok::element_rect(tree,kwrok::SIDEBAR_TOOLS+i);
-            check(r.x==88+i*32 && r.y==8 && r.w==28 && r.h==28,str("titlebar jitter at ",width));
+    let widths:f32[14]=[498,248,221,220,219.5,218,211,210,177,149,103,54,12,0];
+    for native in [true,false] {
+        app.native_titlebar_active=native;
+        let start:f32=if native { 88 } else { 10 };
+        var previous_width:f32=0;
+        var previous_x:f32=0;
+        for width in widths {
+            app.motion.cur_sidebar_w=width;
+            check(els.render_elements(tree,st,kgpui::Rect {0,0,1200,800}) { u =>
+                kwrok::build_root_ui(u,app);
+                let _=u.measure_fonts(kwrok::live_book.ui_faces,14,2);
+            },"sidebar motion frame");
+            for i in 0..2 {
+                let r=kwrok::element_rect(tree,kwrok::SIDEBAR_TOOLS+i);
+                check(r.x==start+i*32 && r.y==8 && r.w==28 && r.h==28,str("titlebar jitter at ",width));
+            }
+            let back=kwrok::element_rect(tree,9630);
+            let forward=kwrok::element_rect(tree,9631);
+            if width<kwrok::SIDEBAR_MIN_W {
+                check(back.w==0 && forward.w==0,"history controls remained on the collapsed sidebar");
+                continue;
+            }
+            let search=kwrok::element_rect(tree,kwrok::SIDEBAR_TOOLS+1);
+            check(back.x>=search.x+search.w && back.w==28 && forward.x==back.x+32 &&
+                forward.w==28 && forward.x+forward.w<=width,str("history controls overlap at ",width));
+            if previous_width>0 {
+                check(back.x<=previous_x && previous_x-back.x<=previous_width-width,
+                    str("history controls jumped at ",width));
+            }
+            previous_width=width;
+            previous_x=back.x;
         }
     }
 }

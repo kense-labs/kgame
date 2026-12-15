@@ -253,8 +253,11 @@ fn build_left_sidebar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: The
 
     let _ = ui.container(parent, outer) { u, sb =>
         // 44px Header: Traffic lights inset | [Hide Sidebar] [Search] | spacer | [Back] [Forward]
+        // Each button pair occupies 60pt. Reduce the trailing inset smoothly
+        // once the history controls reach the fixed search button.
+        let history_inset=clamp(sw-title_tools_left(app)-120.0,0.0,12.0);
         let _ = u.container(sb, kgpui::div(if eff.traffic_in_sidebar { ID_TITLE_DRAG } else { uid() })
-            .flex_row().items_center().justify_between().w_full().h(HEADER_H).pr(if sw<220 { 3 } else { 12 }).flex_shrink_0()) { u2, hdr =>
+            .flex_row().items_center().justify_between().w_full().h(HEADER_H).pr(history_inset).flex_shrink_0()) { u2, hdr =>
             let _=u2.child(hdr,kgpui::div(uid()).flex_1().min_w(0));
             if sw >= SIDEBAR_MIN_W {
                 let _ = u2.container(hdr, kgpui::div(uid()).flex_row().items_center().gap(4).flex_shrink_0()) { u3, nav =>

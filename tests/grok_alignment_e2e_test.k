@@ -69,7 +69,11 @@ fn main() {
     // 1. Multi-weight variable SFNS typography & 96x96 4x Retina vector icon atlas
     check(book.ui_faces.len >= 5, "expected multi-weight SFNS UI faces");
     check(book.mono_faces.len >= 2, "expected regular + medium/bold mono faces");
-    check(kwrok::ICON_COUNT == 150 && kwrok::ICON_PROJECT_BOX==137 && kwrok::ICON_PROJECT_FOLDERS==138 &&
+    check(kwrok::market_brand_icon("Adaption")==kwrok::ICON_ADAPTION &&
+        kwrok::market_brand_icon("AgentMail")==kwrok::ICON_AGENT_MAIL &&
+        kwrok::icon_svg_path(kwrok::ICON_ADAPTION)!=kwrok::icon_svg_path(kwrok::ICON_AGENT_MAIL),
+        "marketplace marks must have separate glyphs");
+    check(kwrok::ICON_COUNT == 152 && kwrok::ICON_PROJECT_BOX==137 && kwrok::ICON_PROJECT_FOLDERS==138 &&
         kwrok::ICON_CANVAS==139 && kwrok::ICON_RAIL_EXPAND==143 && kwrok::ICON_SETTINGS_AGENT==148 &&
         kwrok::ICON_WEB_ADJUST==149 && kwrok::icon_stroke(kwrok::ICON_WEB_ADJUST)>0 &&
         kwrok::icon_svg_path(kwrok::ICON_WEB_ADJUST)!=kwrok::icon_svg_path(kwrok::ICON_SLIDERS),

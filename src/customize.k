@@ -684,13 +684,15 @@ fn build_customize_page(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,ef
             .flex_1().w_full().min_w(0).min_h(0).px(padding).pt(24).pb(48).overflow_hidden()
             .opacity(0.45+0.55*fade)) { v,sc =>
             let _=v.container(sc,kgpui::div(uid()).flex_col().w_full().max_w(732).min_w(0).gap(18).flex_shrink_0()) { w,wrap =>
-                if !manage && market.detail>=0 && market.detail<market.items.len {
+                if !manage && market.adding {
+                    build_market_sources(w,wrap,app,th);
+                } else if !manage && market.detail>=0 && market.detail<market.items.len {
                     build_market_detail(w,wrap,app,th);
                 } else {
                     market_toolbar(w,wrap,app,th,manage);
                     if manage { build_customize_tabs(w,wrap,app,th,compact); }
                     else { market_filters(w,wrap,app,th); }
-                    let _=w.container(wrap,kgpui::div(uid()).flex_col().w_full().min_w(0).pt(16)
+                    let _=w.container(wrap,kgpui::div(uid()).flex_col().w_full().min_w(0).pt(if manage { 16 } else { 15 })
                         .gap(if app.customize_tab==0 { 6 } else { 14 }).flex_shrink_0()) { x,body =>
                         if !manage { build_market_entries(x,body,app,th,width); }
                         else if app.customize_tab==0 { build_customize_plugins(x,body,app,th); }

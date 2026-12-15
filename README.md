@@ -40,6 +40,8 @@ Click the model name, then hover over or select **Model** to search configured m
 
 **Customize** searches the bundled marketplace catalog offline. Cursor entries link to their official listings. Matching titles and identifiers also link to the corresponding Grok Build skills. For supported xAI skills, preview a specific revision of `SKILL.md` from GitHub. After reviewing the document, you can install it under `~/.kwrok/skills/`. Use **Load into chat** to fill an empty draft with the skill command. You decide when to send it. Additional scripts, dependencies and connections require separate setup.
 
+Choose **Add marketplace → Choose folder** and select a root containing `.grok-plugin/marketplace.json` and `.grok-plugin/plugin-index.json`. Kwork supports version 1 indexes with local plugins or GitHub plugins pinned to a commit. Filter the saved catalog by its name. Keep the original folder available to preview local documents. Removing a marketplace leaves its sources and installed skills in place.
+
 Use **+** on a tab strip to search the current worktree’s tabs, files, browsing history and agents. Type `src/navigation.k:120` to jump to a line. Open documents keep their drafts and original tabs. Enter a URL or prefix a query with `?` for a DuckDuckGo search. Multiword queries may also put web search first. Matching stays local until you press Return or click a result. Escape restores focus.
 
 The gear lets you reorder or hide the five shortcuts. Hidden actions remain searchable. Click a key slot to cycle through available Control–1 to Control–5 bindings and unassigned. The terminal keeps its own input, and macOS desktop shortcuts may intercept these keys.
@@ -138,6 +140,7 @@ Open **Customize → Rules** to edit the current worktree’s rules. Switching w
 
 Open **Automations**, choose a template or **New automation**, and select a worktree. Schedules start paused. Run one manually or enable hourly, daily, weekday or weekly runs. Kwork checks local time while open and skips missed runs. Search by name, path or model and filter by status.
 
+- A scheduler can call `Kwrok --cli automation tick` to check the current minute and event rules. The command waits up to 10 minutes for its jobs to finish. If a job needs approval, the command stops it and records why.
 - **Git status** and **Diff summary** run read-only checks locally. The summary includes staged and unstaged changes. **Agent task** opens a new chat and sends its prompt to the selected model or CLI on every run. A remote provider can receive this data.
 - `~/.kwrok/automations.json` stores up to 64 automations and 64 recent runs in plain text with owner-only permissions. It includes worktree paths, prompts, model IDs and Git previews up to 4,096 bytes. Deleting a schedule keeps its run history and separate Kar chats, stored by default in `~/.kar-k/k-v1/`. Keep secrets out of prompts.
 

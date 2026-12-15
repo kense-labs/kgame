@@ -13,6 +13,11 @@ fn check(ok:bool,msg:const u8[:]) {
 }
 fn mount(app:kwrok::AppState&,els:kgpui::Elements&,tree:kgpui::Tree&,state:kgpui::State&) {
     kwrok::market_sync_search(app);
+    kwrok::market_before_layout(app,tree);
+    if app.reset_changes_scroll {
+        let _=app.page_scroll.scroll_to_top(tree);
+        app.reset_changes_scroll=false;
+    }
     kwrok::paint_clear();
     kwrok::reset_frame_uids();
     let vp=kgpui::Rect {0,0,app.viewport_w,app.viewport_h};
@@ -21,6 +26,7 @@ fn mount(app:kwrok::AppState&,els:kgpui::Elements&,tree:kgpui::Tree&,state:kgpui
         kwrok::build_customize_page(u,root,app,kwrok::dark_theme(),kwrok::compute_effective_layout(app));
         let _=u.measure_elements() { text,size => kgpui::Size {text.len*7,18} };
     },"mount marketplace");
+    kwrok::market_after_layout(app,tree);
 }
 
 fn market_hit(els:kgpui::Elements&,tree:kgpui::Tree&,action:i64) -> bool {
@@ -287,6 +293,106 @@ fn fixture_switch() {
     fixture_rules(home);
 }
 
+fn imported_catalog() {
+    let home=str("/private/tmp/kwork-market-import-",getpid(),"-",time_ns());
+    check(make_dir(home) && chmod(home,448),"market import sandbox");
+    var out:u8[>..]=[];
+    var err:u8[>..]=[];
+    defer { let _=kwrok::run_cmd_sync(["/bin/rm","-rf","--",home],"/",out,err,3000); }
+    var prior:u8[>..]=[];
+    let saved=env("HOME",prior);
+    check(setenv("HOME",home),"isolated marketplace home");
+    defer {
+        if saved { let _=setenv("HOME",prior); }
+        else { let _=unsetenv("HOME"); }
+    }
+    let dir=str(home,"/catalog");
+    let meta=str(dir,"/.grok-plugin");
+    let index=str(meta,"/plugin-index.json");
+    let file=str(meta,"/marketplace.json");
+    let base=str(dir,"/plugins/fixture");
+    let skill=str(base,"/skills/sample");
+    let doc=str(skill,"/SKILL.md");
+    let cache=str(home,"/.kwrok/marketplaces.json");
+    let text="---\nname: sample\ndescription: imported test\n---\n# Document\n";
+    let sha="1234567890abcdef1234567890abcdef12345678";
+    let catalog=str("{\"name\":\"team-tools\",\"plugins\":[{\"name\":\"fixture\",\"description\":\"Team docs\",\"source\":{\"type\":\"local\",\"path\":\"./plugins/fixture\"}},",
+        "{\"name\":\"other\",\"source\":{\"source\":\"url\",\"url\":\"https://github.com/fixture/other.git\",\"sha\":\"",sha,"\",\"path\":\"package\"}}]}");
+    let data=str("{\"version\":1,\"plugins\":{\"fixture\":{\"components\":{\"skills\":[{\"name\":\"sample\"}]}},",
+        "\"other\":{\"sha\":\"",sha,"\",\"components\":{\"skills\":[{\"name\":\"first\"}]}}}}");
+    check(make_dir(dir) && make_dir(meta) && make_dir(str(dir,"/plugins")) && make_dir(base) &&
+        make_dir(str(base,"/skills")) && make_dir(skill) && write_file(doc,text) && write_file(file,catalog),"catalog fixture");
+    var app=kwrok::AppState {..};
+    app.viewport_w=980;
+    app.viewport_h=720;
+    kwrok::market_builtins();
+    kwrok::market_read_sources();
+    var tree=kgpui::Tree {..};
+    var els=kgpui::Elements {..};
+    var state=kgpui::State {..};
+    check(kwrok::handle_action(app,kwrok::ACT_NAV_CUSTOMIZE,10),"open marketplace");
+    mount(app,els,tree,state);
+    check(market_hit(els,tree,kwrok::MARKET_ADD) && kwrok::handle_action(app,kwrok::MARKET_ADD,11),"add marketplace action");
+    mount(app,els,tree,state);
+    check(market_hit(els,tree,kwrok::MARKET_PICK_FOLDER) && !kwrok::market_import_folder(dir) &&
+          stat_kind(cache,false)==0 && kwrok::market.pid<0,"index required, no implicit installs");
+    check(write_file(index,data) && kwrok::market_add_selection(app,dir,12) &&
+          kwrok::market.filter==3 && !kwrok::market.adding && kwrok::market.libraries.len==1 &&
+          kwrok::market.pid<0 && !kwrok::market_import_folder(dir),"import one catalog exactly once");
+    let count=kwrok::market.items.len;
+    kwrok::market_builtins();
+    kwrok::market_read_sources();
+    check(kwrok::market.libraries.len==1 && kwrok::market.items.len==count &&
+          kwrok::market_group_name(kwrok::MARKET_GROUPS+1,true)=="team-tools","catalog persistence");
+    mount(app,els,tree,state);
+    let idx=count-2;
+    let url=str("https://raw.githubusercontent.com/fixture/other/",sha,"/package/skills/first/SKILL.md");
+    check(market_hit(els,tree,kwrok::MARKET_DETAIL+idx) && !market_hit(els,tree,kwrok::MARKET_DETAIL) &&
+          kwrok::market_raw_url(kwrok::market.items[idx+1],0)==url &&
+          kwrok::market_related(kwrok::market.items[2])>=0,"source filter, pinned remote and official associations");
+    check(kwrok::handle_action(app,kwrok::MARKET_DETAIL+idx,13) &&
+          !kwrok::handle_action(app,kwrok::MARKET_INSTALL,14) &&
+          kwrok::handle_action(app,kwrok::MARKET_PREVIEW,15) && kwrok::market.preview_ready &&
+          kwrok::market.reply==text && kwrok::market.pid<0,"preview a local document");
+    check(kwrok::handle_action(app,kwrok::MARKET_INSTALL,16) && kwrok::market.installed &&
+          stat_kind(str(home,"/.kwrok/skills/sample/SKILL.md"),false)==1,"explicit document install");
+    check(kwrok::handle_action(app,kwrok::MARKET_CANCEL,17) && delete_file(doc) &&
+          write_file(str(home,"/elsewhere"),text) &&
+          kwrok::run_cmd_sync(["/bin/ln","-s",str(home,"/elsewhere"),doc],"/",out,err)==0 &&
+          kwrok::handle_action(app,kwrok::MARKET_PREVIEW,18) && kwrok::market.failed && kwrok::market.reply.len==0 &&
+          kwrok::handle_action(app,kwrok::MARKET_BACK,19),"reject symlink outside chosen folder");
+    check(kwrok::handle_action(app,kwrok::MARKET_ADD,20) &&
+          !kwrok::handle_action(app,kwrok::MARKET_CONFIRM_REMOVE,21) &&
+          kwrok::handle_action(app,kwrok::MARKET_REMOVE,22) &&
+          kwrok::handle_action(app,kwrok::ACT_CLOSE_MODALS,23) && kwrok::market.forget<0 &&
+          kwrok::market.libraries.len==1,"cancel marketplace removal");
+    check(kwrok::handle_action(app,kwrok::MARKET_REMOVE,24) &&
+          kwrok::handle_action(app,kwrok::MARKET_CONFIRM_REMOVE,25) && kwrok::market.libraries.len==0 &&
+          stat_kind(doc,false)!=0 && stat_kind(str(home,"/.kwrok/skills/sample/SKILL.md"),false)==1,
+          "remove only selected listing, leave original and installed files");
+    var label:u8[>..]=[];
+    var rows:u8[>..]=[];
+    check(!kwrok::market_source_rows(catalog,"{\"version\":1,\"plugins\":{\"fixture\":{},\"other\":{\"sha\":\"different\"}}}",label,rows) &&
+          !kwrok::market_validate_rows("fixture|||../outside|entry|label") &&
+          !kwrok::market_validate_rows("fixture|user/project|main||entry|label") &&
+          !kwrok::market_validate_rows("fixture|||plugins/folder|../entry|label") &&
+          kwrok::market_github_repo("https://github.com.evil/fixture/other.git").len==0,"reject mismatched revisions or untrusted paths");
+    var large=str("---\nname: large\ndescription: large document\n---\n");
+    while large.len+3<=kwrok::SKILL_MAX_BYTES { large.append("文"); }
+    while large.len<kwrok::SKILL_MAX_BYTES { large.push('x'); }
+    check(kwrok::market_install_document(home,"large",large),"accept a complete document at the file limit");
+    large.push('x');
+    check(!kwrok::market_valid_skill("large",large),"refuse oversized skill documents");
+    kwrok::discover_skills(app,dir);
+    var body:u8[>..]=[];
+    check(kwrok::read_skill_body(app,"large",body) && body.len==32766 && kgpui::valid_utf8(body),
+          "keep prompt cap and end at a full UTF-8 character");
+    var retained:u8[>..]=[];
+    check(write_file(cache,"unreadable") && !kwrok::market_import_folder(dir) &&
+          read_file(cache,retained) && retained=="unreadable","external changes preserved");
+    write_stdout("PASS add marketplace, cold load, explicit local preview and install, source validation and removal\n");
+}
+
 fn main() {
     kwrok::init_editors();
     var app=kwrok::AppState {..};
@@ -317,6 +423,19 @@ fn main() {
     check(first.w>300 && first.y==second.y && first.x+first.w<second.x &&
           search.h==28 && kwrok::element_rect(tree,kwrok::MARKET_ITEM_NODE+4).w==0,
           "two columns and four initial cards");
+    check(first.h==53 && kwrok::element_rect(tree,kwrok::MARKET_ITEM_NODE+2).y-first.y==61 &&
+          kwrok::element_rect(tree,kwrok::MARKET_ITEM_NODE+9).y-first.y==254,"market row and section rhythm");
+    let _=app.page_scroll.set_offset(tree,kgpui::Point {0,-255});
+    check(app.page_scroll.offset(tree).y== -255 && kwrok::handle_action(app,kwrok::MARKET_DETAIL+9,16),"scrolled listing");
+    mount(app,els,tree,state);
+    check(app.page_scroll.offset(tree).y==0 && kwrok::handle_action(app,kwrok::MARKET_BACK,17),"detail starts at top");
+    mount(app,els,tree,state);
+    check(app.page_scroll.offset(tree).y== -255,"return to the selected marketplace section");
+    kwrok::editor_set(kwrok::ED_SEARCH,"a");
+    mount(app,els,tree,state);
+    check(app.page_scroll.offset(tree).y==0,"search reveals first results");
+    kwrok::editor_set(kwrok::ED_SEARCH,"");
+    mount(app,els,tree,state);
     check(kwrok::handle_action(app,kwrok::MARKET_MORE,20),"expand featured plugins");
     mount(app,els,tree,state);
     check(kwrok::element_rect(tree,kwrok::MARKET_ITEM_NODE+4).w>0,"expanded card visible");
@@ -352,6 +471,24 @@ fn main() {
             check(kwrok::market_related(entry)<0,"MCP-only entries must not offer a skill");
         }
     }
+    var nested=0;
+    for entry in kwrok::market.items {
+        if entry.group!=kwrok::MARKET_GROUPS { continue; }
+        let title=kwrok::market_text(entry.title);
+        if title!="tavily" && title!="firecrawl" { continue; }
+        for i in 0..100 {
+            let skill=kwrok::market_skill(entry,i);
+            if skill.len==0 { break; }
+            if title=="firecrawl" && skill!="firecrawl" { continue; }
+            let folder=if skill=="firecrawl" { str("firecrawl-cli") }
+                else if skill=="tavily-search" { str("core/",skill) }
+                else if skill=="tavily-sdk" { str("developers/",skill) } else { str("tasks/",skill) };
+            check(kwrok::str_contains_ci(kwrok::market_raw_url(entry,i),str("/skills/",folder,"/SKILL.md")),
+                  "pinned skill keeps installation name and resolves repository-specific folder");
+            nested++;
+        }
+    }
+    check(nested==7,"all alternate paths covered");
     kwrok::market_matches(kwrok::MARKET_GROUPS,"superpowers",hits);
     check(hits.len>0,"official xAI index");
     let idx=hits[0];
@@ -377,5 +514,6 @@ fn main() {
           !kwrok::market.managing && app.active_editor_id==kwrok::ED_NONE,"management and rules return to market");
     fixture_install();
     fixture_switch();
+    imported_catalog();
     write_stdout("PASS local marketplaces, responsive search, source validation and exclusive skill install fixture\n");
 }

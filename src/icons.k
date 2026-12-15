@@ -133,7 +133,9 @@ let ICON_FLASK:i64=146;
 let ICON_SOURCE_CONTROL:i64=147;
 let ICON_SETTINGS_AGENT:i64=148;
 let ICON_WEB_ADJUST:i64=149;
-let ICON_COUNT: i64 = 150;
+let ICON_ADAPTION:i64=150;
+let ICON_AGENT_MAIL:i64=151;
+let ICON_COUNT: i64 = 152;
 
 // Semantic icon aliases used across UI panels
 let ICON_AUTOMATION: i64 = 6;
@@ -170,6 +172,8 @@ fn market_brand_icon(title:const u8[:]) -> i64 {
     if str_starts_with(title,"AWS ") { return ICON_MARKET_AWS; }
     if market_brand_name(title,"GitHub") { return ICON_GITHUB; }
     if market_brand_name(title,"MongoDB Atlas") { return 131; }
+    if market_brand_name(title,"Adaption") { return ICON_ADAPTION; }
+    if market_brand_name(title,"AgentMail") { return ICON_AGENT_MAIL; }
     if market_brand_name(title,"Atlassian") { return 105; }
     if market_brand_name(title,"Datadog") { return 106; }
     if market_brand_name(title,"Figma") { return 107; }
@@ -195,7 +199,7 @@ fn market_brand_icon(title:const u8[:]) -> i64 {
 fn market_brand_color(layer:i64) -> kgpui::Rgba {
     let colors=[
         0x0052CC,0x632CA6,0x24CB71,0xFF7237,0x00B6FF,0xFF3737,0x874FFF,0x0066DA,
-        0x00AC47,0xEA4335,0x00832D,0x2684FC,0xFFBA00,0x292A2E,0x003DFF,0xFD366E,
+        0x00AC47,0xEA4335,0x00832D,0x2684FC,0xFFBA00,0x292A2E,0xFFFFFF,0xFD366E,
         0x232F3E,0xFF9900,0x24262B,0x5E6AD2,0x000000,0x362D59,0x35AC81,0x000000,
         0xEA4335,0xF38020,0x47A248,0x000000,0x635BFF,
     ];
@@ -206,6 +210,8 @@ fn icon_svg_path(id: i64) -> const u8[:] {
     // Core Grok Build icons use exact 16x16 filled SVG paths from Grok Build (Molten / Glass);
     // supplementary icons use normalized 24-point stroke paths.
     match id {
+        150 => "M1 3.5a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0ZM6 3.5a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0ZM11 3.5Q11 2 12.5 2H16Q17 2 18 1.4A3 3 0 1 1 18 5.6Q17 5 16 5H12.5Q11 5 11 3.5ZM1 12Q1 10.5 2.5 10.5H8Q9 10.5 10 9.9A3 3 0 1 1 10 14.1Q9 13.5 8 13.5H2.5Q1 13.5 1 12ZM17 12A2.8 2.8 0 1 0 22.6 12A2.8 2.8 0 1 0 17 12ZM1 20.5A2.8 2.8 0 1 0 6.6 20.5A2.8 2.8 0 1 0 1 20.5ZM9 20.5A2.8 2.8 0 1 0 14.6 20.5A2.8 2.8 0 1 0 9 20.5ZM17 20.5A2.8 2.8 0 1 0 22.6 20.5A2.8 2.8 0 1 0 17 20.5Z",
+        151 => "M5.7 6L7 1Q7 0.5 7.8 0.9L12 3L16.2 0.9Q17 0.5 17 1L18.3 6Q12 7.35 5.7 6ZM2.4 7Q12 9.1 21.6 7L23.6 10.5Q12 13.3 0.4 10.5ZM6.1 13.1Q12 14.7 17.9 13.1L17.4 16.1L12 21.1L6.6 16.1ZM5.2 17L11 22.4L8.4 23.5ZM18.8 17L15.6 23.5L13 22.4Z",
         134 => "M9 19H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v1 M10 12h10l-5 3.5V20z",
         135 => "M5 4.5H19A2.5 2.5 0 0 1 21.5 7V17A2.5 2.5 0 0 1 19 19.5H5A2.5 2.5 0 0 1 2.5 17V7A2.5 2.5 0 0 1 5 4.5ZM7.5 9L10.5 12L7.5 15M12.5 15H16.5",
         136 => "M5 19L19 5M6 5H19V18",
@@ -385,6 +391,7 @@ fn icon_svg_path(id: i64) -> const u8[:] {
 }
 
 fn icon_stroke(id:i64) -> f32 {
+    if id==ICON_ADAPTION || id==ICON_AGENT_MAIL { return 0; }
     if id==ICON_PROJECT_BOX || (id>=ICON_ANTHROPIC && id<ICON_MARKET_END) { return 0; }
     if icon_is_grok16(id) || id==64 { return 0; }
     // A 1.25 pt line on a 16 pt settings glyph, normalized to the 24 pt path grid.

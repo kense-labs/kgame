@@ -9,7 +9,8 @@ import kgpui;
 // and loads `~/.kwrok/mcp.json` + `<worktree>/.kwrok/mcp.json` server definitions.
 
 let SKILL_MAX_COUNT: i64 = 64;
-let SKILL_MAX_BYTES: i64 = 65536;
+// Includes frontmatter and examples. Only the first 32 KiB of a selected body enters the prompt.
+let SKILL_MAX_BYTES: i64 = 96 * 1024;
 let MCP_MAX_SERVERS: i64 = 24;
 let MCP_MAX_TOOLS: i64 = 128;
 
@@ -272,7 +273,8 @@ fn read_skill_body(app: AppState&, name: const u8[:], out: u8[>..]&) -> bool {
                 pos = end + 1;
             }
         }
-        let cap = min(body.len, 32768);
+        var cap = min(body.len, 32768);
+        while cap>0 && cap<body.len && (body[cap]&192)==128 { cap--; }
         out.append(body[..cap]);
         return true;
     }

@@ -363,7 +363,7 @@ fn macos_begin_window_drag() {
 }
 
 // Native macOS NSOpenPanel directory picker (`⌘O`)
-fn macos_open_folder_panel(out_path: u8[>..]&) -> bool {
+fn macos_open_folder_panel(out_path: u8[>..]&, title:const u8[:]="Open Repository or Folder", prompt:const u8[:]="Open") -> bool {
     out_path.clear();
     if !macos::load_appkit() { return false; }
     let pool = macos::pool_push(macos::system.push);
@@ -375,8 +375,8 @@ fn macos_open_folder_panel(out_path: u8[>..]&) -> bool {
     macos::set_value(panel, "setCanChooseDirectories:", 1);
     macos::set_value(panel, "setAllowsMultipleSelection:", 0);
     macos::set_value(panel, "setCanCreateDirectories:", 1);
-    macos::set_value(panel, "setTitle:", macos::string("Open Repository or Folder"));
-    macos::set_value(panel, "setPrompt:", macos::string("Open"));
+    macos::set_value(panel, "setTitle:", macos::string(title));
+    macos::set_value(panel, "setPrompt:", macos::string(prompt));
 
     let res = macos::get(panel, "runModal");
     if res != 1 { return false; } // NSModalResponseOK == 1

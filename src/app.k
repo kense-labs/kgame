@@ -505,6 +505,7 @@ fn render_kwrok_frame(host: desktop::Host&, tree: kgpui::Tree&, ui_els: kgpui::E
         }
         app.reset_diff_scroll = false;
     }
+    market_before_layout(app,tree);
     if app.reset_changes_scroll {
         let _ = app.right_scroll.scroll_to_top(tree);
         if app.top_view==TopView.Settings { let _=app.settings_scroll.scroll_to_top(tree); }
@@ -538,6 +539,7 @@ fn render_kwrok_frame(host: desktop::Host&, tree: kgpui::Tree&, ui_els: kgpui::E
             talk.reveal=false;
         }
     }
+    market_after_layout(app,tree);
     workspace_reveal(tree);
     project_reveal(app,tree);
     context_reveal(app,tree);

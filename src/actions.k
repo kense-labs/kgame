@@ -643,6 +643,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
     if act == ACT_CLOSE_MODALS && app.palette_open { picker_close(app); return true; }
     if act==ACT_CLOSE_MODALS && app.top_view==TopView.Customize && !app.create_modal_open &&
        !app.floating_terminal_open && !app.file_view.open && !shared_search_busy(app) {
+        if market.adding && !market.managing { return market_action(app,MARKET_BACK,now_ms); }
         if market.detail>=0 { return market_action(app,if market.skill>=0 { MARKET_CANCEL } else { MARKET_BACK },now_ms); }
         if app.active_editor_id==ED_SEARCH && !ed_search.composing {
             if ed_search.text.len>0 { return market_action(app,MARKET_CLEAR,now_ms); }

@@ -71,6 +71,7 @@ import src.ui.model_menu;
 import src.automations;
 import src.market_catalog;
 import src.customize_market;
+import src.market_sources;
 import src.customize;
 import src.multitask;
 import src.canvas;

@@ -271,8 +271,9 @@ fn verify_approval(tool:const u8[:],win:const u8[:],dir:const u8[:]) {
 // again outside the window by the test runner before removing the folder.
 fn worktree_step(tool:const u8[:],win:const u8[:],dir:const u8[:],idx:i64,
                  name:const u8[:],expect:const u8[:],value:const u8[:]="") {
-    let initial=run([tool,"snapshot","--window-id",win,"--app","KworkReview"]);
-    if find_control(initial,"Project: TreeFixture",false).len==0 { abort("Expected disposable TreeFixture"); }
+    // During a layout change macOS can briefly publish only the window buttons.
+    // Wait for this window's fixture before looking up the action. Never replay creation.
+    let initial=visual_ready(tool,win,"Project: TreeFixture",false);
     if name.len>0 {
         let ref=find_control(initial,name,true);
         if ref.len==0 { write_stdout(str("Missing control ",name,"\n")); abort("Unavailable worktree action"); }

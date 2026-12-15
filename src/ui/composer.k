@@ -121,7 +121,7 @@ fn build_composer(ui:kgpui::Elements&,root:i64,app:AppState&,th:Theme,group:i64,
                             if multi { "Remove multitask mode" } else if ask { "Ask (read only)" } else if debug { "Debug" } else { "Review plan permissions" }) { a,pill =>
                             let _=el_icon(a,pill,if multi { ICON_TASKS } else if ask { ICON_HELP } else if debug { ICON_BUG } else if plan { ICON_PLAN } else { ICON_SHIELD },14,color);
                             if !narrow_tag {
-                                let title=if multi { tr(zh,"多任务","Multitask") } else if ask { tr(zh,"询问","Ask") } else if debug { tr(zh,"调试","Debug") } else if plan { tr(zh,"规划","Plan") } else { tr(zh,"仅规划","Plan only") };
+                                let title=if multi { tr(zh,"多任务","Multitask") } else if ask { tr(zh,"询问","Ask") } else if debug { tr(zh,"调试","Debug") } else if plan { tr(zh,"计划","Plan") } else { tr(zh,"仅规划","Plan only") };
                                 let _=el_nowrap(a,pill,title,14,color,500);
                             }
                             if dismiss > 0 {
@@ -144,15 +144,14 @@ fn build_composer(ui:kgpui::Elements&,root:i64,app:AppState&,th:Theme,group:i64,
                 let _=r.container(foot,kgpui::div(uid()).flex_row().items_center().gap(8).flex_shrink_0()) { a,right =>
                     let extra:f32=if !tag { 0 } else if narrow_tag { 50 } else { 122 };
                     let chip_max=min(224.0,max(42.0,available-138.0-extra-(if inline { 104.0 } else { 0.0 })));
-                    let backend=chat_backend(app,sid);
-                    let label=menu_model(app,sid,backend);
+                    let label=model_choice_label(app,sid);
                     let model_open = focused && app.model_menu_open;
-                    let _=a.container(right,kgpui::div(MODEL_BUTTON+group).flex_row().items_center().gap(5).h(28).px(6).max_w(chip_max)
-                        .rounded(7).flex_shrink_0().overflow_hidden()
-                        .bg(if model_open { th.pill_hover } else { rgba(0,0,0,0) })
+                    let _=a.container(right,kgpui::div(MODEL_BUTTON+group).flex_row().items_center().gap(5).h(28).px(10).max_w(chip_max)
+                        .rounded_full().flex_shrink_0().overflow_hidden()
+                        .bg(if model_open { th.bg_active } else { rgba(0,0,0,0) })
                         .hover(th.pill_hover).pressed(th.pill_pressed).aria_expanded(model_open)
                         .on_click(ACT_PANE_MODELS+group),"Select Model") { b,mb =>
-                        let _=b.child(mb,kgpui::div(uid()).max_w(chip_max-28.0).text_color(if model_open { th.ink_primary } else { th.ink_secondary })
+                        let _=b.child(mb,kgpui::div(uid()).max_w(chip_max-38.0).text_color(if model_open { th.ink_primary } else { th.ink_secondary })
                             .text_size(14).line_height(20).font_weight(if model_open { 500 } else { 418 }).whitespace_nowrap().truncate(),label);
                         let _=el_icon(b,mb,ICON_CHEVRON_DOWN,13,if model_open { th.ink_primary } else { th.ink_muted });
                     };

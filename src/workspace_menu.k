@@ -2,6 +2,7 @@ namespace kwrok;
 import kgpui;
 import gfx;
 import std;
+import src.branch_picker;
 
 // Domain IDs, not display positions, survive filtering, scrolling and layout.
 let ACT_GROK_WT_SELECT_BASE:i64=96000000;
@@ -11,6 +12,19 @@ let WORKSPACE_ROW:i64=98000000;
 let GROK_POP_CHAT:i64=5;
 let GROK_POP_RENAME:i64=6;
 let GROK_POP_HEADER:i64=7;
+let GROK_POP_BRANCH:i64=8;
+let ACT_GROK_BRANCH:i64=4113;
+let ACT_GROK_MORE_BRANCHES:i64=4114;
+let ACT_PICK_START:i64=4115;
+let ACT_PICK_LOCAL:i64=4116;
+let ACT_PICK_REMOTE:i64=4117;
+let ACT_PICK_EXISTING:i64=4118;
+let ACT_PICK_BACK:i64=4119;
+let ACT_PICK_LOCAL_PR:i64=4120;
+let ACT_PICK_LOCAL_BRANCH:i64=4121;
+let ACT_ENV_LOCAL:i64=4122;
+let ACT_ENV_REMOTE:i64=4123;
+let ACT_ENV_BACK:i64=4124;
 let ACT_GROK_ARCHIVED:i64=4153;
 let ACT_GROK_PIN:i64=4154;
 let ACT_GROK_RENAME:i64=4155;
@@ -22,6 +36,7 @@ let ACT_GROK_CLEAR:i64=4160;
 let ACT_GROK_PREVIOUS:i64=4161;
 let ACT_GROK_NEXT:i64=4162;
 let ACT_COMPOSER_PANE:i64=4200;
+let ACT_BRANCH_PANE:i64=ACT_COMPOSER_PANE-PANE_LIMIT;
 let ACT_PROJECT_PANE:i64=ACT_COMPOSER_PANE+PANE_LIMIT;
 let ACT_ENV_PANE:i64=ACT_PROJECT_PANE+PANE_LIMIT;
 let ACT_MIC_PANE:i64=ACT_ENV_PANE+PANE_LIMIT;
@@ -46,10 +61,11 @@ fn composer_pane_action(app:AppState&,act:i64,now:i64) -> i64 {
 }
 
 fn workspace_field(kind:i64) -> bool {
-    kind==GROK_POP_PROJECT || kind==GROK_POP_RENAME
+    (kind==GROK_POP_PROJECT && grok_pop.project_page==0) || kind==GROK_POP_BRANCH || kind==GROK_POP_RENAME
 }
 fn workspace_menu_action(act:i64) -> bool {
     (act>=ACT_GROK_ACCOUNT && act<=ACT_GROK_NEXT) || act==ACT_HEADER_CHAT_MENU ||
+    (act>=ACT_BRANCH_PANE && act<ACT_COMPOSER_PANE) || (act>=ACT_PICK_BRANCH && act<ACT_PICK_BRANCH_END) ||
     (act>=ACT_GROK_WT_SELECT_BASE && act<ACT_CHAT_OPTIONS+1000000)
 }
 fn workspace_session(app:AppState&,sid:i64) -> bool {
@@ -60,7 +76,7 @@ fn workspace_menu_valid(app:AppState&) -> bool {
     let k=grok_pop.kind;
     if k==GROK_POP_NONE || app.file_view.open || app.palette_open || app.create_modal_open || app.github_login_open ||
        app.floating_terminal_open || app.top_view==TopView.Settings { return false; }
-    if k==GROK_POP_PROJECT || k==GROK_POP_ENV {
+    if k==GROK_POP_PROJECT || k==GROK_POP_ENV || k==GROK_POP_BRANCH {
         return grok_pop.group==app.focused_group && grok_pop.owner==model_owner(app) &&
             grok_pop.owner==app.composer_session && grok_pop.tree==app.active_worktree_id &&
             workspace_session(app,grok_pop.owner) && !task_review_open(app,grok_pop.owner);
@@ -76,29 +92,54 @@ fn workspace_menu_valid(app:AppState&) -> bool {
     true
 }
 
+fn account_main_action(app:AppState&,act:i64) -> bool {
+    act==ACT_GROK_OPEN_SETTINGS || act==ACT_GROK_PROVIDERS || act==ACT_GROK_HELP ||
+        (act==ACT_GH_SIGN_OUT && app.github_account.signed_in) ||
+        (act==ACT_GH_OPEN_LOGIN && !app.github_account.signed_in)
+}
+
 // The same ordered list drives keys, pointer selection and validation of
 // late AX presses. The workspace slice can contain any number of worktrees.
 var workspace_rows:i64[>..<]=[];
+fn project_page(app:AppState&,page:i64) {
+    let previous=grok_pop.project_page;
+    grok_pop.project_page=page;
+    app.active_editor_id=if page==0 { ED_SEARCH } else { ED_NONE };
+    app.text_drag.id=ED_NONE;
+    workspace_choices(app);
+    grok_pop.cursor=if page==0 { workspace_row_index(previous) } else { 1 };
+    grok_pop.reveal=true;
+}
+fn project_offer(app:AppState&,wi:i64,q:const u8[:]) {
+    if wi<0 { return; }
+    let wt=app.worktrees[wi];
+    if q.len>0 && pick_score(q,app.txt(wt.name),app.txt(wt.path))<0 && !str_contains_ci(app.txt(wt.branch),q) { return; }
+    let act=ACT_GROK_WT_SELECT_BASE+wt.id;
+    if workspace_row_index(act)<0 { workspace_rows.push(act); }
+}
 fn workspace_choices(app:AppState&) {
     workspace_rows.clear();
     grok_pop.cursor= -1;
-    grok_pop.first=0;
+    if grok_pop.kind==GROK_POP_BRANCH && grok_pop.revision!=ed_search.revision { branch_picker.limit=BRANCH_PAGE; }
     grok_pop.revision=ed_search.revision;
     let k=grok_pop.kind;
     if k==GROK_POP_ACCOUNT {
-        if app.github_account.signed_in {
-            workspace_rows.append([ACT_GH_OPEN_PROFILE,ACT_GH_REFRESH,ACT_GROK_OPEN_SETTINGS,ACT_GROK_TOGGLE_THEME,ACT_GROK_TOGGLE_LANG,
-                ACT_GROK_ARCHIVED,ACT_GROK_OPEN_SHORTCUTS,ACT_GROK_JUMP,ACT_GH_SIGN_OUT]);
+        if grok_pop.account_help {
+            workspace_rows.append([ACT_GROK_JUMP,ACT_GROK_OPEN_SHORTCUTS,ACT_GROK_LOGIN_GUIDE,
+                ACT_GROK_TOGGLE_THEME,ACT_GROK_TOGGLE_LANG,ACT_GROK_ARCHIVED]);
+            if app.github_account.signed_in { workspace_rows.append([ACT_GH_OPEN_PROFILE,ACT_GH_REFRESH]); }
         } else {
-            workspace_rows.append([ACT_GH_OPEN_LOGIN,ACT_GROK_OPEN_SETTINGS,ACT_GROK_TOGGLE_THEME,ACT_GROK_TOGGLE_LANG,
-                ACT_GROK_ARCHIVED,ACT_GROK_OPEN_SHORTCUTS,ACT_GROK_JUMP]);
+            workspace_rows.append([ACT_GROK_OPEN_SETTINGS,ACT_GROK_PROVIDERS,ACT_GROK_HELP,
+                if app.github_account.signed_in { ACT_GH_SIGN_OUT } else { ACT_GH_OPEN_LOGIN }]);
         }
     } else if k==GROK_POP_SIDEBAR {
         workspace_rows.append([ACT_GROK_FILTER_ALL,ACT_GROK_FILTER_WT,ACT_GROK_FILTER_UNREAD,ACT_GROK_ARCHIVED,
             ACT_GROK_TOGGLE_PROJECTS,ACT_GROK_MARK_ALL_READ,ACT_GROK_OPEN_SETTINGS]);
     } else if k==GROK_POP_ENV {
-        workspace_rows.append([ACT_GROK_ENV_PERM_BASE,ACT_GROK_ENV_PERM_BASE+1,ACT_GROK_ENV_PERM_BASE+2,
-            ACT_GROK_CREATE_WT,ACT_GROK_FLOAT_TERM]);
+        if grok_pop.local_options {
+            workspace_rows.append([ACT_ENV_BACK,ACT_GROK_ENV_PERM_BASE,ACT_GROK_ENV_PERM_BASE+1,
+                ACT_GROK_ENV_PERM_BASE+2,ACT_GROK_FLOAT_TERM]);
+        } else { workspace_rows.append([ACT_ENV_LOCAL,ACT_ENV_REMOTE,ACT_GROK_CREATE_WT]); }
     } else if k==GROK_POP_HEADER {
         workspace_rows.append([ACT_SPLIT_DOWN,ACT_SPLIT_RIGHT]);
         if app.split_layout!=SplitLayout.Single { workspace_rows.push(ACT_SPLIT_SINGLE); }
@@ -107,15 +148,30 @@ fn workspace_choices(app:AppState&) {
         workspace_rows.append([ACT_GROK_PIN,ACT_GROK_RENAME,ACT_GROK_READ,ACT_FORK_CHAT,ACT_GROK_ARCHIVE]);
     } else if k==GROK_POP_RENAME {
         workspace_rows.append([ACT_GROK_RENAME_SAVE,ACT_GROK_RENAME_BACK]);
+    } else if k==GROK_POP_BRANCH {
+        branch_choices(trim_slice(ed_search.text));
+        grok_pop.reveal=true;
+    } else if k==GROK_POP_PROJECT && grok_pop.project_page!=0 {
+        workspace_rows.push(ACT_PICK_BACK);
+        if grok_pop.project_page==ACT_PICK_LOCAL {
+            workspace_rows.append([ACT_GROK_OPEN_FOLDER,ACT_GROK_CREATE_WT,ACT_GROK_JUMP]);
+        } else if grok_pop.project_page==ACT_PICK_REMOTE {
+            workspace_rows.append([ACT_PICK_LOCAL_PR,ACT_GROK_OPEN_FOLDER]);
+        } else {
+            workspace_rows.append([ACT_GROK_OPEN_FOLDER,ACT_PICK_LOCAL_BRANCH,ACT_PICK_LOCAL_PR,ACT_GROK_JUMP]);
+        }
     } else if k==GROK_POP_PROJECT {
         let q=trim_slice(ed_search.text);
-        for wt in app.worktrees {
-            if q.len>0 && pick_score(q,app.txt(wt.name),app.txt(wt.path))<0 && !str_contains_ci(app.txt(wt.branch),q) { continue; }
-            if q.len==0 && wt.id==app.active_worktree_id { grok_pop.cursor=workspace_rows.len; }
-            workspace_rows.push(ACT_GROK_WT_SELECT_BASE+wt.id);
+        if q.len==0 { workspace_rows.push(ACT_PICK_START); }
+        let first=workspace_rows.len;
+        project_offer(app,find_worktree_idx(app,app.active_worktree_id),q);
+        for i in app.wt_back.len {
+            project_offer(app,find_worktree_idx(app,app.wt_back[app.wt_back.len-1-i]),q);
         }
-        if grok_pop.cursor<0 && workspace_rows.len>0 { grok_pop.cursor=0; }
-        workspace_rows.append([ACT_GROK_OPEN_FOLDER,ACT_GROK_CREATE_WT,ACT_GROK_JUMP]);
+        for i in app.worktrees.len { project_offer(app,i,q); }
+        if q.len>0 && workspace_rows.len>first { grok_pop.cursor=first; }
+        workspace_rows.append([ACT_PICK_LOCAL,ACT_PICK_REMOTE,ACT_PICK_EXISTING]);
+        grok_pop.reveal=true;
     }
 }
 fn workspace_row_index(act:i64) -> i64 {
@@ -137,11 +193,15 @@ fn workspace_reveal(tree:kgpui::Tree&) {
     if !grok_pop_open() || !grok_pop.reveal { return; }
     grok_pop.reveal=false;
     let i=grok_pop.cursor;
+    let picker=grok_pop.kind==GROK_POP_BRANCH || grok_pop.kind==GROK_POP_PROJECT;
+    if picker && i<0 { let _=kgpui::scroll_handle(PICKER_LIST_NODE).scroll_to_top(tree); return; }
     if i<0 || i>=workspace_rows.len { return; }
     let idx=tree.ids.get(WORKSPACE_ROW+workspace_rows[i]);
     guard idx else { return; }
     let row=tree.nodes[idx].bounds;
-    let scroll=kgpui::scroll_handle(GROK_POP_NODE);
+    if picker && !tree.contains_target(PICKER_LIST_NODE,WORKSPACE_ROW+workspace_rows[i]) { return; }
+    let scroll=kgpui::scroll_handle(if picker { PICKER_LIST_NODE } else if grok_pop.kind!=GROK_POP_ACCOUNT { GROK_POP_NODE }
+        else if grok_pop.account_help { ACCOUNT_HELP_NODE } else { ACCOUNT_MENU_NODE });
     let box=scroll.bounds(tree);
     let dy=if row.y<box.y+6 { row.y-box.y-6 } else { max(0.0,row.y+row.h-box.y-box.h+6) };
     if dy!=0 { let _=scroll.set_offset(tree,kgpui::Point {0,scroll.offset(tree).y-dy}); }
@@ -215,6 +275,14 @@ fn workspace_menu_events(app:AppState&,tree:kgpui::Tree&,events:const gfx::Event
             let id=tree.hit_target(grok_pop.pointer);
             let index=workspace_row_index(id-WORKSPACE_ROW);
             if index>=0 { grok_pop.cursor=index; }
+            if grok_pop.kind==GROK_POP_ACCOUNT {
+                let pending=id==WORKSPACE_ROW+ACT_GROK_HELP && !grok_pop.account_help && account_flyout_fits(app);
+                if pending && grok_pop.help_hover_at<0 { grok_pop.help_hover_at=now+160; }
+                if !pending { grok_pop.help_hover_at= -1; }
+                if grok_pop.account_help && account_flyout_fits(app) && index<0 && account_main_action(app,id-WORKSPACE_ROW) {
+                    grok_pop.cursor= -1;
+                }
+            }
         }
         if e.kind==gfx::EVENT_MOUSE_WHEEL && e.y!=0 && grok_pop.kind!=GROK_POP_RENAME {
             workspace_move(if e.y>0 { -1 } else { 1 },true);
@@ -222,7 +290,49 @@ fn workspace_menu_events(app:AppState&,tree:kgpui::Tree&,events:const gfx::Event
         }
         let key=e.kind==gfx::EVENT_KEY && e.down;
         let sc=e.scancode;
+        if grok_pop.kind==GROK_POP_ACCOUNT && (key || e.kind==gfx::EVENT_MOUSE_BUTTON || e.kind==gfx::EVENT_MOUSE_WHEEL) {
+            grok_pop.help_hover_at= -1;
+        }
         if key && (!field || !ed_search.composing) {
+            if grok_pop.kind==GROK_POP_PROJECT {
+                if grok_pop.project_page!=0 && (sc==gfx::scancode("Left") || sc==gfx::scancode("Escape")) {
+                    project_page(app,0);
+                    return true;
+                }
+                if sc==gfx::scancode("Right") && grok_pop.cursor>=0 && grok_pop.cursor<workspace_rows.len {
+                    let act=workspace_rows[grok_pop.cursor];
+                    if act>=ACT_PICK_LOCAL && act<=ACT_PICK_EXISTING {
+                        project_page(app,act);
+                        return true;
+                    }
+                }
+            }
+            if grok_pop.kind==GROK_POP_ENV {
+                if grok_pop.local_options && (sc==gfx::scancode("Escape") || sc==gfx::scancode("Left")) {
+                    return handle_action(app,ACT_ENV_BACK,now);
+                }
+                if !grok_pop.local_options && sc==gfx::scancode("Right") && workspace_row_selected(ACT_ENV_LOCAL) {
+                    return handle_action(app,ACT_ENV_LOCAL,now);
+                }
+            }
+            if grok_pop.kind==GROK_POP_ACCOUNT {
+                let cmd=(e.mods & (gfx::MOD_GUI | gfx::MOD_CTRL | gfx::MOD_ALT | gfx::MOD_SHIFT))==gfx::MOD_GUI;
+                if cmd && !e.repeat && sc==gfx::scancode("Comma") { return handle_action(app,ACT_NAV_SETTINGS,now); }
+                if cmd && !e.repeat && sc==gfx::scancode("K") {
+                    grok_pop_hide(app,now);
+                    return handle_action(app,ACT_OPEN_PALETTE,now);
+                }
+                if grok_pop.account_help && (sc==gfx::scancode("Escape") || sc==gfx::scancode("Left")) {
+                    account_help_show(app,false,true);
+                    return true;
+                }
+                if !grok_pop.account_help && workspace_row_selected(ACT_GROK_HELP) &&
+                   (sc==gfx::scancode("Right") || sc==gfx::scancode("Return") || sc==gfx::scancode("KP Enter") || sc==gfx::scancode("Space")) {
+                    if e.repeat { continue; }
+                    account_help_show(app,true,true);
+                    return true;
+                }
+            }
             if sc==gfx::scancode("Escape") {
                 if grok_pop.kind==GROK_POP_RENAME { workspace_rename(app,true); }
                 else { grok_pop_hide(app,now); }
@@ -255,7 +365,7 @@ fn workspace_menu_events(app:AppState&,tree:kgpui::Tree&,events:const gfx::Event
         }
         if field && (key || e.kind==gfx::EVENT_TEXT) {
             let _=editor_edit_events(ED_SEARCH,[e]);
-            if grok_pop.kind==GROK_POP_PROJECT && grok_pop.revision!=ed_search.revision { workspace_choices(app); }
+            if (grok_pop.kind==GROK_POP_PROJECT || grok_pop.kind==GROK_POP_BRANCH) && grok_pop.revision!=ed_search.revision { workspace_choices(app); }
         }
     }
     events.len>0

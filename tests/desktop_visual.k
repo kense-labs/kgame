@@ -662,6 +662,7 @@ fn fixture_control_id(raw:const u8[:],name:const u8[:],ref:const u8[:]) -> u8[>.
 }
 fn fixture_control_click(tool:const u8[:],win:const u8[:],raw:const u8[:],name:const u8[:],ref:const u8[:]) {
     let context=if name=="New project" { "Project: TreeFixture" }
+        else if name=="Choose model" { "Project: Studio" }
         else if find_control(raw,"Settings Navigation",false).len>0 { "Settings Navigation" } else { "Project: FlowFixture" };
     if !visual_window(raw,win) || find_control(raw,context,false).len==0 || ref.len==0 ||
        name=="Send Message" || name=="Start tasks" || name=="Approve & Run" { abort("Unexpected fixture control"); }
@@ -695,7 +696,7 @@ fn composer_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:]) {
     let steps=[
         "","Voice Chat","Voice Settings","Close voice settings","Voice Transcript","Close Voice Transcript","End Voice Chat",
         "Composer actions","Command Search","Clear composer search","Permission Mode","Permission: Ask before edits",
-        "Composer actions","Attach","Close Palette","Composer actions","Command Search","Chat Settings",
+        "Composer actions","Attach project file","Close Palette","Composer actions","Command Search","Chat Settings",
         "Voice language English","Speech rate 1.5×","Choose installed voice","",
         "Use Command Enter to submit","Back to App","Chat Composer","Chat Composer",
         "Composer actions","Command Search","Dismiss composer actions",
@@ -759,7 +760,7 @@ fn composer_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:]) {
         if idx==222 && flow_value(raw,name,"1") { toggle="0"; }
         if name.len>0 {
             if idx==210 || idx==213 {
-                let menu=composer_item_snapshot(tool,win,name,if idx==210 { "permission" } else { "attach" });
+                let menu=composer_item_snapshot(tool,win,name,if idx==210 { "permission" } else { "project file" });
                 raw.clear(); raw.append(menu);
             }
             if !visual_window(raw,win) || kwrok::str_eq(name,"Start Voice Chat") || kwrok::str_eq(name,"Dictate") ||
@@ -845,13 +846,13 @@ fn attachment_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:]) {
        find_control(raw,"Composer actions",true).len==0 || find_control(raw,"Voice Chat",true).len==0 ||
        find_control(raw,"Send Message",true).len>0 { abort("Need a new empty FlowFixture attachment window"); }
     let steps=[
-        "","Composer actions","Attach","Command Search","notes.txt  .",
-        "Preview attachment: notes.txt","Close attachment preview","Chat Composer","Composer actions","Attach",
+        "","Composer actions","Attach project file","Command Search","notes.txt  .",
+        "Preview attachment: notes.txt","Close attachment preview","Chat Composer","Composer actions","Attach project file",
         "Command Search","dashboard.png  .","Preview attachment: dashboard.png","Zoom in","Fit to window",
         "Zoom in","Zoom out","Previous attachment","Next attachment","Close attachment preview",
         "New chat","Session: FlowFixture session","Remove attachment: dashboard.png","Preview attachment: notes.txt","Remove from preview",
         "Chat Composer","notes.txt","Chat Composer","notes.txt","Chat Composer",
-        "Composer actions","Attach","Command Search","Close Palette"
+        "Composer actions","Attach project file","Command Search","Close Palette"
     ];
     let expected=[
         "Chat Composer","Composer menu","Command Palette Dialog","notes.txt  .","Preview attachment: notes.txt",
@@ -869,8 +870,8 @@ fn attachment_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:]) {
         let name=if idx==320 && find_control(raw,"New chat",true).len==0 { "New session" } else { steps[j] };
         let expect=expected[j];
         if name.len>0 {
-            if kwrok::str_eq(name,"Attach") {
-                let menu=composer_item_snapshot(tool,win,"Attach","attach");
+            if kwrok::str_eq(name,"Attach project file") {
+                let menu=composer_item_snapshot(tool,win,name,"project file");
                 raw.clear(); raw.append(menu);
             }
             if !visual_window(raw,win) || kwrok::str_eq(name,"Send Message") || kwrok::str_eq(name,"Browse Mac") ||
@@ -947,7 +948,7 @@ fn desktop_step(tool:const u8[:],win:const u8[:],dir:const u8[:],idx:i64,
         if !visual_window(raw,win) || find_control(raw,expect,false).len==0 { continue; }
         if absent.len>0 && find_control(raw,absent,false).len>0 { continue; }
         if input.len>0 && !flow_value(raw,name,input) { continue; }
-        if ((idx>=401 && idx<=420) || (idx>=430 && idx<=438)) && !flow_value(raw,"Chat Composer","保留草稿") { continue; }
+        if ((idx>=401 && idx<=420) || (idx>=430 && idx<=446)) && !flow_value(raw,"Chat Composer","保留草稿") { continue; }
         if idx==421 && !flow_value(raw,"Chat Composer","") { continue; }
         if idx==511 && (!flow_value(raw,"Share current worktree","1") || !flow_value(raw,"Isolate each task","0")) { continue; }
         if idx==512 && !flow_value(raw,"Isolate each task","1") { continue; }
@@ -978,10 +979,17 @@ fn workspace_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:],restart:b
     desktop_step(tool,win,dir,402,"Choose workspace","Pick workspace: FlowFixture");
     desktop_step(tool,win,dir,403,"Command Search","Clear workspace search","no-match","Pick workspace: FlowFixture");
     desktop_step(tool,win,dir,404,"Clear workspace search","Pick workspace: FlowFixture");
+    desktop_step(tool,win,dir,439,"Picker This Mac","Back to Project Picker");
+    desktop_step(tool,win,dir,440,"Back to Project Picker","Pick workspace: FlowFixture");
     desktop_step(tool,win,dir,405,"Pick workspace: FlowFixture","Send Message","","Project Picker Menu");
-    desktop_step(tool,win,dir,406,"Run environment","Env Permission Ask");
+    desktop_step(tool,win,dir,441,"Choose branch","Pick branch: main");
+    desktop_step(tool,win,dir,442,"Command Search","Clear branch search","no-match","Pick branch: main");
+    desktop_step(tool,win,dir,443,"Clear branch search","Pick branch: main");
+    desktop_step(tool,win,dir,444,"Pick branch: main","Send Message","","Branch Picker Menu");
+    desktop_step(tool,win,dir,406,"Run environment","This Mac permissions");
+    desktop_step(tool,win,dir,446,"This Mac permissions","Env Permission Ask");
     desktop_step(tool,win,dir,407,"Env Permission Ask","Send Message","","Environment Picker Menu");
-    desktop_step(tool,win,dir,408,"规划新想法","Remove plan mode");
+    desktop_step(tool,win,dir,408,"规划新想法","Remove plan mode","","规划新想法");
     desktop_step(tool,win,dir,409,"Remove plan mode","规划新想法","","Review plan permissions");
     desktop_step(tool,win,dir,430,"Composer actions","Command Search");
     desktop_step(tool,win,dir,431,"Command Search","Ask Mode","ask mode","Debug Mode");
@@ -997,6 +1005,7 @@ fn workspace_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:],restart:b
     desktop_step(tool,win,dir,414,"Chat options: 设计复核","Pin chat");
     desktop_step(tool,win,dir,415,"Pin chat","Chat Composer","","Pin chat");
     desktop_step(tool,win,dir,416,"Account Menu","Account Open Settings");
+    desktop_step(tool,win,dir,445,"Account Help","Account Open Shortcuts");
     desktop_step(tool,win,dir,417,"Dismiss Popover","Chat Composer","","Account Open Settings");
     desktop_step(tool,win,dir,418,"Account Menu","Account Sign in with GitHub");
     desktop_step(tool,win,dir,419,"Account Sign in with GitHub","GitHub Token");
@@ -1134,6 +1143,10 @@ fn main() {
                 set_field_once(tool,ref,model_query(i));
             } else {
                 let _=run([tool,"click",ref]);
+                if kwrok::str_eq(step,"Select Model") {
+                    let primary=visual_ready(tool,win,"Choose model",true);
+                    fixture_control_click(tool,win,primary,"Choose model",find_control(primary,"Choose model",true));
+                }
             }
         }
         let key=str(dir,"/",i);

@@ -2,7 +2,7 @@ namespace kwrok;
 import kgpui;
 import std;
 
-// Pure Grok Build Full-Page Settings destinations, search results, and reveal anchors.
+// Settings destinations, search results, and reveal anchors.
 // Following a link never toggles a preference, chooses a default, or sends a test.
 let SET_GENERAL:i64    = 95000000;
 let SET_APPEARANCE:i64 = 95000100;
@@ -14,6 +14,10 @@ let SET_EDITOR:i64     = 95000600;
 let SET_KEYS:i64       = 95000700;
 let SET_CATEGORIES:i64 = 95000900;
 let SET_DISCARD:i64    = 95000901;
+let SET_CLOSE:i64      = 95000902;
+let SET_GUIDE:i64      = 95000903;
+let SET_CONVERSATIONS:i64 = 95000800;
+let SET_REMOTE:i64     = 95000920;
 let SET_PROJECT:i64    = 95001000; // + stable project ID
 let SET_LIMIT:i64      = 96000000;
 
@@ -22,12 +26,14 @@ struct SettingsPage {
     cn:const u8[:], en:const u8[:], ax:const u8[:], aliases:const u8[:],
 }
 let settings_pages = [
-    SettingsPage { SET_GENERAL, SettingsSection.General, 0, ICON_SETTINGS, "通用", "General", "Settings: General", "account profile workspace 账号 账户 通用" },
+    SettingsPage { SET_GENERAL, SettingsSection.General, 0, ICON_SETTINGS, "常规", "General", "Settings: General", "account profile workspace 账号 账户 通用" },
     SettingsPage { SET_APPEARANCE, SettingsSection.Appearance, 0, ICON_SUN, "外观", "Appearance", "Settings: Appearance", "theme dark light language 主题 深色 浅色 语言 界面" },
-    SettingsPage { SET_CHAT, SettingsSection.Chat, 1, ICON_BOT, "智能体", "Agents", "Settings: Agents", "chat conversation submit 对话 会话 聊天 发送" },
+    SettingsPage { SET_CHAT, SettingsSection.Chat, 1, ICON_PAPER_PLANE, "智能体", "Agents", "Settings: Agents", "chat conversation submit 对话 会话 聊天 发送" },
+    SettingsPage { SET_CONVERSATIONS, SettingsSection.Chat, 1, ICON_MSG_SQUARE, "聊天", "Chat", "Settings: Chat", "chat conversation 对话 语音聊天" },
     SettingsPage { SET_MODELS, SettingsSection.Providers, 1, ICON_SPARKLES, "模型", "Models", "Settings: AI Providers", "ai providers api key 模型服务 服务商 引擎 密钥" },
-    SettingsPage { SET_VOICE, SettingsSection.Voice, 1, ICON_MIC, "语音", "Voice", "Settings: Voice", "speech dictation tts 语音 听写 朗读 音色" },
+    SettingsPage { SET_REMOTE, SettingsSection.General, 1, ICON_LAPTOP, "远程控制", "Remote Control", "Settings: Remote Control", "mobile companion 伴侣 配对" },
     SettingsPage { SET_SOURCE, SettingsSection.Source, 1, ICON_BRANCH, "源代码管理", "Source Control", "Settings: Source Control", "git diff review 版本控制 差异审查" },
+    SettingsPage { SET_VOICE, SettingsSection.Voice, 1, ICON_MIC, "语音", "Voice", "Settings: Voice", "speech dictation tts 语音 听写 朗读 音色" },
     SettingsPage { SET_EDITOR, SettingsSection.Terminal, 2, ICON_TERMINAL, "编辑器与终端", "Editor & Terminal", "Settings: Editor & Terminal", "files file editing zsh pty shell 文件编辑 终端 命令行" },
     SettingsPage { SET_KEYS, SettingsSection.Shortcuts, 2, ICON_COMMAND, "快捷键", "Keyboard Shortcuts", "Settings: Keybindings", "keymap keybindings 键盘 快捷方式" },
 ];
@@ -141,7 +147,13 @@ struct SettingsLocation {
 }
 var settings_location = SettingsLocation {..};
 
+fn enter_settings(app:AppState&) {
+    if app.top_view!=TopView.Settings { app.settings_origin=app.top_view; }
+    app.top_view=TopView.Settings;
+}
+
 fn settings_target_page(target:i64) -> i64 {
+    if target==SET_REMOTE { return SET_REMOTE; }
     if target>=SET_PROJECT && target<SET_LIMIT { return SET_GENERAL; }
     target-target%100
 }
@@ -184,6 +196,20 @@ fn settings_valid_target(app:AppState&,id:i64) -> bool {
 fn settings_action(app:AppState&, act:i64, now:i64) -> bool {
     if app.palette_open || app.create_modal_open { return false; }
     let here=app.top_view==TopView.Settings;
+    if act==SET_CLOSE {
+        if !here { return false; }
+        app.chat.picker=false;
+        app.text_drag.id=ED_NONE;
+        settings_location=SettingsLocation {..};
+        close_popovers(app);
+        app.top_view=app.settings_origin;
+        app.active_editor_id=ED_NONE;
+        if app.top_view==TopView.Workspace {
+            let _=select_tab(app,active_tab_id_for_group(app,app.focused_group),now);
+        }
+        return true;
+    }
+    if act==SET_GUIDE && here { account_open_guide(app,now); return true; }
     if act==SET_CATEGORIES {
         if !here || app.viewport_w>=636 { return false; }
         settings_location.menu=!settings_location.menu;
@@ -215,7 +241,7 @@ fn settings_action(app:AppState&, act:i64, now:i64) -> bool {
     settings_location.target=target;
     settings_location.menu=false;
     settings_location.reveal=true;
-    app.top_view=TopView.Settings;
+    enter_settings(app);
     app.pty_focused=false;
     app.floating_terminal_open=false;
     app.chat.picker=false;
@@ -249,7 +275,7 @@ fn reveal_settings_row(app:AppState&, tree:kgpui::Tree&) {
     if settings_target_page(id)!=page { settings_location.target=0; }
     tree.reveal(if id>=SET_PROJECT && page==SET_GENERAL { id } else { page });
     let node=tree.ids.get(id);
-    let scroll=app.page_scroll;
+    let scroll=app.settings_scroll;
     let box=scroll.bounds(tree);
     var y:f32=0;
     if node && id!=page && id<SET_PROJECT && settings_location.target==id {

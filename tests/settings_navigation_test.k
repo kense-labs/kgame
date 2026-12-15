@@ -7,6 +7,7 @@ import ui from "../vendor/ui";
 import kwrok from "..";
 import os;
 import std;
+import math;
 
 // No window, native pointer, provider probing or real model request. Exercise
 // the rendered KGPUI hit targets, keyboard handler and production dispatcher.
@@ -24,7 +25,7 @@ fn mount(app:kwrok::AppState&) {
     now+=300;
     kwrok::settle_viewport(app,now);
     if app.reset_changes_scroll {
-        let _=app.page_scroll.scroll_to_top(tree);
+        let _=app.settings_scroll.scroll_to_top(tree);
         app.reset_changes_scroll=false;
     }
     let box=kgpui::Rect {0,0,app.viewport_w,app.viewport_h};
@@ -112,7 +113,10 @@ fn layout_sweep(app:kwrok::AppState&) {
             let panel=kwrok::element_rect(tree,kwrok::SETTINGS_FRAME);
             let sw=target(app,"Dark Theme");
             check(sw.role==kgpui::Role.Switch && sw.checked==(if zh { 1 } else { 0 }) && sw.bounds.w>=244,"switch state/width");
-            check(col.w<=680.1 && col.w>=256 && search.bounds.h==32 && panel.w==width,"settings scale");
+            let expected=if width<684 { width } else { min(1200,width-48) };
+            check(col.w<=680.1 && col.w>=256 && search.bounds.h==32 && panel.w==expected,"settings scale");
+            check(panel.x*2+panel.w==width && panel.y*2+panel.h==940,"centered settings panel");
+            check(node("Chat Composer").id==0 && node("Choose workspace").id==0,"workspace controls active behind settings");
             if width<636 {
                 check(back.bounds.x>=76 && node("Settings: Agents").id==0,"compact title bar");
                 click(app,"Settings categories");
@@ -124,10 +128,30 @@ fn layout_sweep(app:kwrok::AppState&) {
                 check(nav.aria.selected==1 && nav.bounds.h==32 && nav.bounds.w>=200,"sidebar selection and density");
                 for page in kwrok::settings_pages { let _=target(app,page.ax); }
             }
-            if width==1280 { check(panel.w==1280 && panel.h==940,"full-page settings dimensions"); }
+            if width==1280 {
+                check(panel.w==1200 && panel.h==800 && search.bounds.w==216,"settings dimensions");
+                check(back.bounds.w==28 && back.bounds.h==28 && back.bounds.x>panel.x+1150,"close button position");
+            }
         }
     }
-    kwrok::out_line("PASS settings frames: 20 bilingual full-page layouts, 320–1600px, 636px breakpoint, 680px content cap");
+    click(app,"Settings: General");
+    let account=kwrok::element_rect(tree,kwrok::SET_GENERAL+1);
+    check(account.w==678 && account.h==52,"account card geometry");
+    click(app,"Settings: Remote Control");
+    let _=target(app,"Toggle Mobile Companion");
+    click(app,"Settings: Chat");
+    click(app,"Chat voice settings");
+    check(app.settings_section==kwrok::SettingsSection.Voice,"chat to voice link");
+    key(app,"Escape");
+    check(app.top_view==kwrok::TopView.Workspace,"Escape did not close settings");
+    check(kwrok::handle_action(app,kwrok::ACT_NAV_AUTOMATIONS,now),"open automations");
+    key(app,"Comma",true);
+    check(app.top_view==kwrok::TopView.Settings,"open settings from automations");
+    key(app,"Escape");
+    check(app.top_view==kwrok::TopView.Automations,"Escape discarded prior page");
+    check(kwrok::handle_action(app,kwrok::ACT_NAV_WORKSPACE,now) &&
+          kwrok::handle_action(app,kwrok::SET_APPEARANCE,now),"restore workspace");
+    kwrok::out_line("PASS centered settings, 20 bilingual layouts, navigation, keyboard dismissal and return to origin");
 }
 
 fn settings_search(app:kwrok::AppState&) {
@@ -160,15 +184,15 @@ fn settings_search(app:kwrok::AppState&) {
     key(app,"K",true);
     search(app,"keyboard shortcuts toggle model menu",kwrok::SET_KEYS+kwrok::settings_keys.len);
     choose_first(app);
-    check(app.page_scroll.offset(tree).y< -200 && node("Toggle Model Menu").id>0,"last shortcut not revealed");
-    let _=app.page_scroll.set_offset(tree,kgpui::Point {0,0});
+    check(app.settings_scroll.offset(tree).y< -200 && node("Toggle Model Menu").id>0,"last shortcut not revealed");
+    let _=app.settings_scroll.set_offset(tree,kgpui::Point {0,0});
     mount(app);
-    check(app.page_scroll.offset(tree).y==0,"search continually forced scroll");
+    check(app.settings_scroll.offset(tree).y==0,"search continually forced scroll");
     key(app,"K",true);
     search(app,"file after a pause",kwrok::SET_EDITOR+1);
     search(app,"after a pause",kwrok::SET_EDITOR+1);
     key(app,"Return");
-    check(app.auto_save && app.page_scroll.offset(tree).y==0,"settings page reset");
+    check(app.auto_save && app.settings_scroll.offset(tree).y==0,"settings page reset");
     click(app,"Autosave",0.94);
     check(!app.auto_save,"autosave toggle");
     click(app,"Search Settings");

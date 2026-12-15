@@ -329,7 +329,7 @@ fn apply_scene_preset(app: AppState&, preset: const u8[:], now_ms: i64) {
             error: arena_empty(),
             ..
         };
-        app.top_view = TopView.Settings;
+        enter_settings(app);
         app.settings_section = SettingsSection.General;
     } else if str_eq(preset, "editor_find") {
         let _ = open_document(app, "src/syntax.k", 1, 1, now_ms);
@@ -354,7 +354,7 @@ fn apply_scene_preset(app: AppState&, preset: const u8[:], now_ms: i64) {
         app.top_view = TopView.Automations;
         app.active_editor_id = ED_NONE;
     } else if str_eq(preset, "settings") || str_eq(preset, "settings_providers") || str_eq(preset, "settings_appearance") {
-        app.top_view = TopView.Settings;
+        enter_settings(app);
         app.settings_section = if str_eq(preset, "settings_providers") { SettingsSection.Providers }
             else if str_eq(preset, "settings_appearance") { SettingsSection.Appearance } else { SettingsSection.General };
         sync_provider_editors(app);
@@ -498,7 +498,8 @@ fn render_kwrok_frame(host: desktop::Host&, tree: kgpui::Tree&, ui_els: kgpui::E
     }
     if app.reset_changes_scroll {
         let _ = app.right_scroll.scroll_to_top(tree);
-        let _ = app.page_scroll.scroll_to_top(tree);
+        if app.top_view==TopView.Settings { let _=app.settings_scroll.scroll_to_top(tree); }
+        else { let _=app.page_scroll.scroll_to_top(tree); }
         app.reset_changes_scroll = false;
     }
     let rendered=host.render_view(tree,ui_els,fonts) { draft => build_root_ui(draft,app); };
@@ -587,6 +588,7 @@ fn open_popover_trigger(app: AppState&) -> i64 {
         if k == GROK_POP_ACCOUNT { return SIDEBAR_TOOLS + 3; }
         if k == GROK_POP_SIDEBAR { return SIDEBAR_TOOLS + 4; }
         if k == GROK_POP_PROJECT { return COMPOSER_PROJECT_BTN + grok_pop.group; }
+        if k == GROK_POP_BRANCH { return COMPOSER_BRANCH_BTN + grok_pop.group; }
         if k == GROK_POP_ENV { return COMPOSER_ENV_BTN + grok_pop.group; }
         if k == GROK_POP_HEADER { return HEADER_MENU_NODE + grok_pop.group; }
         return CHAT_OPTIONS_NODE + grok_pop.owner;
@@ -619,6 +621,7 @@ fn route_popover_handoff(app: AppState&, host: desktop::Host&, tree: kgpui::Tree
     for e in events {
         if e.kind != gfx::EVENT_MOUSE_BUTTON || e.button != gfx::MOUSE_LEFT || !e.down { continue; }
         if hit_element_bounds(tree, panel, e.x, e.y) { return false; }
+        if panel==MODEL_POPOVER && hit_element_bounds(tree,MODEL_CHOICES,e.x,e.y) { return false; }
         let trig = open_popover_trigger(app);
         if trig > 0 && hit_element_bounds(tree, trig, e.x, e.y) { return false; }
         var underlying_interactive = false;
@@ -965,6 +968,10 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
             }
             // Global macOS Command shortcuts
             if sc == gfx::scancode("Escape") {
+                if app.top_view==TopView.Settings {
+                    if handle_action(app,ACT_CLOSE_MODALS,now_ms) { dirty=true; }
+                    continue;
+                }
                 if !app.palette_open && task_owner(app)>=0 && task_review_open(app,app.composer_session) {
                     if multitask_action(app,ACT_TASK_EDIT,now_ms) { dirty=true; }
                     continue;
@@ -1903,6 +1910,7 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
         if toggle_step(live_app.chat.submit_motion,live_app.submit_with_mod,now_ms,live_app.reduced_motion) ||
             toggle_was!=live_app.chat.submit_motion.thumb { need_rebuild=true; }
         if composer_menu_tick(live_app,now_ms) { need_rebuild=true; }
+        if model_menu_tick(live_app,now_ms) { need_rebuild=true; }
         if grok_pop_tick(live_app,now_ms) { need_rebuild=true; }
         if spring_active || was_moving { need_rebuild = true; }
 

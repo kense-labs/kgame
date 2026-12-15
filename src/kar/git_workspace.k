@@ -896,7 +896,7 @@ fn hydrate_real_workspace(app: AppState&, now_ms: i64, spawn_live_pty: bool) {
 fn git_create_worktree_core(app: AppState&, proj_idx: i64, raw_name: const u8[:], title_hint: const u8[:],
                             backend_id: i64, source: CreateFromTab, now_ms: i64,
                             out_sess_id: i64&, out_dir: u8[>..]&, out_branch: u8[>..]&,
-                            fork_source: const u8[:] = "") -> i64 {
+                            fork_source: const u8[:] = "", existing_only:bool=false) -> i64 {
     out_sess_id = -1;
     out_dir.clear();
     out_branch.clear();
@@ -927,6 +927,12 @@ fn git_create_worktree_core(app: AppState&, proj_idx: i64, raw_name: const u8[:]
     }
     let existing=source==CreateFromTab.Branch &&
         run_cmd_sync(["/usr/bin/git","show-ref","--verify","--quiet",str("refs/heads/",branch)],proj_path,out,err,1500)==0;
+    // Selection from a branch snapshot is never an instruction to create a
+    // new branch, even if the reference vanished after the picker opened.
+    if existing_only && !existing {
+        show_toast(app,tr(app.zh_locale,"本地分支已不可用，请重新选择","Local branch unavailable. Choose another branch."),true,now_ms);
+        return -1;
+    }
     // Pin a verified commit for new branches. No implicit fetch or fallback.
     if !existing {
         let ref=if fork_source.len>0 { str("HEAD") }
@@ -958,7 +964,9 @@ fn git_create_worktree_core(app: AppState&, proj_idx: i64, raw_name: const u8[:]
     var target_dir:u8[>..]=[];
     if !realpath(wt_dir,target_dir) { target_dir.clear(); target_dir.append(wt_dir); }
     var setup_log: u8[>..] = [];
-    let _ = worktree_run_setup_hooks(proj_path, target_dir, setup_log);
+    // Picker activation has no setup confirmation. A configured project
+    // goes through the normal reviewed worktree form instead.
+    if !existing_only { let _=worktree_run_setup_hooks(proj_path,target_dir,setup_log); }
     app.worktrees.push(WorktreeInfo {
         id: wt_id, project_id: proj.id,
         name: app.put_txt(branch), branch: app.put_txt(branch), path: app.put_txt(target_dir),

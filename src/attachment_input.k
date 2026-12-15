@@ -70,26 +70,76 @@ fn file_selected(app:AppState&,sid:i64,urls:u64,now:i64) -> bool {
     }
     file_input_item(app,sid,item,now)
 }
+
+// AppKit copies this LP64 stack block for asynchronous delivery on the
+// main thread. It captures numbers only. A late completion must never
+// dereference a released panel or enqueue files in a different chat.
+struct FileSheet {
+    panel:u64=0, serial:i64=0, sid:i64= -1, worktree:i64= -1, revision:i64= -1,
+    done:bool=false, accepted:bool=false,
+}
+var file_sheet=FileSheet {..};
+var file_sheet_serial:i64=0;
+extern ptr fn file_begin_sheet(fp:u64,panel:u64,sel:u64,parent:u64,completion:u64);
+export raw "kwork_attachment_panel_done" fn file_sheet_done(handler:u64,response:i64) {
+    if file_sheet.panel==0 || file_sheet.done || ffi::load_u64(handler+32)!=(file_sheet.sid as u64) ||
+       ffi::load_u64(handler+40)!=(file_sheet.serial as u64) { return; }
+    file_sheet.accepted=response==1;
+    file_sheet.done=true;
+}
+fn file_sheet_start(app:AppState&,sid:i64,panel:u64,parent:u64) -> bool {
+    if panel==0 || parent==0 || sid<=0 || file_sheet.panel!=0 || sid!=attachment_owner(app) { return false; }
+    var storage:u8[48]=[0;48];
+    file_sheet_serial++;
+    let handler=web_handler(storage,c_fn_ptr(file_sheet_done),sid,file_sheet_serial);
+    if handler==0 { return false; }
+    file_sheet=FileSheet {panel:macos::get(panel,"retain"),serial:file_sheet_serial,sid:sid,
+        worktree:app.active_worktree_id,revision:ed_composer.revision,..};
+    file_begin_sheet(macos::system.msg,panel,macos::selector("beginSheetModalForWindow:completionHandler:"),parent,handler);
+    true
+}
+fn file_sheet_release() {
+    let sheet=file_sheet;
+    if sheet.panel==0 { return; }
+    file_sheet=FileSheet {..};
+    if !sheet.done { macos::notify1(macos::system.msg,sheet.panel,macos::selector("cancel:"),0); }
+    macos::notify0(macos::system.msg,sheet.panel,macos::selector("release"));
+}
+fn file_sheet_poll(app:AppState&,now:i64) -> bool {
+    if !file_sheet.done { return false; }
+    let pool=macos::pool_push(macos::system.push);
+    defer macos::pool_pop(macos::system.pop,pool);
+    defer file_sheet_release();
+    if !file_sheet.accepted || file_sheet.worktree!=app.active_worktree_id || file_sheet.sid!=attachment_owner(app) ||
+       file_sheet.revision!=ed_composer.revision || app.github_login_open { return true; }
+    let urls=macos::get(file_sheet.panel,"URLs");
+    file_selected(app,file_sheet.sid,urls,now)
+}
+
 fn file_browse(app:AppState&,now:i64) -> bool {
+    if file_sheet.panel!=0 { return true; }
     let sid=attachment_owner(app);
     if sid<=0 { return false; }
     if file_input_full(app,sid,1,now) { return true; }
     if !macos::load_appkit() { return file_input_error(app,now,"无法打开文件选择器","Could not open the file picker"); }
     let pool=macos::pool_push(macos::system.push);
     defer macos::pool_pop(macos::system.pop,pool);
+    let parent=sdl::cocoa_window();
+    if parent==0 || macos::get(parent,"attachedSheet")!=0 {
+        return file_input_error(app,now,"无法打开文件选择器","Could not open the file picker");
+    }
     let panel=macos::get(macos::cls("NSOpenPanel"),"openPanel");
     if panel==0 { return file_input_error(app,now,"无法打开文件选择器","Could not open the file picker"); }
     macos::set_value(panel,"setCanChooseFiles:",1);
     macos::set_value(panel,"setCanChooseDirectories:",0);
     macos::set_value(panel,"setAllowsMultipleSelection:",1);
     macos::set_value(panel,"setCanCreateDirectories:",0);
-    macos::set_value(panel,"setTitle:",macos::string(tr(app.zh_locale,"添加附件","Attach files")));
-    macos::set_value(panel,"setPrompt:",macos::string(tr(app.zh_locale,"添加","Attach")));
-    // Time spent in AppKit's nested loop must not expire a warning before
-    // the first redraw, or skip the new attachment's entrance animation.
-    let opened=clock_ns();
-    if macos::get(panel,"runModal")!=1 { return true; }
-    file_selected(app,sid,macos::get(panel,"URLs"),now+(clock_ns()-opened)/1000000)
+    macos::set_value(panel,"setTitle:",macos::string(tr(app.zh_locale,"打开","Open")));
+    macos::set_value(panel,"setPrompt:",macos::string(tr(app.zh_locale,"打开","Open")));
+    if !file_sheet_start(app,sid,panel,parent) {
+        return file_input_error(app,now,"无法打开文件选择器","Could not open the file picker");
+    }
+    true
 }
 
 // Pick one representation per pasteboard item, preferring compact bitmaps.

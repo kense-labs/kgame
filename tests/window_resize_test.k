@@ -65,7 +65,7 @@ fn popup(action:i64,box:kgpui::Rect) -> kgpui::Rect {
     else { near(r.x,anchor.x,"popup left edge"); }
     if actions { near(r.w,box.w,"actions width"); }
     let gap=if r.y<anchor.y { anchor.y-r.y-r.h } else { r.y-anchor.y-anchor.h };
-    near(gap,if actions { 8 } else { 7 },"popup vertical attachment");
+    near(gap,if actions { 8 } else if model { 4 } else { 7 },"popup vertical attachment");
     r
 }
 fn layout(w:f32,h:f32,action:i64=0) -> Frame {

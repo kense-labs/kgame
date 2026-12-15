@@ -480,10 +480,14 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
             return true;
         }
     }
-    if act==ACT_FILE_ADD {
+    if act==ACT_FILE_ADD || act==ACT_FILE_LOCAL {
         let sid=attachment_owner(app);
         if sid<0 {
             show_toast(app,tr(app.zh_locale,"请先退出多任务或结束语聊","Leave multitask or voice chat first"),false,now_ms);
+            return true;
+        }
+        if act==ACT_FILE_LOCAL {
+            let _=file_browse(app,now_ms);
             return true;
         }
         picker_open(app,Picker.Mention);
@@ -504,7 +508,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
     if act==ACT_CHAT_SETTINGS {
         close_popovers(app);
         app.settings_section=SettingsSection.Chat;
-        app.top_view=TopView.Settings;
+        enter_settings(app);
         app.active_editor_id=ED_NONE;
         app.pty_focused=false;
         app.reset_changes_scroll=true;
@@ -531,7 +535,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         if app.picker==Picker.ReviewRecipient { return deliver_review(app,act,now_ms); }
         if act == ACT_OPEN_CREATE_MODAL && app.picker == Picker.Jump { initial_name.append(trim_slice(ed_search.text)); }
         if act >= ACT_SETTINGS_SEC_BASE && act < ACT_SETTINGS_SEC_BASE + 8 {
-            app.top_view = TopView.Settings;
+            enter_settings(app);
             app.active_editor_id = ED_NONE;
             app.pty_focused = false;
         }
@@ -583,6 +587,11 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         return true;
     }
     if act == ACT_CLOSE_MODALS && app.palette_open { picker_close(app); return true; }
+    if act==ACT_CLOSE_MODALS && app.top_view==TopView.Settings && !app.create_modal_open {
+        if app.chat.picker { app.chat.picker=false; return true; }
+        if settings_location.menu { return settings_action(app,SET_CATEGORIES,now_ms); }
+        return settings_action(app,SET_CLOSE,now_ms);
+    }
     if app.palette_open && act != ACT_FOCUS_ED_BASE + ED_SEARCH && act != ACT_MENU_NOOP { return false; }
     if act <= 0 || act == ACT_MENU_NOOP { return false; }
     if act >= ACT_APPS_TOGGLE && act < ACT_APPS_END {
@@ -781,13 +790,13 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
     }
     if act == ACT_NAV_AUTOMATIONS { app.top_view = TopView.Automations; flow_reset(app); flow_clear_filter(app); close_popovers(app); return true; }
     if act == ACT_NAV_SETTINGS {
-        app.top_view = TopView.Settings;
+        enter_settings(app);
         sync_provider_editors(app);
         close_popovers(app);
         return true;
     }
     if act == ACT_NAV_HELP {
-        app.top_view = TopView.Settings;
+        enter_settings(app);
         app.settings_section = SettingsSection.Shortcuts;
         close_popovers(app);
         return true;
@@ -863,25 +872,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
 
     // Overlays & modals
     if act == ACT_OPEN_CREATE_MODAL {
-        cancel_tab_drag(app);
-        close_popovers(app);
-        app.palette_open = false;
-        app.create_modal_open = true;
-        app.create_advanced_open=false;
-        app.create_more=false;
-        app.tree_choice=TreeChoice.Closed;
-        app.create_pr_draft.clear();
-        app.create_branch_draft.clear();
-        app.create_base.clear();
-        app.text_drag.id=ED_NONE;
-        editor_set(ED_CREATE_NAME,initial_name);
-        editor_set(ED_CREATE_PROMPT,"");
-        app.create_project_idx = max(0,find_project_idx(app,app.active_project_id));
-        app.create_from_tab = CreateFromTab.Smart;
-        app.create_backend_id = app.provider_cfg.active_backend;
-        tree_load_refs(app);
-        app.active_editor_id = ED_CREATE_NAME;
-        app.pty_focused = false;
+        open_worktree_form(app,initial_name,CreateFromTab.Smart);
         return true;
     }
     if act == ACT_CLOSE_POPOVERS {

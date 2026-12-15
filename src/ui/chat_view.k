@@ -194,23 +194,43 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                 if welcome {
                     let _=u2.container(top,kgpui::div(uid()).w_full().px(composer_inset(pane_w)).items_center().flex_col().pb(2)) { v,wrap =>
                         let wi=find_worktree_idx(app,app.active_worktree_id);
-                        let title=if wi>=0 && app.worktrees[wi].name.len>0 { app.txt(app.worktrees[wi].name) } else { tr(zh,"打开项目","Open project") };
+                        let pi=branch_picker_project(app);
+                        let branch=if pi<0 { "" } else if app.worktrees[wi].branch.len>0 { app.txt(app.worktrees[wi].branch) }
+                            else { tr(zh,"分支","Branch") };
+                        let title=if branch.len>0 && app.projects[pi].name.len>0 { app.txt(app.projects[pi].name) }
+                            else if wi>=0 && app.worktrees[wi].name.len>0 { app.txt(app.worktrees[wi].name) } else { tr(zh,"打开项目","Open project") };
+                        // Reserve the chevrons and the Mac control before truncating either name.
+                        let available=min(608.0,pane_w-composer_inset(pane_w)*2)-14;
+                        let compact_env=available<380;
+                        let labels=max(0.0,available-(if compact_env { 48.0 } else { 114.0 })-(if branch.len>0 { 58.0 } else { 29.0 }));
+                        let project_w=if branch.len>0 { labels*0.48 } else { min(265.0,labels) };
                         let proj_open = grok_pop.kind == GROK_POP_PROJECT && grok_pop.group == group;
+                        let branch_open=grok_pop.kind==GROK_POP_BRANCH && grok_pop.group==group;
                         let env_open = grok_pop.kind == GROK_POP_ENV && grok_pop.group == group;
                         let _=v.container(wrap,kgpui::div(uid()).flex_row().items_center().w_full().max_w(608).h(28).px(7).gap(2)) { a,row =>
                             let _=a.container(row,kgpui::div(COMPOSER_PROJECT_BTN+group).flex_row().items_center().h(26).gap(4).px(6).rounded(6)
-                                .bg(if proj_open { th.bg_hover } else { rgba(0,0,0,0) })
                                 .hover(th.bg_hover).pressed(th.bg_active).aria_expanded(proj_open)
                                 .on_click(if wi>=0 { ACT_PROJECT_PANE+group } else { ACT_OPEN_FOLDER }),"Choose workspace") { b,project =>
-                                let _=b.child(project,kgpui::div(uid()).max_w(min(265.0,pane_w-198.0)).text_size(14).font_weight(418).line_height(20).text_color(if proj_open { th.ink_primary } else { th.ink_secondary }).truncate(),title);
+                                let _=b.aria_description(project,title);
+                                let _=b.child(project,kgpui::div(uid()).max_w(project_w).min_w(0).text_size(14).font_weight(418).line_height(20).text_color(if proj_open { th.ink_primary } else { th.ink_secondary }).truncate(),title);
                                 let _=el_icon(b,project,ICON_CHEVRON_DOWN,11,if proj_open { th.ink_primary } else { th.ink_muted });
                             };
-                            let _=a.container(row,kgpui::div(COMPOSER_ENV_BTN+group).flex_row().items_center().gap(5).h(26).px(6).pt(1).rounded(6)
+                            if branch.len>0 {
+                                let _=a.container(row,kgpui::div(COMPOSER_BRANCH_BTN+group).flex_row().items_center().h(26).gap(4).px(6).rounded(6)
+                                    .hover(th.bg_hover).pressed(th.bg_active).aria_expanded(branch_open)
+                                    .on_click(ACT_BRANCH_PANE+group),"Choose branch") { b,item =>
+                                    let _=b.aria_description(item,branch);
+                                    let _=b.child(item,kgpui::div(uid()).max_w(labels-project_w).min_w(0).text_size(14).font_weight(418).line_height(20)
+                                        .text_color(if branch_open { th.ink_primary } else { th.ink_secondary }).truncate(),branch);
+                                    let _=el_icon(b,item,ICON_CHEVRON_DOWN,11,if branch_open { th.ink_primary } else { th.ink_muted });
+                                };
+                            }
+                            let _=a.container(row,kgpui::div(COMPOSER_ENV_BTN+group).flex_row().items_center().gap(5).h(26).px(6).pt(1).rounded(6).flex_shrink_0()
                                 .bg(if env_open { th.bg_hover } else { rgba(0,0,0,0) })
                                 .hover(th.bg_hover).pressed(th.bg_active).aria_expanded(env_open)
                                 .on_click(ACT_ENV_PANE+group),"Run environment") { b,device =>
                                 let _=el_icon(b,device,ICON_LAPTOP,14,if env_open { th.ink_primary } else { th.ink_muted });
-                                let _=el_nowrap(b,device,tr(zh,"这台 Mac","This Mac"),14,if env_open { th.ink_primary } else { th.ink_muted });
+                                if !compact_env { let _=el_nowrap(b,device,tr(zh,"这台 Mac","This Mac"),14,if env_open { th.ink_primary } else { th.ink_muted }); }
                                 let _=el_icon(b,device,ICON_CHEVRON_DOWN,11,if env_open { th.ink_primary } else { th.ink_muted });
                             };
                         };
@@ -366,12 +386,14 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                 if is_focused_group {
                     let _=u2.container(lower,kgpui::div(uid()).flex_row().pt(12).max_w(608).w_full().gap(8).min_w(0).overflow_hidden()) { v,row =>
                         let plan=sidx>=0 && active_plan(app.sessions[sidx]);
-                        let label=if plan { tr(zh,"退出规划","Exit plan mode") } else { tr(zh,"规划新想法","Plan an idea") };
-                        let _=v.container(row,kgpui::div(uid()).flex_row().items_center().h(28).pb(1).gap(4).pl(10).pr(if compact { 10.0 } else if zh { 7.5 } else { 8.0 }).rounded_full().border_1().border_color(th.border)
-                            .bg(if plan { th.bg_active } else { rgba(0,0,0,0) }).hover(th.bg_hover).pressed(th.bg_active).aria_selected(plan).on_click(ACT_PLAN_MODE),label) { a,chip =>
-                            let _=el_nowrap(a,chip,label,14,th.ink_secondary,418);
-                            if !compact { let _=el_nowrap(a,chip,"⇧Tab",13,th.ink_muted); }
-                        };
+                        if !plan {
+                            let label=tr(zh,"规划新想法","Plan an idea");
+                            let _=v.container(row,kgpui::div(uid()).flex_row().items_center().h(28).pb(1).gap(4).pl(10).pr(if compact { 10.0 } else if zh { 7.5 } else { 8.0 }).rounded_full().border_1().border_color(th.border)
+                                .hover(th.bg_hover).pressed(th.bg_active).on_click(ACT_PLAN_MODE),label) { a,chip =>
+                                let _=el_nowrap(a,chip,label,14,th.ink_secondary,418);
+                                if !compact { let _=el_nowrap(a,chip,"⇧Tab",13,th.ink_muted); }
+                            };
+                        }
                         let inset=if zh { 8.0 } else { 8.5 };
                         let _=v.container(row,kgpui::div(9620).flex_row().items_center().h(28).pb(1).pl(inset+1).pr(inset).rounded_full().border_1()
                             .border_color(lerp_rgba(th.border,purple,mix*0.55)).bg(lerp_rgba(th.bg_canvas,purple,mix*0.12))

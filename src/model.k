@@ -232,6 +232,7 @@ root struct AppState {
 
     // Active navigation & workspace context
     top_view: TopView = TopView.Workspace,
+    settings_origin: TopView = TopView.Workspace,
     settings_section: SettingsSection = SettingsSection.General,
     split_layout: SplitLayout = SplitLayout.Single,
     active_project_id: i64 = -1,
@@ -452,6 +453,7 @@ root struct AppState {
     chat1_scroll: kgpui::ScrollHandle = kgpui::scroll_handle(9003),
     chat2_scroll: kgpui::ScrollHandle = kgpui::scroll_handle(9004),
     right_scroll: kgpui::ScrollHandle = kgpui::scroll_handle(9005),
+    settings_scroll: kgpui::ScrollHandle = kgpui::scroll_handle(SETTINGS_BODY),
     page_scroll: kgpui::ScrollHandle = kgpui::scroll_handle(9006),
     diff_scroll: kgpui::ScrollHandle = kgpui::scroll_handle(9007),
     code_scroll: kgpui::ScrollHandle = kgpui::scroll_handle(9008),

@@ -14,13 +14,15 @@ A new chat opens with the composer centered. Use **⋯** to split a pane, start 
 
 Return sends a message. Shift+Return adds a line. To use ⌘Return to send, click **+** and search for **Chat settings**. Follow-ups start in one row and expand as you type. Newlines inside a fenced code block stay in the draft.
 
-Click **+** to choose Plan, Debug, Multitask or Ask, attach files or open MCP settings. Ask keeps the current request read-only even if you change modes while a reply is in progress. Debug focuses on the cause of a problem and respects the current permissions. Search the menu for **Mention file**, **Permission mode** or **Switch worktree**.
+Click **+** to choose Plan, Debug, Multitask or Ask, attach files or search the configured MCP servers. Click Manage to open MCP settings. Ask keeps the current request read-only even if you change modes while a reply is in progress. Debug focuses on the cause of a problem and respects the current permissions. Search the menu for **Mention file**, **Permission mode** or **Switch worktree**.
 
 The microphone button starts on-device dictation. Use ⇧⌘Space to toggle or hold Control+M. Stop or Esc keeps the text. Cancel discards it. Send waits for the final transcript. The wave button opens voice chat. Check the displayed model and press **Start call** to start listening. Sending shares text with that model. Replies are read aloud using an installed system voice. Unmute to speak again. The voice panel and Chat settings share voice, speed and language choices.
 
 The microphone requires a signed app bundle with usage descriptions, macOS 27 or later, microphone and speech recognition permissions, and local recognition support for the selected language. A recording ends after 55 seconds at most. Changing chats cancels capture. Audio is processed on this Mac.
 
-Click the model name in a chat to filter by provider or model ID. The pencil edits the ID for this chat. Use ↑/↓ and Return to select, Esc to go back, or ⌘/ to open or close the model menu. Availability reflects local configuration and CLI detection. It does not verify account access to a specific model.
+In a new chat, click the project name to choose a workspace or the Git branch name to search local branches. Selecting a branch opens its existing worktree or creates an isolated worktree, keeping edits in the original directory. Press ⌘, to open settings and Esc to go back.
+
+Click the model name and expand **Model** to filter by provider or model ID. Auto uses the active provider’s built-in default. A custom model displays its actual ID. The pencil edits the ID for this chat. Use ↑/↓ and Return to select, Esc to go back, or ⌘/ to open or close the model menu. Availability reflects local configuration and CLI detection. It does not verify account access to a specific model.
 
 Use **+** on a tab strip to search the current worktree’s tabs, files, browsing history and agents. Type `src/navigation.k:120` to jump to a line. Open documents keep their drafts and original tabs. Enter a URL or prefix a query with `?` for a DuckDuckGo search. Multiword queries may also put web search first. Matching stays local until you press Return or click a result. Escape restores focus.
 
@@ -71,7 +73,7 @@ An initial message is sent only when the field is expanded and contains text. **
 
 Type `@` to filter workspace files, or choose **+ → Mention file**. Select a file to insert a clickable reference. The prompt contains its relative path. Mentioning a file does not automatically attach its contents.
 
-Use **+ → Attach** or drop files on the composer to include their contents in the next message. Paste an image with ⌘V. Click a thumbnail to preview it, use the arrow keys to switch attachments and press Esc to close. A message accepts up to eight files totaling 12 MiB. Text files must be UTF-8 and at most 128 KiB each. Images use the first frame, scaled down if necessary and converted to PNG. If image support is unknown, choose a vision model. Attachments are unavailable for multitask, voice calls and slash commands.
+Use **+ → Attach** to select one or more files in the macOS file picker. To search the repository, type **Attach project file** in the **+** menu. You can also drop files on the composer. Paste an image with ⌘V. Click a thumbnail to preview it, use the arrow keys to switch attachments and press Esc to close. A message accepts up to eight files totaling 12 MiB. Text files must be UTF-8 and at most 128 KiB each. Images use the first frame, scaled down if necessary and converted to PNG. If image support is unknown, choose a vision model. Attachments are unavailable for multitask, voice calls and slash commands.
 
 Drafts, attachments and unsaved edits stay in memory between tabs. Kar does not restore attachments on restart. A provider or CLI may retain content you send.
 

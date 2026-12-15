@@ -7,6 +7,7 @@ import std;
 import math;
 
 let MODEL_ROW:i64=870;
+let MODEL_OPEN:i64=878;
 let MODEL_EDIT:i64=880;
 let MODEL_APPLY:i64=889;
 let MODEL_BACK:i64=890;
@@ -16,6 +17,9 @@ let MODEL_FEWER:i64=893;
 let MODEL_MORE:i64=894;
 let MODEL_CONFIG:i64=895;
 let MODEL_GUTTER:i64=72001000;
+let MODEL_CHOICES:i64=72001010;
+let MODEL_ROOT_HEIGHT:f32=109.0;
+let MODEL_LIST_FOOTER:f32=136.0;
 
 // The single active model editor reuses the filter field for its draft.
 var model_saved_filter:u8[>..]=[];
@@ -26,6 +30,9 @@ struct ModelMenu {
     cursor:i64=0,
     first:i64=0,
     primary:i64=0,
+    choices:bool=false,
+    tab_action:i64=0,
+    list_motion:MenuMotion=MenuMotion {..},
     expanded:bool=false,
     side:i64=0,
     anchor_vh:f32=0.0,
@@ -131,6 +138,14 @@ fn menu_model(app:AppState&,sid:i64,b:i64) -> const u8[:] {
     }
     configured_model(app,b)
 }
+// Auto denotes the active provider's built-in default. Never replace a
+// custom ID or a per-chat provider override with this display label.
+fn model_choice_label(app:AppState&,sid:i64) -> const u8[:] {
+    let b=chat_backend(app,sid);
+    let id=menu_model(app,sid,b);
+    if b==app.provider_cfg.active_backend && id==backend_default_model(b) && id==configured_model(app,b) { return "Auto"; }
+    id
+}
 fn model_owner(app:AppState&) -> i64 {
     if app.top_view!=TopView.Workspace || app.palette_open || app.create_modal_open || app.floating_terminal_open { return -1; }
     let ti=find_tab_idx(app,active_tab_id_for_group(app,app.focused_group));
@@ -168,6 +183,11 @@ fn cycle_chat_model(app:AppState&,now:i64) -> bool {
 }
 
 fn rebuild_model_rows(app:AppState&) {
+    // Typing from the first level, including a native IME mark, opens search.
+    if app.model_menu_open && !app.model_menu.choices && (ed_model_filter.composing ||
+       (ed_model_filter.text.len>0 && app.model_menu.query_revision!=ed_model_filter.revision)) {
+        app.model_menu.choices=true;
+    }
     if app.model_menu.editing>=0 || app.model_menu.query_revision==ed_model_filter.revision { return; }
     app.model_menu.query_revision=ed_model_filter.revision;
     let sid=app.model_menu.owner;
@@ -197,6 +217,13 @@ fn begin_model_menu(app:AppState&) {
     editor_set(ED_MODEL_FILTER,"");
     rebuild_model_rows(app);
 }
+fn model_menu_tick(app:AppState&,now:i64) -> bool {
+    let visible=app.model_menu_open && app.model_menu.choices;
+    if !visible && !app.model_menu.list_motion.opened && app.model_menu.list_motion.value==0 { return false; }
+    let before=app.model_menu.list_motion.value;
+    let moving=menu_step(app.model_menu.list_motion,visible,now,app.reduced_motion);
+    moving || before!=app.model_menu.list_motion.value
+}
 fn menu_room(anchor:kgpui::Rect,height:f32) -> f32 {
     max(0.0,max(anchor.y,height-anchor.y-anchor.h)-20.0)
 }
@@ -218,16 +245,30 @@ fn model_place(app:AppState&) {
         app.model_menu.side=if above>below { -1 } else { 1 };
     }
 }
-fn model_footer_height(app:AppState&) -> f32 {
-    // Insets and borders, search field, separator, provider settings, disclosure.
-    10.0+34.0+9.0+32.0+(if app.model_menu.count>app.model_menu.primary { 32.0 } else { 0.0 })
+fn model_root_rect(app:AppState&) -> kgpui::Rect {
+    let a=app.model_anchor;
+    let w=min(230.0,max(1.0,app.viewport_w-16.0));
+    let x=clamp(a.x+a.w-w,8.0,max(8.0,app.viewport_w-w-8.0));
+    let y=if app.model_menu.side<0 { a.y-MODEL_ROOT_HEIGHT-4.0 } else { a.y+a.h+4.0 };
+    kgpui::Rect {x,clamp(y,8.0,max(8.0,app.viewport_h-MODEL_ROOT_HEIGHT-8.0)),w,MODEL_ROOT_HEIGHT}
+}
+fn model_list_origin(app:AppState&) -> kgpui::Rect {
+    let root=model_root_rect(app);
+    let w=min(245.0,max(1.0,app.viewport_w-16.0));
+    let right=root.x+root.w-4.0;
+    let left=root.x-w+4.0;
+    let x=if right+w<=app.viewport_w-8.0 { right } else { left };
+    // Reserve three results near the lower edge. Keep search in the same
+    // place through filtering, expansion, scrolling and editing.
+    let y=min(root.y+19.0,max(8.0,app.viewport_h-8.0-MODEL_LIST_FOOTER-96.0));
+    kgpui::Rect {clamp(x,8.0,max(8.0,app.viewport_w-w-8.0)),y,w,0}
 }
 fn model_capacity(app:AppState&) -> i64 {
-    let a=app.model_anchor;
-    let room=if app.model_menu.side<0 { a.y-16.0 } else { app.viewport_h-a.y-a.h-16.0 };
-    clamp(((room-model_footer_height(app))/32.0) as! i64,1,8)
+    let room=app.viewport_h-model_list_origin(app).y-8.0;
+    clamp(((room-MODEL_LIST_FOOTER)/32.0) as! i64,1,8)
 }
 fn model_visible(app:AppState&,b:i64) -> bool {
+    if !app.model_menu.choices { return false; }
     let start=app.model_menu.first;
     for i in start..min(model_count(app),start+model_capacity(app)) {
         if app.model_menu.rows[i]==b { return true; }
@@ -239,14 +280,46 @@ fn model_scroll_to_cursor(app:AppState&) {
     let cap=model_capacity(app);
     app.model_menu.first=clamp(m.first,max(0,m.cursor-cap+1),min(m.cursor,max(0,model_count(app)-cap)));
 }
+// The search field keeps text input. Tab also reaches the actions that are
+// normally mouse-only. Arrows always return to the filtered model list.
+fn model_tab(app:AppState&,reverse:bool) {
+    let m=app.model_menu;
+    var actions:i64[>..]=[];
+    actions.push(0);
+    if m.editing>=0 {
+        actions.push(MODEL_DEFAULT);
+        if model_id_ok(trim_slice(ed_model_filter.text)) { actions.push(MODEL_APPLY); }
+        actions.push(MODEL_BACK);
+    } else {
+        if model_count(app)>0 { actions.push(MODEL_EDIT+m.rows[m.cursor]); }
+        if m.count>m.primary { actions.push(if m.expanded { MODEL_FEWER } else { MODEL_MORE }); }
+        actions.push(MODEL_CONFIG);
+    }
+    var position=0;
+    for i in actions.len { if actions[i]==m.tab_action { position=i; break; } }
+    let delta=if reverse { -1 } else { 1 };
+    app.model_menu.tab_action=actions[(position+delta+actions.len)%actions.len];
+}
 fn model_action(app:AppState&,act:i64,now:i64) -> bool {
     if !app.model_menu_open { return false; }
     let m=app.model_menu;
     if model_owner(app)!=m.owner { close_popovers(app); return true; }
+    app.model_menu.tab_action=0;
+    if act==MODEL_OPEN && m.editing<0 {
+        app.model_menu.choices=true;
+        app.active_editor_id=ED_MODEL_FILTER;
+        return true;
+    }
+    if !m.choices { return false; }
+    if act==MODEL_BACK && m.editing<0 {
+        app.model_menu.choices=false;
+        app.text_drag.id=ED_NONE;
+        return true;
+    }
     if act==MODEL_CONFIG && m.editing<0 {
         close_popovers(app);
         app.settings_section=SettingsSection.Providers;
-        app.top_view=TopView.Settings;
+        enter_settings(app);
         app.active_editor_id=ED_NONE;
         app.pty_focused=false;
         sync_provider_editors(app);
@@ -301,12 +374,18 @@ fn menu_pointer(app:AppState&,tree:kgpui::Tree&,x:f32,y:f32) {
     if x==app.model_menu.pointer_x && y==app.model_menu.pointer_y { return; }
     app.model_menu.pointer_x=x;
     app.model_menu.pointer_y=y;
+    app.model_menu.tab_action=0;
     let target=tree.hit_target(kgpui::Point {x,y});
     if app.permission_menu_open {
         for i in 0..3 {
             if tree.contains_target(72000000+ACT_SET_PERM_BASE+i,target) { app.permission_index=i; break; }
         }
     } else if app.model_menu_open && app.model_menu.editing<0 {
+        if tree.contains_target(72000000+MODEL_OPEN,target) {
+            let _=model_action(app,MODEL_OPEN,app.motion.now_ms);
+            return;
+        }
+        if !app.model_menu.choices { return; }
         for i in 0..model_count(app) {
             let b=app.model_menu.rows[i];
             if tree.contains_target(72000000+MODEL_ROW+b,target) || target==MODEL_GUTTER+b {
@@ -319,7 +398,8 @@ fn menu_pointer(app:AppState&,tree:kgpui::Tree&,x:f32,y:f32) {
 fn menu_events(app:AppState&,tree:kgpui::Tree&,events:const gfx::Event[:],now:i64) -> bool {
     for e in events {
         if e.kind==gfx::EVENT_FOCUS_LOST { close_popovers(app); return true; }
-        if e.kind==gfx::EVENT_MOUSE_BUTTON && e.button==gfx::MOUSE_LEFT && e.down && app.model_menu_open {
+        if e.kind==gfx::EVENT_MOUSE_BUTTON && e.button==gfx::MOUSE_LEFT && e.down && app.model_menu_open && app.model_menu.choices {
+            app.model_menu.tab_action=0;
             let _=text_pointer(app,tree,ED_MODEL_FILTER,ed_model_filter,tl_model_filter,e.x,e.y,max(1,e.clicks),(e.mods & gfx::MOD_SHIFT)!=0);
         }
         if e.kind==gfx::EVENT_MOUSE_MOTION {
@@ -335,7 +415,8 @@ fn menu_events(app:AppState&,tree:kgpui::Tree&,events:const gfx::Event[:],now:i6
             continue;
         }
         if down && sc==gfx::scancode("Escape") && !ed_model_filter.composing {
-            if app.model_menu_open && app.model_menu.editing>=0 { return model_action(app,MODEL_BACK,now); }
+            if e.repeat { continue; }
+            if app.model_menu_open && app.model_menu.choices { return model_action(app,MODEL_BACK,now); }
             close_popovers(app);
             return true;
         }
@@ -349,6 +430,20 @@ fn menu_events(app:AppState&,tree:kgpui::Tree&,events:const gfx::Event[:],now:i6
             continue;
         }
         if !ed_model_filter.composing {
+            if enter && e.repeat { continue; }
+            if !app.model_menu.choices {
+                if enter || arrow || (down && (sc==gfx::scancode("Right") || sc==gfx::scancode("Tab"))) {
+                    if !e.repeat { let _=model_action(app,MODEL_OPEN,now); }
+                    continue;
+                }
+                if wheel { continue; }
+            }
+            if down && sc==gfx::scancode("Tab") {
+                model_tab(app,(e.mods & gfx::MOD_SHIFT)!=0);
+                continue;
+            }
+            if enter && app.model_menu.tab_action>0 { return model_action(app,app.model_menu.tab_action,now); }
+            if down || wheel || e.kind==gfx::EVENT_TEXT { app.model_menu.tab_action=0; }
             if (wheel || arrow) && app.model_menu.editing<0 {
                 let count=model_count(app);
                 let cap=model_capacity(app);
@@ -363,8 +458,9 @@ fn menu_events(app:AppState&,tree:kgpui::Tree&,events:const gfx::Event[:],now:i6
                 }
                 continue;
             }
-            if down && ed_model_filter.text.len==0 && app.model_menu.editing<0 && app.model_menu.primary<app.model_menu.count &&
+            if down && ed_model_filter.text.len==0 && app.model_menu.editing<0 && app.model_menu.choices &&
                (sc==gfx::scancode("Right") || sc==gfx::scancode("Left")) {
+                if sc==gfx::scancode("Left") && !app.model_menu.expanded { return model_action(app,MODEL_BACK,now); }
                 return model_action(app,if sc==gfx::scancode("Right") { MODEL_MORE } else { MODEL_FEWER },now);
             }
             if enter && app.model_menu.editing<0 && (e.mods & gfx::MOD_GUI)!=0 {

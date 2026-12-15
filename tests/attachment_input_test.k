@@ -168,6 +168,69 @@ export raw "kwrok_file_input_test_event" fn receive(view:u64,sel:u64,event:u64) 
     deliveries++;
 }
 extern ptr fn hit(fp:u64,view:u64,sel:u64,point:macos::NativePoint) -> u64;
+
+// A detached test object copies the block exactly as an asynchronous
+// AppKit API would. Invoke it only after the stack frame has returned.
+var pending:u64=0;
+var result_urls:u64=0;
+var block_copy:u64=0;
+var block_release:u64=0;
+var cancelled=false;
+extern ptr fn respond_sheet(fp:u64,handler:u64,response:i64);
+export raw "kwork_test_sheet_begin" fn begin_sheet(view:u64,sel:u64,parent:u64,handler:u64) {
+    if parent==view && handler!=0 { pending=kwrok::speech_block_clone(block_copy,handler); }
+}
+export raw "kwork_test_sheet_urls" fn panel_urls(view:u64,sel:u64) -> u64 { result_urls }
+export raw "kwork_test_sheet_cancel" fn cancel_sheet(view:u64,sel:u64,sender:u64) { cancelled=true; }
+fn start_sheet(app:kwrok::AppState&,view:u64) -> u64 {
+    pending=0;
+    check(kwrok::file_sheet_start(app,10,view,view) && pending!=0 && !kwrok::file_sheet_poll(app,100),
+        "picker should return before completion");
+    check(!kwrok::file_sheet_start(app,10,view,view),"duplicate picker");
+    pending
+}
+fn check_sheet(view:u64,urls:u64) {
+    let sys=ffi::dlopen("/usr/lib/libSystem.B.dylib");
+    check(sys!=0,"libSystem");
+    defer ffi::dlclose(sys);
+    block_copy=ffi::dlsym(sys,"_Block_copy");
+    block_release=ffi::dlsym(sys,"_Block_release");
+    check(block_copy!=0 && block_release!=0,"Block runtime");
+    result_urls=urls;
+    var app=kwrok::AppState {..};
+    setup(app);
+    defer kwrok::release_attachments(app);
+    let before=kwrok::ed_composer.selection;
+    let first=start_sheet(app,view);
+    defer kwrok::speech_block_drop(block_release,first);
+    respond_sheet(ffi::load_u64(first+16),first,0);
+    check(kwrok::file_sheet_poll(app,101) && kwrok::file_sheet.panel==0 && app.attachments.len==0 &&
+        kwrok::ed_composer.text=="不要改动的草稿" && kwrok::ed_composer.selection==before &&
+        app.active_editor_id==kwrok::ED_COMPOSER && !app.pty_focused,"cancel lost focus or changed the draft");
+    let stale=start_sheet(app,view);
+    defer kwrok::speech_block_drop(block_release,stale);
+    respond_sheet(ffi::load_u64(first+16),first,1);
+    check(!kwrok::file_sheet_poll(app,102),"old completion consumed a new sheet");
+    focus(app,11);
+    respond_sheet(ffi::load_u64(stale+16),stale,1);
+    check(kwrok::file_sheet_poll(app,103) && app.attachments.len==0,"picker followed a different session");
+    focus(app,10);
+    kwrok::editor_set(kwrok::ED_COMPOSER,"新的草稿");
+    let accepted=start_sheet(app,view);
+    defer kwrok::speech_block_drop(block_release,accepted);
+    respond_sheet(ffi::load_u64(accepted+16),accepted,1);
+    check(app.attachments.len==0 && kwrok::file_sheet_poll(app,104) && app.attachments.len==2 &&
+        app.txt(app.attachments[0].source)=="/mock/first file.txt" &&
+        app.txt(app.attachments[1].source)=="/mock/图片 2.png" && app.file_job.worker<0 &&
+        kwrok::ed_composer.text=="新的草稿" && app.active_editor_id==kwrok::ED_COMPOSER &&
+        !kwrok::file_sheet_poll(app,105),"asynchronous multi-selection with spaces and Unicode");
+    let closing=start_sheet(app,view);
+    defer kwrok::speech_block_drop(block_release,closing);
+    kwrok::file_sheet_release();
+    respond_sheet(ffi::load_u64(closing+16),closing,1);
+    check(cancelled && !kwrok::file_sheet_poll(app,106) && app.attachments.len==2,"callback after shutdown");
+    result_urls=0;
+}
 fn check_responder() {
     // Send selectors directly to a detached test view with a nil payload.
     // No event is posted, monitored, read from a window, or sent to SDL.
@@ -187,6 +250,10 @@ fn check_responder() {
     for name in methods {
         check(macos::add_method(add,cls,macos::selector(name),c_fn_ptr(receive),ffi::slice_ptr("v@:@\0"))!=0,name);
     }
+    check(macos::add_method(add,cls,macos::selector("beginSheetModalForWindow:completionHandler:"),c_fn_ptr(begin_sheet),
+        ffi::slice_ptr("v@:@@?\0"))!=0 && macos::add_method(add,cls,macos::selector("URLs"),c_fn_ptr(panel_urls),
+        ffi::slice_ptr("@@:\0"))!=0 && macos::add_method(add,cls,macos::selector("cancel:"),c_fn_ptr(cancel_sheet),
+        ffi::slice_ptr("v@:@\0"))!=0,"detached panel methods");
     macos::class_operation(register,cls);
     let view=macos::get(cls,"new");
     check(view!=0 && macos::get(view,"window")==0,"must be detached");
@@ -217,7 +284,7 @@ fn check_responder() {
     defer kwrok::release_attachments(app);
     let urls=macos::get(macos::cls("NSMutableArray"),"array");
     let url=macos::cls("NSURL");
-    for s in ["file:///mock/first%20file.txt","file://localhost/mock/second.png"] {
+    for s in ["file:///mock/first%20file.txt","file://localhost/mock/%E5%9B%BE%E7%89%87%202.png"] {
         macos::set_value(urls,"addObject:",macos::call(url,"URLWithString:",macos::string(s)));
     }
     check(!kwrok::file_selected(app,11,urls,30) && app.attachments.len==0,"picker owner changed");
@@ -226,11 +293,12 @@ fn check_responder() {
     macos::notify0(msg,urls,macos::selector("removeLastObject"));
     check(kwrok::file_selected(app,10,urls,32) && app.attachments.len==2 &&
         app.txt(app.attachments[0].source)=="/mock/first file.txt" &&
-        app.txt(app.attachments[1].label)=="second.png" && app.file_job.worker<0,"picker paths");
+        app.txt(app.attachments[1].label)=="图片 2.png" && app.file_job.worker<0,"picker paths");
+    check_sheet(view,urls);
     let types=macos::get(macos::cls("NSMutableArray"),"array");
     for s in ["public.html","public.tiff","public.png"] { macos::set_value(types,"addObject:",macos::string(s)); }
     check(kwrok::file_image_type(types)==kgpui::ClipboardKind.Png,"clipboard used TIFF over PNG");
-    write_stdout("PASS detached NSView hit area, responder forwarding and native URL selection\n");
+    write_stdout("PASS detached NSView, async multi-selection, cancellation, late replies and native URL selection\n");
 }
 fn main() {
     kwrok::init_editors();

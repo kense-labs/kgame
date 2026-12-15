@@ -28,6 +28,7 @@ let ACT_FILE_ZOOM:i64=1975;
 let ACT_FILE_MINUS:i64=1976;
 let ACT_FILE_FIT:i64=1977;
 let ACT_FILE_DISCARD:i64=1978;
+let ACT_FILE_LOCAL:i64=1979;
 let ACT_MENU_PASTE:i64=1980;
 let FILE_OVERLAY:i64=9870;
 let FILE_PREVIEW:i64=9871;
@@ -86,6 +87,7 @@ fn attachment_forget(app:AppState&,i:i64) {
     if app.file_view.token==item.token { app.file_view=FileView {..}; }
 }
 fn release_attachments(app:AppState&) {
+    file_sheet_release();
     if app.file_job.worker>=0 {
         let _=thread_wait(app.file_job.worker);
         channel::release(app.file_job.pipe);
@@ -291,7 +293,7 @@ fn attachment_live(app:AppState&,item:Attachment) -> bool {
     false
 }
 fn attachment_poll(app:AppState&,images:desktop::Images&,now:i64) -> bool {
-    var dirty=false;
+    var dirty=file_sheet_poll(app,now);
     var i=app.attachments.len;
     while i>0 {
         i--;

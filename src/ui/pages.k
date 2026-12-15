@@ -2,9 +2,6 @@ namespace kwrok;
 import kgpui;
 import std;
 
-// Pure Grok Build (Molten / Glass) Full-Page Settings Mode + Clean Cover Page Headers.
-// Zero Orca Tasks/Worktrees/Mobile pages. Zero floating Orca modal frame.
-
 fn build_page_header(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, eff: EffectiveLayout,
                      title: const u8[:], subtitle: const u8[:]) {
     let pl_inset: f32 = if eff.traffic_in_center { 80.0 } else { 14.0 };
@@ -24,21 +21,29 @@ fn build_page_header(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Them
     };
 }
 
-// Grok Build settings: 13/18 body, 12/16 section captions, 12px insets
-// on both the setting row and its hairline.
+// Keep card borders separate from their inset row dividers.
+fn settings_canvas(th:Theme) -> kgpui::Rgba {
+    if th.dark { c_rgb(0x141414) } else { th.bg_canvas }
+}
+fn settings_surface(th:Theme) -> kgpui::Rgba {
+    if th.dark { c_rgb(0x1f1f1f) } else { th.bg_surface }
+}
+fn settings_stroke(th:Theme) -> kgpui::Rgba {
+    if th.dark { c_rgb(0x313131) } else { th.border_subtle }
+}
 fn settings_card(th:Theme) -> kgpui::Element {
-    kgpui::div(uid()).flex_col().w_full().min_w(0).flex_shrink_0().rounded(14).overflow_hidden()
-        .bg(th.bg_surface).border_1().border_color(th.border_subtle)
+    kgpui::div(uid()).flex_col().w_full().min_w(0).flex_shrink_0().rounded(17).overflow_hidden()
+        .bg(settings_surface(th)).border_1().border_color(settings_stroke(th))
 }
 
 fn settings_divider(ui:kgpui::Elements&,parent:i64,th:Theme) {
     let _=ui.container(parent,kgpui::div(uid()).px(12).w_full().flex_shrink_0()) { u,inset =>
-        let _=u.child(inset,kgpui::div(uid()).w_full().h(1).bg(th.border_subtle));
+        let _=u.child(inset,kgpui::div(uid()).w_full().h(1).bg(if th.dark { c_rgb(0x292929) } else { th.border_subtle }));
     };
 }
 
 fn settings_caption(ui:kgpui::Elements&,parent:i64,title:const u8[:],th:Theme) {
-    let _=ui.child(parent,kgpui::div(uid()).w_full().pl(4).pr(4).text_left().text_size(12).line_height(16)
+    let _=ui.child(parent,kgpui::div(uid()).w_full().pl(8).pr(8).text_left().text_size(13).line_height(18)
         .font_weight(500).text_color(th.ink_secondary).accessible(kgpui::Role.Heading).aria_level(2),title);
 }
 
@@ -46,10 +51,10 @@ fn setting_text(ui:kgpui::Elements&,parent:i64,title:const u8[:],description:con
     var el=kgpui::div(uid()).flex_col().min_w(0).gap(1);
     el=if compact { el.w_full() } else { el.flex_1() };
     let _=ui.container(parent,el) { u,body =>
-        let _=u.child(body,kgpui::div(uid()).w_full().text_size(13).line_height(18).text_color(th.ink_primary)
+        let _=u.child(body,kgpui::div(uid()).w_full().text_size(14).line_height(20).text_color(th.ink_primary)
             .font_weight(400).text_left().whitespace_normal(),title);
         if description.len>0 {
-            let _=u.child(body,kgpui::div(uid()).w_full().text_size(12).line_height(17).text_color(th.ink_muted)
+            let _=u.child(body,kgpui::div(uid()).w_full().text_size(14).line_height(20).text_color(th.ink_secondary)
                 .font_weight(400).text_left().whitespace_normal(),description);
         }
     };
@@ -80,10 +85,10 @@ fn settings_switches(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,page:
                     else if i<app.motion.preferences.len { app.motion.preferences[i] } else { ToggleMotion {..} };
                 let target:f32=if on { 1 } else { 0 };
                 let thumb=uid();
-                let _=v.child(item,kgpui::div(thumb).w(30).h(18).rounded_full().flex_shrink_0());
+                let _=v.child(item,kgpui::div(thumb).w(32).h(20).rounded_full().flex_shrink_0());
                 paint_reg_switch(thumb,if motion.ready { motion.thumb } else { target },
-                    if motion.ready { motion.track } else { target },th.codex_accent,
-                    if th.dark { c_rgba(0xffffff,0.13) } else { c_rgba(0x101010,0.15) });
+                    if motion.ready { motion.track } else { target },if th.dark { c_rgb(0x1475de) } else { th.codex_accent },
+                    if th.dark { c_rgb(0x313131) } else { c_rgba(0x101010,0.15) });
             };
         }
     };
@@ -140,47 +145,84 @@ fn voice_options(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,count:i64
     };
 }
 
-fn settings_general(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
+fn settings_link(ui:kgpui::Elements&,parent:i64,th:Theme,text:const u8[:],act:i64,ax:const u8[:],icon:i64=ICON_CHEVRON_RIGHT) {
+    let btn=kgpui::div(uid()).flex_row().items_center().flex_shrink_0().h(28).gap(5).px(8).rounded(8)
+        .border_1().border_color(if th.dark { c_rgb(0x393939) } else { th.border }).hover(th.bg_hover).pressed(th.bg_active).on_click(act);
+    let _=ui.container(parent,btn,ax) { u,row =>
+        let _=el_nowrap(u,row,text,14,th.ink_primary,418);
+        let _=el_icon(u,row,icon,13,th.ink_muted);
+    };
+}
+fn settings_quick_switch(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,i:i64) {
+    let row=settings_rows[i];
+    let on=setting_enabled(app,row.action);
+    let toggle=setting_row(uid(),th).min_h(45).hover(th.bg_hover).pressed(th.bg_active)
+        .accessible(kgpui::Role.Switch,if on { 1 } else { 0 }).on_click(row.action);
+    let _=ui.container(parent,toggle,row.ax) { u,item =>
+        setting_text(u,item,tr(app.zh_locale,row.cn,row.en),"",th);
+        let m=app.motion.preferences[i];
+        let target:f32=if on { 1 } else { 0 };
+        let thumb=uid();
+        let _=u.child(item,kgpui::div(thumb).w(32).h(20).rounded_full().flex_shrink_0());
+        paint_reg_switch(thumb,if m.ready { m.thumb } else { target },if m.ready { m.track } else { target },
+            if th.dark { c_rgb(0x1475de) } else { th.codex_accent },if th.dark { c_rgb(0x313131) } else { c_rgba(0x101010,0.15) });
+    };
+}
+fn settings_general(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32) {
     let zh=app.zh_locale;
-    let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().min_w(0).gap(8)) { u,sec =>
-        settings_caption(u,sec,tr(zh,"GitHub 账号与本地环境","GitHub Account & Environment"),th);
+    let signed=app.github_account.signed_in;
+    let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().min_w(0).gap(16)) { u,sec =>
         let _=u.container(sec,settings_card(th)) { v,card =>
-            let _=v.container(card,setting_row(SET_GENERAL+1,th).gap(12)) { w,row =>
-                if app.github_account.signed_in {
-                    var av_init: u8[>..] = [];
-                    github_avatar_initial(app, av_init);
-                    let _=w.container(row,kgpui::div(uid()).w(36).h(36).rounded_full().flex_shrink_0()
-                        .bg(if th.dark { c_rgb(0x233830) } else { c_rgb(0xdcece5) }).items_center().justify_center()) { a,av =>
-                        let _=el_nowrap(a,av,av_init,14,if th.dark { c_rgb(0x96d9be) } else { c_rgb(0x1f6b52) },600);
-                    };
-                    let login = app.txt(app.github_account.login);
-                    let email = app.txt(app.github_account.email);
-                    let sub: u8[>..] = if email.len > 0 {
-                        str("@", login, " · ", email, " · ", app.github_account.public_repos, tr(zh, " 个仓库", " repos"))
-                    } else {
-                        str("@", login, " · ", app.github_account.public_repos, tr(zh, " 个公开仓库", " public repos"))
-                    };
-                    setting_text(w,row,github_display_name(app),sub,th);
-                    let _=w.container(row,kgpui::div(uid()).flex_row().items_center().gap(6).flex_shrink_0()) { a,acts =>
-                        let _=el_badge(a,acts,tr(zh,"GitHub 已登录","GitHub Connected"),th.ready_bg,th.ready);
-                        let _=el_pill_btn(a,acts,tr(zh,"主页","Profile"),ICON_EXTERNAL_LINK,th,ACT_GH_OPEN_PROFILE,false,false,26,"Open GitHub Profile");
-                        let _=el_pill_btn(a,acts,tr(zh,"刷新","Refresh"),ICON_REFRESH,th,ACT_GH_REFRESH,false,false,26,"Refresh GitHub Account");
-                        let _=el_pill_btn(a,acts,tr(zh,"退出","Sign Out"),0,th,ACT_GH_SIGN_OUT,false,false,26,"Sign Out of GitHub");
-                    };
+            let _=v.container(card,setting_row(SET_GENERAL+1,th).gap(8)) { w,row =>
+                let _=el_label_grow(w,row,if signed { github_display_name(app) } else { tr(zh,"GitHub 账号","GitHub account") },14,th.ink_primary,418);
+                if signed {
+                    settings_link(w,row,th,tr(zh,"管理","Manage"),ACT_GH_OPEN_PROFILE,"Open GitHub Profile",ICON_EXTERNAL_LINK);
                 } else {
-                    let _=w.container(row,kgpui::div(uid()).w(36).h(36).rounded_full().flex_shrink_0()
-                        .bg(th.bg_active).items_center().justify_center()) { a,av =>
-                        let _=el_icon(a,av,ICON_GITHUB,17,th.ink_primary);
-                    };
-                    setting_text(w,row,tr(zh,"GitHub 账号","GitHub Account"),
-                        tr(zh,"连接 GitHub 以同步个人资料、PR 与 Issue","Connect GitHub for profile, PR & Issue sync"),th);
-                    let _=w.container(row,kgpui::div(uid()).flex_row().items_center().gap(6).flex_shrink_0()) { a,acts =>
-                        let _=el_pill_btn(a,acts,tr(zh,"本机凭据","Local"),ICON_SHIELD_CHECK,th,ACT_GH_IMPORT_LOCAL,false,false,26,"Import Local GitHub Credentials");
-                        let _=el_pill_btn(a,acts,tr(zh,"使用 GitHub 登录","Sign in with GitHub"),ICON_GITHUB,th,ACT_GH_OPEN_LOGIN,true,false,26,"Sign in with GitHub");
-                    };
+                    settings_link(w,row,th,tr(zh,"登录","Sign in"),ACT_GH_OPEN_LOGIN,"Sign in with GitHub",ICON_GITHUB);
                 }
             };
-            settings_divider(v,card,th);
+        };
+        let _=u.container(sec,kgpui::div(uid()).flex_col().w_full().min_w(0).pt(20).gap(12)) { a,section =>
+            settings_caption(a,section,tr(zh,"应用","App"),th);
+            let _=a.container(section,settings_card(th)) { v,card =>
+                let _=v.container(card,setting_row(uid(),th).gap(8)) { w,row =>
+                    setting_text(w,row,tr(zh,"版本 0.3.0","Version 0.3.0"),"",th);
+                    settings_link(w,row,th,tr(zh,"快捷键","Shortcuts"),SET_KEYS,"View keyboard shortcuts");
+                };
+                settings_divider(v,card,th);
+                let _=v.container(card,setting_row(uid(),th).gap(8)) { w,row =>
+                    setting_text(w,row,tr(zh,"默认模型","Default model"),"",th);
+                    settings_link(w,row,th,tr(zh,"模型设置","Configure"),SET_MODELS,"Configure default model");
+                };
+                settings_divider(v,card,th);
+                settings_quick_switch(v,card,app,th,0);
+            };
+        };
+        let _=u.container(sec,settings_card(th)) { v,card =>
+            let _=v.container(card,setting_row(uid(),th,width<350).gap(8)) { w,row =>
+                setting_text(w,row,tr(zh,"语言","Language"),tr(zh,"选择菜单和消息的首选语言。","Choose the language for menus and messages."),th,width<350);
+                settings_link(w,row,th,if zh { "简体中文" } else { "English" },SET_APPEARANCE+2,"Choose interface language");
+            };
+        };
+        let _=u.container(sec,settings_card(th)) { v,card =>
+            for i in [2,3,4,5,7,10] {
+                if i!=2 { settings_divider(v,card,th); }
+                settings_quick_switch(v,card,app,th,i);
+            }
+        };
+        settings_caption(u,sec,tr(zh,"本地环境","Local environment"),th);
+        let _=u.container(sec,settings_card(th)) { v,card =>
+            if signed {
+                let _=v.container(card,setting_row(uid(),th,width<460)) { w,row =>
+                    let login=app.txt(app.github_account.login);
+                    setting_text(w,row,str("@",login),app.txt(app.github_account.email),th,width<460);
+                    let _=w.container(row,kgpui::div(uid()).flex_row().flex_wrap().gap(6)) { a,acts =>
+                        settings_link(a,acts,th,tr(zh,"刷新","Refresh"),ACT_GH_REFRESH,"Refresh GitHub Account",ICON_REFRESH);
+                        settings_link(a,acts,th,tr(zh,"退出登录","Sign out"),ACT_GH_SIGN_OUT,"Sign Out of GitHub",ICON_ARROW_LEFT);
+                    };
+                };
+                settings_divider(v,card,th);
+            }
             let _=v.container(card,setting_row(SET_GENERAL+2,th)) { w,row =>
                 let dir=app.txt(app.kar_store_dir);
                 setting_text(w,row,tr(zh,"本地会话目录","Local Session Storage"),
@@ -194,13 +236,19 @@ fn settings_general(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
                 let _=el_pill_btn(w,row,tr(zh,"打开文件夹","Open Folder"),ICON_FOLDER_PLUS,th,ACT_OPEN_FOLDER,false,false,28,"Open Folder");
             };
         };
+    };
+}
+
+fn settings_remote(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32) {
+    let zh=app.zh_locale;
+    let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().min_w(0).gap(12)) { u,sec =>
         settings_caption(u,sec,tr(zh,"移动端 Web 伴侣与注意力收件箱","Mobile Web Companion & Attention Inbox"),th);
         let _=u.container(sec,settings_card(th)) { v,card =>
-            let _=v.container(card,setting_row(uid(),th)) { w,row =>
+            let _=v.container(card,setting_row(uid(),th,width<540)) { w,row =>
                 let c_desc = if app.companion_running { app.txt(app.companion_web_url) }
                     else { tr(zh,"启用带 128 位配对令牌的移动端 Web 控制面板（支持审批、发送消息与中断）。","Enable a 128-bit token-authenticated mobile web control plane (approve, send, stop).") };
-                setting_text(w,row,tr(zh,"移动端 Web 伴侣","Mobile Web Companion"),c_desc,th);
-                let _=w.container(row,kgpui::div(uid()).flex_row().items_center().gap(6).flex_shrink_0()) { a,acts =>
+                setting_text(w,row,tr(zh,"移动端 Web 伴侣","Mobile Web Companion"),c_desc,th,width<540);
+                let _=w.container(row,kgpui::div(uid()).flex_row().flex_wrap().items_center().gap(6).flex_shrink_0()) { a,acts =>
                     if app.companion_running {
                         let _=el_pill_btn(a,acts,tr(zh,"复制链接","Copy URL"),0,th,ACT_COPY_WEB_COMPANION_URL,false,false,26,"Copy mobile companion URL");
                         let _=el_pill_btn(a,acts,tr(zh,"轮换令牌","Rotate"),0,th,ACT_COMPANION_ROTATE,false,false,26,"Rotate pairing token");
@@ -211,10 +259,10 @@ fn settings_general(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
             };
             settings_divider(v,card,th);
             let attn_n = attention_inbox_count(app);
-            let _=v.container(card,setting_row(uid(),th)) { w,row =>
+            let _=v.container(card,setting_row(uid(),th,width<540)) { w,row =>
                 let attn_desc: u8[>..] = if attn_n > 0 { str(attn_n, tr(zh," 项待处理审批 / 报错 / 完成任务"," pending approval / error / completed items")) }
                     else { str(tr(zh,"当前没有需要立即处理的跨项目任务。","All clear across all projects and worktrees.")) };
-                setting_text(w,row,tr(zh,"全局注意力收件箱","Global Attention Inbox"),attn_desc,th);
+                setting_text(w,row,tr(zh,"全局注意力收件箱","Global Attention Inbox"),attn_desc,th,width<540);
                 if attn_n > 0 {
                     let _=el_pill_btn(w,row,tr(zh,"立即跳转","Jump to Next"),ICON_ARROW_RIGHT,th,ACT_INBOX_JUMP_TOP,true,false,26,"Jump to highest-priority attention item");
                 } else {
@@ -276,42 +324,45 @@ let SETTINGS_FRAME:i64=95000953;
 let SETTINGS_COLUMN:i64=95000954;
 
 fn settings_nav_row(ui:kgpui::Elements&,parent:i64,th:Theme,icon:i64,label:const u8[:],id:i64,selected:bool,ax:const u8[:]) {
-    let el=kgpui::div(id).flex_row().items_center().w_full().min_w(0).h(32).px(8).gap(8).rounded(8).flex_shrink_0()
-        .bg(if selected { th.bg_active } else { rgba(0,0,0,0) })
-        .hover(if selected { th.bg_active } else { th.bg_hover }).pressed(th.bg_active)
+    let selected_bg=if th.dark { c_rgb(0x232323) } else { th.bg_active };
+    let el=kgpui::div(id).flex_row().items_center().w_full().min_w(0).h(32).px(10).gap(10).rounded(8).flex_shrink_0()
+        .bg(if selected { selected_bg } else { rgba(0,0,0,0) })
+        .hover(if selected { selected_bg } else { th.bg_hover }).pressed(th.bg_active)
         .accessible(kgpui::Role.Tab).aria_selected(selected).on_click(id);
     let _=ui.container(parent,el,ax) { u,row =>
-        sidebar_icon(u,row,icon,if selected { th.ink_primary } else { th.ink_muted },15);
-        let _=el_label_grow(u,row,label,13,if selected { th.ink_primary } else { th.ink_secondary },if selected { 500 } else { 400 });
+        sidebar_icon(u,row,icon,if selected { th.ink_primary } else { th.ink_muted },16);
+        let _=el_label_grow(u,row,label,14,if selected { th.ink_primary } else { th.ink_secondary },if selected { 500 } else { 400 });
     };
 }
 
 fn settings_search(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32) {
     let open=app.palette_open && app.picker==Picker.Settings;
-    let button=kgpui::div(SETTINGS_SEARCH).flex_row().items_center().gap(6).w_full().min_w(0).h(32).pl(9).pr(6).rounded(8)
-        .bg(th.bg_search_pill).border_1().border_color(if open { th.focus_ring } else { th.border_subtle })
+    let button=kgpui::div(SETTINGS_SEARCH).flex_row().items_center().gap(8).w_full().min_w(0).h(32).pl(8).pr(6).rounded(8)
+        .bg(settings_surface(th)).border_1().border_color(if open { th.focus_ring } else { th.border })
         .hover(th.pill_hover).pressed(th.pill_pressed).accessible(kgpui::Role.Button).aria_expanded(open).on_click(ACT_OPEN_PALETTE);
     let _=ui.container(parent,button,"Search Settings") { u,row =>
         let _=u.aria_keyshortcuts(row,"Meta+K");
-        let _=el_icon(u,row,ICON_SEARCH,14,th.ink_muted);
-        let _=el_label_grow(u,row,tr(app.zh_locale,"搜索设置","Search Settings"),13,th.ink_muted);
-        if width>=178 || (app.zh_locale && width>=136) { let _=el_kbd(u,row,"⌘K",th); }
+        let _=el_icon(u,row,ICON_SEARCH,16,th.ink_muted);
+        let _=el_label_grow(u,row,tr(app.zh_locale,"搜索设置","Search Settings"),14,th.ink_faint);
     };
 }
 
 fn settings_nav(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,active:i64) {
     let _=ui.container(parent,kgpui::div(SETTINGS_SCROLL).track_scroll().flex_col().flex_1().min_h(0).w_full()
-        .px(10).pb(16).gap(14).overflow_hidden().accessible(kgpui::Role.TabList),"Settings") { u,sc =>
+        .px(8).pb(16).gap(12).overflow_hidden().accessible(kgpui::Role.TabList),"Settings") { u,sc =>
         for group in 0..4 {
             if group==3 && app.projects.len==0 { continue; }
             let label=settings_group(app.zh_locale,group);
-            let _=u.container(sc,kgpui::div(uid()).flex_col().w_full().gap(2).flex_shrink_0().accessible(kgpui::Role.Group),label) { v,list =>
-                let _=v.child(list,kgpui::div(uid()).w_full().pl(8).py(3).text_left().text_size(12).line_height(16)
-                    .text_color(th.ink_faint).font_weight(500),label);
+            let _=u.container(sc,kgpui::div(uid()).flex_col().w_full().gap(1).flex_shrink_0().accessible(kgpui::Role.Group),label) { v,list =>
+                if group==3 { let _=v.child(list,kgpui::div(uid()).w_full().pl(8).py(3).text_left().text_size(12).line_height(16)
+                    .text_color(th.ink_faint).font_weight(500),label); }
                 for page in settings_pages {
                     if page.group==group {
                         settings_nav_row(v,list,th,page.icon,tr(app.zh_locale,page.cn,page.en),page.id,active==page.id,page.ax);
                     }
+                }
+                if group==2 {
+                    settings_nav_row(v,list,th,ICON_BOOK,tr(app.zh_locale,"登录说明","Sign-in guide"),SET_GUIDE,false,"Settings: Sign-in guide");
                 }
                 if group==3 {
                     for proj in app.projects {
@@ -331,7 +382,7 @@ fn settings_compact_header(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme
     let left:f32=if app.native_titlebar_active { 76 } else { 12 };
     let _=ui.container(parent,kgpui::div(ID_TITLE_DRAG).flex_row().items_center().w_full().min_w(0)
         .pl(left).pr(12).h(HEADER_H).gap(6).flex_shrink_0().bg(th.bg_shell).border_b_1().border_color(th.border_subtle)) { u,bar =>
-        let _=el_icon_btn(u,bar,ICON_ARROW_LEFT,th,ACT_NAV_WORKSPACE,false,28,14,"Back to App",SETTINGS_BACK);
+        let _=el_icon_btn(u,bar,ICON_CLOSE,th,SET_CLOSE,false,28,14,"Back to App",SETTINGS_BACK);
         let _=u.container(bar,kgpui::div(SET_CATEGORIES).flex_row().items_center().gap(5).h(30).px(6).rounded(8)
             .hover(th.bg_hover).pressed(th.bg_active).aria_expanded(menu).on_click(SET_CATEGORIES),"Settings categories") { v,button =>
             let _=el_icon(v,button,if menu { ICON_ARROW_LEFT } else { ICON_SIDEBAR_LEFT },14,th.ink_secondary);
@@ -345,15 +396,9 @@ fn settings_compact_header(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme
 
 fn settings_sidebar(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32,traffic:bool,active:i64) {
     let _=ui.container(parent,kgpui::div(uid()).flex_col().w(width).h_full().min_h(0).flex_shrink_0()
-        .bg(th.bg_shell).border_r_1().border_color(th.border_subtle).accessible(kgpui::Role.Navigation),"Settings Navigation") { u,side =>
-        if traffic { let _=u.child(side,kgpui::div(ID_TITLE_DRAG).w_full().h(HEADER_H).flex_shrink_0()); }
-        let _=u.container(side,kgpui::div(uid()).flex_col().w_full().px(10).pt(if traffic { 4 } else { 12 }).pb(12).gap(8).flex_shrink_0()) { v,top =>
-            let _=v.container(top,kgpui::div(SETTINGS_BACK).flex_row().items_center().gap(8).w_full().h(32).px(8).rounded(8)
-                .hover(th.bg_hover).pressed(th.bg_active).on_click(ACT_NAV_WORKSPACE),"Back to App") { w,row =>
-                let _=el_icon(w,row,ICON_ARROW_LEFT,14,th.ink_muted);
-                let _=el_label_grow(w,row,tr(app.zh_locale,"返回应用","Back to app"),13,th.ink_secondary,500);
-            };
-            settings_search(v,top,app,th,width-20);
+        .bg(if th.dark { c_rgb(0x0f0f0f) } else { th.bg_shell }).accessible(kgpui::Role.Navigation),"Settings Navigation") { u,side =>
+        let _=u.container(side,kgpui::div(uid()).flex_col().w_full().px(12).pt(if traffic { 44 } else { 12 }).pb(18).flex_shrink_0()) { v,top =>
+            settings_search(v,top,app,th,width-24);
         };
         settings_nav(u,side,app,th,active);
     };
@@ -538,21 +583,31 @@ fn settings_project(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,proj:P
 }
 
 fn settings_content(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,page:SettingsPage,project:i64,width:f32,single:bool) {
-    let inset:f32=if single { 16 } else { 32 };
+    let inset:f32=if single || width<500 { 16 } else { 32 };
     let column=min(680.0,width-2*inset);
     let title=if project>=0 { app.txt(app.projects[project].name) } else { tr(app.zh_locale,page.cn,page.en) };
     let models=project<0 && page.id==SET_MODELS;
-    let _=ui.container(parent,kgpui::div(uid()).flex_col().flex_1().min_w(0).min_h(0).overflow_hidden().bg(th.bg_canvas)
+    let _=ui.container(parent,kgpui::div(uid()).flex_col().flex_1().min_w(0).min_h(0).overflow_hidden().bg(settings_canvas(th))
         .accessible(kgpui::Role.TabPanel),title) { u,panel =>
-        let _=u.container(panel,kgpui::div(9006).track_scroll(app.page_scroll).flex_col().items_center().flex_1()
+        let _=u.container(panel,kgpui::div(SETTINGS_BODY).track_scroll(app.settings_scroll).flex_col().items_center().flex_1()
             .min_w(0).min_h(0).px(inset).pt(if single { 20 } else { 48 }).pb(if models { 20 } else { 48 }).overflow_hidden()) { v,scroll =>
-            let _=v.container(scroll,kgpui::div(SETTINGS_COLUMN).flex_col().w_full().max_w(680).min_w(0).flex_shrink_0().gap(22)
+            let _=v.container(scroll,kgpui::div(SETTINGS_COLUMN).flex_col().w_full().max_w(680).min_w(0).flex_shrink_0().gap(20)
                 .opacity(0.86+app.motion.cur_view_fade*0.14)) { w,content =>
                 let _=w.child(content,kgpui::div(uid()).w_full().min_w(0).text_left().text_color(th.ink_primary)
-                    .text_size(22).line_height(26).font_weight(500).truncate().accessible(kgpui::Role.Heading).aria_level(1),title);
+                    .pl(8).text_size(17).line_height(24).font_weight(500).truncate().accessible(kgpui::Role.Heading).aria_level(1),title);
                 let _=w.container(content,kgpui::div(uid()).flex_col().w_full().min_w(0).flex_shrink_0().gap(28)) { x,groups =>
                     if project>=0 { settings_project(x,groups,app,th,app.projects[project]); }
-                    else if page.id==SET_GENERAL { settings_general(x,groups,app,th); }
+                    else if page.id==SET_GENERAL { settings_general(x,groups,app,th,column); }
+                    else if page.id==SET_REMOTE { settings_remote(x,groups,app,th,column); }
+                    else if page.id==SET_CONVERSATIONS {
+                        settings_switches(x,groups,app,th,SET_CHAT);
+                        let _=x.container(groups,settings_card(th)) { a,card =>
+                            let _=a.container(card,setting_row(uid(),th)) { b,row =>
+                                setting_text(b,row,tr(app.zh_locale,"语音聊天","Voice chat"),"",th);
+                                settings_link(b,row,th,tr(app.zh_locale,"语音设置","Voice settings"),SET_VOICE,"Chat voice settings");
+                            };
+                        };
+                    }
                     else if page.id==SET_MODELS { settings_models(x,groups,app,th,column); }
                     else if page.id==SET_VOICE { settings_voice(x,groups,app,th,column<=500); }
                     else if page.id==SET_EDITOR {
@@ -568,8 +623,9 @@ fn settings_content(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,page:S
     };
 }
 
-// Pure Grok Build Full-Page Settings Mode:
-// Full window edge-to-edge (`260px` Settings Sidebar | `1px` border | Scrollable `max-w: 680px` panel).
+let SETTINGS_BODY:i64=95000964;
+let SETTINGS_DIM:i64=95000965;
+
 fn build_settings_shell(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,eff:EffectiveLayout) {
     let page=settings_current_page(app);
     let project=if page.id==SET_GENERAL && settings_location.target>=SET_PROJECT {
@@ -577,16 +633,33 @@ fn build_settings_shell(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,ef
     } else { -1 };
     let active=if project>=0 { settings_location.target } else { page.id };
     let single=app.viewport_w<636;
-    let sidebar:f32=if single { 0.0 } else { SIDEBAR_DEFAULT_W };
-    let traffic=app.native_titlebar_active;
-    var frame=kgpui::div(SETTINGS_FRAME).size_full().min_h(0).min_w(0).overflow_hidden().bg(th.bg_shell)
-        .accessible(kgpui::Role.Region);
+    let sidebar:f32=if single { 0 } else { 240 };
+    let floating=app.viewport_w>=684;
+    let w=if floating { min(1200.0,app.viewport_w-48.0) } else { app.viewport_w };
+    let h=if floating { min(800.0,app.viewport_h-48.0) } else { app.viewport_h };
+    let x=(app.viewport_w-w)*0.5;
+    let y=(app.viewport_h-h)*0.5;
+    let traffic=app.native_titlebar_active && x<76 && y<38;
+    let _=ui.child(parent,kgpui::div(SETTINGS_DIM).absolute().left(0).top(0).size_full()
+        .bg(c_rgba(0x000000,0.42)).on_click(SET_CLOSE,false),"","Dismiss settings");
+    var frame=kgpui::div(SETTINGS_FRAME).absolute().top(y).left(x).w(w).h(h).min_h(0).min_w(0).overflow_hidden()
+        .bg(settings_canvas(th)).track_pointer().accessible(kgpui::Role.Dialog);
+    if floating { frame=frame.rounded(20).border_1().border_color(settings_stroke(th)); }
     frame=if single { frame.flex_col() } else { frame.flex_row() };
     let _=ui.container(parent,frame,tr(app.zh_locale,"设置","Settings")) { v,shell =>
         if single {
             settings_compact_header(v,shell,app,th);
             if settings_location.menu { settings_nav(v,shell,app,th,active); return; }
         } else { settings_sidebar(v,shell,app,th,sidebar,traffic,active); }
-        settings_content(v,shell,app,th,page,project,max(320.0,app.viewport_w-sidebar),single);
+        settings_content(v,shell,app,th,page,project,w-sidebar-(if floating { 2 } else { 0 }),single);
+        if !single {
+            let close=kgpui::div(SETTINGS_BACK).absolute().top(12).right(12).w(28).h(28).rounded_full().border_1()
+                .border_color(th.border).bg(settings_surface(th)).hover(th.bg_hover).pressed(th.bg_active)
+                .items_center().justify_center().on_click(SET_CLOSE);
+            let _=v.container(shell,close,"Back to App") { a,btn =>
+                let _=a.aria_keyshortcuts(btn,"Escape");
+                let _=el_icon(a,btn,ICON_CLOSE,14,th.ink_muted);
+            };
+        }
     };
 }

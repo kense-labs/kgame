@@ -252,13 +252,13 @@ fn main() {
     check(si >= 0 && !app.sessions[si].planning, "plan mode initially off");
     check(kwrok::slash_events(app, tree, enter_key, 820) && !kwrok::slash_menu.open && app.sessions[si].planning && kwrok::ed_composer.text.len == 0, "Enter on /plan toggles plan mode and clears slash token");
 
-    // 7. Full-Page Settings Mode + Masked `ED_API_KEY` exact `*` typesetting & cursor placement
-    check(kwrok::ui_action(app, kwrok::ACT_NAV_SETTINGS, 850) && app.top_view == kwrok::TopView.Settings, "navigate to Full-Page Settings");
+    // 7. Centered settings and masked API key cursor placement.
+    check(kwrok::ui_action(app, kwrok::ACT_NAV_SETTINGS, 850) && app.top_view == kwrok::TopView.Settings, "open settings");
     app.settings_section = kwrok::SettingsSection.Providers;
     kwrok::editor_set(kwrok::ED_API_KEY, "sk-grok-secret-key-12345");
     render_pass(host, tree, els, scene, images, book, app, 860);
     let sf_rect = kwrok::element_rect(tree, kwrok::SETTINGS_FRAME);
-    check(abs(sf_rect.w - 1440.0) < 1.0 && abs(sf_rect.h - 900.0) < 1.0, "Grok Build Settings is Full-Page (100% window)");
+    check(sf_rect.x==120 && sf_rect.y==50 && sf_rect.w==1200 && sf_rect.h==800, "centered settings bounds");
     let key_rect = kwrok::element_rect(tree, 9200 + kwrok::ED_API_KEY);
     check(key_rect.w > 80 && key_rect.h >= 24, "ED_API_KEY box rendered in Settings");
     check(kwrok::point_in_editor(app, tree, key_rect.x + 42.0, key_rect.y + key_rect.h * 0.5, 1, false), "click inside masked ED_API_KEY");
@@ -382,7 +382,7 @@ fn main() {
     check(kwrok::upload_icon_atlas(images2x), "@2x icon atlas upload");
     app.viewport_w = 1806.0;
     app.viewport_h = 1188.0;
-    check(kwrok::ui_action(app, kwrok::ACT_NAV_SETTINGS, 1320) && app.top_view == kwrok::TopView.Settings, "@2x open Full-Page Settings");
+    check(kwrok::ui_action(app, kwrok::ACT_NAV_SETTINGS, 1320) && app.top_view == kwrok::TopView.Settings, "@2x open centered settings");
     render_pass(host2x, tree, els, scene, images2x, book, app, 1480);
     check(kwrok::ui_action(app, kwrok::ACT_NAV_CUSTOMIZE, 1500) && app.top_view == kwrok::TopView.Customize, "@2x open 7-Tab Customize hub");
     render_pass(host2x, tree, els, scene, images2x, book, app, 1620);
@@ -396,5 +396,5 @@ fn main() {
     app.palette_open = false;
     app.floating_terminal_open = false;
 
-    kwrok::out_line("PASS grok_alignment_e2e_test: 89 native Grok icons, zero Orca chrome, 248pt sidebar, Right Apps Panel, 3-tab Palette, 7-tab Customize, Full-Page Settings, Fork chat, / slash skills, Always Run, @2x Retina modal elevation");
+    kwrok::out_line("PASS grok_alignment_e2e_test: 89 native Grok icons, zero Orca chrome, 248pt sidebar, Right Apps Panel, 3-tab Palette, 7-tab Customize, centered settings, Fork chat, / slash skills, Always Run, @2x Retina modal elevation");
 }

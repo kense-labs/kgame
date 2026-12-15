@@ -30,9 +30,7 @@ fn compute_effective_layout(app: AppState&) -> EffectiveLayout {
     let compact = vw < 980.0;
 
     var lw: f32 = 0.0;
-    if app.top_view == TopView.Settings {
-        lw = if vw >= 636.0 { SIDEBAR_DEFAULT_W } else { 0.0 };
-    } else if app.motion.cur_sidebar_w >= 4.0 && vw >= 680.0 {
+    if app.motion.cur_sidebar_w >= 4.0 && vw >= 680.0 {
         let max_l = clamp(vw * 0.26, SIDEBAR_MIN_W, SIDEBAR_MAX_W);
         lw = round(min(app.motion.cur_sidebar_w, max_l) * 2.0) / 2.0;
     }
@@ -146,17 +144,15 @@ fn build_root_ui(ui: kgpui::Elements&, app: AppState&) {
         .accessible(kgpui::Role.Group);
 
     let _ = ui.container(-1, root_el, "Kwork") { u, root =>
-        if app.top_view == TopView.Settings {
-            let _ = u.container(root, kgpui::div(uid())
-                .flex_row().flex_1().w_full().min_w(0).min_h(0).overflow_hidden()) { u2, body =>
-                build_settings_shell(u2, body, app, th, eff);
-            };
-        } else {
+        let settings=app.top_view==TopView.Settings;
+        if !settings || app.viewport_w>=684 {
             let left_open = eff.left_w >= 4.0;
             let right_open = eff.right_w >= 4.0;
 
-            let _ = u.container(root, kgpui::div(uid())
-                .relative().flex_row().flex_1().w_full().min_w(0).min_h(0).overflow_hidden()) { u2, body =>
+            var workspace=kgpui::div(uid()).relative().flex_row().flex_1().w_full().min_w(0).min_h(0).overflow_hidden();
+            // Keep the original page visible but remove its input targets and AX tree.
+            workspace.paint_only=settings;
+            let _=u.container(root,workspace) { u2,body =>
                 if left_open {
                     build_left_sidebar(u2, body, app, th, eff);
                     var ldiv = kgpui::div(ID_DIV_LEFT).w(1).h_full()
@@ -171,7 +167,9 @@ fn build_root_ui(ui: kgpui::Elements&, app: AppState&) {
                         .flex_col().flex_1().h_full().min_w(0).min_h(0).overflow_hidden()
                         .bg(th.bg_canvas);
                     let _ = u2.container(body, center_el) { u3, center =>
-                        build_center_workbench(u3, center, app, th, eff);
+                        if settings && app.settings_origin==TopView.Automations { build_automations_page(u3,center,app,th,eff); }
+                        else if settings && app.settings_origin==TopView.Customize { build_customize_page(u3,center,app,th,eff); }
+                        else { build_center_workbench(u3, center, app, th, eff); }
                     };
                 }
 
@@ -189,7 +187,8 @@ fn build_root_ui(ui: kgpui::Elements&, app: AppState&) {
         }
 
         // Absolute Floating Overlays (Zero Orca Status Bar!)
-        build_composer_hint(u, root, app, th);
+        if settings { build_settings_shell(u,root,app,th,eff); }
+        else { build_composer_hint(u,root,app,th); }
         build_popovers(u, root, app, th);
         build_grok_popovers(u, root, app, th);
         flow_menu(u, root, app, th);

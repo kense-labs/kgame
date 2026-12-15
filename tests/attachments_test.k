@@ -62,6 +62,34 @@ fn has_asset(images:desktop::Images&,token:i64,mode:i64,w:i64,h:i64) -> bool {
     guard t else { return false; }
     t.width==w && t.height==h && t.handle.id!=0
 }
+fn check_external_files(dir:const u8[:],images:desktop::Images&) {
+    var app=kwrok::AppState {..};
+    setup(app,dir);
+    defer kwrok::release_attachments(app);
+    let outside=kwrok::turn_private_dir();
+    check(outside.len>0 && outside!=dir,"separate attachment folder");
+    defer { let _=delete_dir(outside); }
+    let one=str(outside,"/说明 draft #1.txt");
+    let two=str(outside,"/notes 100%.md");
+    defer { let _=delete_file(one); let _=delete_file(two); }
+    check(write_file(one,"第一个文件") && write_file(two,"second file"),"external fixtures");
+    check(macos::load_appkit(),"AppKit");
+    let pool=macos::pool_push(macos::system.push);
+    defer macos::pool_pop(macos::system.pop,pool);
+    let urls=macos::get(macos::cls("NSMutableArray"),"array");
+    for path in [one[..],two[..]] {
+        let url=macos::call(macos::cls("NSURL"),"fileURLWithPath:",macos::string(path));
+        macos::set_value(urls,"addObject:",url);
+    }
+    kwrok::editor_set(kwrok::ED_COMPOSER,"保留草稿");
+    check(kwrok::file_selected(app,10,urls,25) && app.attachments.len==2 &&
+        app.file_job.worker<0 && !app.attachments[0].ready,"queue without decoding in picker");
+    settle(app,images);
+    check(app.attachments.len==2 && app.attachments[0].ready && app.attachments[1].ready &&
+        app.txt(app.attachments[0].label)=="说明 draft #1.txt" && app.attachments[0].data=="第一个文件" &&
+        app.txt(app.attachments[1].label)=="notes 100%.md" && app.attachments[1].data=="second file" &&
+        app.active_editor_id==kwrok::ED_COMPOSER && kwrok::ed_composer.text=="保留草稿","external file names and contents");
+}
 fn check_readers(dir:const u8[:],images:desktop::Images&) {
     var app=kwrok::AppState {..};
     setup(app,dir);
@@ -396,6 +424,7 @@ fn main() {
     kwrok::load_system_fonts(kwrok::live_book);
     kwrok::live_font_scale=2;
     check(kwrok::upload_icon_atlas(images),"icon textures");
+    check_external_files(dir,images);
     check_readers(dir,images);
     check_delayed(dir,images);
     check_send(dir,host,images);

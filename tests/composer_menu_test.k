@@ -32,6 +32,61 @@ fn layout(app:kwrok::AppState&,els:kgpui::Elements&,tree:kgpui::Tree&,state:kgpu
 fn route(app:kwrok::AppState&,tree:kgpui::Tree&,events:const gfx::Event[:],now:i64) {
     check(kwrok::composer_menu_events(app,tree,events,now),"route menu events");
 }
+fn check_mcp_page(app:kwrok::AppState&,els:kgpui::Elements&,tree:kgpui::Tree&,state:kgpui::State&) {
+    let mcp=kwrok::ACT_COMPOSER_ITEM+9;
+    let enter=shortcut("Return");
+    let before=app.customize_mcps;
+    open_menu(app,437);
+    check(kwrok::handle_action(app,mcp,438) && kwrok::composer_menu.mcp && kwrok::composer_menu.open &&
+        app.active_editor_id==kwrok::ED_SEARCH && app.top_view==kwrok::TopView.Workspace,"open nested MCP menu");
+    layout(app,els,tree,state);
+    check(kwrok::composer_menu.count==0 && kwrok::str_contains_ci(els.bytes,".kwrok/mcp.json") &&
+        els.element_action(tree,9756)==kwrok::ACT_COMPOSER_BACK &&
+        els.element_action(tree,9757)==kwrok::ACT_COMPOSER_MANAGE_MCP,"empty MCP menu controls and guidance");
+    route(app,tree,[shortcut("Escape")],438);
+    check(kwrok::composer_menu.open && !kwrok::composer_menu.mcp && kwrok::composer_menu.cursor==5 &&
+        !kwrok::handle_action(app,kwrok::ACT_COMPOSER_MANAGE_MCP,438),"Escape or stale Manage action");
+    for i in 0..4 {
+        app.mcp_servers.push(kwrok::McpServerCfg {name:app.put_txt(str("Local ",i)),enabled:i!=1,
+            connected:i==0,tool_count:if i==0 { 2 } else { 0 },last_error:if i==2 { app.put_txt("sensitive error") } else { kwrok::arena_empty() },..});
+    }
+    kwrok::editor_set(kwrok::ED_SEARCH,"MCP");
+    let _=kwrok::ed_search.select_range(1,2);
+    let selection=kwrok::ed_search.selection;
+    route(app,tree,[enter],438);
+    layout(app,els,tree,state);
+    let box=kwrok::element_rect(tree,kwrok::COMPOSER_MENU);
+    check(box.w==608 && box.h==186 && kwrok::ed_search.text.len==0 && kwrok::composer_menu.count==4 &&
+        !kwrok::str_contains_ci(els.bytes,"sensitive error") && kwrok::str_contains_ci(els.bytes,"Local 3"),
+        "MCP list geometry, names and redaction");
+    check(els.element_action(tree,kwrok::COMPOSER_SERVER)==0 &&
+        !kwrok::handle_action(app,kwrok::ACT_COMPOSER_ITEM+6,438),"no server action or stale attachment action");
+    kwrok::editor_set(kwrok::ED_SEARCH,"local 2");
+    route(app,tree,[enter],438);
+    check(kwrok::composer_menu.mcp && kwrok::composer_menu.count==1 && kwrok::composer_menu.rows[0]==2 &&
+        !app.mcp_servers[1].enabled && app.mcp_servers[0].tool_count==2 && app.customize_mcps==before,
+        "MCP search must not run, enable or refresh a server");
+    route(app,tree,[shortcut("Left")],438);
+    check(!kwrok::composer_menu.mcp && kwrok::ed_search.text=="MCP" && kwrok::ed_search.selection==selection &&
+        app.active_editor_id==kwrok::ED_SEARCH,"return to parent query and selection");
+    route(app,tree,[enter],438);
+    let anchor=kwrok::composer_menu.anchor;
+    kwrok::composer_menu.anchor=kgpui::Rect {8,164,260,44};
+    app.viewport_w=276;
+    app.viewport_h=360;
+    route(app,tree,[shortcut("Up")],438);
+    layout(app,els,tree,state);
+    let small=kwrok::element_rect(tree,kwrok::COMPOSER_MENU);
+    let manage=kwrok::element_rect(tree,9757);
+    check(small.x>=8 && small.x+small.w<=268 && manage.w>0 && manage.x+manage.w<=small.x+small.w &&
+        kwrok::element_rect(tree,kwrok::COMPOSER_SERVER+3).h==32,"reachable final server and Manage on narrow window");
+    app.viewport_w=1240;
+    app.viewport_h=820;
+    kwrok::composer_menu.anchor=anchor;
+    route(app,tree,[shortcut("Tab"),enter],438);
+    check(app.top_view==kwrok::TopView.Customize && app.customize_tab==1 && !kwrok::composer_menu.open &&
+        kwrok::ed_composer.text=="保留草稿","explicit keyboard Manage navigation");
+}
 fn main() {
     kwrok::init_editors();
     var app=kwrok::AppState {..};
@@ -59,7 +114,9 @@ fn main() {
     check(kwrok::composer_menu.motion.value==1 && !kwrok::composer_menu_tick(app,130),"settle after 100 ms");
     layout(app,els,tree,state);
     let box=kwrok::element_rect(tree,kwrok::COMPOSER_MENU);
-    check(box.x==302 && box.y==389 && box.w==608 && box.h<=320,"home menu bounds");
+    check(box.x==302 && box.y==389 && box.w==608 && box.h==263,"home menu bounds");
+    let bar=kwrok::element_rect(tree,9752);
+    check(bar.x==box.x+1 && bar.w==box.w-2 && bar.h==45,"edge-to-edge search separator");
     check(kwrok::element_rect(tree,9200+kwrok::ED_SEARCH).h>=30,"missing editor");
     let slots=[0,7,1,8,6,9];
     for i in slots.len {
@@ -67,6 +124,7 @@ fn main() {
         let id=kwrok::COMPOSER_ITEM+slots[i];
         let r=kwrok::element_rect(tree,id);
         check(r.w>=590 && r.h==32 && r.y>box.y && r.y+r.h<=box.y+box.h,"visible menu item");
+        check(r.x==box.x+7 && r.y==box.y+52+32*i+(if i>=4 { 13 } else { 0 }),"row or separator offset");
         check(els.element_action(tree,id)==kwrok::ACT_COMPOSER_ITEM+slots[i],"action binding");
     }
     let item=kwrok::element_rect(tree,kwrok::COMPOSER_ITEM+8);
@@ -119,11 +177,28 @@ fn main() {
         app.sessions[1].draft_mode==kwrok::DraftMode.Normal,"debug replaces ask without affecting other chats");
     check(kwrok::handle_action(app,kwrok::ACT_DEBUG_MODE,435) &&
         app.sessions[0].draft_mode==kwrok::DraftMode.Normal && kwrok::ed_composer.text=="保留草稿","exit debug");
-    open_menu(app,437);
-    check(kwrok::handle_action(app,kwrok::ACT_COMPOSER_ITEM+9,438) &&
-        app.top_view==kwrok::TopView.Customize && app.customize_tab==1 && !kwrok::composer_menu.open,"open MCPs");
+    check_mcp_page(app,els,tree,state);
     app.top_view=kwrok::TopView.Workspace;
     app.active_editor_id=kwrok::ED_COMPOSER;
+    // Resolve the real menu binding without showing a native dialog here.
+    open_menu(app,439);
+    check(!kwrok::handle_action(app,kwrok::ACT_COMPOSER_ITEM+10,440),"hidden project picker dispatched");
+    check(kwrok::composer_menu_dispatch(app,kwrok::ACT_COMPOSER_ITEM+6,441)==kwrok::ACT_FILE_LOCAL &&
+        !kwrok::composer_menu.open && !app.palette_open && app.active_editor_id==kwrok::ED_COMPOSER &&
+        kwrok::ed_composer.text=="保留草稿","Attach must open the Mac picker directly");
+    for i in 0..2 {
+        let query=if i==0 { "project file" } else { "项目文件" };
+        open_menu(app,443);
+        kwrok::editor_set(kwrok::ED_SEARCH,query);
+        let _=kwrok::composer_menu_tick(app,444);
+        check(kwrok::composer_menu.count==1 && kwrok::composer_menu.rows[0]==10 &&
+            kwrok::composer_menu_dispatch(app,kwrok::ACT_COMPOSER_ITEM+6,445)<0,"stale native action after filtering");
+        route(app,tree,[enter],446);
+        check(app.palette_open && app.picker==kwrok::Picker.Mention && app.file_picker &&
+            app.file_pick_owner==7 && app.pick_editor==kwrok::ED_COMPOSER,"project attachment search");
+        kwrok::picker_close(app);
+        check(app.active_editor_id==kwrok::ED_COMPOSER && kwrok::ed_composer.text=="保留草稿","cancel project search");
+    }
     open_menu(app,450);
     kwrok::editor_set(kwrok::ED_SEARCH,"none-matches");
     route(app,tree,[down,up,enter],460);

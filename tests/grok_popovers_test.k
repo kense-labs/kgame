@@ -49,6 +49,7 @@ fn mount(app: kwrok::AppState&, tree: kgpui::Tree&, els: kgpui::Elements&, state
         let _ = u.measure_fonts(book.ui_faces,14,2);
     }, "render_elements failed");
     let _ = kwrok::sync_grok_pop_anchor(app, tree);
+    kwrok::workspace_reveal(tree);
     // Re-render with synced anchor and paint custom GPU nodes (including 3x3 DotGridLoader!)
     kwrok::paint_clear();
     kwrok::reset_frame_uids();
@@ -80,6 +81,107 @@ fn check_rows(tree:kgpui::Tree&,els:kgpui::Elements&) {
             r.y+r.h<=panel.y+panel.h,str("clipped or missing popover row ",act," y ",r.y," h ",r.h," end ",panel.y+panel.h));
         check(els.element_action(tree,tree.hit_target(kgpui::Point {r.x+r.w/2,r.y+r.h/2}))==act,str("wrong handler ",act));
     }
+}
+
+fn fixture_git(repo:const u8[:],argv:const u8[:][:]) {
+    var out:u8[>..]=[];
+    var err:u8[>..]=[];
+    check(kwrok::run_cmd_sync(argv,repo,out,err)==0,str("branch fixture: ",err));
+}
+
+fn check_branch_picker(book:kwrok::FontBook&) {
+    var home:u8[>..]=[];
+    check(env("HOME",home) && home.len>0,"missing test HOME");
+    let root=str(home,"/branch-picker-",time_ns());
+    let repo=str(root,"/Demo");
+    let store=str(root,"/kar");
+    check(make_dir(root) && make_dir(repo) && make_dir(store),"branch fixture directories");
+    fixture_git(repo,["/usr/bin/git","init","-q","-b","main"]);
+    fixture_git(repo,["/usr/bin/git","config","core.hooksPath","/dev/null"]);
+    check(write_file(str(repo,"/notes.txt"),"committed"),"branch fixture seed");
+    fixture_git(repo,["/usr/bin/git","add","notes.txt"]);
+    fixture_git(repo,["/usr/bin/git","-c","user.name=Fixture","-c","user.email=fixture@example.invalid",
+        "-c","commit.gpgSign=false","commit","-qm","base"]);
+    check(write_file(str(repo,"/notes.txt"),"pending edit"),"branch fixture dirty source");
+    for i in 0..11 { fixture_git(repo,["/usr/bin/git","branch",str("feature/",i)]); }
+    fixture_git(repo,["/usr/bin/git","branch","review/source"]);
+
+    var app=kwrok::AppState {..};
+    var tree=kgpui::Tree {..};
+    var els=kgpui::Elements {..};
+    var state=kgpui::State {..};
+    var scene=kgpui::Scene {..};
+    app.viewport_w=600;
+    app.viewport_h=900;
+    app.apps_panel_open=false;
+    app.sidebar_open=false;
+    app.reduced_motion=true;
+    kwrok::init_motion(app.motion,false,233.0,false,296.0);
+    app.kar_store_dir=app.put_txt(store);
+    app.active_project_id=1;
+    app.active_worktree_id=2;
+    let name=app.put_txt("A very long project name that must never hide the branch and environment controls");
+    app.projects.push(kwrok::ProjectInfo {id:1,name:name,path:app.put_txt(repo),is_git:true,..});
+    app.worktrees.push(kwrok::WorktreeInfo {id:2,project_id:1,name:name,branch:app.put_txt("main"),path:app.put_txt(repo),is_primary:true,..});
+    app.sessions.push(kwrok::SessionInfo {id:3,worktree_id:2,provider:kwrok::ProviderKind.CodexCli,
+        model:app.put_txt("offline-test"),permission:kwrok::PermissionMode.AskBeforeEdits,..});
+    let _=kwrok::ensure_pane_tab(app,0,kwrok::PaneKind.Chat,"Parent",kwrok::ProviderKind.CodexCli,3,-1);
+    app.active_editor_id=kwrok::ED_COMPOSER;
+    kwrok::editor_set(kwrok::ED_COMPOSER,"keep this draft");
+    mount(app,tree,els,state,scene,book);
+    let project=kwrok::element_rect(tree,kwrok::COMPOSER_PROJECT_BTN);
+    let branch=kwrok::element_rect(tree,kwrok::COMPOSER_BRANCH_BTN);
+    let device=kwrok::element_rect(tree,kwrok::COMPOSER_ENV_BTN);
+    check(project.w>0 && branch.w>0 && device.w>0 && branch.x>=project.x+project.w &&
+        device.x>=branch.x+branch.w && device.x+device.w<=app.viewport_w,"long project hid branch or Mac");
+    click(app,tree,els,state,kwrok::COMPOSER_BRANCH_BTN,3000);
+    let _=kwrok::grok_pop_tick(app,3130);
+    mount(app,tree,els,state,scene,book);
+    let popup=kwrok::element_rect(tree,kwrok::GROK_POP_NODE);
+    check(popup.w==260 && popup.h<=400 && kwrok::branch_picker.more && kwrok::workspace_rows.len==11 &&
+        kwrok::picker_branch_name(kwrok::workspace_rows[0]-kwrok::branch_picker.base)=="main","branch menu dimensions/order");
+    let current=kwrok::workspace_rows[0];
+    click(app,tree,els,state,kwrok::WORKSPACE_ROW+kwrok::ACT_GROK_MORE_BRANCHES,3140);
+    check(!kwrok::branch_picker.more && kwrok::workspace_rows.len==13 && kwrok::grok_pop.cursor==10,"branch pagination");
+    kwrok::editor_set(kwrok::ED_SEARCH,"review/source");
+    check(!kwrok::ui_action(app,current,3150),"accepted stale branch selection");
+    let _=kwrok::grok_pop_tick(app,3160);
+    mount(app,tree,els,state,scene,book);
+    check(kwrok::workspace_rows.len==1 && !kwrok::ui_action(app,current,3170),"branch filter allowed hidden selection");
+    let review=kwrok::workspace_rows[0];
+    click(app,tree,els,state,kwrok::WORKSPACE_ROW+review,3180);
+    check(app.worktrees.len==2 && app.active_worktree_id==app.worktrees[1].id && app.txt(app.worktrees[1].branch)=="review/source" &&
+        app.sessions[1].permission==kwrok::PermissionMode.AskBeforeEdits && kwrok::ed_composer.text.len==0,"isolated branch session");
+    var data:u8[>..]=[];
+    check(read_file(str(kwrok::active_worktree_dir(app),"/notes.txt"),data) && data=="committed","dirty content reached branch");
+    data.clear();
+    check(read_file(str(repo,"/notes.txt"),data) && data=="pending edit","source edit lost");
+    data.clear();
+    check(kwrok::git_branch_for_dir(repo,data) && data=="main","changed source checkout");
+    check(kwrok::handle_action(app,kwrok::ACT_GROK_BRANCH,3190) && !kwrok::ui_action(app,review,3191),"reused stale branch action");
+    kwrok::editor_set(kwrok::ED_SEARCH,"main");
+    let _=kwrok::grok_pop_tick(app,3200);
+    let enter=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Return") as i32,down:true,..};
+    check(kwrok::workspace_menu_events(app,tree,[enter],3210) && app.active_worktree_id==2 &&
+        app.worktrees.len==2 && kwrok::ed_composer.text=="keep this draft","switch back lost the draft or duplicated a checkout");
+    check(kwrok::handle_action(app,kwrok::ACT_GROK_BRANCH,3220),"reopen current branch");
+    check(kwrok::ui_action(app,kwrok::workspace_rows[0],3230) && !kwrok::grok_pop_open() &&
+        app.active_worktree_id==2 && kwrok::ed_composer.text=="keep this draft","reselecting current branch reset draft");
+    check(kwrok::handle_action(app,kwrok::ACT_GROK_BRANCH,3240),"open branch before deletion");
+    kwrok::editor_set(kwrok::ED_SEARCH,"feature/9");
+    let _=kwrok::grok_pop_tick(app,3250);
+    fixture_git(repo,["/usr/bin/git","branch","-d","feature/9"]);
+    check(kwrok::workspace_rows.len==1 && kwrok::ui_action(app,kwrok::workspace_rows[0],3260) &&
+        app.active_worktree_id==2 && app.worktrees.len==2 && kwrok::ed_composer.text=="keep this draft",
+        "deleted branch was recreated or lost draft");
+    check(make_dir(str(repo,"/.kwrok")) && write_file(str(repo,"/.kwrok/worktree.json"),"{}"),"setup configuration");
+    check(kwrok::handle_action(app,kwrok::ACT_GROK_BRANCH,3270),"open configured branch menu");
+    kwrok::editor_set(kwrok::ED_SEARCH,"feature/8");
+    let _=kwrok::grok_pop_tick(app,3280);
+    check(kwrok::workspace_rows.len==1 && kwrok::ui_action(app,kwrok::workspace_rows[0],3290) &&
+        app.create_modal_open && app.create_from_tab==kwrok::CreateFromTab.Branch && kwrok::ed_create_name.text=="feature/8" &&
+        app.active_worktree_id==2 && app.worktrees.len==2 && kwrok::ed_composer.text=="keep this draft",
+        "configured setup skipped confirmation or lost draft");
 }
 
 fn main() {
@@ -122,9 +224,21 @@ fn main() {
     check(kwrok::grok_pop.motion.value == 1.0, "account menu settled");
     mount(app, tree, els, state, scene, book);
     let acc_r = kwrok::element_rect(tree, kwrok::GROK_POP_NODE);
-    check(acc_r.w == 234.0 && acc_r.x >= 8.0 && acc_r.y >= 8.0 && acc_r.y + acc_r.h <= app.viewport_h, "account menu bounds");
+    check(acc_r.w==319 && acc_r.h==166 && acc_r.x==12 && acc_r.y>=8 && acc_r.y+acc_r.h==app.viewport_h-56,
+        "account menu bounds");
     check_rows(tree,els);
-    check(acc_r.y+acc_r.h+6==kwrok::grok_pop.anchor.y,"account menu detached");
+    check(acc_r.y+acc_r.h+14==kwrok::grok_pop.anchor.y,"account menu detached");
+    let root_actions=[kwrok::ACT_GROK_OPEN_SETTINGS,kwrok::ACT_GROK_PROVIDERS,kwrok::ACT_GROK_HELP,kwrok::ACT_GH_OPEN_LOGIN];
+    let row_top=[6,51,83,128];
+    check(kwrok::workspace_rows.len==root_actions.len,"unexpected main account entries");
+    for i in root_actions.len {
+        let row=kwrok::element_rect(tree,kwrok::WORKSPACE_ROW+root_actions[i]);
+        check(kwrok::workspace_rows[i]==root_actions[i] && row.h==32 && row.y==acc_r.y+row_top[i],"account row position or key order");
+    }
+    check(kwrok::account_guide_path("/Applications/Kwork.app/Contents/MacOS/Kwrok",true)==
+          "/Applications/Kwork.app/Contents/Resources/GITHUB_LOGIN.zh.md" &&
+          kwrok::account_guide_path("/dev/Kwork/target/kwrok",false)=="/dev/Kwork/KWORK_DATA.md" &&
+          kwrok::account_guide_path("/tmp/unrelated/kwrok",true).len==0,"account guide resolved outside Kwork");
     var host=desktop::Host {..};
     let enter=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Return") as i32,down:true,..};
     let letter=gfx::Event {kind:gfx::EVENT_TEXT,codepoint:65,..};
@@ -132,10 +246,33 @@ fn main() {
     check(kwrok::ed_composer.text=="untouched" && app.messages.len==0 && kwrok::grok_pop_open(),
         "menu keys passed through to the draft");
 
+    // The flyout owns keyboard selection without changing the draft or
+    // detaching the account controls it is anchored to.
+    let next_row=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Down") as i32,down:true,..};
+    let open_help=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Right") as i32,down:true,..};
+    let close_help=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Left") as i32,down:true,..};
+    check(kwrok::workspace_menu_events(app,tree,[next_row,next_row,next_row,open_help],326) &&
+        kwrok::grok_pop.account_help && kwrok::workspace_row_selected(kwrok::ACT_GROK_JUMP),"help keyboard navigation");
+    mount(app,tree,els,state,scene,book);
+    check_rows(tree,els);
+    let help_r=kwrok::element_rect(tree,kwrok::ACCOUNT_HELP_NODE);
+    check(kwrok::element_rect(tree,kwrok::ACCOUNT_MENU_NODE)==acc_r && help_r.x==acc_r.x+acc_r.w+6 &&
+        help_r.y+help_r.h==acc_r.y+acc_r.h,"help flyout misplaced");
+    check(kwrok::workspace_menu_events(app,tree,[close_help],327) && !kwrok::grok_pop.account_help &&
+        kwrok::workspace_row_selected(kwrok::ACT_GROK_HELP),"left arrow did not return to Help");
+    mount(app,tree,els,state,scene,book);
+    check(!kwrok::ui_action(app,kwrok::ACT_GROK_LOGIN_GUIDE,328),"closed help action remained active");
+    click(app,tree,els,state,kwrok::WORKSPACE_ROW+kwrok::ACT_GROK_HELP,329);
+    mount(app,tree,els,state,scene,book);
     // Quick theme toggle works live without crashing or losing popover
     click(app,tree,els,state,kwrok::WORKSPACE_ROW+kwrok::ACT_GROK_TOGGLE_THEME,330);
     check(!app.dark_mode, "switched to light mode");
     check(kwrok::handle_action(app, kwrok::ACT_GROK_TOGGLE_THEME, 340) && app.dark_mode, "switched back to dark");
+    let settings_key=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Comma") as i32,mods:gfx::MOD_GUI,down:true,..};
+    app.settings_section=kwrok::SettingsSection.Shortcuts;
+    check(kwrok::workspace_menu_events(app,tree,[settings_key],350) && !kwrok::grok_pop_open() &&
+        app.top_view==kwrok::TopView.Settings && app.settings_section==kwrok::SettingsSection.General,"account settings shortcut");
+    check(kwrok::handle_action(app,kwrok::ACT_NAV_WORKSPACE,360) && kwrok::ed_composer.text=="untouched","settings lost the draft");
 
     // 2. Customize Sidebar menu: filters + show projects + mark all read
     check(kwrok::handle_action(app, kwrok::ACT_GROK_SIDEBAR, 400), "open customize sidebar");
@@ -180,8 +317,17 @@ fn main() {
     let _ = kwrok::grok_pop_tick(app, 920);
     mount(app, tree, els, state, scene, book);
     let pr_r = kwrok::element_rect(tree, kwrok::GROK_POP_NODE);
-    check(pr_r.w == 286.0 && pr_r.x >= 8.0 && pr_r.y >= 8.0, "project picker bounds");
+    check(pr_r.w == 300 && pr_r.h==332 && pr_r.x >= 8 && pr_r.y >= 8, "project picker bounds");
     check_rows(tree,els);
+    for page in [kwrok::ACT_PICK_LOCAL,kwrok::ACT_PICK_REMOTE,kwrok::ACT_PICK_EXISTING] {
+        click(app,tree,els,state,kwrok::WORKSPACE_ROW+page,923);
+        mount(app,tree,els,state,scene,book);
+        check(kwrok::grok_pop.project_page==page && app.active_editor_id==kwrok::ED_NONE,"missing project submenu");
+        check_rows(tree,els);
+        click(app,tree,els,state,kwrok::WORKSPACE_ROW+kwrok::ACT_PICK_BACK,924);
+        mount(app,tree,els,state,scene,book);
+        check(app.active_editor_id==kwrok::ED_SEARCH && kwrok::workspace_row_selected(page),"return to project search");
+    }
     kwrok::editor_set(kwrok::ED_SEARCH,"feat-grok");
     check(!kwrok::ui_action(app,kwrok::ACT_GROK_WT_SELECT_BASE+10,932),"accepted stale search action");
     let _=kwrok::grok_pop_tick(app,949);
@@ -207,7 +353,11 @@ fn main() {
     let _ = kwrok::grok_pop_tick(app, 1220);
     mount(app, tree, els, state, scene, book);
     let env_r = kwrok::element_rect(tree, kwrok::GROK_POP_NODE);
-    check(env_r.w == 276.0 && env_r.x >= 8.0 && env_r.y >= 8.0, "env picker bounds");
+    check(env_r.w==220 && env_r.h==181 && env_r.x >= 8.0 && env_r.y >= 8.0, "env picker bounds");
+    check_rows(tree,els);
+    check(!kwrok::ui_action(app,kwrok::ACT_GROK_ENV_PERM_BASE,1221),"permissions active on run location page");
+    click(app,tree,els,state,kwrok::WORKSPACE_ROW+kwrok::ACT_ENV_LOCAL,1222);
+    mount(app,tree,els,state,scene,book);
     check_rows(tree,els);
     click(app,tree,els,state,kwrok::WORKSPACE_ROW+kwrok::ACT_GROK_ENV_PERM_BASE+2,1230);
     check(app.sessions[0].permission == kwrok::PermissionMode.PlanOnly && !app.sessions[0].planning && !kwrok::grok_pop_open(), "env menu changed the draft mode");
@@ -280,6 +430,8 @@ fn main() {
     let _=kwrok::grok_pop_tick(app,1860);
     mount(app,tree,els,state,scene,book);
     check(kwrok::grok_pop.anchor==kwrok::element_rect(tree,kwrok::COMPOSER_ENV_BTN),"wrong split anchor");
+    click(app,tree,els,state,kwrok::WORKSPACE_ROW+kwrok::ACT_ENV_LOCAL,1862);
+    mount(app,tree,els,state,scene,book);
     click(app,tree,els,state,kwrok::WORKSPACE_ROW+kwrok::ACT_GROK_ENV_PERM_BASE+1,1870);
     check(app.sessions[0].permission==kwrok::PermissionMode.AskBeforeEdits &&
         app.sessions[2].permission==kwrok::PermissionMode.FullAccess,"policy leaked to sibling pane");
@@ -293,14 +445,18 @@ fn main() {
     mount(app,tree,els,state,scene,book);
     check(app.focused_group==1 && kwrok::grok_pop.owner==22 && kwrok::ed_composer.text=="right","project picker used sibling chat");
     let down=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Down") as i32,down:true,..};
-    for i in 0..19 { let _=kwrok::dispatch_input(app,host,tree,[down],[],"",false,2360+i); }
+    for i in 0..21 { let _=kwrok::dispatch_input(app,host,tree,[down],[],"",false,2360+i); }
     mount(app,tree,els,state,scene,book);
     let id=kwrok::WORKSPACE_ROW+kwrok::ACT_GROK_WT_SELECT_BASE+317;
-    check(kwrok::element_rect(tree,id).h==52 && kwrok::grok_pop.first>0,"last worktree inaccessible");
+    let last_row=kwrok::element_rect(tree,id);
+    let list=kwrok::element_rect(tree,kwrok::PICKER_LIST_NODE);
+    check(last_row.h==32 && last_row.y>=list.y && last_row.y+last_row.h<=list.y+list.h &&
+        kwrok::workspace_row_selected(kwrok::ACT_GROK_WT_SELECT_BASE+317),"last worktree inaccessible");
     let _=kwrok::dispatch_input(app,host,tree,[esc],[],"",false,2400);
     let _=kwrok::grok_pop_tick(app,2430);
     mount(app,tree,els,state,scene,book);
     check(els.element_action(tree,id)==0 && kwrok::ed_composer.text=="right","fading workspace row remained interactive");
 
-    write_stdout("PASS workspace popup geometry, 100ms motion, unread/archived filters, pin/archive/rename, plan chip permissions, 20 worktrees and split ownership\n");
+    check_branch_picker(book);
+    write_stdout("PASS workspace popup geometry, 100ms motion, chat controls, permissions, split ownership, branch isolation and draft restoration\n");
 }

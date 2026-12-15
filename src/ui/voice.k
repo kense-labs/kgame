@@ -37,22 +37,26 @@ fn voice_preview(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,si:i64,h:
 fn voice_meter(ui:kgpui::Elements&,parent:i64) {
     let _=ui.child(parent,kgpui::div(VOICE_WAVEFORM).flex_1().min_w(0).h(20),"","Microphone level");
 }
+fn voice_wave_ink(th:Theme,call:bool) -> kgpui::Rgba {
+    lerp_rgba(th.bg_composer,th.ink_primary,if call { 0.444 } else { 0.8 })
+}
 fn paint_voice_meter(scene:kgpui::Scene&,node:kgpui::Node,th:Theme,now:i64,reduced:bool) {
     let box=node.bounds;
     let mask=kgpui::intersection(node.mask,box);
     if mask.w<=0 || mask.h<=0 { return; }
     let drift:f32=if reduced || !talk_listening() { 0 } else { clamp((now-talk.wave_at) as f32/42.0,0.0,1.0)*5.0 };
     let n=min(160,(box.w/5) as! i64+1);
+    // Preblend the meter against its own surface so a stationary bar
+    // does not brighten at the joins between antialiased edges.
+    let ink=voice_wave_ink(th,talk.call);
     for i in 0..n {
         let x=box.w-i*5-drift;
         let level=if talk_listening() { talk.wave[(talk.head+159-i)%160] } else { 0 };
         let h=2.0+14.0*sqrt(level);
         let edge=clamp(min(x,box.w-x)/min(32.0,max(1.0,box.w/3)),0.0,1.0);
         if edge<=0 || x<mask.x-box.x-1 || x>mask.x+mask.w-box.x+1 { continue; }
-        let before=scene.commands.len;
-        scene.draw(mask,kgpui::Rect {box.x+x-1,box.y+(20-h)/2,2,h},th.ink_primary.ink,kgpui::Paint.Fill {1});
-        if scene.commands.len<=before { continue; }
-        scene.commands[scene.commands.len-1].opacity=edge*(if talk.call { 0.47 } else { 0.78 });
+        let color=lerp_rgba(th.bg_composer,ink,edge);
+        scene.draw(mask,kgpui::Rect {box.x+x-1,box.y+(20-h)/2,2,h},color.ink,kgpui::Paint.Fill {1});
     }
 }
 fn voice_round(ui:kgpui::Elements&,parent:i64,th:Theme,id:i64,action:i64,icon:i64,label:const u8[:],
@@ -87,7 +91,10 @@ fn voice_recording(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
             if talk.phase==SPEECH_LISTENING { composer_plus(v,left,app,th,app.focused_group,DICTATE_MORE); }
             if !talk.call { voice_meter(v,left); }
         };
-        if !talk.call { let _=el_nowrap(u,row,talk_clock(now,talk.recording),13,th.ink_secondary,418); }
+        if !talk.call {
+            let _=u.child(row,kgpui::div(uid()).flex_shrink_0().mr(-3).text_size(13).font_weight(418)
+                .text_color(if th.dark { c_rgb(0xbdbdbd) } else { th.ink_secondary }).text_left().whitespace_nowrap(),talk_clock(now,talk.recording));
+        }
         let _=el_icon_btn(u,row,ICON_CLOSE,th,DICTATE_DISCARD,false,28,19,"Cancel dictation",9830);
         if talk.phase==SPEECH_FINISHING {
             let _=u.container(row,kgpui::div(uid()).items_center().justify_center().w(28).h(28),"Transcribing") { v,b =>
@@ -97,7 +104,7 @@ fn voice_recording(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
             let _=u.container(row,kgpui::div(9831).items_center().justify_center().w(28).h(28).rounded(7).flex_shrink_0()
                 .hover(th.bg_hover).pressed(th.bg_active).focus_visible(th.focus_ring)
                 .on_click(DICTATE_KEEP),"Keep dictation") { v,button =>
-                let _=v.child(button,kgpui::div(VOICE_STOP_GLYPH).w(11.5).h(11.5).rounded(2).bg(th.ink_muted));
+                let _=v.child(button,kgpui::div(VOICE_STOP_GLYPH).w(11.5).h(11.5).rounded(2).bg(if th.dark { c_rgb(0xadadad) } else { th.ink_muted }));
             };
             let _=u.container(row,kgpui::div(9832).flex_row().items_center().justify_center()
                 .w(28).h(28).rounded_full().flex_shrink_0().bg(th.ink_primary)
@@ -182,7 +189,7 @@ fn talk_panel_body(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
         .bg(th.bg_composer),"Voice Chat Panel") { u,card =>
         let _=u.container(card,kgpui::div(uid()).flex_row().items_center().w_full().min_w(0).pl(2).gap(8).h(20)) { v,title =>
             let name=tr(zh,"语音聊天","Voice chat");
-            var label=kgpui::div(uid()).text_size(14).line_height(20).font_weight(500).text_color(th.ink_secondary)
+            var label=kgpui::div(uid()).text_size(14).line_height(20).font_weight(500).text_color(if th.dark { c_rgb(0xbdbdbd) } else { th.ink_secondary })
                 .whitespace_nowrap().flex_shrink_0();
             if zh { label=label.w(56); }
             let _=v.child(title,label,name);
@@ -269,7 +276,7 @@ fn voice_options_menu(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
                     let _=el_nowrap(v,row,name,14,th.ink_primary,500);
                     let _=v.child(row,kgpui::div(uid()).flex_1().min_w(0).text_right().truncate()
                         .text_size(14).font_weight(418).line_height(20).text_color(th.ink_muted),values[i]);
-                    let _=el_icon(v,row,ICON_CHEVRON_RIGHT,14,th.ink_muted);
+                    let _=el_icon(v,row,ICON_CHEVRON_RIGHT,16,if th.dark { c_rgb(0x8e8e8e) } else { th.ink_muted });
                 } else {
                     let _=el_label_grow(v,row,name,14,th.ink_primary);
                     if selected { let _=el_icon(v,row,ICON_CHECK,14,th.ink_primary); }

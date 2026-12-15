@@ -35,6 +35,48 @@ fn context_color(i:i64) -> kgpui::Rgba {
     let colors=[c_rgb(0xa4a4a4),c_rgb(0xae90ff),c_rgb(0x42cb7e),c_rgb(0xf69f16),c_rgb(0xff6cac),c_rgb(0x71afff),c_rgb(0xff7c55)];
     colors[i]
 }
+
+struct ContextTrack {
+    widths:f32[7]=[0;7], gap:f32=0, remaining:f32=0,
+}
+
+// Give every nonempty category a visible mark. At capacity, fit only the
+// excess above those minima into the space left after separators.
+fn context_track(usage:ContextUsage,width:f32) -> ContextTrack {
+    var track=ContextTrack {remaining:max(0.0,width),..};
+    var count:i64=0;
+    for part in usage.parts { if part>0 { count++; } }
+    if width<=0 || count==0 { return track; }
+    let denom=max(1,max(usage.total,usage.limit)) as f32;
+    track.gap=min(1.0,width/(5.0*count-1.0));
+    let minimum=4.0*track.gap;
+    // Only the space between separators is available for the data. A
+    // nonempty unused segment needs one more separator after the last bin.
+    let available=width-(count-1)*track.gap;
+    let pixels=max(0.0,available-(if usage.total<usage.limit { track.gap } else { 0.0 }));
+    let room=max(0.0,available-count*minimum);
+    var excess:f32=0;
+    for i in usage.parts.len {
+        if usage.parts[i]<=0 { continue; }
+        let natural=round(pixels*usage.parts[i]*2.0/denom)*0.5;
+        track.widths[i]=max(0.0,natural-minimum);
+        excess+=track.widths[i];
+    }
+    let full=usage.total>=usage.limit || excess+track.gap>=room;
+    let scale=if !full { 1.0 } else if excess>0 { room/excess } else { 0.0 };
+    var left=count;
+    for i in usage.parts.len {
+        if usage.parts[i]<=0 { continue; }
+        if left<count { track.remaining=max(0.0,track.remaining-track.gap); }
+        let w=if full && left==1 { track.remaining } else { minimum+track.widths[i]*scale };
+        track.widths[i]=min(track.remaining,w);
+        track.remaining-=track.widths[i];
+        left--;
+    }
+    track.remaining=max(0.0,track.remaining-track.gap);
+    track
+}
+
 fn context_short(n:i64,zh:bool) -> u8[>..] {
     let scale=if zh { 10000 } else { 1000 };
     if n<scale { return str(n); }
@@ -207,19 +249,13 @@ fn context_preview(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,pane_w:
                     else { str("~",context_short(usage.total,zh)," token") };
                 let _=el_nowrap(a,row,value,13,th.ink_secondary,418);
             };
-            let _=v.container(box,kgpui::div(uid()).w_full().h(21).pt(4).px(11).flex_row().flex_shrink_0()) { a,track =>
-                let denom=max(1,max(usage.limit,usage.total)) as f32;
-                let available=max(1.0,width-24.0);
-                var used:f32=0;
+            let bar=context_track(usage,width-24.0);
+            let _=v.container(box,kgpui::div(uid()).w_full().h(21).pt(4).px(11).gap(bar.gap).flex_row().flex_shrink_0()) { a,track =>
                 for i in 0..7 {
-                    let part=usage.parts[i];
-                    if part<=0 { continue; }
-                    let w=available*part/denom;
-                    let gap=min(1.0,w*0.16);
-                    let _=a.child(track,kgpui::div(uid()).w(w-gap).mr(gap).h(5).rounded_full().bg(context_color(i)));
-                    used+=w;
+                    if bar.widths[i]<=0 { continue; }
+                    let _=a.child(track,kgpui::div(uid()).w(bar.widths[i]).h(5).rounded_full().bg(context_color(i)));
                 }
-                if available>used { let _=a.child(track,kgpui::div(uid()).w(available-used).h(5).rounded_full().bg(th.bg_active)); }
+                if bar.remaining>0 { let _=a.child(track,kgpui::div(uid()).w(bar.remaining).h(5).rounded_full().bg(th.bg_active)); }
             };
             let _=v.container(box,kgpui::div(CONTEXT_SCROLL).w_full().min_h(0).flex_1().flex_col().px(5).gap(1).pb(6)
                 .track_scroll(kgpui::scroll_handle(CONTEXT_SCROLL)).overflow_hidden()) { a,list =>

@@ -363,6 +363,9 @@ fn voice_followup(app:kwrok::AppState&,call:bool,width:f32) {
 }
 
 fn voice_ui_tests(app:kwrok::AppState&) {
+    let dark=kwrok::dark_theme();
+    check(kwrok::voice_wave_ink(dark,true).ink.r==126 && kwrok::voice_wave_ink(dark,false).ink.r==202,
+        "call and dictation waveform contrast");
     check(kwrok::talk_clock(2300,300)=="0:02" && kwrok::talk_clock(65000,0)=="1:05","voice clock format");
     for w in [320,800] {
         voice_followup(app,false,w);

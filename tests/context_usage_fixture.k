@@ -2,8 +2,40 @@ namespace context_usage_fixture;
 import kwrok;
 import os;
 import std;
+import math;
 
 fn require(ok:bool,why:const u8[:]) { if !ok { abort(why); } }
+
+fn test_context_track() {
+    let empty=kwrok::context_track(kwrok::ContextUsage {limit:256000,..},740);
+    require(empty.remaining==740 && empty.gap==0,"empty track should be all unused");
+    for w in empty.widths { require(w==0,"zero category has a visible mark"); }
+    let preview=kwrok::ContextUsage {parts:[645,4330,2842,2045,4413,1321,1021],total:16617,limit:256000,..};
+    let bar=kwrok::context_track(preview,740);
+    let expected:f32[7]=[4,12.5,8,6,12.5,4,4];
+    for i in expected.len { require(bar.widths[i]==expected[i],"preview lost a small category"); }
+    require(bar.gap==1 && bar.remaining==682,"context separators changed the track length");
+    let sparse=kwrok::context_track(kwrok::ContextUsage {parts:[0,1,0,0,0,0,9999],total:10000,limit:10000,..},180);
+    require(sparse.widths[1]==4 && sparse.widths[6]==175 && sparse.remaining==0,
+        "zero categories consumed space at capacity");
+    let collapsed=kwrok::context_track(preview,0);
+    require(collapsed.remaining==0 && collapsed.gap==0,"collapsed context track overflow");
+    for w in collapsed.widths { require(w==0,"collapsed track retained a segment"); }
+    for limit in [0,100,16617,256000] {
+        var usage=preview;
+        usage.limit=limit;
+        for width in [9,34,51,740] {
+            let track=kwrok::context_track(usage,width);
+            var length=track.remaining+track.gap*(if track.remaining>0 { 7 } else { 6 });
+            for segment in track.widths {
+                require(segment>0 && (width<34 || segment>=3.999),"narrow context category disappeared");
+                length+=segment;
+            }
+            require(abs(length-width)<0.001 && (limit>usage.total || track.remaining==0),
+                "context bar overflow or unused space at capacity");
+        }
+    }
+}
 
 fn message(app:kwrok::AppState&,sid:i64,turn:i64,text:const u8[:],status:const u8[:],user:bool=false) {
     app.messages.push(kwrok::ChatMsg {id:app.messages.len+1,session_id:sid,kar_turn:turn,
@@ -14,6 +46,7 @@ fn message(app:kwrok::AppState&,sid:i64,turn:i64,text:const u8[:],status:const u
 // Compare each category against Kar's local prompt/schema builders. No
 // provider, CLI, Git process or external tool is started by this fixture.
 fn test_context_usage() {
+    test_context_track();
     let root=str("/private/tmp/kwork-context-usage-",getpid(),"-",time_ns());
     let folder=str(root,"/.kwrok");
     let file=str(folder,"/rules.md");

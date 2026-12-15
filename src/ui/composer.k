@@ -96,7 +96,10 @@ fn build_composer(ui:kgpui::Elements&,root:i64,app:AppState&,th:Theme,group:i64,
             }
             if attached { let _=v.child(inner,kgpui::div(uid()).h(8).flex_shrink_0()); }
             if recording { voice_recording(v,inner,app,th); return; }
-            let _=v.container(inner,kgpui::div(uid()).flex_row().items_center().justify_between().w_full().min_w(0).gap(4).overflow_hidden()) { r,foot =>
+            // The action circles sit 8pt inside the outer edge. Keep the
+            // text inset and the attachment grid independent of this row.
+            let _=v.container(inner,kgpui::div(uid()).flex_row().items_center().justify_between().self_stretch()
+                .mx(if entry { -1 } else { 0 }).min_w(0).gap(4).overflow_hidden()) { r,foot =>
                 let _=r.container(foot,kgpui::div(uid()).flex_row().items_center().gap(4).flex_shrink_0()) { u6,left =>
                     let plus_open = focused && composer_menu.open;
                     let _=u6.container(left,kgpui::div(COMPOSER_PLUS+group).flex_row().items_center().justify_center()
@@ -146,14 +149,14 @@ fn build_composer(ui:kgpui::Elements&,root:i64,app:AppState&,th:Theme,group:i64,
                     let chip_max=min(224.0,max(42.0,available-138.0-extra-(if inline { 104.0 } else { 0.0 })));
                     let label=model_choice_label(app,sid);
                     let model_open = focused && app.model_menu_open;
-                    let _=a.container(right,kgpui::div(MODEL_BUTTON+group).flex_row().items_center().gap(5).h(28).px(10).max_w(chip_max)
+                    let _=a.container(right,kgpui::div(MODEL_BUTTON+group).flex_row().items_center().gap(4).h(28).px(8).max_w(chip_max)
                         .rounded_full().flex_shrink_0().overflow_hidden()
                         .bg(if model_open { th.bg_active } else { rgba(0,0,0,0) })
                         .hover(th.pill_hover).pressed(th.pill_pressed).aria_expanded(model_open)
                         .on_click(ACT_PANE_MODELS+group),"Select Model") { b,mb =>
-                        let _=b.child(mb,kgpui::div(uid()).max_w(chip_max-38.0).text_color(if model_open { th.ink_primary } else { th.ink_secondary })
-                            .text_size(14).line_height(20).font_weight(if model_open { 500 } else { 418 }).whitespace_nowrap().truncate(),label);
-                        let _=el_icon(b,mb,ICON_CHEVRON_DOWN,13,if model_open { th.ink_primary } else { th.ink_muted });
+                        let _=b.child(mb,kgpui::div(uid()).max_w(chip_max-32.0).text_color(if model_open { th.ink_primary } else { th.ink_secondary })
+                            .text_size(14).line_height(20).font_weight(418).whitespace_nowrap().truncate(),label);
+                        let _=el_icon(b,mb,ICON_CHEVRON_DOWN,12,th.ink_muted);
                     };
                     if !call {
                         let _=a.container(right,kgpui::div(COMPOSER_MIC+group).w(28).h(28).rounded_full().items_center().justify_center()

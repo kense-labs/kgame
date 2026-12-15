@@ -40,10 +40,10 @@ fn main() {
 
     var book = kwrok::FontBook { .. };
     kwrok::load_system_fonts(book);
-    // 1. Multi-weight variable SFNS typography & 96x96 4x Retina vector icon atlas (ALL 89 icons!)
+    // 1. Multi-weight variable SFNS typography & 96x96 4x Retina vector icon atlas
     check(book.ui_faces.len >= 5, "expected multi-weight SFNS UI faces");
     check(book.mono_faces.len >= 2, "expected regular + medium/bold mono faces");
-    check(kwrok::ICON_COUNT == 90, "expected 96x96 icon atlas with 89 native Grok Build icons plus the reserved slot");
+    check(kwrok::ICON_COUNT == 95, "expected 94 icons and the reserved slot");
     check(kwrok::upload_icon_atlas(images), "icon atlas upload failed");
     for ic in 1..kwrok::ICON_COUNT {
         let found = images.assets.get(kwrok::ICON_KEY_BASE + ic);
@@ -396,5 +396,5 @@ fn main() {
     app.palette_open = false;
     app.floating_terminal_open = false;
 
-    kwrok::out_line("PASS grok_alignment_e2e_test: 89 native Grok icons, zero Orca chrome, 248pt sidebar, Right Apps Panel, 3-tab Palette, 7-tab Customize, centered settings, Fork chat, / slash skills, Always Run, @2x Retina modal elevation");
+    kwrok::out_line("PASS grok_alignment_e2e_test: 94 vector icons, zero Orca chrome, 248pt sidebar, Right Apps Panel, 3-tab Palette, 7-tab Customize, centered settings, Fork chat, / slash skills, Always Run, @2x Retina modal elevation");
 }

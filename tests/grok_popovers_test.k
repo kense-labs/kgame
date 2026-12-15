@@ -6,6 +6,7 @@ import gfx;
 import ui from "../vendor/ui";
 import std;
 import os;
+import math;
 import kwrok from "..";
 
 fn check(ok: bool, msg: const u8[:]) {
@@ -89,6 +90,14 @@ fn fixture_git(repo:const u8[:],argv:const u8[:][:]) {
     check(kwrok::run_cmd_sync(argv,repo,out,err)==0,str("branch fixture: ",err));
 }
 
+fn pick_branch(app:kwrok::AppState&,name:const u8[:],now:i64) {
+    check(kwrok::handle_action(app,kwrok::ACT_GROK_BRANCH,now),"open branch menu");
+    kwrok::editor_set(kwrok::ED_SEARCH,name);
+    let _=kwrok::grok_pop_tick(app,now+10);
+    check(kwrok::workspace_rows.len==1 && kwrok::ui_action(app,kwrok::workspace_rows[0],now+20),
+        str("select branch ",name));
+}
+
 fn check_branch_picker(book:kwrok::FontBook&) {
     var home:u8[>..]=[];
     check(env("HOME",home) && home.len>0,"missing test HOME");
@@ -141,6 +150,11 @@ fn check_branch_picker(book:kwrok::FontBook&) {
     check(popup.w==260 && popup.h<=400 && kwrok::branch_picker.more && kwrok::workspace_rows.len==11 &&
         kwrok::picker_branch_name(kwrok::workspace_rows[0]-kwrok::branch_picker.base)=="main","branch menu dimensions/order");
     let current=kwrok::workspace_rows[0];
+    let first_row=kwrok::element_rect(tree,kwrok::WORKSPACE_ROW+current);
+    check(abs(first_row.w-241)<0.001 && abs(first_row.x-popup.x-6)<0.001 &&
+        abs(first_row.h-32)<0.001 && abs(first_row.y-popup.y-51)<0.001,
+        str("unexpected branch row inset ",first_row.x-popup.x,",",first_row.y-popup.y,
+            " size ",first_row.w,"x",first_row.h," in ",popup.w,"x",popup.h));
     click(app,tree,els,state,kwrok::WORKSPACE_ROW+kwrok::ACT_GROK_MORE_BRANCHES,3140);
     check(!kwrok::branch_picker.more && kwrok::workspace_rows.len==13 && kwrok::grok_pop.cursor==10,"branch pagination");
     kwrok::editor_set(kwrok::ED_SEARCH,"review/source");
@@ -174,14 +188,49 @@ fn check_branch_picker(book:kwrok::FontBook&) {
     check(kwrok::workspace_rows.len==1 && kwrok::ui_action(app,kwrok::workspace_rows[0],3260) &&
         app.active_worktree_id==2 && app.worktrees.len==2 && kwrok::ed_composer.text=="keep this draft",
         "deleted branch was recreated or lost draft");
-    check(make_dir(str(repo,"/.kwrok")) && write_file(str(repo,"/.kwrok/worktree.json"),"{}"),"setup configuration");
-    check(kwrok::handle_action(app,kwrok::ACT_GROK_BRANCH,3270),"open configured branch menu");
-    kwrok::editor_set(kwrok::ED_SEARCH,"feature/8");
-    let _=kwrok::grok_pop_tick(app,3280);
-    check(kwrok::workspace_rows.len==1 && kwrok::ui_action(app,kwrok::workspace_rows[0],3290) &&
-        app.create_modal_open && app.create_from_tab==kwrok::CreateFromTab.Branch && kwrok::ed_create_name.text=="feature/8" &&
+    let old_path=str(app.txt(app.worktrees[1].path));
+    let old_session=app.sessions[1].id;
+    fixture_git(repo,["/usr/bin/git","worktree","remove",old_path]);
+    pick_branch(app,"review/source",3270);
+    check(app.active_worktree_id==2 && app.worktrees.len==2 && app.sessions.len==2 &&
+        app.sessions[1].id==old_session && app.sessions[1].worktree_id==app.worktrees[1].id &&
+        stat_kind(old_path,false)==0 && kwrok::ed_composer.text=="keep this draft",
+        "a removed checkout was recreated under an existing session");
+
+    check(make_dir(str(repo,"/.kwrok")) && write_file(str(repo,"/setup-marker"),"approved") &&
+        write_file(str(repo,"/.kwrok/worktree.json"),"{\"copy_ignored\":[\"setup-marker\"]}"),"setup configuration");
+    pick_branch(app,"feature/8",3300);
+    check(app.create_modal_open && app.create_from_tab==kwrok::CreateFromTab.Branch && kwrok::ed_create_name.text=="feature/8" &&
+        app.create_backend_id==kwrok::provider_to_backend(kwrok::ProviderKind.CodexCli) &&
         app.active_worktree_id==2 && app.worktrees.len==2 && kwrok::ed_composer.text=="keep this draft",
         "configured setup skipped confirmation or lost draft");
+    fixture_git(repo,["/usr/bin/git","branch","-d","feature/8"]);
+    var err:u8[>..]=[];
+    check(kwrok::handle_action(app,kwrok::ACT_CREATE_SUBMIT,3330) && app.create_modal_open &&
+        app.active_worktree_id==2 && app.worktrees.len==2 && kwrok::ed_composer.text=="keep this draft" &&
+        kwrok::run_cmd_sync(["/usr/bin/git","for-each-ref","refs/heads/feature/8"],repo,data,err)==0 && data.len==0,
+        "confirmation recreated a branch that vanished while the form was open");
+    check(kwrok::handle_action(app,kwrok::ACT_CLOSE_MODALS,3340) &&
+        kwrok::handle_action(app,kwrok::ACT_OPEN_CREATE_MODAL,3350) && app.create_selection.session_id<0 &&
+        app.create_backend_id==app.provider_cfg.active_backend && kwrok::handle_action(app,kwrok::ACT_CLOSE_MODALS,3360),
+        "cancelled selection leaked into a manual worktree");
+
+    pick_branch(app,"feature/7",3370);
+    check(kwrok::handle_action(app,kwrok::ACT_CREATE_SUBMIT,3400) && !app.create_modal_open &&
+        app.worktrees.len==3 && app.sessions.len==3 && app.sessions[2].permission==kwrok::PermissionMode.AskBeforeEdits &&
+        app.sessions[2].provider==kwrok::ProviderKind.CodexCli,"confirmation changed the chat backend or permissions");
+    data.clear();
+    check(read_file(str(kwrok::active_worktree_dir(app),"/setup-marker"),data) && data=="approved",
+        "confirmation skipped the reviewed setup");
+    data.clear();
+    check(read_file(str(store,"/",app.txt(app.sessions[2].kar_chat_id),"/preferences.json"),data) &&
+        kwrok::str_contains_ci(data,"\"permission\":\"ask\""),"picker permission was not persisted");
+    pick_branch(app,"feature/6",3410);
+    kwrok::editor_set(kwrok::ED_CREATE_NAME,"review/renamed");
+    check(kwrok::handle_action(app,kwrok::ACT_CREATE_SUBMIT,3440) && !app.create_modal_open &&
+        app.worktrees.len==4 && app.txt(app.worktrees[3].branch)=="review/renamed" &&
+        app.sessions[3].permission==kwrok::PermissionMode.AskBeforeEdits && app.create_selection.session_id<0,
+        "renamed selection could not create a new branch or widened chat permissions");
 }
 
 fn main() {
@@ -262,6 +311,22 @@ fn main() {
         kwrok::workspace_row_selected(kwrok::ACT_GROK_HELP),"left arrow did not return to Help");
     mount(app,tree,els,state,scene,book);
     check(!kwrok::ui_action(app,kwrok::ACT_GROK_LOGIN_GUIDE,328),"closed help action remained active");
+    // Moving the pointer must release the previous keyboard highlight. In
+    // particular a transparent resting fill is required for the outgoing fade.
+    let hover_id=kwrok::WORKSPACE_ROW+kwrok::ACT_GROK_OPEN_SETTINGS;
+    let hover_rect=kwrok::element_rect(tree,hover_id);
+    let hover_event=gfx::Event {kind:gfx::EVENT_MOUSE_MOTION,x:hover_rect.x+10,y:hover_rect.y+16,..};
+    check(kwrok::workspace_menu_events(app,tree,[hover_event],328) &&
+        kwrok::workspace_row_selected(kwrok::ACT_GROK_OPEN_SETTINGS),"pointer skipped the settings row");
+    mount(app,tree,els,state,scene,book);
+    let hovered=tree.ids.get(hover_id);
+    guard hovered else { abort("missing hovered row"); }
+    let row_style=els.records[hovered].element;
+    check(row_style.has_hover && row_style.background.first.alpha==0 &&
+        row_style.hover_fill==kwrok::dark_theme().bg_hover && kwrok::element_rect(tree,hover_id)==hover_rect,
+        "pointer movement left a solid keyboard highlight or shifted the hit target");
+    check(kwrok::workspace_menu_events(app,tree,[next_row],328) && !kwrok::grok_pop.pointer_cursor &&
+        kwrok::workspace_row_selected(kwrok::ACT_GROK_PROVIDERS),"keyboard did not retake focus from pointer");
     click(app,tree,els,state,kwrok::WORKSPACE_ROW+kwrok::ACT_GROK_HELP,329);
     mount(app,tree,els,state,scene,book);
     // Quick theme toggle works live without crashing or losing popover

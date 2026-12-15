@@ -170,7 +170,7 @@ fn dark_theme() -> Theme {
         bg_surface: c_rgb(0x1f1f1f),
         bg_composer: c_rgb(0x1f1f1f),
         bg_elevated: c_rgb(0x282828),
-        bg_hover: c_rgba(0xf5f5f5, 0.08),
+        bg_hover: c_rgba(0xf5f5f5, 20.0/255.0),
         bg_active: c_rgb(0x2f2f2f),
         bg_active_hover: c_rgb(0x383838),
         bg_tab_active: c_rgb(0x2f2f2f),

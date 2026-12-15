@@ -107,19 +107,25 @@ fn check_readers(dir:const u8[:],images:desktop::Images&) {
     var excess:u8[>..]=[];
     excess.resize(kwrok::PICTURE_LIMIT+1,17);
     check(!kwrok::attachment_image(app,10,"large.png",excess,0),"image size limit");
+    check(write_file(path,excess) && kwrok::attachment_path(app,10,path,1),"queue oversized source");
+    settle(app,images);
+    check(app.attachments.len==0 && kwrok::str_contains_ci(app.txt(app.toast_text),"16 MiB"),"source limit warning");
     excess.clear();
     excess.resize(kwrok::ATTACHMENT_TEXT+1,'a');
     check(write_file(path,excess) && kwrok::attachment_path(app,10,path,1),"queue oversized text");
     settle(app,images);
-    check(app.attachments.len==0 && app.toast_is_warning,"oversized text");
+    check(app.attachments.len==0 && app.toast_is_warning && kwrok::str_contains_ci(app.txt(app.toast_text),"128 KiB"),"oversized text");
     for invalid in ["","\x00binary","\xff\xf0","a\x01b"] {
         check(write_file(path,invalid) && kwrok::attachment_path(app,10,path,1),"queue invalid text");
         settle(app,images);
-        check(app.attachments.len==0 && kwrok::ed_composer.text=="untouched","invalid text reached draft");
+        let reason=if invalid.len==0 { "empty" } else { "UTF-8" };
+        check(app.attachments.len==0 && kwrok::ed_composer.text=="untouched" &&
+            kwrok::str_contains_ci(app.txt(app.toast_text),reason),"invalid text reached draft or wrong reason");
     }
     check(kwrok::attachment_image(app,10,"bad.png","not an image",2),"queue invalid image");
     settle(app,images);
-    check(app.attachments.len==0 && app.messages.len==0,"invalid image published");
+    check(app.attachments.len==0 && app.messages.len==0 &&
+        kwrok::str_contains_ci(app.txt(app.toast_text),"Invalid image"),"invalid image published or wrong reason");
     let _=excess.pop();
     check(write_file(path,excess) && kwrok::attachment_path(app,10,path,3) &&
         !kwrok::attachment_path(app,10,path,3),"duplicate file");
@@ -136,6 +142,41 @@ fn check_readers(dir:const u8[:],images:desktop::Images&) {
     app.sessions[0].worktree_id=21;
     settle(app,images);
     check(app.attachments.len==0 && app.file_job.worker<0,"moved session retained files");
+}
+fn check_background_failure(dir:const u8[:],images:desktop::Images&) {
+    var app=kwrok::AppState {..};
+    setup(app,dir);
+    defer kwrok::release_attachments(app);
+    let path=str(dir,"/missing.txt");
+    defer { let _=delete_file(path); }
+    app.sessions[1].worktree_id=21;
+    app.worktrees.push(kwrok::WorktreeInfo {id:21,path:app.put_txt(dir),..});
+    kwrok::editor_set(kwrok::ED_COMPOSER,"original draft");
+    check(kwrok::attachment_path(app,10,str(dir,"/also-gone.txt"),1) && kwrok::attachment_path(app,10,path,1) &&
+        kwrok::attachment_poll(app,images,2) &&
+        app.file_job.worker>=0,"start missing file worker");
+    app.active_worktree_id=21;
+    select_chat(app,11);
+    kwrok::show_toast(app,"other notice",false,10);
+    settle(app,images);
+    check(app.attachments.len==0 && app.txt(app.toast_text)=="other notice" && !app.toast_is_warning,
+        "background failure notified another project");
+    app.active_worktree_id=20;
+    select_chat(app,10);
+    check(kwrok::attachment_poll(app,images,600) && app.toast_is_warning && kwrok::str_contains_ci(app.txt(app.toast_text),"2 files failed") &&
+        kwrok::str_contains_ci(app.txt(app.toast_text),"permissions") && kwrok::str_contains_ci(app.txt(app.toast_text),"missing.txt") &&
+        kwrok::ed_composer.text=="original draft","missing failure notice on return");
+    app.active_worktree_id=21;
+    select_chat(app,11);
+    let _=kwrok::attachment_poll(app,images,601);
+    check(app.toast_text.len==0,"attachment warning followed another chat");
+    app.active_worktree_id=20;
+    select_chat(app,10);
+    let _=kwrok::attachment_poll(app,images,602);
+    check(app.toast_text.len==0 && write_file(path,"retry") && kwrok::attachment_path(app,10,path,603),
+        "notice repeated or rejected retry");
+    settle(app,images);
+    check(app.attachments.len==1 && app.attachments[0].ready && app.attachments[0].data=="retry","retry failed");
 }
 fn check_delayed(dir:const u8[:],images:desktop::Images&) {
     var app=kwrok::AppState {..};
@@ -426,6 +467,7 @@ fn main() {
     check(kwrok::upload_icon_atlas(images),"icon textures");
     check_external_files(dir,images);
     check_readers(dir,images);
+    check_background_failure(dir,images);
     check_delayed(dir,images);
     check_send(dir,host,images);
     write_stdout("PASS local files, offscreen images, worker cancellation, isolation and offline turns\n");

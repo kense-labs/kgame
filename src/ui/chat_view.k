@@ -388,14 +388,14 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                         let plan=sidx>=0 && active_plan(app.sessions[sidx]);
                         if !plan {
                             let label=tr(zh,"规划新想法","Plan an idea");
-                            let _=v.container(row,kgpui::div(uid()).flex_row().items_center().h(28).pb(1).gap(4).pl(10).pr(if compact { 10.0 } else if zh { 7.5 } else { 8.0 }).rounded_full().border_1().border_color(th.border)
+                            let _=v.container(row,kgpui::div(uid()).flex_row().items_center().h(28).gap(4).pl(10).pr(if compact { 10.0 } else if zh { 7.5 } else { 8.0 }).rounded_full().border_1().border_color(th.border)
                                 .hover(th.bg_hover).pressed(th.bg_active).on_click(ACT_PLAN_MODE),label) { a,chip =>
                                 let _=el_nowrap(a,chip,label,14,th.ink_secondary,418);
                                 if !compact { let _=el_nowrap(a,chip,"⇧Tab",13,th.ink_muted); }
                             };
                         }
                         let inset=if zh { 8.0 } else { 8.5 };
-                        let _=v.container(row,kgpui::div(9620).flex_row().items_center().h(28).pb(1).pl(inset+1).pr(inset).rounded_full().border_1()
+                        let _=v.container(row,kgpui::div(9620).flex_row().items_center().h(28).pl(inset+2).pr(inset-1).rounded_full().border_1()
                             .border_color(lerp_rgba(th.border,purple,mix*0.55)).bg(lerp_rgba(th.bg_canvas,purple,mix*0.12))
                             .hover(th.bg_hover).pressed(th.bg_active).aria_selected(multi).on_click(if multi { ACT_TASK_EXIT } else { ACT_MULTITASK }),
                             if multi { "Exit multitask" } else { "Multitask" }) { a,chip =>

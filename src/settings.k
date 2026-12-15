@@ -27,11 +27,11 @@ struct SettingsPage {
 }
 let settings_pages = [
     SettingsPage { SET_GENERAL, SettingsSection.General, 0, ICON_SETTINGS, "常规", "General", "Settings: General", "account profile workspace 账号 账户 通用" },
-    SettingsPage { SET_APPEARANCE, SettingsSection.Appearance, 0, ICON_SUN, "外观", "Appearance", "Settings: Appearance", "theme dark light language 主题 深色 浅色 语言 界面" },
+    SettingsPage { SET_APPEARANCE, SettingsSection.Appearance, 0, ICON_APPEARANCE, "外观", "Appearance", "Settings: Appearance", "theme dark light language 主题 深色 浅色 语言 界面" },
     SettingsPage { SET_CHAT, SettingsSection.Chat, 1, ICON_PAPER_PLANE, "智能体", "Agents", "Settings: Agents", "chat conversation submit 对话 会话 聊天 发送" },
-    SettingsPage { SET_CONVERSATIONS, SettingsSection.Chat, 1, ICON_MSG_SQUARE, "聊天", "Chat", "Settings: Chat", "chat conversation 对话 语音聊天" },
-    SettingsPage { SET_MODELS, SettingsSection.Providers, 1, ICON_SPARKLES, "模型", "Models", "Settings: AI Providers", "ai providers api key 模型服务 服务商 引擎 密钥" },
-    SettingsPage { SET_REMOTE, SettingsSection.General, 1, ICON_LAPTOP, "远程控制", "Remote Control", "Settings: Remote Control", "mobile companion 伴侣 配对" },
+    SettingsPage { SET_CONVERSATIONS, SettingsSection.Chat, 1, ICON_CHAT_EDIT, "聊天", "Chat", "Settings: Chat", "chat conversation 对话 语音聊天" },
+    SettingsPage { SET_MODELS, SettingsSection.Providers, 1, ICON_MODEL_CUBE, "模型", "Models", "Settings: AI Providers", "ai providers api key 模型服务 服务商 引擎 密钥" },
+    SettingsPage { SET_REMOTE, SettingsSection.General, 1, ICON_REMOTE_CONTROL, "远程控制", "Remote Control", "Settings: Remote Control", "mobile companion 伴侣 配对" },
     SettingsPage { SET_SOURCE, SettingsSection.Source, 1, ICON_BRANCH, "源代码管理", "Source Control", "Settings: Source Control", "git diff review 版本控制 差异审查" },
     SettingsPage { SET_VOICE, SettingsSection.Voice, 1, ICON_MIC, "语音", "Voice", "Settings: Voice", "speech dictation tts 语音 听写 朗读 音色" },
     SettingsPage { SET_EDITOR, SettingsSection.Terminal, 2, ICON_TERMINAL, "编辑器与终端", "Editor & Terminal", "Settings: Editor & Terminal", "files file editing zsh pty shell 文件编辑 终端 命令行" },

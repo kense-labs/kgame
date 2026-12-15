@@ -166,6 +166,8 @@ fn check_home(w:f32,h:f32,sidebar:f32) {
     near(box.y,h*0.5-89,"home composer vertical offset");
     near(box.w,608,"home composer width");
     near(box.h,108,"home composer height");
+    near(rect(kwrok::COMPOSER_PLUS).x,box.x+8,"home attach button inset");
+    near(edge(rect(kwrok::COMPOSER_MIC)),edge(box)-44,"home microphone inset");
     let multi=rect(9620);
     near(multi.y,box.y+box.h+12,"mode row spacing");
     near(multi.h,28,"mode button height");

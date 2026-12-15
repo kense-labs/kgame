@@ -61,6 +61,7 @@ struct GrokPopoverState {
     pty:bool=false,
     revision:i64= -1,
     cursor:i64= -1,
+    pointer_cursor:bool=false,
     capacity:i64=1,
     reveal:bool=false,
     project_page:i64=0,
@@ -401,9 +402,13 @@ fn grok_pop_divider(ui: kgpui::Elements&, parent: i64, th: Theme) {
 }
 
 fn workspace_line(th:Theme,act:i64,h:f32=32) -> kgpui::Element {
-    kgpui::div(WORKSPACE_ROW+act).flex_row().items_center().w_full().min_w(0).h(h).px(8).gap(9).rounded(8)
-        .flex_shrink_0().bg(if workspace_row_selected(act) { th.bg_hover } else { rgba(0,0,0,0) })
-        .hover(th.bg_hover).pressed(th.bg_active).accessible(kgpui::Role.MenuItem).on_click(act)
+    // Pointer hover is animated by update_button_feedback. Only keyboard
+    // navigation should paint a persistent highlight under the cursor.
+    let keyboard=!grok_pop.pointer_cursor && grok_pop.cursor>=0;
+    let row=kgpui::div(WORKSPACE_ROW+act).flex_row().items_center().w_full().min_w(0).h(h).px(8).gap(9).rounded(8)
+        .flex_shrink_0().bg(if keyboard && workspace_row_selected(act) { th.bg_hover } else { rgba(0,0,0,0) })
+        .pressed(th.bg_active).accessible(kgpui::Role.MenuItem).on_click(act);
+    if keyboard { row } else { row.hover(th.bg_hover) }
 }
 
 fn grok_pop_row(ui: kgpui::Elements&, parent: i64, th: Theme, icon: i64, label: const u8[:],
@@ -451,7 +456,7 @@ fn picker_search(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,branch:bo
     let zh=app.zh_locale;
     let placeholder=if branch { tr(zh,"搜索分支…","Search branches…") }
         else { tr(zh,"搜索仓库、工作树或分支…","Search repositories, worktrees, branches…") };
-    let _=ui.container(parent,kgpui::div(uid()).w_full().h(44).px(13).gap(9).flex_row().items_center()
+    let _=ui.container(parent,kgpui::div(uid()).w_full().h(44).px(13).gap(7).flex_row().items_center()
         .border_b_1().border_color(th.border_subtle).flex_shrink_0()) { u,row =>
         let _=el_icon(u,row,ICON_SEARCH,16,th.ink_muted);
         let _=u.container(row,kgpui::div(uid()).flex_col().flex_1().min_w(0).overflow_hidden()) { v,field =>
@@ -475,10 +480,10 @@ fn picker_row(ui:kgpui::Elements&,parent:i64,th:Theme,act:i64,icon:i64,label:con
     let nested=(act>=ACT_PICK_LOCAL && act<=ACT_PICK_EXISTING) || act==ACT_ENV_REMOTE;
     let _=ui.container(parent,workspace_line(th,act).aria_selected(checked),ax) { u,row =>
         if detail.len>0 { let _=u.aria_description(row,detail); }
-        if icon>0 { let _=el_icon(u,row,icon,16,th.ink_secondary); }
-        let _=el_label_grow(u,row,label,14,th.ink_primary,418);
-        if checked { let _=el_icon(u,row,ICON_CHECK,16,th.ink_muted); }
-        if nested { let _=el_icon(u,row,ICON_CHEVRON_RIGHT,14,th.ink_muted); }
+        if icon>0 { let _=el_icon(u,row,icon,16,if th.dark { c_rgb(0xacacac) } else { th.ink_secondary }); }
+        let _=el_label_grow(u,row,label,14,if act==ACT_GROK_MORE_BRANCHES { th.ink_muted } else { th.ink_primary },418);
+        if checked { let _=el_icon(u,row,ICON_CHECK,14,th.ink_muted); }
+        if nested { let _=el_icon(u,row,ICON_CHEVRON_RIGHT,16,th.ink_muted); }
     };
 }
 
@@ -576,7 +581,8 @@ fn picker_popover(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,p:f32,op
         let alpha:f32=if th.dark { 0.22 } else { 0.10 };
         let _=u.set_shadows(box,[kgpui::elevation(4,12,0,alpha),kgpui::elevation(2,5,0,alpha)]);
         if header>0 { picker_search(u,box,app,th,branch); }
-        let _=u.container(box,kgpui::div(PICKER_LIST_NODE).flex_col().w_full().min_h(0).flex_1().px(5).py(6)
+        let _=u.container(box,kgpui::div(PICKER_LIST_NODE).flex_col().w_full().min_h(0).flex_1().pl(5)
+            .pr(if branch && rows>h-chrome { 12 } else { 5 }).py(6)
             .track_scroll(kgpui::scroll_handle(PICKER_LIST_NODE)).overflow_hidden()) { v,list =>
             if branch { branch_rows(v,list,app,th,count); }
             else if page==0 { project_rows(v,list,app,th,count); }
@@ -588,7 +594,7 @@ fn picker_popover(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,p:f32,op
                 if branch {
                     picker_row(v,row,th,ACT_GROK_MORE_BRANCHES,0,tr(zh,"加载更多","Load more"),"Load more branches");
                 } else {
-                    picker_row(v,row,th,ACT_PICK_EXISTING,ICON_FOLDER_PLUS,tr(zh,"使用现有项…","Use existing…"),"Picker Use Existing");
+                    picker_row(v,row,th,ACT_PICK_EXISTING,ICON_FOLDER_OPEN,tr(zh,"使用现有项…","Use existing…"),"Picker Use Existing");
                 }
             };
         }

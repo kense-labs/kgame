@@ -120,6 +120,7 @@ fn project_offer(app:AppState&,wi:i64,q:const u8[:]) {
 fn workspace_choices(app:AppState&) {
     workspace_rows.clear();
     grok_pop.cursor= -1;
+    grok_pop.pointer_cursor=false;
     if grok_pop.kind==GROK_POP_BRANCH && grok_pop.revision!=ed_search.revision { branch_picker.limit=BRANCH_PAGE; }
     grok_pop.revision=ed_search.revision;
     let k=grok_pop.kind;
@@ -182,6 +183,7 @@ fn workspace_row_selected(act:i64) -> bool {
     grok_pop.cursor>=0 && grok_pop.cursor<workspace_rows.len && workspace_rows[grok_pop.cursor]==act
 }
 fn workspace_move(delta:i64,page:bool=false) {
+    grok_pop.pointer_cursor=false;
     let n=workspace_rows.len;
     if n==0 { return; }
     let i=grok_pop.cursor;
@@ -272,6 +274,7 @@ fn workspace_menu_events(app:AppState&,tree:kgpui::Tree&,events:const gfx::Event
             if field && app.text_drag.id==ED_SEARCH { let _=drag_text(app,tree,e.x,e.y); continue; }
             if e.x==grok_pop.pointer.x && e.y==grok_pop.pointer.y { continue; }
             grok_pop.pointer=kgpui::Point {e.x,e.y};
+            grok_pop.pointer_cursor=true;
             let id=tree.hit_target(grok_pop.pointer);
             let index=workspace_row_index(id-WORKSPACE_ROW);
             if index>=0 { grok_pop.cursor=index; }

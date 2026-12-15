@@ -203,6 +203,9 @@ fn check_sheet(view:u64,urls:u64) {
     let before=kwrok::ed_composer.selection;
     let first=start_sheet(app,view);
     defer kwrok::speech_block_drop(block_release,first);
+    check(kwrok::handle_action(app,kwrok::ACT_SEND_CHAT,100) && app.messages.len==0 && app.streams.len==0 &&
+        kwrok::handle_action(app,kwrok::ACT_MULTITASK,100) && !app.sessions[0].multitask,
+        "a pending picker must keep its draft and mode");
     respond_sheet(ffi::load_u64(first+16),first,0);
     check(kwrok::file_sheet_poll(app,101) && kwrok::file_sheet.panel==0 && app.attachments.len==0 &&
         kwrok::ed_composer.text=="不要改动的草稿" && kwrok::ed_composer.selection==before &&
@@ -219,6 +222,9 @@ fn check_sheet(view:u64,urls:u64) {
     let accepted=start_sheet(app,view);
     defer kwrok::speech_block_drop(block_release,accepted);
     respond_sheet(ffi::load_u64(accepted+16),accepted,1);
+    check(kwrok::handle_action(app,kwrok::ACT_SEND_CHAT,104) && app.messages.len==0 && app.streams.len==0 &&
+        kwrok::ed_composer.text=="新的草稿" && kwrok::file_sheet.done,
+        "sheet confirmation sent the text without its files before the next poll");
     check(app.attachments.len==0 && kwrok::file_sheet_poll(app,104) && app.attachments.len==2 &&
         app.txt(app.attachments[0].source)=="/mock/first file.txt" &&
         app.txt(app.attachments[1].source)=="/mock/图片 2.png" && app.file_job.worker<0 &&

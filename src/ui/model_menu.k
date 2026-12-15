@@ -110,7 +110,7 @@ fn model_summary(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
     let _=ui.container(parent,pop,"Model Menu") { u,box =>
         model_shadow(u,box,th);
         let _=u.container(box,kgpui::div(uid()).flex_col().w_full().h(58).pt(6).px(8).flex_shrink_0().overflow_hidden()) { v,text =>
-            let _=v.child(text,kgpui::div(uid()).w_full().min_w(0).text_size(14).line_height(20).font_weight(500)
+            let _=v.child(text,kgpui::div(uid()).w_full().min_w(0).text_left().text_size(14).line_height(20).font_weight(418)
                 .text_color(th.ink_primary).whitespace_normal(),note);
         };
         let _=u.child(box,kgpui::div(uid()).mx(8).mb(6).h(1).flex_shrink_0().bg(th.border_subtle));
@@ -119,7 +119,7 @@ fn model_summary(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
             .accessible(kgpui::Role.MenuItem).aria_expanded(m.choices).on_click(MODEL_OPEN).focus_visible(th.focus_ring);
         let trigger=u.container(box,entry,"Choose model") { v,row =>
             let _=el_label_grow(v,row,tr(zh,"模型","Model"),14,th.ink_primary,500);
-            let _=v.child(row,kgpui::div(uid()).max_w(124).min_w(0).text_color(th.ink_secondary)
+            let _=v.child(row,kgpui::div(uid()).max_w(124).min_w(0).text_color(th.ink_muted)
                 .text_size(14).line_height(20).whitespace_nowrap().truncate(),label);
             let _=el_icon(v,row,ICON_CHEVRON_RIGHT,14,th.ink_muted);
         };

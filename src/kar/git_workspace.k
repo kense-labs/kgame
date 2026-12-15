@@ -893,15 +893,40 @@ fn hydrate_real_workspace(app: AppState&, now_ms: i64, spawn_live_pty: bool) {
     scan_listening_ports(app);
 }
 
+// Git may no longer list a worktree removed by another client. Its sessions
+// still own the path. Compare the parent too when the leaf no longer exists
+// and the project uses an alias such as /tmp for /private/tmp.
+fn worktree_path_registered(app:AppState&,target:const u8[:],now:i64) -> bool {
+    let parent=path_dirname(target);
+    for i in app.worktrees.len {
+        let path=app.txt(app.worktrees[i].path);
+        if path_basename(path)!=path_basename(target) { continue; }
+        let old_parent=path_dirname(path);
+        if same_directory(old_parent,parent) || (path_basename(old_parent)==path_basename(parent) &&
+            same_directory(path_dirname(old_parent),path_dirname(parent))) {
+            show_toast(app,tr(app.zh_locale,"已有工作树关联此目录，请先检查工作树路径","A worktree already uses this folder. Check its path."),true,now);
+            return true;
+        }
+    }
+    false
+}
+
 fn git_create_worktree_core(app: AppState&, proj_idx: i64, raw_name: const u8[:], title_hint: const u8[:],
                             backend_id: i64, source: CreateFromTab, now_ms: i64,
                             out_sess_id: i64&, out_dir: u8[>..]&, out_branch: u8[>..]&,
-                            fork_source: const u8[:] = "", existing_only:bool=false) -> i64 {
+                            fork_source: const u8[:] = "", direct_pick:bool=false,
+                            parent_session:i64= -1, existing_only:bool=false) -> i64 {
     out_sess_id = -1;
     out_dir.clear();
     out_branch.clear();
     if protect_review_draft(app,now_ms) { return -1; }
     if proj_idx < 0 || proj_idx >= app.projects.len { return -1; }
+    var permission=PermissionMode.FullAccess;
+    if parent_session>=0 {
+        let si=find_session_idx(app,parent_session);
+        if si<0 { let _=branch_unavailable(app,now_ms); return -1; }
+        permission=app.sessions[si].permission;
+    }
     let proj = app.projects[proj_idx];
     let proj_path = str(app.txt(proj.path));
 
@@ -929,7 +954,7 @@ fn git_create_worktree_core(app: AppState&, proj_idx: i64, raw_name: const u8[:]
         run_cmd_sync(["/usr/bin/git","show-ref","--verify","--quiet",str("refs/heads/",branch)],proj_path,out,err,1500)==0;
     // Selection from a branch snapshot is never an instruction to create a
     // new branch, even if the reference vanished after the picker opened.
-    if existing_only && !existing {
+    if (direct_pick || existing_only) && !existing {
         show_toast(app,tr(app.zh_locale,"本地分支已不可用，请重新选择","Local branch unavailable. Choose another branch."),true,now_ms);
         return -1;
     }
@@ -947,6 +972,7 @@ fn git_create_worktree_core(app: AppState&, proj_idx: i64, raw_name: const u8[:]
         base.append(trim_slice(out));
     }
     let wt_dir=tree_destination(proj_path,slug);
+    if worktree_path_registered(app,wt_dir,now_ms) { return -1; }
     let _=make_dir(path_dirname(wt_dir));
     let code = if existing {
         run_cmd_sync(["/usr/bin/git","worktree","add","--",wt_dir,branch],proj_path,out,err,5000)
@@ -966,7 +992,7 @@ fn git_create_worktree_core(app: AppState&, proj_idx: i64, raw_name: const u8[:]
     var setup_log: u8[>..] = [];
     // Picker activation has no setup confirmation. A configured project
     // goes through the normal reviewed worktree form instead.
-    if !existing_only { let _=worktree_run_setup_hooks(proj_path,target_dir,setup_log); }
+    if !direct_pick { let _=worktree_run_setup_hooks(proj_path,target_dir,setup_log); }
     app.worktrees.push(WorktreeInfo {
         id: wt_id, project_id: proj.id,
         name: app.put_txt(branch), branch: app.put_txt(branch), path: app.put_txt(target_dir),
@@ -992,7 +1018,7 @@ fn git_create_worktree_core(app: AppState&, proj_idx: i64, raw_name: const u8[:]
         kar_chat_id: app.put_txt(cid), kar_thread_id: arena_empty(), kar_turns: 0,
         provider: prov, model: app.put_txt(model_s),
         title: app.put_txt(if trim_slice(title_hint).len > 0 { trim_slice(title_hint) } else { slug }),
-        age: app.put_txt("now"), status: AgentStatus.Ready, permission: PermissionMode.FullAccess,
+        age: app.put_txt("now"), status: AgentStatus.Ready, permission: permission,
         worked_secs: 0, unread: false,
     });
 
@@ -1008,7 +1034,15 @@ fn git_create_worktree_real(app: AppState&, proj_idx: i64, raw_name: const u8[:]
     var sess_id: i64 = -1;
     var target_dir: u8[>..] = [];
     var branch: u8[>..] = [];
-    let wt_id = git_create_worktree_core(app, proj_idx, raw_name, prompt, backend_id, app.create_from_tab, now_ms, sess_id, target_dir, branch);
+    // Renaming permits an explicit new branch, while the originating chat's
+    // permission still applies before preferences or the first turn are sent.
+    let pick=app.create_selection;
+    let parent=if app.create_modal_open { pick.session_id } else { -1 };
+    let selected=parent>=0 && app.create_from_tab==CreateFromTab.Branch &&
+        proj_idx>=0 && proj_idx<app.projects.len && app.projects[proj_idx].id==pick.project_id &&
+        trim_slice(raw_name)==app.txt(pick.name);
+    let wt_id = git_create_worktree_core(app, proj_idx, raw_name, prompt, backend_id, app.create_from_tab,
+        now_ms, sess_id, target_dir, branch, "", false, parent, selected);
     if wt_id <= 0 { return wt_id; }
 
     let prov = backend_to_provider(backend_id);

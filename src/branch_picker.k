@@ -76,11 +76,12 @@ fn branch_unavailable(app:AppState&,now:i64) -> i64 {
     show_toast(app,tr(app.zh_locale,"该分支或工作树已不可用，请重新选择","Branch or worktree unavailable. Choose again."),true,now);
     0
 }
-fn open_worktree_form(app:AppState&,initial_name:const u8[:],tab:CreateFromTab) {
+fn open_worktree_form(app:AppState&,initial_name:const u8[:],tab:CreateFromTab,project_idx:i64= -1) {
     cancel_tab_drag(app);
     close_popovers(app);
     app.palette_open=false;
     app.create_modal_open=true;
+    app.create_selection=BranchSelection {..};
     app.create_advanced_open=false;
     app.create_more=false;
     app.tree_choice=TreeChoice.Closed;
@@ -90,7 +91,7 @@ fn open_worktree_form(app:AppState&,initial_name:const u8[:],tab:CreateFromTab) 
     app.text_drag.id=ED_NONE;
     editor_set(ED_CREATE_NAME,initial_name);
     editor_set(ED_CREATE_PROMPT,"");
-    app.create_project_idx=max(0,find_project_idx(app,app.active_project_id));
+    app.create_project_idx=if project_idx>=0 { project_idx } else { max(0,find_project_idx(app,app.active_project_id)) };
     app.create_from_tab=tab;
     app.create_backend_id=app.provider_cfg.active_backend;
     tree_load_refs(app);
@@ -108,7 +109,6 @@ fn branch_activate(app:AppState&,act:i64,now:i64) -> i64 {
     let owner=grok_pop.owner;
     let si=find_session_idx(app,owner);
     if si<0 || app.composer_session!=owner { return -1; }
-    let policy=app.sessions[si].permission;
     let project=app.projects[pi];
     let root=str(app.txt(project.path));
     grok_pop_hide(app,now);
@@ -140,27 +140,26 @@ fn branch_activate(app:AppState&,act:i64,now:i64) -> i64 {
     }
     let issue=tree_name_problem(app.zh_locale,CreateFromTab.Branch,name);
     if issue.len>0 { show_toast(app,issue,true,now); return 0; }
-    if stat_kind(tree_destination(root,name),false)!=0 {
+    let dest=tree_destination(root,name);
+    if worktree_path_registered(app,dest,now) { return 0; }
+    if stat_kind(dest,false)!=0 {
         show_toast(app,tr(app.zh_locale,"目标文件夹已存在，请先检查工作树路径","Worktree folder already exists. Check its path."),true,now);
         return 0;
     }
     // A configured setup may run project commands. Let the user review the
     // existing-branch form before invoking those hooks.
     if stat_kind(str(root,"/.kwrok/worktree.json"),false)!=0 {
-        open_worktree_form(app,name,CreateFromTab.Branch);
+        open_worktree_form(app,name,CreateFromTab.Branch,pi);
+        app.create_selection=BranchSelection {project_id:project.id,name:app.put_txt(name),session_id:owner};
+        app.create_backend_id=chat_backend(app,owner);
         show_toast(app,tr(app.zh_locale,"此项目配置了工作树初始化，请确认创建","This project configures worktree setup. Review before creating."),false,now);
         return 0;
     }
     var sid= -1;
     var target:u8[>..]=[];
     var branch:u8[>..]=[];
-    let wt=git_create_worktree_core(app,pi,name,"",chat_backend(app,owner),CreateFromTab.Branch,now,sid,target,branch,"",true);
+    let wt=git_create_worktree_core(app,pi,name,"",chat_backend(app,owner),CreateFromTab.Branch,now,sid,target,branch,"",true,owner);
     if wt>0 {
-        let next=find_session_idx(app,sid);
-        if next>=0 && app.sessions[next].permission!=policy {
-            app.sessions[next].permission=policy;
-            let _=save_chat_preferences(app,next);
-        }
         show_toast(app,str(tr(app.zh_locale,"已在独立工作树中打开  ","Opened in isolated worktree  "),branch),false,now);
     }
     0

@@ -101,7 +101,11 @@ fn main() {
     assert_true(kwrok::button_sample(hover,true,45,false) && hover.strength>0.2 && hover.strength<1,"no hover transition");
     let middle = hover.strength;
     assert_true(kwrok::button_sample(hover,false,45,false) && abs(hover.strength-middle)<0.001,"hover reversal jumped");
-    assert_true(!kwrok::button_sample(hover,false,750,false) && hover.strength==0,"hover did not settle");
+    assert_true(kwrok::button_sample(hover,false,65,false) && hover.strength<middle && hover.strength>0,"pointer exit did not fade");
+    assert_true(!kwrok::button_sample(hover,false,145,false) && hover.strength==0,"hover did not settle in 100 ms");
+    assert_true(kwrok::button_sample(hover,true,160,false) && kwrok::button_sample(hover,true,210,false) &&
+        abs(hover.strength-kwrok::cubic_progress(0.5,0.165,0.84,0.44,1))<0.001 &&
+        !kwrok::button_sample(hover,true,260,false) && hover.strength==1,"hover curve and endpoint");
     assert_true(!kwrok::button_sample(hover,true,760,true) && hover.strength==1,"reduced motion hover");
 
     // 2. Responsive layout invariants including widths below 680px.

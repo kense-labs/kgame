@@ -422,6 +422,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         else if act==TREE_SETTINGS && app.tree_choice==TreeChoice.Agent {
             tree_close_choice(app);
             app.create_modal_open=false;
+            app.create_selection=BranchSelection {..};
             app.active_editor_id=ED_NONE;
             app.settings_section=SettingsSection.Providers;
             act=ACT_NAV_SETTINGS;
@@ -501,6 +502,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         return true;
     }
     if act>=ATTACHMENT_ACTION && act<ATTACHMENT_REMOVE+1000000 { return attachment_action(app,act,now_ms); }
+    if act==ACT_MULTITASK && file_sheet.panel!=0 && file_sheet.sid==app.composer_session { return true; }
     if act==ACT_MULTITASK && attachment_count(app,app.composer_session)>0 {
         show_toast(app,tr(app.zh_locale,"请先发送或移除当前附件","Send or remove the current attachments first"),false,now_ms);
         return true;
@@ -893,6 +895,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
             app.create_branch_draft.clear();
             app.create_pr_draft.clear();
             app.create_modal_open=false;
+            app.create_selection=BranchSelection {..};
             app.text_drag.id=ED_NONE;
             app.create_base.clear();
             app.create_refs.clear();
@@ -987,6 +990,9 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         let idx = find_tab_idx(app,active_tab_id_for_group(app,app.focused_group));
         if app.top_view != TopView.Workspace || idx < 0 || app.tabs[idx].kind != PaneKind.Chat ||
            app.tabs[idx].session_id != app.composer_session || ed_composer.composing { return false; }
+        // AppKit completion and Return/AXPress can arrive in the same frame.
+        // Consume the sheet's confirmation before the draft can be sent.
+        if file_sheet.panel!=0 && file_sheet.sid==app.composer_session { return true; }
         if session_running(app,app.composer_session) {
             show_toast(app,tr(app.zh_locale,"回复生成中，草稿已保留","A response is in progress. Your draft is still here."),false,now_ms);
             return true;
@@ -1346,6 +1352,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         if tree_preview(app,branch,path).len>0 { return true; }
         let wt = git_create_worktree_real(app, app.create_project_idx, name_b, prompt_b, app.create_backend_id, now_ms);
         if wt > 0 {
+            app.create_selection=BranchSelection {..};
             app.create_branch_draft.clear();
             app.create_pr_draft.clear();
             if !app.create_more { app.create_modal_open = false; app.active_editor_id = ED_COMPOSER; }

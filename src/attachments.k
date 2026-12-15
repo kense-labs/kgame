@@ -53,6 +53,32 @@ struct FileView {
 struct FileJob {
     token:i64= -1, worker:i64= -1, pipe:channel::ByteChannel,
 }
+// A one-byte worker reply is a failure. A successful job starts with the
+// existing five-word image/text header, followed by the snapshot data.
+let FILE_UNREADABLE:u8=1;
+let FILE_EMPTY:u8=2;
+let FILE_INPUT_LIMIT:u8=3;
+let FILE_TEXT_LIMIT:u8=4;
+let FILE_TEXT_INVALID:u8=5;
+let FILE_IMAGE_INVALID:u8=6;
+let FILE_TURN_LIMIT:u8=7;
+let FILE_CACHE_LIMIT:u8=8;
+let FILE_UPLOAD_FAILED:u8=9;
+struct FileIssue {
+    sid:i64,worktree:i64,label:Span,reason:u8,count:i64=1,toast:Span=Span {0,0},
+}
+fn attachment_reason(zh:bool,code:u8) -> const u8[:] {
+    if code==FILE_UNREADABLE { return tr(zh,"无法读取，请检查文件路径和权限","Check file location and read permissions"); }
+    if code==FILE_EMPTY { return tr(zh,"文件为空","File is empty"); }
+    if code==FILE_INPUT_LIMIT { return tr(zh,"源文件超过 16 MiB","File exceeds 16 MiB"); }
+    if code==FILE_TEXT_LIMIT { return tr(zh,"文本超过 128 KiB","Text exceeds 128 KiB"); }
+    if code==FILE_TEXT_INVALID { return tr(zh,"需要 UTF-8 纯文本或支持的图片","Use UTF-8 text or a supported image"); }
+    if code==FILE_IMAGE_INVALID { return tr(zh,"图片无效或边长超过 4096 像素","Invalid image or dimensions over 4096 px"); }
+    if code==FILE_TURN_LIMIT { return tr(zh,"本条消息的附件超过 12 MiB","Message attachments exceed 12 MiB"); }
+    if code==FILE_CACHE_LIMIT { return tr(zh,"附件缓存已满","Attachment cache is full"); }
+    if code==FILE_UPLOAD_FAILED { return tr(zh,"无法载入图片预览","Could not load image preview"); }
+    tr(zh,"无法处理附件，请重试","Could not process attachment. Try again")
+}
 fn attachment_index(app:AppState&,token:i64) -> i64 {
     for i in app.attachments.len { if app.attachments[i].token==token { return i; } }
     -1
@@ -88,6 +114,7 @@ fn attachment_forget(app:AppState&,i:i64) {
 }
 fn release_attachments(app:AppState&) {
     file_sheet_release();
+    app.file_issues.clear();
     if app.file_job.worker>=0 {
         let _=thread_wait(app.file_job.worker);
         channel::release(app.file_job.pipe);
@@ -143,25 +170,31 @@ fn insert_file_reference(app:AppState&,path:const u8[:],first:i64,last:i64,now:i
 
 // File I/O, image decoding, downsampling and thumbnail masks stay off the
 // window thread. Only a matching live token can consume a worker result.
-fn attachment_read(path:const u8[:],out:u8[>..]&) -> bool {
-    if path.len==0 || path[0]!='/' || stat_kind(path,false)!=1 { return false; }
+fn attachment_read_status(path:const u8[:],out:u8[>..]&) -> u8 {
+    if path.len==0 || path[0]!='/' || stat_kind(path,false)!=1 { return FILE_UNREADABLE; }
     var resolved:u8[>..]=[];
-    if !realpath(path,resolved) { return false; }
+    if !realpath(path,resolved) { return FILE_UNREADABLE; }
     let n=stat_size(resolved,false);
-    if n<=0 || n>PICTURE_LIMIT { return false; }
+    if n<0 { return FILE_UNREADABLE; }
+    if n>PICTURE_LIMIT { return FILE_INPUT_LIMIT; }
     var name=str(resolved,"\0");
     let fd=kar_c_open(name[0],0x21000004);
-    if fd<0 { return false; }
+    if fd<0 { return FILE_UNREADABLE; }
     defer kar_c_close(fd);
+    if n==0 { return FILE_EMPTY; }
     out.resize(n,0);
     var off=0;
     while off<n {
         let count=pty_read(fd,ffi::slice_ptr(out)+(off as u64),(n-off) as u64);
-        if count<=0 { out.clear(); return false; }
+        if count<=0 { out.clear(); return FILE_UNREADABLE; }
         off+=count;
     }
     var next:u8[1]=[0];
-    pty_read(fd,ffi::slice_ptr(next),1)==0
+    if pty_read(fd,ffi::slice_ptr(next),1)!=0 { out.clear(); return FILE_UNREADABLE; }
+    0
+}
+fn attachment_read(path:const u8[:],out:u8[>..]&) -> bool {
+    attachment_read_status(path,out)==0
 }
 fn attachment_width(w:i64,h:i64) -> f32 {
     if w<=0 || h<=0 { return 64; }
@@ -214,19 +247,83 @@ fn attachment_decode(bytes:const u8[:],pipe:channel::ByteChannel) -> bool {
 }
 thread_fn attachment_worker(var path:u8[>..],var data:u8[>..],picture:bool,pipe:channel::ByteChannel) {
     defer channel::close(pipe);
-    if path.len>0 && !attachment_read(path,data) { return; }
-    if data.len==0 || data.len>PICTURE_LIMIT { return; }
+    if path.len>0 {
+        let code=attachment_read_status(path,data);
+        if code!=0 { let _=channel::try_send(pipe,[code]); return; }
+    }
+    if data.len==0 { let _=channel::try_send(pipe,[FILE_EMPTY]); return; }
+    if data.len>PICTURE_LIMIT { let _=channel::try_send(pipe,[FILE_INPUT_LIMIT]); return; }
     let image=picture || (data.len>=8 && (data[..8]=="\x89PNG\r\n\x1a\n" || data[..2]=="\xff\xd8" ||
         data[..6]=="GIF89a" || data[..6]=="GIF87a" || (data.len>=12 && data[..4]=="RIFF" && data[8..12]=="WEBP")));
-    if image { let _=attachment_decode(data,pipe); return; }
-    if data.len>ATTACHMENT_TEXT || !kgpui::valid_utf8(data) { return; }
-    for c in data { if c<32 && c!=9 && c!=10 && c!=13 && c!=12 { return; } }
+    if image {
+        if !attachment_decode(data,pipe) { let _=channel::try_send(pipe,[FILE_IMAGE_INVALID]); }
+        return;
+    }
+    if data.len>ATTACHMENT_TEXT { let _=channel::try_send(pipe,[FILE_TEXT_LIMIT]); return; }
+    if !kgpui::valid_utf8(data) { let _=channel::try_send(pipe,[FILE_TEXT_INVALID]); return; }
+    for c in data {
+        if c<32 && c!=9 && c!=10 && c!=13 && c!=12 { let _=channel::try_send(pipe,[FILE_TEXT_INVALID]); return; }
+    }
     let _=channel::try_send(pipe,to_bytes([0,0,0,0,data.len]));
     let _=channel::try_send(pipe,data);
 }
 fn attachment_key(token:i64,mode:i64) -> i64 { ATTACHMENT_ASSET+token*3+mode }
 fn attachment_unload(images:desktop::Images&,token:i64) {
     for mode in 0..3 { let _=images.unload_asset(attachment_key(token,mode)); }
+}
+// A failed file is never a pending attachment. Release its slot immediately
+// so that retrying the same path works, and keep the notice with its draft.
+fn attachment_reject(app:AppState&,index:i64,code:u8) -> bool {
+    let f=app.attachments[index];
+    attachment_forget(app,index);
+    var issue=FileIssue {sid:f.sid,worktree:f.worktree,label:f.label,reason:code,..};
+    for i in app.file_issues.len {
+        let prior=app.file_issues[i];
+        if prior.sid==f.sid && prior.worktree==f.worktree && prior.toast.len==0 {
+            issue.count=prior.count+1;
+            app.file_issues[i]=issue;
+            return true;
+        }
+    }
+    app.file_issues.push(issue);
+    true
+}
+fn attachment_notices(app:AppState&,now:i64) -> bool {
+    if app.file_issues.len==0 { return false; }
+    let owner=model_owner(app);
+    var dirty=false;
+    var i=app.file_issues.len;
+    while i>0 {
+        i--;
+        let issue=app.file_issues[i];
+        let si=find_session_idx(app,issue.sid);
+        let live=si>=0 && app.sessions[si].worktree_id==issue.worktree;
+        let active=live && owner==issue.sid && app.composer_session==issue.sid && app.active_worktree_id==issue.worktree;
+        if issue.toast.len==0 && live {
+            if active {
+                let reason=attachment_reason(app.zh_locale,issue.reason);
+                let message=if issue.count==1 { str(reason," · ",app.txt(issue.label)) }
+                    else { str(issue.count,tr(app.zh_locale," 个附件失败 · "," files failed · "),reason," · ",app.txt(issue.label)) };
+                show_toast(app,message,true,now);
+                app.file_issues[i].toast=app.toast_text;
+                dirty=true;
+            }
+            continue;
+        }
+        // Only retract our own toast. A newer notification may already have
+        // replaced it while the user was navigating to another project.
+        if issue.toast.len>0 && issue.toast==app.toast_text {
+            if active && now<app.toast_until_ms { continue; }
+            if !active {
+                app.toast_text=Span {0,0};
+                app.toast_until_ms=0;
+                dirty=true;
+            }
+        }
+        app.file_issues[i]=app.file_issues[app.file_issues.len-1];
+        let _=app.file_issues.pop();
+    }
+    dirty
 }
 fn attachment_finish(app:AppState&,images:desktop::Images&,job:FileJob,now:i64) -> bool {
     let _=thread_wait(job.worker);
@@ -236,15 +333,10 @@ fn attachment_finish(app:AppState&,images:desktop::Images&,job:FileJob,now:i64) 
     let f=app.attachments[index];
     var head:u8[>..]=[];
     var bytes:u8[>..]=[];
-    if channel::try_recv(job.pipe,head)!=1 || channel::try_recv(job.pipe,bytes)!=1 {
-        attachment_forget(app,index);
-        if app.composer_session==f.sid {
-            let _=attachment_fail(app,now,"无法添加，请选择有效图片或 128 KiB 以内的 UTF-8 文本","Choose a valid image or a UTF-8 text file up to 128 KiB");
-        }
-        return true;
-    }
+    if channel::try_recv(job.pipe,head)!=1 { return attachment_reject(app,index,0); }
+    if head.len==1 { return attachment_reject(app,index,head[0]); }
     let dims,ok=from_bytes<i64[>..]>(head);
-    if !ok || dims.len!=5 { attachment_forget(app,index); return true; }
+    if !ok || dims.len!=5 || channel::try_recv(job.pipe,bytes)!=1 { return attachment_reject(app,index,0); }
     var total=bytes.len;
     var used=bytes.len;
     for other in app.attachments {
@@ -253,13 +345,8 @@ fn attachment_finish(app:AppState&,images:desktop::Images&,job:FileJob,now:i64) 
         used+=other.data.len+other.w*other.h*4;
     }
     let w=dims[0]; let h=dims[1];
-    if total>ATTACHMENT_TOTAL || used+w*h*4>134217728 {
-        attachment_forget(app,index);
-        if app.composer_session==f.sid {
-            let _=attachment_fail(app,now,"附件过大，每条消息限 12 MiB","Attachment limit reached. Each message allows up to 12 MiB.");
-        }
-        return true;
-    }
+    if total>ATTACHMENT_TOTAL { return attachment_reject(app,index,FILE_TURN_LIMIT); }
+    if used+w*h*4>134217728 { return attachment_reject(app,index,FILE_CACHE_LIMIT); }
     if w>0 {
         for mode in 0..3 {
             var pixels:u8[>..]=[];
@@ -268,9 +355,7 @@ fn attachment_finish(app:AppState&,images:desktop::Images&,job:FileJob,now:i64) 
             if channel::try_recv(job.pipe,pixels)!=1 || pixels.len!=pw*ph*4 ||
                !images.upload_asset(kgpui::Asset {attachment_key(job.token,mode),1,pw,ph},pixels) {
                 attachment_unload(images,job.token);
-                attachment_forget(app,index);
-                let _=attachment_fail(app,now,"无法载入图片","Could not load image");
-                return true;
+                return attachment_reject(app,index,FILE_UPLOAD_FAILED);
             }
         }
     }
@@ -306,6 +391,7 @@ fn attachment_poll(app:AppState&,images:desktop::Images&,now:i64) -> bool {
         app.file_job=FileJob {..};
         if attachment_finish(app,images,job,now) { dirty=true; }
     }
+    if attachment_notices(app,now) { dirty=true; }
     for f in app.attachments {
         if !app.reduced_motion && now-f.started<180 { dirty=true; }
         if f.ready || app.file_job.worker>=0 { continue; }

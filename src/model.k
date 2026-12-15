@@ -22,6 +22,12 @@ enum SettingsSection { General, Appearance, Chat, Providers, Voice, Source, Term
 enum MsgKind { UserPrompt, ReasoningFold, AssistantText, ToolRow, ToolApproval, SetupHint, SystemNote }
 enum DragTarget { None, LeftSidebar, RightSidebar, PaneCut, TerminalCut, Picture, ReviewTree }
 
+struct BranchSelection {
+    project_id: i64 = -1,
+    name: Span,
+    session_id: i64 = -1,
+}
+
 struct ProjectInfo {
     id: i64,
     name: Span,
@@ -254,6 +260,7 @@ root struct AppState {
     attachments:Attachment[>..<],
     file_view:FileView=FileView {..},
     file_job:FileJob=FileJob {..},
+    file_issues:FileIssue[>..<],
     file_serial:i64=0,
     file_retired:i64[>..<],
     file_picker:bool=false,
@@ -297,6 +304,7 @@ root struct AppState {
     github_device_code: u8[>..],
     github_reply: u8[>..],
     create_modal_open: bool = false,
+    create_selection: BranchSelection = BranchSelection { .. },
     tree_choice: TreeChoice = TreeChoice.Closed,
     create_return_field: i64 = ED_NONE,
     create_base: u8[>..],

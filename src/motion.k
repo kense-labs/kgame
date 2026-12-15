@@ -59,17 +59,17 @@ fn toggle_step(s:ToggleMotion&,on:bool,now:i64,snap:bool) -> bool {
 struct MenuMotion {
     opened:bool=false, at:i64= -101, start:f32=0, value:f32=0,
 }
-fn menu_step(m:MenuMotion&,open:bool,now:i64,reduce:bool) -> bool {
+fn menu_step(m:MenuMotion&,open:bool,now:i64,reduce:bool,duration:i64=100) -> bool {
     let dt:f32=now-m.at;
-    let t=cubic_progress(dt/100,0.165,0.84,0.44,1.0);
+    let t=cubic_progress(dt/duration,0.165,0.84,0.44,1.0);
     m.value=m.start+((if m.opened { 1.0 } else { 0.0 })-m.start)*t;
     if m.opened!=open {
         m.start=m.value;
         m.at=now;
         m.opened=open;
     }
-    if reduce { m.value=if open { 1.0 } else { 0.0 }; m.start=m.value; m.at=now-101; }
-    now-m.at<100
+    if reduce { m.value=if open { 1.0 } else { 0.0 }; m.start=m.value; m.at=now-duration; }
+    now-m.at<duration && m.start!=(if open { 1.0 } else { 0.0 })
 }
 
 struct MotionState {
@@ -425,18 +425,17 @@ fn caret_visible(now_ms: i64, reduced_motion: bool) -> bool {
 struct ButtonMotion {
     id: i64 = 0,
     action: i64 = 0,
-    amount: kgpui::AnimatedValue = kgpui::AnimatedValue { .. },
+    amount: MenuMotion = MenuMotion { .. },
     strength: f32 = 0,
     original: kgpui::Rgba,
     highlight: kgpui::Rgba,
 }
 
 fn button_sample(track: ButtonMotion&, hovered: bool, now: i64, reduced: bool) -> bool {
-    if !track.amount.ready { let _ = track.amount.follow(0,0,now,true); }
-    let duration:f32=if track.action>=FLOW_NEW && track.action<FLOW_DETAIL+FLOW_LIMIT { 0.15 } else { 0.105 };
-    let sample = track.amount.follow(if hovered { 1 } else { 0 },duration,now,reduced);
-    track.strength = clamp(sample.value,0.0,1.0);
-    sample.active
+    let duration=if track.action>=FLOW_NEW && track.action<FLOW_DETAIL+FLOW_LIMIT { 150 } else { 100 };
+    let running=menu_step(track.amount,hovered,now,reduced,duration);
+    track.strength=track.amount.value;
+    running
 }
 
 fn update_button_feedback(app: AppState&, tree: kgpui::Tree&, ui: kgpui::Elements&, state: kgpui::State, rebuilt: bool = true) -> bool {

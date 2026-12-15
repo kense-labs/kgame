@@ -18,7 +18,7 @@ fn main() {
         let flag = argv[1];
         if kwrok::str_eq(flag, "--cli") {
             let code = kwrok::run_cli(2);
-            if code != 0 { abort("cli command failed"); }
+            if code != 0 { exit(code); }
             return;
         }
         if kwrok::str_eq(flag, "--smoke") {

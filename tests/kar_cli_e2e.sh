@@ -98,6 +98,7 @@ def rejected(action, target):
     result = subprocess.run([binary, "--cli", "chat", action, history.name, str(target)],
                             capture_output=True, text=True, timeout=15)
     assert result.returncode == 1 and result.stdout.strip() == action.capitalize() + " failed", result
+    assert "runtime error" not in result.stderr, result
     assert {p: p.read_bytes() for p in history.iterdir() if p.is_file()} == before
     assert list(store.glob("chat-*")) == [history] and not list(store.glob(".fork-*"))
     assert Path("notes.txt").read_text() == "version 2\n"
@@ -338,6 +339,18 @@ run_kar_cli orch collect "$rid" | grep -F KW_ORCH_DONE >/dev/null
 echo 'PASS configured CLI worker completes and reports to a fresh process'
 touch "$HOME/.signed-out"
 before_count=$(git worktree list --porcelain | grep -c '^worktree ')
-if run_kar_cli orch spawn "$rid" writer KW_ORCH_ONLY > "$sandbox/rejected.json"; then exit 1; fi
+if run_kar_cli orch spawn "$rid" writer KW_ORCH_ONLY > "$sandbox/rejected.json" 2> "$sandbox/rejected.err"; then
+    echo "Unexpected success for signed-out worker" >&2
+    exit 1
+else
+    [[ $? -eq 1 ]]
+fi
+fixture_exec python3 -I - "$sandbox/rejected.json" "$sandbox/rejected.err" <<'PY'
+import json, sys
+from pathlib import Path
+reply = json.loads(Path(sys.argv[1]).read_text())
+assert reply["ok"] is False and reply["worker_id"] == -1 and reply["error"], reply
+assert "runtime error" not in Path(sys.argv[2]).read_text()
+PY
 [[ $(git worktree list --porcelain | grep -c '^worktree ') = "$before_count" ]]
 echo 'PASS signed-out CLI cannot create an orphaned checkout'

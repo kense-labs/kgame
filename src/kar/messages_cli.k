@@ -6,6 +6,7 @@ import std;
 // several messages (e.g. before and after a tool) and several text blocks.
 struct CliMessages {
     message_id:Span, message_at:i64=0, block_at:i64=0, partial:bool=false,
+    stream_open:bool=false,
 }
 
 fn cli_message_snapshot(job:LiveAiStream&,snapshot:const u8[:],result:bool,text:u8[>..]&) {
@@ -55,6 +56,7 @@ fn cli_message_line(app:AppState&,job:LiveAiStream&,root:json::Node?,text:u8[>..
     let was_thinking=job.reasoning_since_ms>=0;
     cli_message_error(json::member(root,"error"),error_text);
     if kind=="result" {
+        job.messages_cli.stream_open=false;
         let failed,_=json::as_bool(json::member(root,"is_error"));
         let errors=json::member(root,"errors");
         if errors {
@@ -77,11 +79,15 @@ fn cli_message_line(app:AppState&,job:LiveAiStream&,root:json::Node?,text:u8[>..
         if error_text.len==0 { cli_message_error(root,error_text); }
         if error_text.len==0 { error_text.append(tr(app.zh_locale,"命令行请求失败","CLI request failed")); }
     } else if kind=="stream_event" {
+        if job.failed { return false; }
         let event=json::member(root,"event");
         let ty=kar_json_field(event,"type");
         if ty=="message_start" {
             let id=kar_json_field(json::member(event,"message"),"id");
-            job.messages_cli=CliMessages {app.put_txt(id),job.answer.len,job.answer.len,false};
+            if id.len>0 && job.messages_cli.stream_open && id==app.txt(job.messages_cli.message_id) { return false; }
+            job.messages_cli=CliMessages {message_id:app.put_txt(id),message_at:job.answer.len,
+                block_at:job.answer.len,stream_open:true,..};
+            if id.len>0 { job.last_progress_ms=now_ms; }
         } else if ty=="content_block_start" || ty=="content_block_delta" {
             let start=ty=="content_block_start";
             if start { job.messages_cli.block_at=job.answer.len; job.messages_cli.partial=false; }
@@ -89,12 +95,17 @@ fn cli_message_line(app:AppState&,job:LiveAiStream&,root:json::Node?,text:u8[>..
             let part=kar_json_field(blk,"type");
             if part=="thinking" || part=="thinking_delta" {
                 if !was_thinking { stream_reasoning_start(app,job,now_ms); }
+                if kar_json_field(blk,"thinking").len>0 { job.last_progress_ms=now_ms; }
             } else if (start && part=="text") || (!start && part=="text_delta") {
                 stream_reasoning_end(job,now_ms);
                 text.append(kar_json_field(blk,"text"));
                 if text.len>0 { job.messages_cli.partial=true; }
             } else if start { stream_reasoning_end(job,now_ms); }
+            if (part=="tool_use" && start) || (part=="input_json_delta" && kar_json_field(blk,"partial_json").len>0) {
+                job.last_progress_ms=now_ms;
+            }
         } else if ty=="content_block_stop" || ty=="message_stop" {
+            if ty=="message_stop" { job.messages_cli.stream_open=false; }
             stream_reasoning_end(job,now_ms);
         } else if ty=="error" {
             cli_message_error(json::member(event,"error"),error_text);
@@ -105,7 +116,11 @@ fn cli_message_line(app:AppState&,job:LiveAiStream&,root:json::Node?,text:u8[>..
         let id=kar_json_field(msg,"id");
         let old=job.messages_cli.message_id;
         if id.len>0 && !str_eq(id,app.txt(old)) {
-            if old.len>0 { job.messages_cli=CliMessages {message_at:job.answer.len,block_at:job.answer.len,..}; }
+            if old.len>0 {
+                job.messages_cli.message_at=job.answer.len;
+                job.messages_cli.block_at=job.answer.len;
+                job.messages_cli.partial=false;
+            }
             job.messages_cli.message_id=app.put_txt(id);
         }
         let content=json::member(msg,"content");

@@ -99,6 +99,12 @@ fn slash_needs_arg(slot: i64) -> bool {
     (slot >= 6 && slot <= 9) || slot == 11 || slot == 17
 }
 
+fn slash_navigation(slot:i64) -> i64 {
+    if slot==19 { return ACT_NAV_CUSTOMIZE; }
+    if slot==20 { return ACT_NAV_AUTOMATIONS; }
+    0
+}
+
 fn slash_valid(app: AppState&) -> bool {
     let sid = slash_menu.owner;
     sid >= 0 && sid == app.composer_session && sid == model_owner(app) && app.active_editor_id == ED_COMPOSER &&
@@ -240,10 +246,11 @@ fn slash_choose_dispatch(app: AppState&, row: i64, autocomplete_only: bool, now:
     if !slash_valid(app) { slash_close(app, now); return -1; }
     let slot = slash_menu.rows[row];
     let cmd = slash_cmd_name(slot);
-    if slot==19 || slot==20 {
+    let navigation=slash_navigation(slot);
+    if navigation>0 {
         editor_set(ED_COMPOSER,"");
         slash_close(app,now);
-        return if slot==19 { ACT_NAV_CUSTOMIZE } else { ACT_NAV_AUTOMATIONS };
+        return navigation;
     }
     if slash_needs_arg(slot) || autocomplete_only {
         let replacement: u8[>..] = if slash_needs_arg(slot) { str(cmd, " ") } else { str(cmd) };

@@ -51,6 +51,39 @@ fn customize_sync_rules(app: AppState&) {
     }
 }
 
+// Check the target before selecting it. A file tab can point at a different
+// chat whose draft is still parked in SessionInfo.
+fn customize_open_chat(app:AppState&,now:i64,insert:bool) -> bool {
+    let sid=active_session_id(app);
+    let si=find_session_idx(app,sid);
+    if si<0 || app.sessions[si].worktree_id!=app.active_worktree_id || find_worktree_idx(app,app.active_worktree_id)<0 {
+        show_toast(app,tr(app.zh_locale,"请先在当前工作树新建对话","Start a chat in this worktree first"),true,now);
+        return false;
+    }
+    let parked=sid!=app.composer_session && app.sessions[si].draft.len>0;
+    if ed_composer.composing || talk_input_locked() || task_review_open(app,sid) ||
+       (insert && (parked || ed_composer.text.len>0 || app.sessions[si].canvas_pending ||
+                   app.sessions[si].multitask || attachment_count(app,sid)>0)) {
+        show_toast(app,tr(app.zh_locale,"请先处理当前聊天草稿或任务","Finish your current draft or task first"),false,now);
+        return false;
+    }
+    if !select_chat_session(app,sid,now) || app.composer_session!=sid { return false; }
+    app.active_editor_id=ED_COMPOSER;
+    app.pty_focused=false;
+    true
+}
+
+fn customize_load_skill(app:AppState&,index:i64,now:i64) -> bool {
+    if app.top_view!=TopView.Customize || app.customize_tab!=2 || index<0 || index>=app.skills.len { return false; }
+    let skill=app.skills[index];
+    if !composer_skill_available(app,skill) {
+        show_toast(app,tr(app.zh_locale,"技能不可用，请重新扫描","Skill unavailable. Rescan skills."),true,now);
+        return true;
+    }
+    if customize_open_chat(app,now,true) { editor_set(ED_COMPOSER,str("/skill ",app.txt(skill.name))); }
+    true
+}
+
 // Older builds persisted display-only preference bits. Keep their action IDs
 // readable for existing state files, but list only detected integrations.
 fn customize_dispatch(app: AppState&, act: i64, now_ms: i64) -> i64 {
@@ -153,24 +186,20 @@ fn customize_dispatch(app: AppState&, act: i64, now_ms: i64) -> i64 {
         show_toast(app, tr(app.zh_locale, "已保存工作区规则 (.kwrok/rules.md)", "Saved workspace rules (.kwrok/rules.md)"), false, now_ms);
         return 0;
     }
-    if act >= ACT_CUSTOMIZE_TRY_SKILL_BASE && act < ACT_CUSTOMIZE_TRY_SKILL_BASE + 11 {
-        let slot = act - ACT_CUSTOMIZE_TRY_SKILL_BASE;
-        app.top_view = TopView.Workspace;
-        let sid = active_session_id(app);
-        let si = find_session_idx(app, sid);
-        if si >= 0 {
-            let g = if group_visible(compute_effective_layout(app), app.focused_group) { app.focused_group } else { 0 };
-            let tid = ensure_pane_tab(app, g, PaneKind.Chat, app.txt(app.sessions[si].title), app.sessions[si].provider, sid, -1);
-            let _ = select_tab(app, tid, now_ms);
-        }
+    let extra=act>=ACT_CUSTOMIZE_TRY_EXTRA_BASE && act<ACT_CUSTOMIZE_TRY_EXTRA_BASE+16;
+    if extra || (act>=ACT_CUSTOMIZE_TRY_SKILL_BASE && act<ACT_CUSTOMIZE_TRY_SKILL_BASE+11) {
+        let slot=if extra { 11+act-ACT_CUSTOMIZE_TRY_EXTRA_BASE } else { act-ACT_CUSTOMIZE_TRY_SKILL_BASE };
+        if slot>=SLASH_TOTAL || (app.customize_tab!=2 && (app.customize_tab!=5 || slot<3)) { return -1; }
+        let navigation=slash_navigation(slot);
+        if navigation==ACT_NAV_CUSTOMIZE { market_open(app,false); return 0; }
+        if navigation>0 { return navigation; }
+        if !customize_open_chat(app,now_ms,slot>=3) { return 0; }
         if slot == 0 { return ACT_PLAN_MODE; }
         if slot == 1 { return ACT_MULTITASK; }
         if slot == 2 { return REVIEW_ALL; }
         let cmd = slash_cmd_name(slot);
         let fill = if slash_needs_arg(slot) { str(cmd, " ") } else { str(cmd) };
         editor_set(ED_COMPOSER, fill);
-        app.active_editor_id = ED_COMPOSER;
-        app.pty_focused = false;
         return 0;
     }
     if act >= ACT_CUSTOMIZE_USE_BACKEND_BASE && act < ACT_CUSTOMIZE_USE_BACKEND_BASE + BACKEND_COUNT {

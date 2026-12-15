@@ -55,6 +55,9 @@ struct LiveAiStream {
     think_id: i64 = -1,
     kar_turn: i64 = 0,
     started_ms: i64 = 0,
+    last_progress_ms:i64=0,
+    cli_timeout:bool=false,
+    cli_auth_failed:bool=false,
     reasoning_since_ms:i64= -1,
     reasoning_ms:i64=0,
     out_eof: bool = false,
@@ -519,6 +522,8 @@ fn turn_instructions(p:TurnPolicy) -> const u8[:] {
 fn build_turn_payload(app:AppState&,backend:i64,session_id:i64,model:const u8[:],cwd_path:const u8[:],
                       out:u8[>..]&,user_msg_id:i64,turn:i64,files:const TurnFile[:],data:const u8[:]) {
     out.clear();
+    let previous_tree=enter_turn_integrations(app,session_id,cwd_path);
+    defer bind_integration_cache(app,previous_tree);
     var sys_prompt = build_system_context(app, cwd_path);
     let si = find_session_idx(app, session_id);
     let li = agent_loop_idx(app, session_id);
@@ -727,7 +732,15 @@ fn finish_stream(app: AppState&, index: i64, now_ms: i64, stopped: bool, exit_co
     // A remaining tool batch was not executed. Do not count it as a success,
     // even if the model streamed some text before sending the invalid call.
     let incomplete_tools = invalid_tools || tc_count > 0;
-    let failed = !stopped && (job.failed || exit_code != 0 || answer.len == 0 || incomplete_tools);
+    let truncated=!stopped && !job.failed && exit_code==0 && job.messages_cli.stream_open;
+    let failed = !stopped && (job.failed || exit_code != 0 || answer.len == 0 || incomplete_tools || truncated);
+    let recheck=failed && job.backend>=6 && !job.cli_timeout && !truncated &&
+        (job.cli_auth_failed || cli_auth_error(job.err_buf.data[..job.err_buf.len]));
+    let issue=if job.cli_timeout {
+        tr(app.zh_locale,"CLI 已连续 180 秒没有返回有效内容，请重试。","CLI timed out after 180 seconds without progress. Please retry.")
+    } else if truncated {
+        tr(app.zh_locale,"CLI 输出中断，回复未完成，请重试。","CLI output ended before the response was complete. Please retry.")
+    } else { "" };
     let li_done = agent_loop_idx(app, job.session_id);
     var tools_meta: u8[>..] = [];
     if stopped { tools_meta.append("stopped_by_user"); }
@@ -775,6 +788,7 @@ fn finish_stream(app: AppState&, index: i64, now_ms: i64, stopped: bool, exit_co
         app.messages[i].canvas=canvas_done;
         if answer.len > 0 { app.messages[i].body = app.put_txt(answer); }
         else if stopped { app.messages[i].body = app.put_txt(tr(app.zh_locale,"已停止生成","Stopped generating")); }
+        else if issue.len>0 { app.messages[i].body=app.put_txt(issue); }
         else if invalid_tools {
             app.messages[i].body = app.put_txt(tr(app.zh_locale,"工具请求不完整或超出限制，本批工具未执行。","Invalid or oversized tool request. No tools in this batch ran."));
         } else if tc_count > 0 {
@@ -793,6 +807,8 @@ fn finish_stream(app: AppState&, index: i64, now_ms: i64, stopped: bool, exit_co
     }
     if !saved { show_toast(app,tr(app.zh_locale,"会话记录未写入磁盘","Could not save this turn to disk"),true,now_ms); }
     else if stopped { show_toast(app,tr(app.zh_locale,"已停止生成","Stopped generating"),false,now_ms); }
+    else if issue.len>0 { show_toast(app,issue,true,now_ms); }
+    if recheck { provider_login_recheck(app,job.backend,job.bin_name,now_ms); }
     cleanup_stream(app,job);
     let last = app.streams.len - 1;
     if index != last { app.streams[index] = app.streams[last]; }
@@ -1161,6 +1177,12 @@ fn try_handle_slash_tool(app: AppState&, session_id: i64, prompt: const u8[:], c
     }
 
     if str_eq(prompt, "/skills") || str_starts_with(prompt, "/skill ") {
+        let previous_tree=enter_turn_integrations(app,session_id,cwd_path);
+        defer bind_integration_cache(app,previous_tree);
+        if app.integration_tree==INTEGRATIONS_UNAVAILABLE {
+            show_toast(app,tr(app.zh_locale,"会话工作树不可用","Chat worktree unavailable"),true,now_ms);
+            return true;
+        }
         discover_skills(app, cwd_path);
         var rep: u8[>..] = [];
         if str_starts_with(prompt, "/skill ") {
@@ -1182,6 +1204,12 @@ fn try_handle_slash_tool(app: AppState&, session_id: i64, prompt: const u8[:], c
     }
 
     if str_eq(prompt, "/mcp") || str_starts_with(prompt, "/mcp ") {
+        let previous_tree=enter_turn_integrations(app,session_id,cwd_path);
+        defer bind_integration_cache(app,previous_tree);
+        if app.integration_tree==INTEGRATIONS_UNAVAILABLE {
+            show_toast(app,tr(app.zh_locale,"会话工作树不可用","Chat worktree unavailable"),true,now_ms);
+            return true;
+        }
         let arg = if prompt.len > 5 { trim_slice(prompt[5..]) } else { "" };
         let execute=str_eq(arg,"refresh") || str_starts_with(arg,"call ");
         if execute && !approved && perm==PermissionMode.AskBeforeEdits {
@@ -1790,6 +1818,8 @@ fn process_stream_lines(app: AppState&, job: LiveAiStream&, chunk: const u8[:],n
         let _ = parse_sse_usage(job.backend, line_slice, job.in_tokens, job.out_tokens);
         let tool=job.backend<6 && parse_sse_tool_calls(job.backend,job.session_id,line_slice);
         var parsed=false;
+        let was_failed=job.failed;
+        let reasoning=job.reasoning_since_ms;
         if job.codex.active || job.backend==6 || job.backend==GROK_BACKEND {
             var nodes:json::Node[>..]=[];
             var decoded:u8[>..]=[];
@@ -1797,17 +1827,37 @@ fn process_stream_lines(app: AppState&, job: LiveAiStream&, chunk: const u8[:],n
             if err.len==0 && root {
                 parsed=if job.codex.active { codex_event(app,job,root,text,thread,now_ms) }
                     else { cli_message_line(app,job,root,text,thread,error_text,now_ms) };
+                if job.codex.active {
+                    let params=json::member(root,"params");
+                    if !was_failed && job.failed {
+                        // Inspect the error only, never the user's prompt or tool output.
+                        job.cli_auth_failed=cli_auth_error(kar_json_field(json::member(root,"error"),"message")) ||
+                            cli_auth_error(kar_json_field(json::member(params,"error"),"message")) ||
+                            cli_auth_error(kar_json_field(json::member(json::member(params,"turn"),"error"),"message"));
+                    } else if !job.failed && !job.codex.completed && job.codex.stage>=2 && job.thread_id.len>0 &&
+                              kar_json_field(params,"threadId")==app.txt(job.thread_id) {
+                        let method=kar_json_field(root,"method");
+                        if ((method=="item/started" || method=="item/completed") &&
+                            kar_json_field(json::member(params,"item"),"type").len>0) ||
+                           (method=="item/commandExecution/outputDelta" && kar_json_field(params,"delta").len>0) {
+                            job.last_progress_ms=now_ms;
+                        }
+                    }
+                }
                 if parsed { updated=true; }
             }
         } else { parsed=parse_sse_line_delta(job.backend,line_slice,text,thought,thread,error_text); }
         job.line_buf.len = 0;
         if !parsed && !tool { continue; }
+        if job.backend>=6 && !job.failed && error_text.len==0 &&
+           (text.len>0 || thread.len>0 || reasoning!=job.reasoning_since_ms) { job.last_progress_ms=now_ms; }
         if thread.len > 0 {
             job.thread_id = app.put_txt(thread);
             let si = find_session_idx(app,job.session_id);
             if si >= 0 && app.sessions[si].provider == backend_to_provider(job.backend) { app.sessions[si].kar_thread_id = job.thread_id; }
         }
         if error_text.len > 0 {
+            if job.backend>=6 && cli_auth_error(error_text) { job.cli_auth_failed=true; }
             job.failed = true;
             if job.err_buf.len < 8192 { stream_append(job.err_buf,error_text); }
         }
@@ -1829,6 +1879,12 @@ fn process_stream_lines(app: AppState&, job: LiveAiStream&, chunk: const u8[:],n
     updated
 }
 
+fn stream_timed_out(job:LiveAiStream,now:i64) -> bool {
+    // HTTP has an absolute request deadline. Healthy agent turns can run
+    // longer, but stderr, malformed data and open pipes are not progress.
+    if job.backend<6 { return now-job.started_ms>180000; }
+    now-max(job.started_ms,job.last_progress_ms)>=180000
+}
 fn poll_ai_stream(app: AppState&, now_ms: i64) -> bool {
     var changed = false;
     var i = app.streams.len;
@@ -1853,8 +1909,10 @@ fn poll_ai_stream(app: AppState&, now_ms: i64) -> bool {
         // Clients can close both pipes before exiting. Waiting at EOF alone
         // would stall every other chat and suspend the timeout on the UI thread.
         let done = job.out_eof && job.err_eof && (st&4)!=0;
-        if done || st < 0 || now_ms-job.started_ms > 180000 {
+        let timeout= !done && st>=0 && stream_timed_out(job,now_ms);
+        if done || st < 0 || timeout {
             if job.line_buf.len > 0 { let _ = process_stream_lines(app,job,"\n",now_ms); }
+            job.cli_timeout=timeout && job.backend>=6;
             if job.codex.active && !job.codex.completed { job.failed=true; }
             if !done || st<0 { let _ = proc_kill(job.proc_id,9); job.failed = true; }
             let code = proc_wait(job.proc_id);

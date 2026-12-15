@@ -26,6 +26,7 @@ struct CliLoginJob {
     grok_negative:i64=0,
     grok_period:bool=false,
     grok_done:bool=false,
+    recheck:bool=false,
 }
 var cli_jobs=[CliLoginJob {..};3];
 
@@ -98,13 +99,34 @@ fn provider_login_stop() {
     for i in 0..cli_jobs.len { cli_stop(cli_jobs[i]); }
 }
 
-fn provider_cli_start(app:AppState&,i:i64,login:bool,notify:bool,now:i64,authorized:bool=false) -> bool {
+fn cli_auth_error(detail:const u8[:]) -> bool {
+    for marker in ["not authenticated","not logged in","login required","please log in","please sign in",
+        "please run /login","sign in again","401 unauthorized",
+        "authentication required","session expired","session has expired","token expired","token has expired","invalid_grant"] {
+        if str_contains_ci(detail,marker) { return true; }
+    }
+    false
+}
+// A turn failure is only a reason to inspect the same CLI. An unrelated
+// model/network failure or an inconclusive probe must not change the login.
+fn provider_login_recheck(app:AppState&,b:i64,bin:Span,now:i64) {
+    if !provider_login_backend(b) || cli_jobs[b-6].pid>=0 { return; }
+    for i in app.runtimes.len {
+        let rt=app.runtimes[i];
+        if rt.backend_id!=b || !rt.available || rt.cli_status!=CliStatus.SignedIn ||
+           app.txt(rt.bin_path)!=app.txt(bin) { continue; }
+        let _=provider_cli_start(app,i,false,false,now,false,true);
+        return;
+    }
+}
+
+fn provider_cli_start(app:AppState&,i:i64,login:bool,notify:bool,now:i64,authorized:bool=false,recheck:bool=false) -> bool {
     let rt=app.runtimes[i];
     let b=rt.backend_id;
     if !provider_login_backend(b) || cli_jobs[b-6].pid>=0 { return false; }
     let bin=app.txt(rt.bin_path);
-    app.runtimes[i].available=false;
     if !provider_cli_valid(b,bin) {
+        app.runtimes[i].available=false;
         app.runtimes[i].cli_status=CliStatus.None;
         app.runtimes[i].bin_path=arena_empty();
         return false;
@@ -129,10 +151,14 @@ fn provider_cli_start(app:AppState&,i:i64,login:bool,notify:bool,now:i64,authori
     }
     argv_finish(vars);
     let pid=proc_spawn_ex(args,"/",vars,false,"",true,true);
-    if pid<0 { app.runtimes[i].cli_status=CliStatus.Failed; return false; }
+    if !recheck { app.runtimes[i].available=false; }
+    if pid<0 {
+        if !recheck { app.runtimes[i].cli_status=CliStatus.Failed; }
+        return false;
+    }
     cli_jobs[b-6]=CliLoginJob {pid:pid,deadline:now+(if login { 300000 } else { 12000 }),
-        login:login,notify:notify,authorized:authorized,grok_check:b==GROK_BACKEND && !login,..};
-    app.runtimes[i].cli_status=if login { CliStatus.SigningIn } else { CliStatus.Checking };
+        login:login,notify:notify,authorized:authorized,grok_check:b==GROK_BACKEND && !login,recheck:recheck,..};
+    if !recheck { app.runtimes[i].cli_status=if login { CliStatus.SigningIn } else { CliStatus.Checking }; }
     true
 }
 
@@ -215,6 +241,13 @@ fn provider_login_tick(app:AppState&,now:i64) -> bool {
         let code,done=provider_cli_poll(cli_jobs[j],now);
         if !done { continue; }
         changed=true;
+        if job.recheck {
+            if code==1 && rt.cli_status==CliStatus.SignedIn {
+                app.runtimes[i].available=false;
+                app.runtimes[i].cli_status=CliStatus.SignedOut;
+            }
+            continue;
+        }
         if job.login && code==0 {
             let _=provider_cli_start(app,i,false,true,now,true);
             continue;

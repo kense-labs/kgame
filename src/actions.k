@@ -690,7 +690,8 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         act=ACT_CUSTOMIZE_SAVE_RULES;
     }
     if act>=MARKET_MANAGE && act<MARKET_END { return market_action(app,act,now_ms); }
-    if act >= ACT_FOCUS_CUSTOMIZE_RULES && act < ACT_CUSTOMIZE_END {
+    if (act>=ACT_FOCUS_CUSTOMIZE_RULES && act<ACT_CUSTOMIZE_END) ||
+       (act>=ACT_CUSTOMIZE_TRY_EXTRA_BASE && act<ACT_CUSTOMIZE_TRY_EXTRA_BASE+16) {
         let next = customize_dispatch(app, act, now_ms);
         if next==0 && act==ACT_NAV_CUSTOMIZE && raw_act==ACT_COMPOSER_MANAGE_MCP {
             return customize_dispatch(app,ACT_CUSTOMIZE_TAB_BASE+1,now_ms)==0;
@@ -740,28 +741,8 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
             show_toast(app, tr(app.zh_locale, "已刷新技能、MCP 与适配器", "Refreshed skills, MCP servers, and adapters"), false, now_ms);
             return true;
         }
-        if act >= ACT_CUSTOMIZE_TRY_EXTRA_BASE && act < ACT_CUSTOMIZE_TRY_EXTRA_BASE + 16 {
-            let slot = 11 + (act - ACT_CUSTOMIZE_TRY_EXTRA_BASE);
-            if slot < SLASH_TOTAL {
-                app.top_view = TopView.Workspace;
-                let cmd = slash_cmd_name(slot);
-                let fill = if slash_needs_arg(slot) { str(cmd, " ") } else { str(cmd) };
-                editor_set(ED_COMPOSER, fill);
-                app.active_editor_id = ED_COMPOSER;
-                app.pty_focused = false;
-                return true;
-            }
-        }
         if act >= ACT_KAR_LOAD_SKILL_BASE && act < ACT_KAR_LOAD_SKILL_BASE + 32 {
-            let si = act - ACT_KAR_LOAD_SKILL_BASE;
-            if si >= 0 && si < app.skills.len {
-                let sname = str(app.txt(app.skills[si].name));
-                app.top_view = TopView.Workspace;
-                editor_set(ED_COMPOSER, str("/skill ", sname));
-                app.active_editor_id = ED_COMPOSER;
-                app.pty_focused = false;
-                return true;
-            }
+            return customize_load_skill(app,act-ACT_KAR_LOAD_SKILL_BASE,now_ms);
         }
         return false;
     }

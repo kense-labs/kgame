@@ -87,10 +87,12 @@ fn test_concurrent(store: const u8[:]) {
     let script = str("#!/bin/sh\n",
         "[ \"$1\" = exec ] && [ \"$2\" = --model ] && [ \"$3\" = fixture-model ] && [ \"$4\" = --json ] && [ \"$5\" = -- ] || exit 7\n",
         "for prompt in \"$@\"; do :; done\n",
+        "if [ \"$prompt\" = silent ]; then echo noise; echo warning >&2; exec /bin/sleep 10; fi\n",
         "printf '{\"type\":\"thread.started\",\"thread_id\":\"t-%s\"}\\n' \"$prompt\"\n",
         "printf '{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"%s一\"}}\\n' \"$prompt\"\n",
         "if [ \"$prompt\" = fail ]; then exit 4; fi\n",
         "if [ \"$prompt\" = pipes ]; then exec 1>&- 2>&-; exec /bin/sleep 1; fi\n",
+        "if [ \"$prompt\" = long ]; then i=0; while [ ! -f resume-long ] && [ $i -lt 120 ]; do /bin/sleep 0.02; i=$((i+1)); done; fi\n",
         "printf '{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",'\n",
         "i=0; while [ ! -e release ] && [ $i -lt 120 ]; do /bin/sleep 0.02; i=$((i+1)); done\n",
         "printf '\"text\":\"%s二\"}}' \"$prompt\"\n");
@@ -140,7 +142,41 @@ fn test_concurrent(store: const u8[:]) {
     }
     assert_true(app.streams.len==1 && app.streams[0].out_eof && app.streams[0].err_eof,"early EOF blocked polling until process exit");
     let _=kwrok::poll_ai_stream(app,180009);
-    assert_true(app.streams.len==0 && app.sessions[4].status==kwrok::AgentStatus.Error,"timeout after early EOF");
+    assert_true(app.streams.len==0 && app.sessions[4].status==kwrok::AgentStatus.Error &&
+        app.toast_is_warning && kwrok::str_contains_ci(app.txt(app.toast_text),"180") &&
+        kwrok::kar_read_turn(str(store,"/",app.txt(app.sessions[4].kar_chat_id)),1,prompt,answer,status,thread,model,runtime,cwd,meta) &&
+        answer=="pipes一" && meta=="provider_error","timeout after early EOF lost the partial answer or warning");
+    app.sessions.push(kwrok::SessionInfo {id:105,..});
+    assert_true(kwrok::run_assistant_turn(app,105,"long",store,1000),"start long turn");
+    for _ in 0..150 {
+        let _=kwrok::poll_ai_stream(app,150000);
+        if app.streams.len==0 || app.streams[0].answer.len>0 { break; }
+        sleep_ms(5);
+    }
+    let _=kwrok::poll_ai_stream(app,210000);
+    assert_true(app.streams.len==1 && app.streams[0].last_progress_ms==150000 &&
+        write_file(str(store,"/resume-long"),""),"active CLI killed at the original request deadline");
+    for _ in 0..150 {
+        let _=kwrok::poll_ai_stream(app,240000);
+        if app.streams.len==0 { break; }
+        sleep_ms(5);
+    }
+    assert_true(app.streams.len==0 && app.sessions[5].status==kwrok::AgentStatus.Ready &&
+        app.txt(app.messages[app.messages.len-1].body)=="long一long二","long turn lost its final packet");
+    app.sessions.push(kwrok::SessionInfo {id:106,..});
+    assert_true(kwrok::run_assistant_turn(app,106,"silent",store,1000),"start idle turn");
+    for _ in 0..150 {
+        let _=kwrok::poll_ai_stream(app,140000);
+        if app.streams.len==0 || app.streams[0].err_buf.len>0 { break; }
+        sleep_ms(5);
+    }
+    assert_true(app.streams.len==1 && app.streams[0].err_buf.len>0 && app.streams[0].last_progress_ms==0,
+        "stderr or malformed stdout extended the timeout");
+    let _=kwrok::poll_ai_stream(app,181001);
+    assert_true(app.streams.len==0 && app.sessions[6].status==kwrok::AgentStatus.Error &&
+        kwrok::str_contains_ci(app.txt(app.messages[app.messages.len-1].body),"180"),"silent CLI timeout lacked a visible reason");
+    assert_true(kwrok::stream_timed_out(kwrok::LiveAiStream {backend:1,started_ms:1000,last_progress_ms:150000,..},181001),
+        "API request deadline changed");
     let chat = kwrok::ensure_session_kar_chat(app,3,store);
     assert_true(kwrok::kar_reserve_turn(store,chat,"other","test",exe,store,"","") == 1,"external reservation");
     let _ = kwrok::run_assistant_turn(app,103,"do not start",store,8);
@@ -765,6 +801,7 @@ fn main() {
     test_cli_login(kar_tmp);
     grok_login_fixture::test_grok_login(kar_tmp);
     messages_cli_fixture::test_messages_cli();
+    messages_cli_fixture::test_cli_failures(kar_tmp);
     codex_stream_fixture::test_codex(kar_tmp);
     test_cli_model_args(kar_tmp);
     test_chat_preferences(kar_tmp);

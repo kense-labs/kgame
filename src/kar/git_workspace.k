@@ -795,6 +795,7 @@ fn switch_active_worktree(app: AppState&, wt_id: i64, now_ms: i64, spawn_live_pt
     }
     app.active_editor_id = ED_COMPOSER;
     app.pty_focused = false;
+    select_integrations(app,wt_id,app.active_worktree_id!=wt_id || app.integration_tree!=wt_id);
     app.active_worktree_id = wt_id;
     app.active_project_id = app.worktrees[widx].project_id;
     sync_worktree_history(app);
@@ -899,9 +900,6 @@ fn hydrate_real_workspace(app: AppState&, now_ms: i64, spawn_live_pty: bool) {
         switch_active_worktree(app,target,now_ms,spawn_live_pty,false);
     }
     app.kar_total_chats = count_kar_store_chats(store);
-    let act_dir = str(active_worktree_dir(app));
-    discover_skills(app, act_dir);
-    load_mcp_configs(app, act_dir);
     load_cli_adapters(app);
     load_forge_config(app);
     load_github_auth(app);
@@ -1146,6 +1144,7 @@ fn git_remove_worktree_real(app: AppState&, wt_id: i64, now_ms: i64, force: bool
         let _ = app.sessions.pop();
     }
     // Remove worktree from slice
+    forget_integrations(app,wt_id);
     for i in widx..app.worktrees.len - 1 { app.worktrees[i] = app.worktrees[i + 1]; }
     let _ = app.worktrees.pop();
     if app.active_worktree_id == wt_id && app.worktrees.len > 0 {

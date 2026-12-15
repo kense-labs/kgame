@@ -42,6 +42,97 @@ struct McpToolInfo {
     schema_json: Span,
 }
 
+// Only the selected tree is visible to the UI. Park the other trees' existing
+// spans, preserving server order (tool.server_idx is local to that registry).
+struct ParkedIntegration<T> { tree:i64, item:T }
+
+fn exchange_integrations<T>(live:T[>..<]&,parked:ParkedIntegration<T>[>..<]&,leave:i64,enter:i64) {
+    if leave>=0 {
+        for item in live { parked.push(ParkedIntegration<T> {leave,item}); }
+    }
+    live.clear();
+    var keep=0;
+    for i in parked.len {
+        let row=parked[i];
+        if row.tree==enter { live.push(row.item); }
+        else {
+            if keep!=i { parked[keep]=row; }
+            keep++;
+        }
+    }
+    while parked.len>keep { let _=parked.pop(); }
+}
+
+let INTEGRATIONS_UNAVAILABLE:i64= -2;
+
+// Restoring a cached binding never touches disk or parses configuration.
+fn bind_integration_cache(app:AppState&,tree:i64) {
+    let previous=app.integration_tree;
+    let enter=if tree>=0 && find_worktree_idx(app,tree)<0 { INTEGRATIONS_UNAVAILABLE } else { tree };
+    if previous==enter { return; }
+    let leave=if find_worktree_idx(app,previous)>=0 { previous } else { -1 };
+    exchange_integrations(app.skills,app.parked_skills,leave,enter);
+    exchange_integrations(app.mcp_servers,app.parked_servers,leave,enter);
+    exchange_integrations(app.mcp_tools,app.parked_tools,leave,enter);
+    app.integration_tree=enter;
+}
+
+fn select_integrations(app:AppState&,tree:i64,refresh:bool=false) {
+    if app.integration_tree==tree && !refresh { return; }
+    bind_integration_cache(app,tree);
+    let wi=find_worktree_idx(app,tree);
+    if wi<0 { return; }
+    let path=app.worktrees[wi].path;
+    let dir=str(app.txt(path));
+    let same=dir.len>0 && str_eq(dir,app.txt(app.worktrees[wi].integration_path));
+    if same && !refresh { return; }
+    if dir.len==0 || !is_dir(dir) {
+        app.skills.clear();
+        app.mcp_servers.clear();
+        app.mcp_tools.clear();
+        app.worktrees[wi].integration_path=arena_empty();
+        return;
+    }
+    // Do not silently change what a pending approval or tool name will call.
+    if same {
+        for s in app.sessions {
+            if s.worktree_id==tree && session_running(app,s.id) { return; }
+        }
+    }
+    discover_skills(app,dir);
+    // Switching trees only reads configuration. Never start a server or send
+    // an HTTP request here. A changed command/endpoint invalidates its tools.
+    load_mcp_configs(app,dir,same);
+    app.worktrees[wi].integration_path=path;
+}
+
+// A background agent may be resumed while a different workspace is visible.
+// Bind only during synchronous request construction or tool execution. A stale
+// session or mismatched directory gets an empty registry, never the front one.
+fn enter_turn_integrations(app:AppState&,sid:i64,dir:const u8[:]) -> i64 {
+    let si=find_session_idx(app,sid);
+    let tree=if si>=0 { app.sessions[si].worktree_id } else { app.active_worktree_id };
+    let wi=find_worktree_idx(app,tree);
+    if app.integration_tree== -1 && find_worktree_idx(app,app.active_worktree_id)>=0 {
+        app.integration_tree=app.active_worktree_id;
+    }
+    let previous=app.integration_tree;
+    if (si<0 && app.sessions.len>0) || wi<0 || dir.len==0 || !same_directory(app.txt(app.worktrees[wi].path),dir) || !is_dir(dir) {
+        bind_integration_cache(app,INTEGRATIONS_UNAVAILABLE);
+    } else { select_integrations(app,tree); }
+    previous
+}
+
+fn forget_integrations(app:AppState&,tree:i64) {
+    let previous=app.integration_tree;
+    if previous!=tree { bind_integration_cache(app,tree); }
+    app.skills.clear();
+    app.mcp_servers.clear();
+    app.mcp_tools.clear();
+    app.integration_tree= -1;
+    if previous!=tree { bind_integration_cache(app,previous); }
+}
+
 fn kar_trim_quotes(s: const u8[:]) -> const u8[:] {
     let t = trim_slice(s);
     if t.len >= 2 && ((t[0] == '"' && t[t.len - 1] == '"') || (t[0] == '\'' && t[t.len - 1] == '\'')) {
@@ -96,7 +187,7 @@ fn parse_skill_frontmatter(raw: const u8[:], fallback_name: const u8[:],
     }
 }
 
-fn scan_skills_root(app: AppState&, root_dir: const u8[:], scope: i64) {
+fn scan_skills_root(app: AppState&, root_dir: const u8[:], scope: i64,previous:const SkillEntry[:]=[]) {
     if root_dir.len == 0 || !is_dir(root_dir) { return; }
     var entries: u8[>..] = [];
     if !list_dir(root_dir, entries) { return; }
@@ -121,6 +212,16 @@ fn scan_skills_root(app: AppState&, root_dir: const u8[:], scope: i64) {
                 if str_eq(app.txt(existing.name), name) { dup = true; break; }
             }
             if dup { continue; }
+            // Revisit unchanged packages without growing the app's text arena.
+            var reused=false;
+            for old in previous {
+                if old.scope==scope && app.txt(old.path)==skill_file && app.txt(old.name)==name && app.txt(old.desc)==desc {
+                    app.skills.push(old);
+                    reused=true;
+                    break;
+                }
+            }
+            if reused { continue; }
             app.skills.push(SkillEntry {
                 name: app.put_txt(name),
                 desc: app.put_txt(desc),
@@ -133,16 +234,18 @@ fn scan_skills_root(app: AppState&, root_dir: const u8[:], scope: i64) {
 }
 
 fn discover_skills(app: AppState&, cwd_path: const u8[:]) {
+    var previous:SkillEntry[>..<]=[];
+    for sk in app.skills { previous.push(sk); }
     app.skills.clear();
     if cwd_path.len > 0 && is_dir(cwd_path) {
-        scan_skills_root(app, str(cwd_path, "/.kwrok/skills"), 0);
-        scan_skills_root(app, str(cwd_path, "/.agents/skills"), 0);
-        scan_skills_root(app, str(cwd_path, "/.claude/skills"), 0);
+        scan_skills_root(app, str(cwd_path, "/.kwrok/skills"), 0,previous);
+        scan_skills_root(app, str(cwd_path, "/.agents/skills"), 0,previous);
+        scan_skills_root(app, str(cwd_path, "/.claude/skills"), 0,previous);
     }
     var home: u8[>..] = [];
     if env("HOME", home) && home.len > 0 {
-        scan_skills_root(app, str(home, "/.kwrok/skills"), 1);
-        scan_skills_root(app, str(home, "/.agents/skills"), 1);
+        scan_skills_root(app, str(home, "/.kwrok/skills"), 1,previous);
+        scan_skills_root(app, str(home, "/.agents/skills"), 1,previous);
     }
 }
 
@@ -230,10 +333,13 @@ recursive fn json_serialize_node(n: json::Node?, out: u8[>..]&) {
     }
 }
 
-fn load_mcp_file(app: AppState&, path: const u8[:]) {
+fn read_mcp_file(path:const u8[:],raw:u8[>..]&) {
     if stat_kind(path, false) != 1 || stat_size(path, false) > 262144 { return; }
-    var raw: u8[>..] = [];
-    if !read_file(path, raw) || !kgpui::valid_utf8(raw) { return; }
+    if !read_file(path,raw) || !kgpui::valid_utf8(raw) { raw.clear(); }
+}
+
+fn parse_mcp_file(app:AppState&,raw:const u8[:]) {
+    if raw.len==0 { return; }
     var nodes: json::Node[>..] = [];
     var decoded: u8[>..] = [];
     let root, err = json::parse(raw, nodes, decoded);
@@ -280,14 +386,23 @@ fn load_mcp_file(app: AppState&, path: const u8[:]) {
     }
 }
 
-fn load_mcp_configs(app: AppState&, cwd_path: const u8[:]) {
+fn load_mcp_configs(app: AppState&, cwd_path: const u8[:],reuse:bool=false) {
+    var global_bytes:u8[>..]=[];
+    var project:u8[>..]=[];
+    read_mcp_file(str(config_dir_path(),"/mcp.json"),global_bytes);
+    if cwd_path.len > 0 && is_dir(cwd_path) {
+        read_mcp_file(str(cwd_path,"/.kwrok/mcp.json"),project);
+    }
+    let wi=find_worktree_idx(app,app.integration_tree);
+    if wi>=0 {
+        let stamp=hash_mix(hash(global_bytes)) ^ hash(project);
+        if reuse && stamp==app.worktrees[wi].mcp_stamp { return; }
+        app.worktrees[wi].mcp_stamp=stamp;
+    }
     app.mcp_servers.clear();
     app.mcp_tools.clear();
-    let global_path = kwrok_projects_path_sibling("mcp.json");
-    load_mcp_file(app, global_path);
-    if cwd_path.len > 0 && is_dir(cwd_path) {
-        load_mcp_file(app, str(cwd_path, "/.kwrok/mcp.json"));
-    }
+    parse_mcp_file(app,global_bytes);
+    parse_mcp_file(app,project);
 }
 
 fn mcp_parse_jsonrpc_line(raw: const u8[:], target_id: i64, out_result: u8[>..]&, out_err: u8[>..]&) -> bool {

@@ -46,6 +46,116 @@ fn fixture_install() {
           delete_dir(str(home,"/.kwrok")) && delete_dir(home),"clean isolated fixture");
 }
 
+fn fixture_tools(dir:const u8[:],label:const u8[:]) {
+    let folder=str(dir,"/.kwrok");
+    let skills=str(folder,"/skills");
+    let pkg=str(skills,"/shared");
+    check(make_dir(dir) && make_dir(folder) && make_dir(skills) && make_dir(pkg),"worktree tools fixture");
+    check(write_file(str(pkg,"/SKILL.md"),str("---\nname: shared\ndescription: ",label,"\n---\n",label)),
+          "tree-specific skill with a common name");
+    check(write_file(str(folder,"/mcp.json"),str("{\"mcpServers\":{\"fixture\":{\"command\":\"/missing/",label,"\"}}}")),
+          "tree-specific server with a common name");
+}
+
+fn fixture_commands(app:kwrok::AppState&) {
+    let diff=kwrok::ACT_CUSTOMIZE_TRY_SKILL_BASE+3;
+    let goal=kwrok::ACT_CUSTOMIZE_TRY_EXTRA_BASE;
+    let skills=kwrok::ACT_CUSTOMIZE_TAB_BASE+2;
+    let commands=kwrok::ACT_CUSTOMIZE_TAB_BASE+5;
+    let draft="已有草稿";
+    kwrok::editor_set(kwrok::ED_COMPOSER,draft);
+    let _=kwrok::ed_composer.select_range(1,3);
+    check(kwrok::handle_action(app,kwrok::ACT_NAV_CUSTOMIZE,10) && kwrok::handle_action(app,skills,11),"open skills");
+    for action in [diff,goal,kwrok::MARKET_LOAD,kwrok::ACT_KAR_LOAD_SKILL_BASE] {
+        check(kwrok::handle_action(app,action,12) && app.top_view==kwrok::TopView.Customize &&
+            kwrok::ed_composer.text==draft && kwrok::ed_composer.selection.anchor==1 &&
+            kwrok::ed_composer.selection.cursor==3 && app.messages.len==0,"use must not clobber a draft or its selection");
+    }
+    check(kwrok::handle_action(app,commands,13) && kwrok::handle_action(app,goal+8,14) &&
+          app.top_view==kwrok::TopView.Customize && !kwrok::market.managing && kwrok::ed_composer.text==draft,
+          "/add-plugin navigates directly without touching chat");
+    check(kwrok::handle_action(app,commands,15) && kwrok::handle_action(app,goal+9,16) &&
+          app.top_view==kwrok::TopView.Automations && kwrok::ed_composer.text==draft &&
+          !kwrok::handle_action(app,goal,17),"/automate navigates and rejects stale command presses");
+    kwrok::editor_set(kwrok::ED_COMPOSER,"");
+    let sid=app.composer_session;
+    let _=kwrok::ensure_pane_tab(app,0,kwrok::PaneKind.Editor,"file",kwrok::ProviderKind.Shell,sid,-1);
+    app.apps_fullscreen=true;
+    check(kwrok::handle_action(app,kwrok::ACT_NAV_CUSTOMIZE,18) && kwrok::handle_action(app,commands,19) &&
+          kwrok::handle_action(app,goal,20) && app.top_view==kwrok::TopView.Workspace &&
+          app.active_editor_id==kwrok::ED_COMPOSER && !app.apps_fullscreen && app.composer_session==sid &&
+          kwrok::ed_composer.text=="/goal " && app.messages.len==0,"reveal chat and prefill a command from a file");
+    kwrok::editor_set(kwrok::ED_COMPOSER,"");
+    check(kwrok::handle_action(app,kwrok::ACT_NAV_CUSTOMIZE,21) && kwrok::handle_action(app,skills,22) &&
+          kwrok::handle_action(app,kwrok::MARKET_LOAD,23) && kwrok::ed_composer.text=="/skill shared" &&
+          app.messages.len==0,"load uses the current chat without sending");
+    kwrok::editor_set(kwrok::ED_COMPOSER,"");
+}
+
+fn fixture_switch() {
+    let home=str("/private/tmp/kwork-integration-fixture-",getpid(),"-",time_ns());
+    let left=str(home,"/left");
+    let right=str(home,"/right");
+    check(stat_kind(home,false)==0 && make_dir(home) && chmod(home,448),"private worktree sandbox");
+    var out:u8[>..]=[];
+    var err:u8[>..]=[];
+    defer { let _=kwrok::run_cmd_sync(["/bin/rm","-rf","--",home],"/",out,err,3000); }
+    var prior:u8[>..]=[];
+    let had_home=env("HOME",prior);
+    check(setenv("HOME",home),"isolated integration home");
+    defer {
+        if had_home { let _=setenv("HOME",prior); }
+        else { let _=unsetenv("HOME"); }
+    }
+    fixture_tools(left,"left_only");
+    fixture_tools(right,"right_only");
+    var app=kwrok::AppState {..};
+    app.worktrees.push(kwrok::WorktreeInfo {id:1,path:app.put_txt(left),..});
+    app.worktrees.push(kwrok::WorktreeInfo {id:2,path:app.put_txt(right),..});
+    app.sessions.push(kwrok::SessionInfo {id:11,worktree_id:1,..});
+    app.sessions.push(kwrok::SessionInfo {id:12,worktree_id:2,..});
+    kwrok::switch_active_worktree(app,1,1,false);
+    check(app.skills.len==1 && app.txt(app.skills[0].desc)=="left_only" && app.mcp_servers.len==1 &&
+          !app.mcp_servers[0].connected && app.mcp_servers[0].last_error.len==0,"first visit reads config without probing");
+    app.mcp_servers[0].connected=true;
+    app.mcp_servers[0].tool_count=1;
+    app.mcp_tools.push(kwrok::McpToolInfo {server_idx:0,server_name:app.mcp_servers[0].name,name:app.put_txt("left_tool"),..});
+    app.agent_loops.push(kwrok::LiveAgentLoop {session_id:11,active:true,waiting_approval:true,..});
+    kwrok::switch_active_worktree(app,2,2,false);
+    check(app.skills.len==1 && app.txt(app.skills[0].desc)=="right_only" && app.mcp_servers.len==1 &&
+          app.txt(app.mcp_servers[0].command)=="/missing/right_only" && app.mcp_tools.len==0,
+          "switch replaces both catalogs, including same-name overrides");
+    kwrok::switch_active_worktree(app,999,3,false);
+    check(app.active_worktree_id==2 && app.integration_tree==2,"failed navigation keeps the current registry");
+    var payload:u8[>..]=[];
+    kwrok::build_chat_payload(app,1,11,"fixture",left,payload);
+    check(kwrok::str_contains_ci(payload,"left_only") && kwrok::str_contains_ci(payload,"mcp__fixture__left_tool") &&
+          !kwrok::str_contains_ci(payload,"right_only") && app.integration_tree==2 && app.mcp_tools.len==0,
+          "background turn uses the original skills and tool schema then restores the visible tree");
+    check(kwrok::agent_exec_tool(app,11,left,"load_skill","{\"name\":\"shared\"}",4,out) &&
+          kwrok::trim_slice(out)=="left_only" && app.txt(app.skills[0].desc)=="right_only","background skill lookup");
+    check(!kwrok::agent_exec_tool(app,11,right,"load_skill","{\"name\":\"shared\"}",5,out) &&
+          !kwrok::agent_exec_tool(app,11,right,"mcp__fixture__left_tool","{}",6,out) &&
+          app.integration_tree==2 && app.txt(app.mcp_servers[0].command)=="/missing/right_only",
+          "mismatched session and directory cannot use the foreground tree");
+    app.agent_loops.clear();
+    let size=app.arena_bytes.len;
+    for _ in 3 {
+        kwrok::select_integrations(app,1,true);
+        check(app.mcp_tools.len==1 && app.mcp_servers[0].connected && app.mcp_tools[0].server_idx==0,"restore probed server");
+        kwrok::select_integrations(app,2,true);
+    }
+    check(app.arena_bytes.len==size && app.parked_skills.len==1 && app.parked_servers.len==1,
+          "revisiting the same worktrees reuses cached spans");
+    check(write_file(str(left,"/.kwrok/mcp.json"),"{\"mcpServers\":{}}"),"change parked MCP configuration");
+    kwrok::switch_active_worktree(app,1,7,false);
+    check(app.mcp_tools.len==0 && app.mcp_servers.len==0,"changed configuration invalidates old tools");
+    kwrok::forget_integrations(app,2);
+    check(app.integration_tree==1 && app.parked_skills.len==0 && app.parked_servers.len==0 &&
+          app.txt(app.skills[0].desc)=="left_only","dropping an inactive tree leaves the selected one intact");
+    fixture_commands(app);
+}
+
 fn main() {
     kwrok::init_editors();
     var app=kwrok::AppState {..};
@@ -116,5 +226,6 @@ fn main() {
           app.active_editor_id==kwrok::ED_CUSTOMIZE_RULES && kwrok::handle_action(app,kwrok::MARKET_BROWSE,61) &&
           !kwrok::market.managing && app.active_editor_id==kwrok::ED_NONE,"management and rules return to market");
     fixture_install();
+    fixture_switch();
     write_stdout("PASS local marketplaces, responsive search, source validation and exclusive skill install fixture\n");
 }

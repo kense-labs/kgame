@@ -697,6 +697,9 @@ fn agent_exec_tool(app: AppState&, session_id: i64, cwd_path: const u8[:], name:
     }
 
     if str_eq(name, "load_skill") {
+        let previous_tree=enter_turn_integrations(app,session_id,cwd_path);
+        defer bind_integration_cache(app,previous_tree);
+        if app.integration_tree==INTEGRATIONS_UNAVAILABLE { out.append("error: chat worktree unavailable"); return false; }
         let sname = kar_json_field(root, "name");
         if app.skills.len == 0 { discover_skills(app, cwd_path); }
         if read_skill_body(app, sname, out) { return true; }
@@ -721,6 +724,9 @@ fn agent_exec_tool(app: AppState&, session_id: i64, cwd_path: const u8[:], name:
     }
 
     if str_starts_with(name, "mcp__") {
+        let previous_tree=enter_turn_integrations(app,session_id,cwd_path);
+        defer bind_integration_cache(app,previous_tree);
+        if app.integration_tree==INTEGRATIONS_UNAVAILABLE { out.append("error: chat worktree unavailable"); return false; }
         let rest = name[5..];
         var sep: i64 = -1;
         if rest.len > 2 {

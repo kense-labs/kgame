@@ -373,16 +373,7 @@ fn market_action(app:AppState&,act:i64,now:i64) -> bool {
         return true;
     }
     if app.customize_tab==2 && act>=MARKET_LOAD && act<MARKET_LOAD+app.skills.len {
-        let name=app.txt(app.skills[act-MARKET_LOAD].name);
-        if ed_composer.text.len>0 || ed_composer.composing {
-            show_toast(app,tr(app.zh_locale,"请先处理当前聊天草稿","Finish your current draft before loading a skill"),true,now);
-            return true;
-        }
-        editor_set(ED_COMPOSER,str("/skill ",name));
-        app.top_view=TopView.Workspace;
-        app.active_editor_id=ED_COMPOSER;
-        app.pty_focused=false;
-        return true;
+        return customize_load_skill(app,act-MARKET_LOAD,now);
     }
     if market.managing || app.customize_tab!=0 { return false; }
     if market.detail>=0 && market.detail<market.items.len {

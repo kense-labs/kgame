@@ -157,7 +157,9 @@ fn test_cli(dir:const u8[:],b:i64,files:const kwrok::TurnFile[:],data:const u8[:
         "printf '%s\\n' '{\"type\":\"result\",\"session_id\":\"fixture-thread\",\"result\":\"done\"}'\n",
         "fi\n");
     check(write_file(bin,script) && chmod(bin,448),"fixture executable");
-    app.runtimes.push(kwrok::DetectedRuntime {backend_id:b,available:true,bin_path:app.put_txt(bin),..});
+    app.runtimes.push(kwrok::DetectedRuntime {backend_id:b,available:true,bin_path:app.put_txt(bin),cli_status:kwrok::CliStatus.SignedIn,..});
+    check(kwrok::turn_files_error(app,10,files,data).len>0,"passively detected CLI accepted attachments");
+    app.provider_cfg.models[b]=app.sessions[0].model;
     for attempt in 0..4 {
         if attempt==2 { check(write_file(str(dir,"/error"),""),"fixture error"); }
         if attempt==3 { check(delete_file(str(dir,"/error")) && write_file(str(dir,"/hold"),""),"fixture hold"); }

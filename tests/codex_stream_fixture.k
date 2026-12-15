@@ -18,7 +18,8 @@ fn test_codex(store:const u8[:]) {
         "echo '{\"id\":1,\"result\":{}}'\n",
         "read -r ready\nread -r open\n",
         "case \"$open\" in *read-only*) ;; *) exit 3 ;; esac\n",
-        "if test -f .seen; then case \"$open\" in *thread/resume*local-id*) ;; *) exit 4 ;; esac; fi\n",
+        "if test -f .seen; then case \"$open\" in *thread/resume*gpt-BlueTeam*local-id*) ;; *) exit 4 ;; esac\n",
+        "else case \"$open\" in *thread/start*gpt-GreenTeam*) ;; *) exit 10 ;; esac; fi\n",
         "echo '{\"id\":2,\"result\":{\"thread\":{\"id\":\"local-id\"}}}'\n",
         "read -r turn\ncase \"$turn\" in *KWORK_INPUT*) ;; *) exit 5 ;; esac\n",
         "echo '{\"id\":3,\"result\":{}}'\n",
@@ -36,11 +37,20 @@ fn test_codex(store:const u8[:]) {
     require(write_file(bin,program) && chmod(bin,448),"Codex transport fixture");
     var app=kwrok::AppState {..};
     app.kar_store_dir=app.put_txt(dir);
+    app.active_worktree_id=3;
+    app.provider_cfg.models[7]=app.put_txt("gpt-GreenTeam");
     app.codex_models.count=1;
+    app.codex_models.entries[0].slug=app.provider_cfg.models[7];
     app.runtimes.push(kwrok::DetectedRuntime {backend_id:7,available:true,bin_path:app.put_txt(bin),cli_status:kwrok::CliStatus.SignedIn,..});
-    app.sessions.push(kwrok::SessionInfo {id:103,provider:kwrok::ProviderKind.CodexCli,
-        model:app.put_txt("fixture"),permission:kwrok::PermissionMode.AskBeforeEdits,..});
+    app.sessions.push(kwrok::SessionInfo {id:103,worktree_id:3,provider:kwrok::ProviderKind.CodexCli,
+        model:app.provider_cfg.models[7],permission:kwrok::PermissionMode.AskBeforeEdits,..});
+    let _=kwrok::ensure_pane_tab(app,0,kwrok::PaneKind.Chat,"CLI",kwrok::ProviderKind.CodexCli,103,-1);
     for attempt in 0..3 {
+        if attempt==1 {
+            require(kwrok::choose_model(app,103,7,"gpt-BlueTeam",4010) &&
+                kwrok::model_choice_label(app,103)=="gpt-BlueTeam" && kwrok::configured_model(app,7)=="gpt-GreenTeam" &&
+                app.txt(app.sessions[0].kar_thread_id)=="local-id","chat override changed default or lost Codex resume ID");
+        }
         if attempt==2 { require(write_file(str(dir,"/.blocked"),"test"),"approval marker"); }
         let mi=app.messages.len;
         require(kwrok::run_assistant_turn(app,103,"KWORK_INPUT",dir,1),"launch Codex transport");

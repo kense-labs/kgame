@@ -132,6 +132,10 @@ fn codex_choices(path:const u8[:]) {
         "connection test or task batch used a missing fallback");
     app.provider_cfg.active_model=app.put_txt("my-deployment");
     app.provider_cfg.models[7]=app.provider_cfg.active_model;
+    require(kwrok::model_configured(app,7) && kwrok::menu_model(app,93,7)==legacy &&
+        kwrok::model_slot_id(app,93,7)=="my-deployment" && !kwrok::usable_model_id(app,7,legacy) &&
+        app.txt(app.sessions[3].kar_thread_id)=="resume-id",
+        "an unavailable model was offered or a saved conversation silently switched");
     require(write_file(path,"{\"models\":[{\"slug\":\"available\",\"visibility\":\"list\"}]}") &&
         kwrok::codex_catalog_refresh(app,path) && kwrok::configured_model(app,7)=="my-deployment" &&
         app.txt(app.sessions[0].model)=="alias-b","cache refresh replaced a custom preference or explicit chat model");

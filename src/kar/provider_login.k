@@ -42,12 +42,33 @@ fn provider_cli_path(bin:const u8[:]) -> u8[>..] {
 fn provider_cli_name(b:i64) -> const u8[:] {
     if b==6 { "claude" } else if b==7 { "codex" } else if b==GROK_BACKEND { "grok" } else { "" }
 }
-fn provider_cli_valid(b:i64,bin:const u8[:]) -> bool {
-    if !provider_login_backend(b) || bin.len==0 || bin[0]!='/' || path_basename(bin)!=provider_cli_name(b) ||
-       str_contains_ci(bin,"/../") || str_contains_ci(bin,"/./") { return false; }
+fn provider_cli_executable(bin:const u8[:]) -> bool {
+    if bin.len==0 || bin[0]!='/' || str_contains_ci(bin,"/../") || str_contains_ci(bin,"/./") { return false; }
     for c in bin { if c<32 || c==127 { return false; } }
     let mode=stat_mode(bin,true);
-    stat_kind(bin,true)==1 && mode>=0 && (mode&73)!=0 && (mode&2)==0 && (stat_mode(path_dirname(bin),true)&2)==0
+    stat_kind(bin,true)==1 && mode>=0 && (mode&73)!=0 && (mode&2)==0
+}
+fn provider_cli_valid(b:i64,bin:const u8[:]) -> bool {
+    provider_login_backend(b) && provider_cli_executable(bin) && path_basename(bin)==provider_cli_name(b) &&
+        (stat_mode(path_dirname(bin),true)&2)==0
+}
+fn provider_cli_missing(app:AppState&,i:i64) {
+    app.runtimes[i].available=false;
+    app.runtimes[i].cli_status=CliStatus.None;
+    app.runtimes[i].bin_path=arena_empty();
+}
+// Check only at submission, never while laying out a model list. A passive
+// sign-in detected in Settings is not consent to run a restored chat.
+fn provider_turn_ready(app:AppState&,b:i64) -> bool {
+    if !provider_login_backend(b) { return backend_is_ready(app,b); }
+    if !model_configured(app,b) { return false; }
+    for i in app.runtimes.len {
+        if app.runtimes[i].backend_id!=b { continue; }
+        if provider_cli_executable(app.txt(app.runtimes[i].bin_path)) { return true; }
+        provider_cli_missing(app,i);
+        return false;
+    }
+    false
 }
 fn provider_cli_find(b:i64,bin:u8[>..]&) -> bool {
     bin.clear();
@@ -127,9 +148,7 @@ fn provider_cli_start(app:AppState&,i:i64,login:bool,notify:bool,now:i64,authori
     if !provider_login_backend(b) || cli_jobs[b-6].pid>=0 { return false; }
     let bin=app.txt(rt.bin_path);
     if !provider_cli_valid(b,bin) {
-        app.runtimes[i].available=false;
-        app.runtimes[i].cli_status=CliStatus.None;
-        app.runtimes[i].bin_path=arena_empty();
+        provider_cli_missing(app,i);
         return false;
     }
     var args:u8[>..]=[];

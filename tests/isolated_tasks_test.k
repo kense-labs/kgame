@@ -256,7 +256,8 @@ fn main() {
         path:app.put_txt(repo),is_primary:true,..});
     app.sessions.push(kwrok::SessionInfo {id:3,worktree_id:2,provider:kwrok::ProviderKind.CodexCli,
         model:app.put_txt("offline-test"),permission:kwrok::PermissionMode.AskBeforeEdits,..});
-    app.runtimes.push(kwrok::DetectedRuntime {backend_id:7,available:true,bin_path:app.put_txt(exe),..});
+    app.provider_cfg.models[7]=app.sessions[0].model;
+    app.runtimes.push(kwrok::DetectedRuntime {backend_id:7,available:true,bin_path:app.put_txt(exe),cli_status:kwrok::CliStatus.SignedIn,..});
     let _=kwrok::ensure_pane_tab(app,0,kwrok::PaneKind.Chat,"Parent",kwrok::ProviderKind.CodexCli,3,-1);
     check(kwrok::handle_action(app,kwrok::ACT_MULTITASK,1),"enable multitask");
     kwrok::editor_set(kwrok::ED_COMPOSER,"alpha\nbeta\ncancel me");

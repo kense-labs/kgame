@@ -82,7 +82,8 @@ fn test_concurrent(store: const u8[:]) {
     var app = kwrok::AppState { .. };
     app.kar_store_dir = app.put_txt(store);
     app.provider_cfg.active_backend = 7;
-    app.provider_cfg.active_model=app.put_txt("fixture-model");
+    // A provider-specific choice can precede a pinned per-chat ID.
+    app.provider_cfg.models[7]=app.put_txt("fixture-model");
     let exe = str(store,"/fixture");
     let script = str("#!/bin/sh\n",
         "[ \"$1\" = exec ] && [ \"$2\" = --model ] && [ \"$3\" = fixture-model ] && [ \"$4\" = --json ] && [ \"$5\" = -- ] || exit 7\n",
@@ -97,7 +98,7 @@ fn test_concurrent(store: const u8[:]) {
         "i=0; while [ ! -e release ] && [ $i -lt 120 ]; do /bin/sleep 0.02; i=$((i+1)); done\n",
         "printf '\"text\":\"%s二\"}}' \"$prompt\"\n");
     assert_true(write_file(exe,script) && chmod(exe,448),"fixture file");
-    app.runtimes.push(kwrok::DetectedRuntime { backend_id: 7, available: true, bin_path: app.put_txt(exe), .. });
+    app.runtimes.push(kwrok::DetectedRuntime { backend_id: 7, available: true, bin_path: app.put_txt(exe), cli_status:kwrok::CliStatus.SignedIn, .. });
     for i in 0..4 { app.sessions.push(kwrok::SessionInfo { id: 100+i, .. }); }
     let _ = kwrok::run_assistant_turn(app,100,"A",store,1);
     let _ = kwrok::run_assistant_turn(app,101,"B",store,1);
@@ -263,7 +264,7 @@ fn test_review(repo:const u8[:],store:const u8[:]) {
     let exe=str(store,"/review-agent");
     assert_true(write_file(exe,"#!/bin/sh\n[ \"$2\" = --model ] && [ \"$3\" = fixture ] || exit 7\nfor prompt in \"$@\"; do :; done\nprintf '%s' \"$prompt\" > review-received\nprintf '{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"done\"}}\\n'\n") && chmod(exe,448),"review fixture");
     app.runtimes.clear();
-    app.runtimes.push(kwrok::DetectedRuntime { backend_id:7,available:true,bin_path:app.put_txt(exe), ..});
+    app.runtimes.push(kwrok::DetectedRuntime { backend_id:7,available:true,bin_path:app.put_txt(exe),cli_status:kwrok::CliStatus.SignedIn, ..});
     app.provider_cfg.models[7]=app.put_txt("fixture");
     let test_sid=kwrok::alloc_id(app);
     app.sessions.push(kwrok::SessionInfo {id:test_sid,worktree_id:app.active_worktree_id,provider:kwrok::ProviderKind.CodexCli,model:app.put_txt("fixture"),title:app.put_txt("Local Review"), ..});
@@ -393,6 +394,13 @@ fn test_cli_login(store:const u8[:]) {
         finish_cli_check(passive);
         assert_true(kwrok::backend_is_ready(passive,b) && !kwrok::model_configured(passive,b) &&
             passive.enabled_clis==0,"viewing settings enabled a CLI without consent");
+        passive.kar_store_dir=passive.put_txt(dir);
+        passive.sessions.push(kwrok::SessionInfo {id:99,kar_thread_id:passive.put_txt("thread"),
+            provider:kwrok::backend_to_provider(b),model:passive.put_txt("Private-A"),..});
+        assert_true(!kwrok::run_assistant_turn(passive,99,"keep local",dir,20) &&
+            passive.streams.len==0 && passive.sessions[0].kar_chat_id.len==0 &&
+            passive.txt(passive.sessions[0].kar_thread_id)=="thread" && passive.messages.len==1 &&
+            passive.messages[0].kind==kwrok::MsgKind.SetupHint,"a restored chat enabled a passive CLI");
         assert_true(delete_file(str(exe,".signed")) && kwrok::ui_action(app,kwrok::CLI_CHECK+b,500),"refresh CLI login");
         finish_cli_check(app);
         assert_true(!kwrok::backend_is_ready(app,b) && kwrok::ui_action(app,login,600) &&
@@ -409,18 +417,26 @@ fn test_cli_model_args(store:const u8[:]) {
     let exe=str(path,"/arguments");
     let fixture=str("#!/bin/sh\n",
         "case \"$1\" in\n",
-        "  --model) [ \"$2\" = local-claude ] && [ \"$3\" = -p ] && [ \"$4\" = 'offline prompt' ] && [ \"$8\" = --resume ] && [ \"$9\" = local-thread ] || exit 3\n",
+        "  --model) [ \"$8\" = --resume ] && [ \"$9\" = local-thread ] || exit 3\n",
+        "    if [ \"$2\" = claude-TeamA ]; then [ \"$3\" = -p ] && [ \"$4\" = 'offline prompt' ] || exit 3\n",
+        "    else [ \"$2\" = grok-TeamC ] && [ \"${10}\" = --prompt-file ] && [ \"$(cat \"${11}\")\" = 'offline prompt' ] || exit 6; fi\n",
         "    printf '%s\\n' '{\"type\":\"result\",\"session_id\":\"local-thread\",\"result\":\"checked\"}' ;;\n",
-        "  exec) [ \"$2\" = resume ] && [ \"$3\" = --model ] && [ \"$4\" = local-codex ] && [ \"$5\" = --json ] && [ \"$6\" = local-thread ] && [ \"$7\" = -- ] && [ \"$8\" = 'offline prompt' ] || exit 4\n",
+        "  exec) [ \"$2\" = resume ] && [ \"$3\" = --model ] && [ \"$4\" = gpt-TeamB ] && [ \"$5\" = --json ] && [ \"$6\" = local-thread ] && [ \"$7\" = -- ] && [ \"$8\" = 'offline prompt' ] || exit 4\n",
         "    printf '%s\\n' '{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"checked\"}}' ;;\n",
         "  *) exit 5 ;;\nesac\n");
     assert_true(write_file(exe,fixture) && chmod(exe,448),"fixture executable");
-    for b in [6,7] {
+    for b in 6..kwrok::BACKEND_COUNT {
         var app=kwrok::AppState { .. };
         app.kar_store_dir=app.put_txt(path);
-        app.runtimes.push(kwrok::DetectedRuntime {backend_id:b,available:true,bin_path:app.put_txt(exe), ..});
+        app.provider_cfg.models[b]=app.put_txt("different-default");
+        app.runtimes.push(kwrok::DetectedRuntime {backend_id:b,available:true,bin_path:app.put_txt(exe),cli_status:kwrok::CliStatus.SignedIn, ..});
+        let id=if b==6 { "claude-TeamA" } else if b==7 { "gpt-TeamB" } else { "grok-TeamC" };
         app.sessions.push(kwrok::SessionInfo {id:101,provider:kwrok::backend_to_provider(b),
-            model:app.put_txt(if b==6 { "local-claude" } else { "local-codex" }), ..});
+            model:app.put_txt(id),model_mode:2, ..});
+        assert_true(kwrok::model_choice_label(app,101)==id,"custom model ID was reformatted");
+        app.sessions[0].kar_thread_id=app.put_txt("--help");
+        assert_true(!kwrok::run_assistant_turn(app,101,"offline prompt",path,1) && app.sessions[0].kar_chat_id.len==0 &&
+            app.streams.len==0,"invalid CLI resume ID reached the transport");
         let _=kwrok::ensure_session_kar_chat(app,0,path);
         app.sessions[0].kar_thread_id=app.put_txt("local-thread");
         assert_true(kwrok::run_assistant_turn(app,101,"offline prompt",path,1),"start fixture");
@@ -430,9 +446,10 @@ fn test_cli_model_args(store:const u8[:]) {
             sleep_ms(10);
         }
         assert_true(app.streams.len==0 && app.sessions[0].status==kwrok::AgentStatus.Ready &&
+            app.txt(app.sessions[0].model)==id && app.txt(app.sessions[0].kar_thread_id)=="local-thread" &&
             kwrok::str_eq(app.txt(app.messages[0].body),"checked"),"missing model or resume arguments");
     }
-    kwrok::out_line("PASS offline Claude and Codex model and resume arguments");
+    kwrok::out_line("PASS offline Claude, Codex and Grok case-sensitive model and resume arguments");
 }
 
 fn test_model_restore(store:const u8[:]) {

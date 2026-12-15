@@ -444,6 +444,8 @@ fn check_send(dir:const u8[:],host:desktop::Host&,images:desktop::Images&) {
         app.messages.len==0 && kwrok::ed_composer.text=="pending draft" && kwrok::attachment_count(app,10)==2,
         "missing backend discarded draft");
     app.runtimes[0].available=true;
+    app.runtimes[0].cli_status=kwrok::CliStatus.SignedIn;
+    app.provider_cfg.models[7]=app.put_txt("gpt-4.1");
     app.sessions[0].model=app.put_txt("text-only");
     check(send(app) && app.streams.len==0 && app.messages.len==0 && kwrok::ed_composer.text=="pending draft",
         "unsupported model took image");

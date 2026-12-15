@@ -254,7 +254,9 @@ fn detect_real_providers(app: AppState&) {
 
 fn backend_is_ready(app: AppState&, backend: i64) -> bool {
     for r in app.runtimes {
-        if r.backend_id == backend { return r.available; }
+        if r.backend_id == backend {
+            return r.available && (!provider_login_backend(backend) || r.cli_status==CliStatus.SignedIn);
+        }
     }
     if backend >= 0 && backend <= 4 { return provider_key_for_backend(app, backend).len > 0; }
     if backend == 5 { return app.provider_cfg.ollama_online; }
@@ -1501,10 +1503,8 @@ fn run_turn_direct(app: AppState&, session_id: i64, prompt: const u8[:], cwd_pat
 
     let backend = chat_backend(app,session_id);
     let prov = backend_to_provider(backend);
-    if app.sessions[sidx].provider != prov { app.sessions[sidx].kar_thread_id = arena_empty(); }
-    app.sessions[sidx].provider = prov;
 
-    if !backend_is_ready(app,backend) {
+    if !provider_turn_ready(app,backend) {
         app.sessions[sidx].status = AgentStatus.NeedsYou;
         discard_unsent_prompt(app,session_id,clean_prompt);
         let name = backend_name(backend);
@@ -1531,18 +1531,25 @@ fn run_turn_direct(app: AppState&, session_id: i64, prompt: const u8[:], cwd_pat
     }
 
     // 3. Atomic Kar turn reservation + Git tree_before snapshot (`~/.kar-k/k-v1/chat-<id>/<N>` = status: pending)
-    let chosen_model = chat_model_span(app,session_id);
-    let model_str = if files.len>0 { str(menu_model(app,session_id,backend)) }
-        else if chosen_model.len > 0 { str(app.txt(chosen_model)) } else { str(backend_default_model(backend)) };
+    // Text, attachments and continuations resolve the same ID as the picker.
+    let model_str = str(menu_model(app,session_id,backend));
     if backend>=6 && !usable_model_id(app,backend,model_str) {
         discard_unsent_prompt(app,session_id,clean_prompt);
         show_toast(app,tr(app.zh_locale,"请检查模型 ID","Check the model ID"),true,now_ms);
         return false;
     }
+    let same_provider=app.sessions[sidx].provider==prov;
+    let thread_str=if same_provider { str(app.txt(app.sessions[sidx].kar_thread_id)) } else { str("") };
+    if backend>=6 && thread_str.len>0 && !model_id_ok(thread_str) {
+        discard_unsent_prompt(app,session_id,clean_prompt);
+        show_toast(app,tr(app.zh_locale,"无法继续此 CLI 会话，请新建对话","Invalid CLI session ID. Start a new chat."),true,now_ms);
+        return false;
+    }
+    if !same_provider { app.sessions[sidx].kar_thread_id=arena_empty(); }
+    app.sessions[sidx].provider=prov;
     app.sessions[sidx].model = app.put_txt(model_str);
     let cid = ensure_session_kar_chat(app, sidx, cwd_path);
     let store = app.txt(app.kar_store_dir);
-    let thread_str = str(app.txt(app.sessions[sidx].kar_thread_id));
     let rt_name = backend_name(backend);
     let bin_str = str(runtime_bin_for_backend(app, backend));
     let tree_before = capture_worktree_tree_sha(cwd_path, store);

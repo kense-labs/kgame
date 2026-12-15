@@ -259,7 +259,8 @@ fn test_cli(dir:const u8[:],b:i64,files:const kwrok::TurnFile[:],data:const u8[:
     app.worktrees.push(kwrok::WorktreeInfo {id:20,path:app.put_txt(dir),..});
     app.sessions.push(kwrok::SessionInfo {id:10,worktree_id:20,provider:kwrok::backend_to_provider(b),
         model:app.put_txt(if b==6 { "sonnet" } else { "gpt-4.1" }),permission:kwrok::PermissionMode.AskBeforeEdits,..});
-    app.runtimes.push(kwrok::DetectedRuntime {backend_id:b,available:true,bin_path:app.put_txt(exe),..});
+    app.provider_cfg.models[b]=app.sessions[0].model;
+    app.runtimes.push(kwrok::DetectedRuntime {backend_id:b,available:true,bin_path:app.put_txt(exe),cli_status:kwrok::CliStatus.SignedIn,..});
     let cid=kwrok::ensure_session_kar_chat(app,0,dir);
     check(cid.len>0,"create offline chat");
     let store=str(dir,"/",cid);

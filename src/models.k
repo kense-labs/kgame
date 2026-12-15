@@ -345,24 +345,20 @@ fn model_auto_selected(app:AppState&,sid:i64) -> bool {
     id==backend_default_model(b)
 }
 fn usable_model_id(app:AppState&,b:i64,id:const u8[:]) -> bool {
-    model_id_ok(id) && !(b==7 && app.codex_models.present && app.codex_models.count==0 &&
-        id==backend_default_model(7))
+    if !model_id_ok(id) { return false; }
+    if !provider_login_backend(b) { return true; }
+    // A saved conversation can override the configured ID, but it cannot
+    // enable a provider that was only discovered by the login check.
+    if provider_cli_needs_model(app,b) { return false; }
+    let configured=configured_model(app,b);
+    model_id_ok(configured) && !(b==7 && app.codex_models.present && app.codex_models.count==0 &&
+        (id==backend_default_model(7) || configured==backend_default_model(7)))
 }
 // API keys (including environment keys) configure their provider. A local
 // executable or an answering Ollama server alone does not configure a model.
 fn model_configured(app:AppState&,b:i64) -> bool {
     if b<0 || b>=BACKEND_COUNT || !backend_is_ready(app,b) { return false; }
-    // Discovery only proves the CLI is installed. A saved choice is still
-    // unavailable while its sign-in check is pending after launch or rescan.
-    if b>=6 {
-        for rt in app.runtimes {
-            if rt.backend_id!=b { continue; }
-            // Legacy injected runtimes have no login probe. A discovered CLI
-            // must pass verification before a saved model becomes selectable.
-            if rt.cli_status!=CliStatus.SignedIn && (b==GROK_BACKEND || rt.cli_status!=CliStatus.None) { return false; }
-        }
-    }
-    if b>=5 && app.provider_cfg.models[b].len==0 &&
+    if b==5 && app.provider_cfg.models[b].len==0 &&
         !(app.provider_cfg.chosen && app.provider_cfg.active_backend==b && app.provider_cfg.active_model.len>0) { return false; }
     usable_model_id(app,b,configured_model(app,b))
 }
@@ -371,7 +367,12 @@ fn model_configured(app:AppState&,b:i64) -> bool {
 // model families, including catalog namespaces, without rewriting aliases.
 fn model_display_name(id:const u8[:]) -> u8[>..] {
     var start=0;
-    for i in id.len { if id[i]=='/' { start=i+1; } }
+    for i in id.len {
+        // Mixed-case aliases are opaque even when they start with a known
+        // family. Formatting one can collapse distinct deployment names.
+        if id[i]>='A' && id[i]<='Z' { return str(id); }
+        if id[i]=='/' { start=i+1; }
+    }
     let key=id[start..];
     var out:u8[>..]=[];
     var pos=0;
@@ -401,7 +402,9 @@ fn model_display_name(id:const u8[:]) -> u8[>..] {
 }
 fn model_choice_label(app:AppState&,sid:i64) -> u8[>..] {
     let b=chat_backend(app,sid);
-    if !model_configured(app,b) { return str(tr(app.zh_locale,"选择模型","Select model")); }
+    if !model_configured(app,b) || !usable_model_id(app,b,menu_model(app,sid,b)) {
+        return str(tr(app.zh_locale,"选择模型","Select model"));
+    }
     if model_auto_selected(app,sid) { return str("Auto"); }
     model_label(app,b,menu_model(app,sid,b))
 }
@@ -423,7 +426,10 @@ fn model_slot_backend(slot:i64) -> i64 {
 }
 fn model_slot_id(app:AppState&,sid:i64,slot:i64) -> const u8[:] {
     if slot<0 { return ""; }
-    if slot<BACKEND_COUNT { return menu_model(app,sid,slot); }
+    if slot<BACKEND_COUNT {
+        let id=menu_model(app,sid,slot);
+        return if usable_model_id(app,slot,id) { id } else { configured_model(app,slot) };
+    }
     if slot==MODEL_GROK_46 { return backend_default_model(GROK_BACKEND); }
     if slot==MODEL_GROK_45 { return "grok-4.5"; }
     let k=slot-MODEL_CODEX_FIRST;
@@ -433,7 +439,7 @@ fn model_slot_id(app:AppState&,sid:i64,slot:i64) -> const u8[:] {
 fn model_add_option(app:AppState&,sid:i64,slot:i64,q:const u8[:]) {
     let b=model_slot_backend(slot);
     let id=model_slot_id(app,sid,slot);
-    if id.len==0 || (slot>=BACKEND_COUNT && id==menu_model(app,sid,b)) { return; }
+    if id.len==0 || (slot>=BACKEND_COUNT && id==model_slot_id(app,sid,b)) { return; }
     app.model_menu.unfiltered++;
     if q.len>0 && !str_contains_ci(backend_name(b),q) && !str_contains_ci(id,q) &&
        !str_contains_ci(model_label(app,b,id),q) { return; }
@@ -448,7 +454,7 @@ fn model_owner(app:AppState&) -> i64 {
 }
 fn choose_model(app:AppState&,sid:i64,b:i64,value:const u8[:],now:i64,automatic:bool=false) -> bool {
     let si=find_session_idx(app,sid);
-    if si<0 || model_owner(app)!=sid || b<0 || b>=BACKEND_COUNT || !model_id_ok(value) { return false; }
+    if si<0 || model_owner(app)!=sid || !model_configured(app,b) || !usable_model_id(app,b,value) { return false; }
     if session_running(app,sid) {
         show_toast(app,tr(app.zh_locale,"生成结束后可以切换模型","Wait for this response to finish"),false,now);
         return true;
@@ -460,8 +466,6 @@ fn choose_model(app:AppState&,sid:i64,b:i64,value:const u8[:],now:i64,automatic:
     close_popovers(app);
     if !save_model_choice(app,si) {
         show_toast(app,tr(app.zh_locale,"模型已切换，但未能保存到会话","Model changed for this run only"),true,now);
-    } else if !backend_is_ready(app,b) {
-        show_toast(app,tr(app.zh_locale,"发送前请先在设置中配置此服务","Configure this provider before sending"),false,now);
     }
     true
 }
@@ -654,7 +658,7 @@ fn model_tab(app:AppState&,reverse:bool) {
     actions.push(0);
     if m.editing>=0 {
         actions.push(MODEL_DEFAULT);
-        if model_id_ok(trim_slice(ed_model_filter.text)) { actions.push(MODEL_APPLY); }
+        if usable_model_id(app,m.editing,trim_slice(ed_model_filter.text)) { actions.push(MODEL_APPLY); }
         actions.push(MODEL_BACK);
     } else {
         if m.count>0 { actions.push(MODEL_EDIT+m.rows[clamp(m.cursor,0,m.count-1)]); }

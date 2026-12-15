@@ -294,7 +294,7 @@ fn test_git() {
     var exe:u8[>..]=[];
     let a=args();
     check(realpath(a[0],exe) && exe.len>1,"offline binary");
-    app.runtimes.push(kwrok::DetectedRuntime {backend_id:7,available:true,bin_path:app.put_txt(exe),..});
+    app.runtimes.push(kwrok::DetectedRuntime {backend_id:7,available:true,bin_path:app.put_txt(exe),cli_status:kwrok::CliStatus.SignedIn,..});
     app.provider_cfg.models[7]=app.put_txt("fixture");
     kwrok::git_refresh_changes(app,repo);
     check(app.parts.len==2 && app.parts[0].staged && !app.parts[1].staged && app.diff_files.len==2,"real mixed patch");

@@ -231,9 +231,13 @@ fn configured_only() {
         kwrok::element_rect(tree,72000000+kwrok::MODEL_ROW).w==0,"unconfigured menu exposed a default");
     check(!kwrok::model_action(app,kwrok::MODEL_AUTO,1000) && !kwrok::model_action(app,kwrok::MODEL_ROW+7,1000),"hidden model accepted");
     app.provider_cfg.models[7]=app.put_txt("gpt-5.2-codex");
-    app.runtimes[7].cli_status=kwrok::CliStatus.Pending;
-    kwrok::rebuild_model_rows(app);
-    check(kwrok::model_count(app)==0,"discovery exposed a model before verification");
+    for status in [kwrok::CliStatus.None,kwrok::CliStatus.Pending,kwrok::CliStatus.Checking,
+        kwrok::CliStatus.SigningIn,kwrok::CliStatus.SignedOut,kwrok::CliStatus.Failed] {
+        app.runtimes[7].cli_status=status;
+        kwrok::rebuild_model_rows(app);
+        check(kwrok::model_count(app)==0 && !kwrok::backend_is_ready(app,7) &&
+            !kwrok::choose_model(app,90,7,"gpt-Private",1000),"unverified CLI exposed or accepted a saved model");
+    }
     app.runtimes[7].cli_status=kwrok::CliStatus.SignedIn;
     kwrok::rebuild_model_rows(app);
     mount();
@@ -453,6 +457,7 @@ fn main() {
     configured_only();
     for b in 0..8 {
         app.runtimes[b].available=true;
+        if b>=6 { app.runtimes[b].cli_status=kwrok::CliStatus.SignedIn; }
         if b>=5 { app.provider_cfg.models[b]=app.put_txt(kwrok::backend_default_model(b)); }
     }
     reference_layout();

@@ -615,6 +615,8 @@ fn multitask_test(root:const u8[:]) {
     let _=kwrok::handle_action(app,kwrok::ACT_SELECT_SESS_BASE+3,22);
     check(app.sessions[0].multitask && kwrok::str_eq(kwrok::ed_composer.text,"alpha\nbeta"),"draft did not return");
     app.runtimes[0].available=true;
+    app.runtimes[0].cli_status=kwrok::CliStatus.SignedIn;
+    app.provider_cfg.models[7]=app.sessions[0].model;
     app.sessions[0].permission=kwrok::PermissionMode.PlanOnly;
     let _=kwrok::handle_action(app,kwrok::ACT_SEND_CHAT,24);
     let _=kwrok::handle_action(app,kwrok::ACT_TASK_START,25);

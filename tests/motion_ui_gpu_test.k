@@ -433,6 +433,7 @@ fn check_chat_layout(host:desktop::Host&,book:kwrok::FontBook&) {
     let enter=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Return") as i32,down:true, ..};
     let down=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Down") as i32,down:true, ..};
     let slash=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("/") as i32,down:true,mods:gfx::MOD_GUI, ..};
+    state.runtimes[7].cli_status=kwrok::CliStatus.SignedIn;
     state.provider_cfg.models[7]=state.put_txt(kwrok::backend_default_model(7));
     assert_true(kwrok::handle_action(state,kwrok::ACT_TOGGLE_MODEL_MENU,1500),"open models");
     assert_true(state.model_menu.owner==90 && state.model_menu.count==2 && state.model_menu.rows[0]==1 && state.model_menu.rows[1]==7,"model ordering");

@@ -101,5 +101,12 @@ fn test_grok_login(store:const u8[:]) {
         kwrok::ui_action(app,login,500) && kwrok::ui_action(app,kwrok::CLI_CANCEL+b,501),"Grok sign-out or cancel");
     settle(app);
     require(!kwrok::provider_login_busy() && !kwrok::backend_is_ready(app,b),"Stale Grok login after cancel");
+    restored.sessions.push(kwrok::SessionInfo {id:55,kar_thread_id:restored.put_txt("prior-thread"),
+        provider:kwrok::ProviderKind.GrokCli,model:restored.put_txt("grok-Private"),..});
+    require(delete_file(exe) && !kwrok::run_assistant_turn(restored,55,"keep local",dir,600) &&
+        restored.streams.len==0 && restored.sessions[0].kar_chat_id.len==0 &&
+        restored.txt(restored.sessions[0].kar_thread_id)=="prior-thread" &&
+        !kwrok::model_configured(restored,b) && restored.runtimes[0].cli_status==kwrok::CliStatus.None &&
+        restored.runtimes[0].bin_path.len==0,"removed CLI stayed signed in or consumed a turn");
     kwrok::out_line("PASS isolated Grok discovery, OAuth, status, model enablement, refresh and cancel");
 }

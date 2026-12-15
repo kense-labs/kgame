@@ -69,7 +69,7 @@ fn model_editor(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
     let zh=app.zh_locale;
     let b=app.model_menu.editing;
     let focus=app.model_menu.tab_action;
-    let ok=model_id_ok(trim_slice(ed_model_filter.text));
+    let ok=usable_model_id(app,b,trim_slice(ed_model_filter.text));
     let _=ui.container(parent,kgpui::div(uid()).flex_row().items_center().gap(6).h(34).w_full()) { u,row =>
         let _=el_icon_btn(u,row,ICON_ARROW_LEFT,th,MODEL_BACK,focus==MODEL_BACK,26,14,"Back to models");
         let _=el_label_grow(u,row,backend_name(b),FS_SMALL,th.ink_primary,500);
@@ -98,7 +98,7 @@ fn model_summary(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
     let zh=app.zh_locale;
     let b=chat_backend(app,m.owner);
     let label=model_choice_label(app,m.owner);
-    let ready=model_configured(app,b);
+    let ready=model_configured(app,b) && usable_model_id(app,b,menu_model(app,m.owner,b));
     let note=if !ready {
         str(tr(zh,"选择已配置的模型，或在更多模型中添加。","Choose a configured model or add one in More models."))
     } else if model_auto_selected(app,m.owner) {

@@ -1140,7 +1140,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
     }
 
     if app.diff_annotating_line>=0 && trim_slice(ed_note.text).len>0 &&
-       ((act>=ACT_DIFF_FILE_BASE && act<ACT_DIFF_NOTE_SEND_BASE) || act==ACT_GIT_STAGE_ALL || act==ACT_GIT_COMMIT) {
+       ((act>=ACT_DIFF_STAGE_BASE && act<ACT_DIFF_NOTE_SEND_BASE) || act==ACT_GIT_STAGE_ALL || act==ACT_GIT_COMMIT) {
         show_toast(app,tr(app.zh_locale,"请先保存或取消当前批注","Save or cancel the current note first"),false,now_ms);
         return true;
     }
@@ -1521,9 +1521,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         return false;
     }
     if act >= ACT_DIFF_FILE_BASE && act < ACT_DIFF_STAGE_BASE {
-        let ok = open_diff_file(app,act-ACT_DIFF_FILE_BASE);
-        if ok { app.apps_compact_list = false; }
-        return ok;
+        return select_diff_file(app,act-ACT_DIFF_FILE_BASE,now_ms);
     }
     if act >= ACT_DIFF_STAGE_BASE && act < ACT_DIFF_NOTE_SEND_BASE {
         let idx = act - ACT_DIFF_STAGE_BASE;

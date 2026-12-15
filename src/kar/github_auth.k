@@ -22,6 +22,7 @@ let ACT_GH_OPEN_DEVICE: i64  = 4980;
 let ACT_GH_SETUP_CLIENT: i64 = 4981;
 let ACT_GH_SAVE_CLIENT: i64  = 4982;
 let ACT_GH_BACK: i64         = 4983;
+let ACT_GH_CANCEL: i64       = 4984;
 let ACT_GH_END: i64          = 4985;
 
 let GITHUB_DEVICE_URL = "https://github.com/login/device";
@@ -119,6 +120,7 @@ fn github_clear_account(app: AppState&) -> bool {
 
 fn github_reset_field(app: AppState&, setup: bool) {
     app.github_job.client_setup = setup;
+    app.github_job.button_focus = 0;
     app.github_account.error = arena_empty();
     app.text_drag.id = ED_NONE;
     for i in ed_github_token.text.len { ed_github_token.text[i] = 0; }
@@ -149,7 +151,7 @@ fn github_open_modal(app: AppState&) {
 
 fn github_auth_dispatch(app: AppState&, act: i64, now: i64) -> bool {
     let zh = app.zh_locale;
-    if act == ACT_GH_CLOSE_LOGIN {
+    if act == ACT_GH_CLOSE_LOGIN || act == ACT_GH_CANCEL {
         if !app.github_login_open { return false; }
         cancel_github_login(app);
         github_close_modal(app, now);
@@ -191,6 +193,8 @@ fn github_auth_dispatch(app: AppState&, act: i64, now: i64) -> bool {
             return true;
         }
         if act != ACT_GH_SAVE_CLIENT { return false; }
+        app.github_job.button_focus = 0;
+        app.active_editor_id = ED_GITHUB_TOKEN;
         let id = trim_slice(ed_github_token.text);
         if !github_public_client_id(id) {
             app.github_account.error = app.put_txt(tr(zh, "请填写 20 位 OAuth App Client ID，勿粘贴密钥或令牌。", "Enter a 20-character OAuth App Client ID, never a secret or token."));
@@ -221,12 +225,15 @@ fn github_auth_dispatch(app: AppState&, act: i64, now: i64) -> bool {
         return true;
     }
     if act == ACT_GH_CREATE_TOKEN {
+        app.github_job.button_focus = 0;
+        app.active_editor_id = ED_GITHUB_TOKEN;
         let opened = github_open_external_url("https://github.com/settings/tokens/new?scopes=read:user,user:email&description=Kwork");
         if !opened { show_toast(app, tr(zh, "请访问 github.com/settings/tokens/new", "Visit github.com/settings/tokens/new"), true, now); }
         return true;
     }
     if act != ACT_GH_DEVICE && act != ACT_GH_SUBMIT_TOKEN && act != ACT_GH_IMPORT_LOCAL { return false; }
     app.github_account.error = arena_empty();
+    app.github_job.button_focus = 0;
     app.active_editor_id = ED_NONE;
     app.text_drag.id = ED_NONE;
     if act == ACT_GH_DEVICE {
@@ -241,14 +248,83 @@ fn github_auth_dispatch(app: AppState&, act: i64, now: i64) -> bool {
     true
 }
 
+// Use action identities rather than row numbers. Device polling may change
+// the visible buttons while the user is navigating with the keyboard.
+fn github_focus_target(app: AppState&) -> i64 {
+    if app.active_editor_id == ED_GITHUB_TOKEN { return ACT_FOCUS_ED_BASE + ED_GITHUB_TOKEN; }
+    app.github_job.button_focus
+}
+
+fn github_focus_step(app: AppState&, step: i64) -> i64 {
+    let field = ACT_FOCUS_ED_BASE + ED_GITHUB_TOKEN;
+    var actions: i64[>..] = [];
+    actions.push(ACT_GH_CLOSE_LOGIN);
+    if app.github_job.stage == GitHubStage.Poll {
+        actions.push(ACT_GH_COPY_CODE);
+        actions.push(ACT_GH_CANCEL);
+        actions.push(ACT_GH_OPEN_DEVICE);
+    } else if app.github_job.stage != GitHubStage.Idle {
+        actions.push(ACT_GH_CANCEL);
+    } else if app.github_job.client_setup {
+        actions.push(field);
+        actions.push(ACT_GH_BACK);
+        actions.push(ACT_GH_SAVE_CLIENT);
+    } else {
+        if app.github_client_id.len > 0 { actions.push(ACT_GH_DEVICE); }
+        actions.push(ACT_GH_IMPORT_LOCAL);
+        actions.push(ACT_GH_CREATE_TOKEN);
+        actions.push(field);
+        if app.github_client_id.len == 0 { actions.push(ACT_GH_SETUP_CLIENT); }
+        actions.push(ACT_GH_CANCEL);
+        if trim_slice(ed_github_token.text).len > 0 { actions.push(ACT_GH_SUBMIT_TOKEN); }
+    }
+    let current = github_focus_target(app);
+    var pos = if step < 0 { 0 } else { -1 };
+    for i in actions.len {
+        if actions[i] == current { pos = i; break; }
+    }
+    // A stale focus cannot activate a replacement control.
+    if step == 0 { return if pos < 0 { 0 } else { current }; }
+    let target = actions[(pos + step + actions.len) % actions.len];
+    app.active_editor_id = if target == field { ED_GITHUB_TOKEN } else { ED_NONE };
+    app.github_job.button_focus = if target == field { 0 } else { target };
+    app.text_drag.id = ED_NONE;
+    target
+}
+
+fn github_apply_field(app: AppState&, batch: gfx::Event[>..<]&) -> bool {
+    if batch.len == 0 { return false; }
+    let before = ed_github_token.revision;
+    let changed = editor_edit_events(ED_GITHUB_TOKEN, batch);
+    batch.clear();
+    if ed_github_token.revision != before { app.github_account.error = arena_empty(); }
+    changed
+}
+
 // The modal must own all keyboard events, even over a terminal, an open
 // automation or a tab switcher. Never copy a masked credential to the clipboard.
 fn github_login_events(app: AppState&, tree: kgpui::Tree&, events: const gfx::Event[:], now: i64) -> bool {
     var dirty = false;
     var batch: gfx::Event[>..<] = [];
     for e in events {
-        if e.kind == gfx::EVENT_KEY && e.down && e.scancode == gfx::scancode("Escape") {
+        let key = e.kind == gfx::EVENT_KEY && e.down;
+        if key && e.scancode == gfx::scancode("Escape") {
+            if e.repeat { continue; }
             return github_auth_dispatch(app, if app.github_job.client_setup { ACT_GH_BACK } else { ACT_GH_CLOSE_LOGIN }, now);
+        }
+        let plain = key && (e.mods & (gfx::MOD_GUI | gfx::MOD_CTRL | gfx::MOD_ALT)) == 0;
+        if plain && e.scancode == gfx::scancode("Tab") {
+            if ed_github_token.composing || e.repeat { continue; }
+            let _ = github_apply_field(app, batch);
+            let _ = github_focus_step(app, if (e.mods & gfx::MOD_SHIFT) != 0 { -1 } else { 1 });
+            dirty = true;
+            continue;
+        }
+        let enter = key && (e.scancode == gfx::scancode("Return") || e.scancode == gfx::scancode("KP Enter"));
+        if plain && !e.repeat && !ed_github_token.composing && app.active_editor_id != ED_GITHUB_TOKEN &&
+           (enter || e.scancode == gfx::scancode("Space")) {
+            let target = github_focus_step(app, 0);
+            if target > 0 { return github_auth_dispatch(app, target, now); }
         }
         if app.github_job.stage != GitHubStage.Idle { continue; }
         if e.kind == gfx::EVENT_MOUSE_MOTION && app.text_drag.id == ED_GITHUB_TOKEN {
@@ -259,21 +335,22 @@ fn github_login_events(app: AppState&, tree: kgpui::Tree&, events: const gfx::Ev
             app.text_drag.id = ED_NONE;
         }
         if e.kind == gfx::EVENT_MOUSE_BUTTON && e.down && e.button == gfx::MOUSE_LEFT {
-            if point_in_editor(app, tree, e.x, e.y, max(1, e.clicks), (e.mods & gfx::MOD_SHIFT) != 0) { dirty = true; }
+            if point_in_editor(app, tree, e.x, e.y, max(1, e.clicks), (e.mods & gfx::MOD_SHIFT) != 0) {
+                app.github_job.button_focus = 0;
+                dirty = true;
+            }
         }
+        if app.active_editor_id != ED_GITHUB_TOKEN { continue; }
         if e.kind == gfx::EVENT_KEY && e.down {
             if (e.mods & (gfx::MOD_GUI | gfx::MOD_CTRL)) != 0 &&
                (e.scancode == gfx::scancode("C") || e.scancode == gfx::scancode("X")) { continue; }
-            if e.scancode == gfx::scancode("Return") || e.scancode == gfx::scancode("KP Enter") {
-                if e.repeat || ed_github_token.composing { continue; }
-                if batch.len > 0 { let _ = editor_edit_events(ED_GITHUB_TOKEN, batch); }
+            if enter {
+                if !plain || e.repeat || ed_github_token.composing { continue; }
+                let _ = github_apply_field(app, batch);
                 return github_auth_dispatch(app, if app.github_job.client_setup { ACT_GH_SAVE_CLIENT } else { ACT_GH_SUBMIT_TOKEN }, now);
             }
         }
         if e.kind == gfx::EVENT_KEY || e.kind == gfx::EVENT_TEXT || e.kind == gfx::EVENT_FOCUS_LOST { batch.push(e); }
     }
-    let before = ed_github_token.revision;
-    if batch.len > 0 && editor_edit_events(ED_GITHUB_TOKEN, batch) { dirty = true; }
-    if ed_github_token.revision != before { app.github_account.error = arena_empty(); }
-    dirty
+    github_apply_field(app, batch) || dirty
 }

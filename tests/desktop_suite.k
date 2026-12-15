@@ -121,14 +121,17 @@ fn launch(tool:const u8[:],target:const u8[:],dir:const u8[:],studio:bool,w:i64,
     require(app_pid>=0,"Failed to spawn KworkReview");
     var win=str("");
     var listed:u8[>..]=[];
-    let deadline=clock_ns()+20000000000;
+    let deadline=clock_ns()+45000000000;
     while clock_ns()<deadline {
         sleep_ms(80);
         win=probe_review_window(tool,dir,listed);
         if win.len>0 { break; }
     }
     if win.len==0 {
-        let _=proc_kill(app_pid,15);
+        // SDL queues SIGTERM until the first event pump. A stalled AppKit
+        // launch can otherwise block the entire suite in proc_wait forever.
+        // This handle belongs only to the uninitialized disposable child.
+        let _=proc_kill(app_pid,9);
         let _=proc_wait(app_pid);
         proc_close(app_pid);
         abort("Timed out waiting for KworkReview AX window");

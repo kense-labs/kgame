@@ -48,7 +48,7 @@ fn stale_click_lookup(raw:const u8[:]) -> bool {
 fn run(cmd:const u8[:][:],allow_stale:bool=false) -> u8[>..] {
     var output:u8[>..]=[];
     var err:u8[>..]=[];
-    for _ in 0..3 {
+    for attempt in 0..3 {
         output.clear();
         err.clear();
         if kwrok::run_cmd_sync(cmd,".",output,err,15000)==0 && kwrok::str_contains_ci(output,"\"ok\":true") {
@@ -57,6 +57,16 @@ fn run(cmd:const u8[:][:],allow_stale:bool=false) -> u8[>..] {
         if allow_stale && cmd[1]=="click" && stale_click_lookup(output) { return str(""); }
         // Never replay a click with its original reference or a set-value.
         if cmd[1]=="click" || cmd[1]=="set-value" { break; }
+        if attempt==0 && cmd[1]=="screenshot" && kwrok::str_contains_ci(output,"\"code\":\"TIMEOUT\"") &&
+           kwrok::str_contains_ci(output,"screencapture: timed out") {
+            sleep_ms(350);
+            continue;
+        }
+        if (cmd[1]=="snapshot" || cmd[1]=="screenshot") && kwrok::str_contains_ci(output,"\"code\":\"TIMEOUT\"") &&
+           kwrok::str_contains_ci(output,"held the ref store lock") && kwrok::str_contains_ci(output,"\"retryable\":true") {
+            sleep_ms(300);
+            continue;
+        }
         if !kwrok::str_contains_ci(output,"POLICY_DENIED") && !kwrok::str_contains_ci(output,"global_window_inventory_unstable") {
             break;
         }
@@ -897,6 +907,10 @@ fn attachment_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:]) {
 // Save the AX tree that satisfied the assertion together with its pixels.
 fn desktop_step(tool:const u8[:],win:const u8[:],dir:const u8[:],idx:i64,
                 name:const u8[:],expect:const u8[:],input:const u8[:]="",absent:const u8[:]="") {
+    let key=str(dir,"/",idx);
+    if file_exists(str(key,".json")) || file_exists(str(key,".png")) {
+        abort(str("Duplicate desktop checkpoint ",idx," in ",dir));
+    }
     let before=visual_ready(tool,win,if name=="" { "Project: FlowFixture" } else { name },name!="");
     if find_control(before,"Project: FlowFixture",false).len==0 { abort("Wrong fixture project"); }
     if name=="Send Message" || name=="Start tasks" {
@@ -923,7 +937,6 @@ fn desktop_step(tool:const u8[:],win:const u8[:],dir:const u8[:],idx:i64,
             fixture_control_click(tool,win,before,name,ref);
         } else { let _=run([tool,"click",ref]); }
     }
-    let key=str(dir,"/",idx);
     var raw:u8[>..]=[];
     var ok=false;
     for attempt in 0..35 {
@@ -1001,10 +1014,14 @@ fn turns_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:]) {
     desktop_step(tool,win,dir,506,"Remove plan mode","Chat Composer","","Remove plan mode");
     desktop_step(tool,win,dir,507,"Chat Composer","Send Message","fixture-follow-up");
     desktop_step(tool,win,dir,508,"Send Message","Offline follow-up complete","","Stop Streaming");
+    desktop_step(tool,win,dir,520,"Review file: notes.txt","Line 2");
+    desktop_step(tool,win,dir,521,"Hide Apps","Review changed files","","Line 2");
+    desktop_step(tool,win,dir,522,"Review changed files","Line 2","","在编辑器中打开");
+    desktop_step(tool,win,dir,523,"Hide Apps","Offline follow-up complete","","Line 2");
     desktop_step(tool,win,dir,509,"New chat","Multitask");
     desktop_step(tool,win,dir,510,"Multitask","Remove multitask mode");
-    desktop_step(tool,win,dir,520,"Chat Composer","Review tasks","fixture-alpha\nfixture-beta");
-    desktop_step(tool,win,dir,521,"Review tasks","Start tasks");
+    desktop_step(tool,win,dir,516,"Chat Composer","Review tasks","fixture-alpha\nfixture-beta");
+    desktop_step(tool,win,dir,517,"Review tasks","Start tasks");
     desktop_step(tool,win,dir,511,"Share current worktree","Start tasks");
     desktop_step(tool,win,dir,512,"Isolate each task","Start tasks");
     desktop_step(tool,win,dir,513,"Start tasks","Open task: fixture-alpha","","Start tasks");

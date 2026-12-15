@@ -86,6 +86,8 @@ Files uses natural sorting and watches the active worktree root, expanded direct
 
 ## Review changes
 
+After a reply, the chat shows changes in your current worktree, including your own edits. Click a filename to open its diff, or **Review** to see all changes. The card previews up to four files and switches to a summary in small panes. Save or cancel any note in progress before changing files.
+
 Click the diff icon beside **Changes** or choose **View all** from a file diff. Staged and working-tree edits to the same path appear separately. Click a header to fold it, a filename to open the working copy, the expand icon for a single-file diff, or the globe to preview saved HTML in a right split.
 
 - Use F7 and Shift+F7 to navigate changes. Drag the file-tree divider or click it and use the arrow keys. Shift increases the step. Double-click resets the width.
@@ -98,7 +100,7 @@ Click the diff icon beside **Changes** or choose **View all** from a file diff. 
 
 Choose **Multitask** on a new chat or type `/multitask`. Enter up to eight tasks, one per line. Blank lines are ignored. The send arrow opens a preview. **Start tasks** sends each line separately to the selected model. Editing or leaving the mode retains the draft. If a launch fails, unsent lines remain in the composer.
 
-Tasks run in separate Kar chats and share a worktree by default. To avoid conflicting edits, choose a separate worktree for each task in the preview. CLI tools retain their own permissions. Open each chat or stop its first turn from the group card. Child chats persist across restarts. The group card and mode last for the current app session.
+Tasks run in separate Kar chats and share a worktree by default. To avoid conflicting edits, choose a separate worktree for each task in the preview. Background CLI tasks that require interactive approval start in read-only mode when they cannot prompt. Open each chat or stop its first turn from the group card. Child chats persist across restarts. The group card and mode last for the current app session.
 
 **Plan an idea** enables **Plan only**. You can preview tasks. Kwork blocks batch launches and shell or build commands in this mode. Click the yellow tag to open the permissions menu, or remove it to return to the previous mode. Kwork requests read-only tools from supported CLI providers. Check the permissions of any external tools before use.
 
@@ -120,7 +122,7 @@ Open **Automations**, choose a template or **New automation**, and select a work
 ## Build, Test & Install
 ```bash
 make test      # Runs all K suites, including Kar, GitHub sign-in, IME and Metal
-make cli-test  # Checks Kar CLI history, forks and rollback in a disposable Git repo
+make cli-test  # Checks Kar CLI history, forks, rollback, merge conflicts and recovery
 make desktop-test  # Runs Agent Desktop against an isolated KworkReview bundle
 make app       # Build and sign target/Kwork.app
 make install   # Builds -O2 release binary, packages & signs /Applications/Kwork.app

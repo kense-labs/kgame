@@ -127,7 +127,7 @@ fn build_github_login_modal(ui: kgpui::Elements&, parent: i64, app: AppState&, t
                     let _ = el_pill_btn(w, row, tr(zh, "返回", "Back"), 0, th, ACT_GH_BACK, false, false, 32, "Back to GitHub Login");
                     let _ = el_pill_btn(w, row, tr(zh, "保存", "Save"), 0, th, ACT_GH_SAVE_CLIENT, true, false, 32, "Save GitHub Client ID");
                 } else {
-                    let _ = el_pill_btn(w, row, tr(zh, "取消", "Cancel"), 0, th, ACT_GH_CLOSE_LOGIN, false, false, 32, "Cancel GitHub Login");
+                    let _ = el_pill_btn(w, row, tr(zh, "取消", "Cancel"), 0, th, ACT_GH_CANCEL, false, false, 32, "Cancel GitHub Login");
                 }
                 if !setup && stage == GitHubStage.Poll {
                     let _ = el_pill_btn(w, row, tr(zh, "打开 GitHub", "Open GitHub"), ICON_EXTERNAL_LINK, th, ACT_GH_OPEN_DEVICE, true, false, 32, "Open GitHub Device Page");
@@ -137,6 +137,18 @@ fn build_github_login_modal(ui: kgpui::Elements&, parent: i64, app: AppState&, t
                         "Submit GitHub Login", GITHUB_SUBMIT_NODE);
                 }
             };
+            // The modal handles its own Tab key. Keep the ring local to the
+            // card, including links and icon buttons, without resizing them.
+            let focus = github_focus_target(app);
+            if focus > 0 && app.github_login_open {
+                for i in card+1..v.records.len {
+                    let item = v.records[i].element;
+                    if item.action != focus || item.disabled { continue; }
+                    v.records[i].element.border = th.focus_ring;
+                    if !item.layout_border { v.records[i].element.widths = kgpui::uniform_border(2); }
+                    break;
+                }
+            }
         };
     };
 }

@@ -13,7 +13,7 @@ let CHAT_CONTROL:i64=500000000;
 
 enum ChatOp { None, CopyMessage, CopyCode, ToggleCode, TogglePrompt, ToggleDetail,
               PreviewLink, CopyLink, OpenLink, AskRollback, ConfirmRollback, Dismiss,
-              SpeakMessage, RetryTurn, ForkTurn }
+              SpeakMessage, RetryTurn, ForkTurn, ReviewFile, ReviewChanges }
 struct ChatOwner {
     group:i64, tab:i64, tree:i64, session:i64, message:i64, turn:i64,
     kind:MsgKind=MsgKind.AssistantText, body:Span, live:bool,
@@ -169,6 +169,26 @@ fn chat_action_with_clipboard<F>(app:AppState&,act:i64,now:i64) -> bool {
         let m=app.messages[i];
         if m.id!=o.message || m.session_id!=o.session { continue; }
         if chat_owner(app,o.group,m,ji)!=o { return false; }
+        if op==ChatOp.ReviewFile || op==ChatOp.ReviewChanges {
+            if o.live || o.kind!=MsgKind.AssistantText || o.group!=app.focused_group ||
+               session_running(app,o.session) || ed_composer.composing || app.diff_files.len==0 { return false; }
+            // The list can be reordered by a Git refresh between press and release.
+            // Here the command span is the full path in the app's text arena.
+            for idx in app.diff_files.len {
+                let file=app.diff_files[idx];
+                if file.worktree_id!=o.tree {
+                    if op==ChatOp.ReviewChanges { return false; }
+                    continue;
+                }
+                if op==ChatOp.ReviewFile && file.path==cmd.span {
+                    return select_diff_file(app,idx,now);
+                }
+            }
+            if op!=ChatOp.ReviewChanges { return false; }
+            let ok=handle_review(app,REVIEW_ALL,now);
+            if ok && app.diff_annotating_line<0 { app.apps_compact_list=false; }
+            return ok;
+        }
         if op==ChatOp.ForkTurn {
             if o.live || o.kind!=MsgKind.AssistantText { return false; }
             return fork_conversation(app,o.session,o.turn,o.message,now);

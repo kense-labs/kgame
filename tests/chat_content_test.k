@@ -31,7 +31,7 @@ fn mount(app:kwrok::AppState&,width:f32=320,height:f32=2400,workspace:bool=false
         if workspace { kwrok::build_root_ui(u,app); }
         else {
             let root=u.child(-1,kgpui::div(1).size_full().flex_col());
-            kwrok::build_chat_pane(u,root,app,th,0,11,width);
+            kwrok::build_chat_pane(u,root,app,th,0,11,width,kwrok::chat_changes(app));
         }
         check(u.measure_fonts(kwrok::live_book.ui_faces,14,kwrok::live_font_scale),"font measurement");
     },"chat pane layout");

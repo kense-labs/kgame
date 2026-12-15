@@ -18,7 +18,11 @@ fn git(dir:const u8[:],args:const u8[:][:]) {
 fn agent() {
     let argv=args();
     let line=argv[argv.len-1];
-    check(argv[1]=="exec" && argv[3]=="offline-test" && (line=="alpha" || line=="beta"),"unexpected provider turn");
+    // An unattended CLI cannot ask for edit approval. Enforce the complete
+    // invocation, including sandbox placement and prompt separation.
+    check(argv.len==9 && argv[1]=="exec" && argv[2]=="--sandbox" && argv[3]=="read-only" &&
+        argv[4]=="--model" && argv[5]=="offline-test" && argv[6]=="--json" && argv[7]=="--" &&
+        (line=="alpha" || line=="beta"),"unexpected background provider arguments");
     var dir:u8[>..]=[];
     var branch:u8[>..]=[];
     var data:u8[>..]=[];
@@ -140,7 +144,9 @@ fn main() {
         let line=if i==1 { "alpha" } else { "beta" };
         var file:u8[>..]=[];
         var log:u8[>..]=[];
-        check(wi>0 && read_file(str(app.txt(app.worktrees[wi].path),"/answer.txt"),file) && file==line,"wrong child cwd");
+        check(wi>0 && s.worktree_id==app.checkouts[i-1].target,"wrong child worktree binding");
+        check(read_file(str(app.txt(app.worktrees[wi].path),"/answer.txt"),file),str("offline agent did not write the cwd marker for ",line));
+        check(file==line,"task output reached the wrong worktree");
         check(file_exists(str(app.txt(app.worktrees[wi].path),"/initialized.txt")) &&
             file_exists(str(app.txt(app.worktrees[wi].path),"/local.txt")),"valid task skipped setup hooks");
         check(s.task_finished && s.task_status==kwrok::AgentStatus.Ready && s.kar_turns==1 &&

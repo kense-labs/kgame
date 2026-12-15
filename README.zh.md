@@ -90,6 +90,8 @@ Kwork 是用 [K 语言](https://kense.ai)、[KGPUI](vendor/kgpui) 和 Metal 实�
 
 ## 变更审查
 
+回复完成后，聊天下方会列出当前工作树的变更，包含你自己的编辑。点击文件名可直接查看该文件的差异，点击「审核」或「审核全部」可打开合并视图。卡片最多预览四个文件，空间不足时只显示总数和审核入口。未保存的行内批注会在切换文件前提示你处理。
+
 在右侧「变更」标题旁点击差异图标，或从单文件差异点击「查看全部」。左侧按目录列出文件。暂存后又编辑的文件会显示两段补丁。点击标题空白处折叠，点击文件名打开工作区文件，点击展开图标单独审查，HTML 旁的地球按钮可在右侧预览已保存的网页。
 
 - F7 和 ⇧F7 跳到下一处或上一处修改。拖动文件树分隔线可调宽，点击后也能用左右方向键，按住 Shift 加快。双击恢复默认宽度。
@@ -102,7 +104,7 @@ Kwork 是用 [K 语言](https://kense.ai)、[KGPUI](vendor/kgpui) 和 Metal 实�
 
 在新对话中点「多任务」，或输入 `/multitask`。每行填写一项任务，最多 8 项，空行会跳过。点击发送箭头先预览。只有点击「开始任务」后，Kwork 才会把各行分别交给当前模型。返回编辑和退出模式都保留草稿。启动中断时，未启动的任务留在输入框里。
 
-各项任务在独立的 Kar 对话里并行运行。默认共享工作树，同时修改同一文件可能引起冲突。也可在预览时为每项任务创建独立工作树。命令行模型沿用各自的工具权限。可以从分组卡片打开对话或停止对应的首轮任务。重启后保留子对话，分组卡片和多任务模式仅在本次运行中有效。
+各项任务在独立的 Kar 对话里并行运行。默认共享工作树，同时修改同一文件可能引起冲突。也可在预览时为每项任务创建独立工作树。需要逐次确认且无法显示审批提示的后台命令行模型会以只读方式启动。可以从分组卡片打开对话或停止对应的首轮任务。重启后保留子对话，分组卡片和多任务模式仅在本次运行中有效。
 
 「规划新想法」开启「仅规划」。此时可预览多任务，不能启动。点击黄色标签可打开权限菜单，移除标签可恢复之前的权限。此时 Kwork 会拦截本地 Shell 和构建命令，并要求支持的命令行服务商使用只读工具。外部工具的实际权限请在使用前单独检查。
 
@@ -116,7 +118,7 @@ Kwork 是用 [K 语言](https://kense.ai)、[KGPUI](vendor/kgpui) 和 Metal 实�
 ## 核心模块（100% 纯 K）
 - **`src/kar/store.k`** — 与 `kar.k` 协议完全兼容的崩溃安全存储（`~/.kar-k/k-v1/chat-<id>/0,1,2...`、POSIX `flock`、指数+二分 `kar_last_turn`、`pending -> completed / acknowledged`、轮次断点回滚）以及 `~/.kwrok/providers.json`、`~/.kwrok/projects.json`。
 - **`src/kar/pty.k`、`src/kar/terminals.k` 和 `src/terminal_splits.k`** 管理独立的 macOS `forkpty` 会话、非阻塞读写、窗口行列、键盘直连和 2,048 行滚动历史。终端支持基本 ANSI 控制序列，全屏 TUI 仍有限制。
-- **`src/kar/providers.k`** — 真实多 Provider HTTPS/SSE 与 NDJSON 流式引擎（Anthropic、OpenAI、OpenRouter、DeepSeek 含思考链、Google Gemini、本地 Ollama 自动探测）+ 本地 CLI 自动发现（`claude`、`codex`）+ 离线可用的纯 K 本地工具（`/sh`、`/read`、`/grep`、`/git`、`/diff`、`/check`、`/rollback`、`/help`），严格执行 `完全权限 / 修改前询问 / 仅规划`。
+- **`src/kar/providers.k`** — 真实多 Provider HTTPS/SSE 与 NDJSON 流式引擎（Anthropic、OpenAI、OpenRouter、DeepSeek 含思考链、Google Gemini、本地 Ollama 自动探测）+ 本地 CLI 自动发现（`claude`、`codex`）+ 离线可用的纯 K 本地工具（`/sh`、`/read`、`/grep`、`/git`、`/diff`、`/check`、`/rollback`、`/help`），严格执行 `完全权限 / 执行前询问 / 仅规划`。
 - **`src/kar/git_workspace.k`** — 真实多项目 Git 引擎（`git worktree list --porcelain`、`add/remove`、`status/diff/stage/commit`、全局 `git grep`、支持 `⌘S` 写盘的代码编辑器、`lsof` 监听端口、本地 Companion TCP HTTP 服务）。
 - **`src/macos_native.k`** — 基于 KGPUI v1.0.0 `macos` FFI 的原生 AppKit 外观：一体式 44pt 透明标题栏与原生红黄绿交通灯融合、深浅 `NSAppearance` 同步、原生顶部菜单栏、原生 `NSOpenPanel` 目录选择器（`⌘O`）、最小窗口尺寸约束（`820×540`）。
 - **`src/ui/*.k` + `src/motion.k`** — 全尺寸响应式断点（`820×540` 至 `4K`）、多文件差异和行级批注 与 KGPUI 临界阻尼弹簧动效。
@@ -124,7 +126,7 @@ Kwork 是用 [K 语言](https://kense.ai)、[KGPUI](vendor/kgpui) 和 Metal 实�
 ## 构建、测试与安装
 ```bash
 make test      # 运行所有纯 K 测试，包括 Kar、GitHub 登录、输入法和 Metal 渲染
-make cli-test  # 在临时 Git 仓库验证 Kar 跨进程历史、分支和回滚
+make cli-test  # 在临时 Git 仓库验证 Kar 历史、分叉、回滚、合并冲突与恢复
 make desktop-test  # 用 Agent Desktop 运行独立的 KworkReview 窗口
 make app       # 构建并签名 target/Kwork.app
 make install   # -O2 编译并打包签名安装至 /Applications/Kwork.app

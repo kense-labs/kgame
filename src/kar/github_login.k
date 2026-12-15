@@ -11,6 +11,7 @@ enum GitHubStage { Idle, Cli, Keychain, Device, Poll, Profile, Emails }
 struct GitHubJob {
     stage: GitHubStage = GitHubStage.Idle,
     client_setup: bool = false,
+    button_focus: i64 = 0,
     pid: i64 = -1,
     deadline: i64,
     stdout_done: bool,

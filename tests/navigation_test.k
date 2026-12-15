@@ -572,10 +572,14 @@ fn multitask_test(root:const u8[:]) {
     let store=str(root,"/multitask");
     let exe=str(root,"/fake");
     let release=str(root,"/release");
+    // A background CLI cannot ask for edit approval. Check the read-only
+    // sandbox and the entire argument list before accepting either prompt.
     let source=str("#!/bin/sh\n",
-        "[ \"$1\" = exec ] && [ \"$2\" = --model ] && [ \"$3\" = fake ] && [ \"$4\" = --json ] && [ \"$5\" = -- ] || exit 3\n",
+        "[ \"$#\" -eq 8 ] && [ \"$1\" = exec ] && [ \"$2\" = --sandbox ] && [ \"$3\" = read-only ] || exit 3\n",
+        "[ \"$4\" = --model ] && [ \"$5\" = fake ] && [ \"$6\" = --json ] && [ \"$7\" = -- ] || exit 3\n",
+        "[ \"$8\" = alpha ] || [ \"$8\" = beta ] || exit 3\n",
         "i=0; while [ ! -e release ] && [ $i -lt 180 ]; do /bin/sleep 0.02; i=$((i+1)); done\n",
-        "printf '{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"%s done\"}}\\n' \"$6\"\n");
+        "printf '{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"%s done\"}}\\n' \"$8\"\n");
     check(write_file(exe,source) && chmod(exe,448),"write local multitask fixture");
     app.kar_store_dir=app.put_txt(store);
     app.runtimes.push(kwrok::DetectedRuntime {backend_id:7,available:false,bin_path:app.put_txt(exe),..});

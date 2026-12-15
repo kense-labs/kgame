@@ -568,6 +568,17 @@ fn handle_review(app:AppState&, act:i64, now:i64) -> bool {
     true
 }
 
+// Navigation from either the transcript or the file list must keep an
+// unfinished note attached to its original line and file.
+fn select_diff_file(app:AppState&,idx:i64,now:i64) -> bool {
+    if app.diff_annotating_line>=0 && trim_slice(ed_note.text).len>0 {
+        show_toast(app,tr(app.zh_locale,"请先保存或取消当前批注","Save or cancel the current note first"),false,now);
+        return true;
+    }
+    let ok=open_diff_file(app,idx);
+    if ok { app.apps_compact_list=false; }
+    ok
+}
 fn open_diff_file(app:AppState&,idx:i64) -> bool {
     if idx >= 0 && idx < app.diff_files.len && app.diff_files[idx].worktree_id==app.active_worktree_id {
         app.active_editor_id = ED_NONE;

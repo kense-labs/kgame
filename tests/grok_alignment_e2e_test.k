@@ -296,7 +296,44 @@ fn main() {
     app.messages.push(kwrok::ChatMsg {id:kwrok::alloc_id(app),session_id:origin,kind:kwrok::MsgKind.AssistantText,
         body:app.put_txt("active chat"),..});
     kwrok::editor_set(kwrok::ED_COMPOSER,"draft on the left");
+    app.diff_files.clear();
+    app.diff_files.push(kwrok::DiffFile {worktree_id:99,path:app.put_txt("other.k"),additions:333,..});
+    for name in ["main.k","index.html","source/main.k","中文路径/消息.k","test.k"] {
+        app.diff_files.push(kwrok::DiffFile {worktree_id:20,path:app.put_txt(name),status_code:'?',additions:7,deletions:1,
+            working:true,..});
+    }
+    let changes=kwrok::chat_changes(app);
+    check(changes.count==5 && changes.added==35 && changes.removed==5 && changes.rows[0]==1,
+        "change preview included another worktree or lost the real diff index");
     render_pass(host,tree,els,scene,images,book,app,1292);
+    let card=kwrok::element_rect(tree,kwrok::CHAT_REVIEW_CARD);
+    let file_action=els.element_action(tree,kwrok::CHAT_REVIEW_ROW);
+    let review_action=els.element_action(tree,kwrok::CHAT_REVIEW_HEADER);
+    check(abs(card.h-152)<1 && abs(card.w-738)<1 && abs(kwrok::element_rect(tree,kwrok::CHAT_REVIEW_ROW+3).h-28)<1 &&
+        kwrok::element_rect(tree,kwrok::CHAT_REVIEW_ROW+4).w==0,"change card bounds or preview limit");
+    check(file_action>0 && review_action>0 && !kwrok::ui_action(app,review_action,1292) && !app.apps_panel_open,
+        "mixed-worktree review should not start");
+    let first=app.diff_files[1];
+    app.diff_files[1]=app.diff_files[2];
+    app.diff_files[2]=first;
+    check(kwrok::ui_action(app,file_action,1292) && app.apps_panel_open && app.active_diff_file==2 &&
+        !app.review.all && app.apps_tab==kwrok::AppsTab.Changes,"refreshed preview opened a different file");
+    app.apps_panel_open=false;
+    app.diff_files[2].path=app.put_txt("replacement.k");
+    check(!kwrok::ui_action(app,file_action,1292) && !app.apps_panel_open,"removed preview retargeted its replacement");
+    app.diff_files.clear();
+    app.diff_files.push(first);
+    check(kwrok::ui_action(app,review_action,1292) && app.review.all && app.apps_panel_open &&
+        kwrok::str_eq(kwrok::ed_composer.text,"draft on the left"),"review all lost the draft");
+    kwrok::stop_review(app);
+    kwrok::reset_review_rows(app);
+    app.review.all=false;
+    app.active_diff_file= -1;
+    app.apps_panel_open=false;
+    app.diff_files.clear();
+    render_pass(host,tree,els,scene,images,book,app,1292);
+    check(kwrok::element_rect(tree,kwrok::CHAT_REVIEW_CARD).w==0 && kwrok::chat_command(file_action).op==kwrok::ChatOp.None,
+        "clean workspace retained old preview actions");
     let rail=kwrok::element_rect(tree,kwrok::CHAT_SHORTCUTS);
     let bar=kwrok::element_rect(tree,kwrok::COMPOSER_BOX);
     check(abs(rail.w-260)<1 && abs(bar.w-764)<1 && bar.x+bar.w<=rail.x,"shortcut rail encroached on chat");

@@ -16,10 +16,35 @@ fn check(ok: bool, msg: const u8[:]) {
     }
 }
 
-fn exercise_client_setup(app: kwrok::AppState&) {
+let fixture_client = "Ov23li0123456789ABCD";
+
+fn focus_control(app: kwrok::AppState&, tree: kgpui::Tree&, expected: i64, backwards: bool = false) {
+    let tab = gfx::Event { kind:gfx::EVENT_KEY, scancode:gfx::scancode("Tab") as i32,
+        mods:if backwards { gfx::MOD_SHIFT } else { 0 }, down:true, .. };
+    check(kwrok::github_login_events(app, tree, [tab], 400) && kwrok::github_focus_target(app) == expected &&
+        app.github_job.pid < 0, "modal Tab order or unintended login");
+}
+
+fn exercise_client_setup(app: kwrok::AppState&, tree: kgpui::Tree&) {
+    let space = gfx::Event { kind:gfx::EVENT_KEY, scancode:gfx::scancode("Space") as i32, down:true, .. };
+    let enter = gfx::Event { kind:gfx::EVENT_KEY, scancode:gfx::scancode("Return") as i32, down:true, .. };
+    let esc = gfx::Event { kind:gfx::EVENT_KEY, scancode:gfx::scancode("Escape") as i32, down:true, .. };
     let file = str(kwrok::config_dir_path(), "/github_client_id");
     check(app.github_client_id.len == 0 && stat_kind(file, false) == 0, "clean setup");
-    check(kwrok::github_auth_dispatch(app, kwrok::ACT_GH_SETUP_CLIENT, 400), "start offline browser setup");
+    focus_control(app, tree, kwrok::ACT_GH_SETUP_CLIENT);
+    focus_control(app, tree, kwrok::ACT_GH_CANCEL);
+    focus_control(app, tree, kwrok::ACT_GH_SUBMIT_TOKEN);
+    var repeated = enter;
+    repeated.repeat = true;
+    let ignored = gfx::Event { kind:gfx::EVENT_TEXT, codepoint:65, .. };
+    let _ = kwrok::github_login_events(app, tree, [repeated, ignored], 400);
+    check(app.github_job.pid < 0 && kwrok::ed_github_token.text == "ghp_bad_token_000", "repeat or text activated a button");
+    focus_control(app, tree, kwrok::ACT_GH_CLOSE_LOGIN);
+    focus_control(app, tree, kwrok::ACT_GH_IMPORT_LOCAL);
+    focus_control(app, tree, kwrok::ACT_GH_CREATE_TOKEN);
+    focus_control(app, tree, kwrok::ACT_FOCUS_ED_BASE + kwrok::ED_GITHUB_TOKEN);
+    focus_control(app, tree, kwrok::ACT_GH_SETUP_CLIENT);
+    check(kwrok::github_login_events(app, tree, [space], 400) && app.github_job.client_setup, "Space opens offline browser setup");
     check(kwrok::ed_github_token.text.len == 0 && kwrok::ed_github_token.history.len == 0, "no previous token in setup");
     for example in ["ghp_do_not_save_0000", "github_pat_example_00000000", "1234567890123456789012345678901234567890", "malformed", "Ov12345678901234567!"] {
         check(!kwrok::github_public_client_id(example), "reject malformed client IDs and secrets");
@@ -28,12 +53,20 @@ fn exercise_client_setup(app: kwrok::AppState&) {
     check(kwrok::github_auth_dispatch(app, kwrok::ACT_GH_SAVE_CLIENT, 401), "reject malformed client ID");
     check(app.github_job.client_setup && app.github_account.error.len > 0 && stat_kind(file, false) == 0, "no secret on disk");
     check(!kwrok::github_auth_dispatch(app, kwrok::ACT_GH_SUBMIT_TOKEN, 402) && app.github_job.pid < 0, "setup cannot submit credentials");
-    check(kwrok::github_auth_dispatch(app, kwrok::ACT_GH_BACK, 403) && !app.github_job.client_setup && app.github_login_open, "back to sign-in");
-    check(kwrok::github_auth_dispatch(app, kwrok::ACT_GH_SETUP_CLIENT, 404), "reopen browser setup");
-    let client = "Ov23li0123456789ABCD";
-    kwrok::editor_set(kwrok::ED_GITHUB_TOKEN, client);
-    check(kwrok::github_auth_dispatch(app, kwrok::ACT_GH_SAVE_CLIENT, 405), "save ID");
-    check(!app.github_job.client_setup && app.github_job.pid < 0 && kwrok::str_eq(app.txt(app.github_client_id), client), "read public client without sending request");
+    check(kwrok::github_login_events(app, tree, [esc], 403) && !app.github_job.client_setup && app.github_login_open, "Esc back to sign-in");
+    focus_control(app, tree, kwrok::ACT_GH_SETUP_CLIENT);
+    focus_control(app, tree, kwrok::ACT_GH_CANCEL);
+    focus_control(app, tree, kwrok::ACT_GH_CLOSE_LOGIN); // empty token skips disabled submit
+    focus_control(app, tree, kwrok::ACT_GH_CANCEL, true);
+    focus_control(app, tree, kwrok::ACT_GH_SETUP_CLIENT, true);
+    check(kwrok::github_login_events(app, tree, [enter], 404) && app.github_job.client_setup, "reopen browser setup");
+    var input: gfx::Event[>..<] = [];
+    for c in fixture_client { input.push(gfx::Event { kind:gfx::EVENT_TEXT, codepoint:c, .. }); }
+    check(kwrok::github_login_events(app, tree, input, 405), "enter public client ID");
+    focus_control(app, tree, kwrok::ACT_GH_BACK);
+    focus_control(app, tree, kwrok::ACT_GH_SAVE_CLIENT);
+    check(kwrok::github_login_events(app, tree, [enter], 405), "save ID");
+    check(!app.github_job.client_setup && app.github_job.pid < 0 && kwrok::str_eq(app.txt(app.github_client_id), fixture_client), "read public client without sending request");
     check(kwrok::ed_github_token.text.len == 0 && kwrok::ed_github_token.history.len == 0 && kwrok::ed_github_token.bytes.len == 0, "ID cannot be undone into PAT field");
     let other = "0123456789abcdeffedc";
     check(kwrok::github_public_client_id(other) && !kwrok::github_store_client(other), "preserve configured client");
@@ -42,9 +75,11 @@ fn exercise_client_setup(app: kwrok::AppState&) {
     check(kwrok::str_eq(app.txt(app.github_client_id), other), "environment takes precedence");
     let _ = unsetenv("KWORK_GITHUB_CLIENT_ID");
     kwrok::github_read_client(app);
-    check(kwrok::str_eq(app.txt(app.github_client_id), client) && (stat_mode(file, false) & 63) == 0, "client file retained");
-    check(delete_file(file), "remove test ID");
-    kwrok::github_read_client(app);
+    check(kwrok::str_eq(app.txt(app.github_client_id), fixture_client) && (stat_mode(file, false) & 63) == 0, "client file retained");
+    check(kwrok::github_login_events(app, tree, [esc], 406) && !app.github_login_open, "close after saving");
+    app.github_client_id = kwrok::arena_empty();
+    check(kwrok::handle_action(app, kwrok::ACT_GH_OPEN_LOGIN, 407) &&
+        kwrok::str_eq(app.txt(app.github_client_id), fixture_client) && app.github_job.pid < 0, "offline reopen from disk");
 }
 
 // Interpose only the final SecItem calls. The production code still loads
@@ -126,7 +161,7 @@ fn run_mock_github_server(port_file: const u8[:]) -> i64 {
         }
         if req.len > 0 {
             let valid_auth = kwrok::str_contains_ci(req, "Authorization: Bearer ghp_kwork_valid_999");
-            let client_ok = kwrok::str_contains_ci(req, "client_id=fixture-client") && !kwrok::str_contains_ci(req, "Authorization:");
+            let client_ok = kwrok::str_contains_ci(req, str("client_id=",fixture_client)) && !kwrok::str_contains_ci(req, "Authorization:");
             if client_ok && kwrok::str_contains_ci(req, "POST /login/device/code ") &&
                kwrok::str_contains_ci(req, "scope=read%3Auser+user%3Aemail") && !kwrok::str_contains_ci(req, "repo") {
                 respond(client, "200 OK", "{\"device_code\":\"server-secret\",\"user_code\":\"KWRK-ABCD\",\"verification_uri\":\"https://github.com/login/device\",\"expires_in\":900,\"interval\":5}");
@@ -320,7 +355,7 @@ fn main() {
         }
     }
     check(found_gh_field, "GitHub Token field exposed in semantics");
-    exercise_client_setup(app);
+    exercise_client_setup(app, tree);
     kwrok::editor_set(kwrok::ED_GITHUB_TOKEN, "ghp_bad_token_000");
 
     // 3. Invalid token returns HTTP 401 -> clean error banner, stays signed out, nothing saved
@@ -444,13 +479,29 @@ fn main() {
 
     // Browser login uses a real local HTTP client and mocked GitHub endpoints.
     // Advance the monotonic clock rather than sleep for the polling interval.
-    check(setenv("KWORK_GITHUB_CLIENT_ID", "fixture-client"), "set test OAuth client ID");
+    app.github_client_id = kwrok::arena_empty();
     check(kwrok::handle_action(app, kwrok::ACT_GH_OPEN_LOGIN, 1200), "open configured login");
-    check(app.github_client_id.len > 0 && kwrok::web_blocked(app), "login dialog hides WebKit content");
-    check(kwrok::handle_action(app, kwrok::ACT_GH_DEVICE, 1201), "request GitHub device code");
+    check(app.txt(app.github_client_id) == fixture_client && kwrok::web_blocked(app), "saved browser login hides WebKit content");
+    focus_control(app, tree, kwrok::ACT_GH_CREATE_TOKEN, true);
+    focus_control(app, tree, kwrok::ACT_GH_IMPORT_LOCAL, true);
+    focus_control(app, tree, kwrok::ACT_GH_DEVICE, true);
+    mount(app, tree, els, state, scene, book);
+    var focused_device = false;
+    for rec in els.records {
+        if rec.element.action == kwrok::ACT_GH_DEVICE {
+            focused_device = rec.element.border == kwrok::active_theme(app.dark_mode).focus_ring;
+        }
+    }
+    check(focused_device, "browser button focus indicator");
+    check(kwrok::handle_shortcuts_and_events(app, host, tree, [ret], false, 1201), "Enter starts device login from saved client");
     complete_login(app, 1210);
     check(app.github_job.stage == kwrok::GitHubStage.Poll && kwrok::str_eq(app.txt(app.github_job.user_code), "KWRK-ABCD"),
           "OAuth device code response");
+    focus_control(app, tree, kwrok::ACT_GH_OPEN_DEVICE, true);
+    focus_control(app, tree, kwrok::ACT_GH_CLOSE_LOGIN);
+    focus_control(app, tree, kwrok::ACT_GH_COPY_CODE);
+    focus_control(app, tree, kwrok::ACT_GH_CANCEL);
+    focus_control(app, tree, kwrok::ACT_GH_OPEN_DEVICE);
     mount(app, tree, els, state, scene, book);
     check(els.describe_elements(tree, state, sem) && !kwrok::str_contains_ci(sem.bytes, "server-secret") &&
           kwrok::str_contains_ci(sem.bytes, "Open GitHub Device Page"), "private device code is not exposed via accessibility");

@@ -26,22 +26,91 @@ let MODEL_POPOVER: i64 = 9461;
 
 let CHAT_SHORTCUTS:i64=73000600;
 
+let CHAT_REVIEW_CARD:i64=73000610;
+let CHAT_REVIEW_HEADER:i64=73000611;
+let CHAT_REVIEW_ROW:i64=73000612;
+let CHAT_REVIEW_LIMIT:i64=4;
+
+struct ChatChanges {
+    count:i64=0, added:i64=0, removed:i64=0,
+    rows:i64[4]=[0;4],
+}
+
+// The card and shortcut reflect the current worktree, including user edits.
+// Preserve the actual diff indices even if other worktrees precede this one.
+fn chat_changes(app:AppState&) -> ChatChanges {
+    var changes=ChatChanges {..};
+    for i in app.diff_files.len {
+        let f=app.diff_files[i];
+        if f.worktree_id!=app.active_worktree_id { continue; }
+        if changes.count<changes.rows.len { changes.rows[changes.count]=i; }
+        changes.count++;
+        changes.added+=f.additions;
+        changes.removed+=f.deletions;
+    }
+    changes
+}
+
+fn chat_change_counts(ui:kgpui::Elements&,parent:i64,th:Theme,added:i64,removed:i64) {
+    if added>0 { let _=el_nowrap(ui,parent,str("+",added),14,if th.dark { c_rgb(0x55c991) } else { th.git_added },418); }
+    if removed>0 { let _=el_nowrap(ui,parent,str("-",removed),14,if th.dark { c_rgb(0xff6868) } else { th.git_deleted },418); }
+}
+
+fn chat_review_card(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,owner:ChatOwner,changes:ChatChanges,width:f32,short:bool) {
+    if changes.count==0 || width<234 { return; }
+    let zh=app.zh_locale;
+    let shown=if short || width<320 { 0 } else { min(changes.count,CHAT_REVIEW_LIMIT) };
+    let label=if zh { str(changes.count," 个文件已更改") }
+        else { str(changes.count,if changes.count==1 { " file changed" } else { " files changed" }) };
+    let review=if shown<changes.count { tr(zh,"审核全部","Review all") } else { tr(zh,"审核","Review") };
+    let inset=if width<400 { 0.0 } else { 13.0 };
+    let _=ui.container(parent,kgpui::div(uid()).w_full().px(inset).min_w(0).flex_shrink_0()) { a,wrap =>
+        let _=a.container(wrap,kgpui::div(CHAT_REVIEW_CARD).flex_col().w_full().min_w(0).h(40+28*shown)
+            .pt(5).px(4).rounded(12).border_1().border_color(th.border).bg(th.editor_surface).overflow_hidden()) { b,card =>
+            let _=b.container(card,kgpui::div(CHAT_REVIEW_HEADER).flex_row().w_full().min_w(0).h(28).items_center().px(8).gap(6)
+                .rounded(7).hover(th.bg_hover).pressed(th.bg_active).focus_visible(th.focus_ring)
+                .on_click(chat_bind(ChatCommand {owner:owner,op:ChatOp.ReviewChanges,..})),"Review changed files") { c,row =>
+                let _=el_label_grow(c,row,label,14,th.ink_secondary,418);
+                let _=el_nowrap(c,row,review,14,th.ink_secondary,500);
+            };
+            for slot in shown {
+                let idx=changes.rows[slot];
+                let file=app.diff_files[idx];
+                let path=app.txt(file.path);
+                let name=path_basename(path);
+                var duplicate=false;
+                for other in shown {
+                    if slot!=other && path_basename(app.txt(app.diff_files[changes.rows[other]].path))==name { duplicate=true; break; }
+                }
+                let _=b.container(card,kgpui::div(CHAT_REVIEW_ROW+slot).flex_row().w_full().h(28).min_w(0).px(8).gap(7)
+                    .items_center().rounded(7).hover(th.bg_hover).pressed(th.bg_active).focus_visible(th.focus_ring)
+                    .on_click(chat_bind(ChatCommand {owner:owner,op:ChatOp.ReviewFile,span:file.path,..})),str("Review file: ",path)) { c,row =>
+                    let _=el_icon(c,row,ICON_FILE,14,th.ink_muted);
+                    let _=el_label_grow(c,row,if duplicate { path } else { name },14,th.ink_secondary,418);
+                    chat_change_counts(c,row,th,file.additions,file.deletions);
+                };
+            }
+        };
+    };
+}
+
 // Keep the feed anchored while the full Apps panel replaces the shortcuts.
 // The extra column only consumes space outside the 764pt reading width.
 fn build_chat_surface(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,eff:EffectiveLayout,group:i64,sid:i64,width:f32) {
     let wi=find_worktree_idx(app,app.active_worktree_id);
     let eligible=eff.groups==1 && wi>=0 && !is_home_empty(app,sid) && !task_review_open(app,sid) && app.viewport_h>=440;
+    let changes=if app.focused_group==group && !is_home_empty(app,sid) { chat_changes(app) } else { ChatChanges {..} };
     let phase=if app.motion.dock_session==sid && !app.reduced_motion { app.motion.cur_dock } else { 0.0 };
     let room=width+eff.right_w;
     let space=if eligible && room>=1024.0 { clamp(room-836.0,188.0,260.0) } else { 0.0 };
     let rail=max(0.0,space*(1.0-phase)-eff.right_w);
     if rail<1 {
-        build_chat_pane(ui,parent,app,th,group,sid,width);
+        build_chat_pane(ui,parent,app,th,group,sid,width,changes);
         return;
     }
     let _=ui.container(parent,kgpui::div(uid()).flex_row().flex_1().w_full().min_w(0).min_h(0).overflow_hidden()) { u,body =>
         let _=u.container(body,kgpui::div(uid()).flex_col().flex_1().min_w(0).h_full().overflow_hidden()) { v,center =>
-            build_chat_pane(v,center,app,th,group,sid,width-rail);
+            build_chat_pane(v,center,app,th,group,sid,width-rail,changes);
         };
         let fade=clamp((rail-140.0)/60.0,0.0,1.0);
         let _=u.container(body,kgpui::div(CHAT_SHORTCUTS).w(rail).flex_shrink_0().h_full().pl(4).pr(12).pt(4)
@@ -51,7 +120,7 @@ fn build_chat_surface(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,eff:
             let label=str(tr(zh,"工作位置：","Working in: "),app.txt(app.worktrees[wi].name));
             let _=v.child(col,kgpui::div(uid()).w_full().h(24).pl(8).text_size(13).line_height(18)
                 .text_color(th.ink_muted).font_weight(418).text_left().truncate(),label);
-            let names=[tr(zh,"文件","Files"),tr(zh,"变更","Changes"),tr(zh,"终端","Terminal"),tr(zh,"浏览器","Browser"),tr(zh,"侧边对话","Side chat")];
+            let names=[tr(zh,"文件","Files"),tr(zh,"更改","Changes"),tr(zh,"终端","Terminal"),tr(zh,"浏览器","Browser"),tr(zh,"侧边对话","Side chat")];
             let labels=["Open files","Open changes","Open terminal","Open browser","Open side chat"];
             let icons=[ICON_FILE,ICON_DIFF,ICON_TERMINAL,ICON_BROWSER,ICON_MSG_SQUARE];
             let actions=[ACT_APPS_SELECT_BASE+2,ACT_APPS_SELECT_BASE+1,ACT_APPS_SELECT_BASE+3,ACT_APPS_SELECT_BASE+4,ACT_SPLIT_RIGHT];
@@ -59,14 +128,17 @@ fn build_chat_surface(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,eff:
                 let _=v.container(col,kgpui::div(CHAT_SHORTCUTS+1+i).w_full().h(28).flex_row().items_center().px(8).gap(6)
                     .rounded(7).hover(th.bg_hover).pressed(th.bg_active).focus_visible(th.focus_ring).on_click(actions[i]),labels[i]) { z,row =>
                     let _=el_icon(z,row,icons[i],14,th.ink_muted);
-                    let _=el_label_grow(z,row,names[i],14,th.ink_secondary,418);
+                    if i==1 && rail>=202 && changes.count>0 {
+                        let _=el_nowrap(z,row,names[i],14,th.ink_secondary,418);
+                        chat_change_counts(z,row,th,changes.added,changes.removed);
+                    } else { let _=el_label_grow(z,row,names[i],14,th.ink_secondary,418); }
                 };
             }
         };
     };
 }
 
-fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, group: i64, session_id: i64, pane_w: f32) {
+fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, group: i64, session_id: i64, pane_w: f32, changes:ChatChanges) {
     let sidx = find_session_idx(app, session_id);
     let short_pane=app.plan.frames[group].h<480;
     let compact = pane_w < 460.0;
@@ -138,7 +210,7 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                                 let _=b.child(project,kgpui::div(uid()).max_w(min(265.0,pane_w-198.0)).text_size(14).font_weight(418).line_height(20).text_color(if proj_open { th.ink_primary } else { th.ink_secondary }).truncate(),title);
                                 let _=el_icon(b,project,ICON_CHEVRON_DOWN,11,if proj_open { th.ink_primary } else { th.ink_muted });
                             };
-                            let _=a.container(row,kgpui::div(COMPOSER_ENV_BTN+group).flex_row().items_center().gap(5).h(26).px(6).rounded(6)
+                            let _=a.container(row,kgpui::div(COMPOSER_ENV_BTN+group).flex_row().items_center().gap(5).h(26).px(6).pt(1).rounded(6)
                                 .bg(if env_open { th.bg_hover } else { rgba(0,0,0,0) })
                                 .hover(th.bg_hover).pressed(th.bg_active).aria_expanded(env_open)
                                 .on_click(ACT_ENV_PANE+group),"Run environment") { b,device =>
@@ -272,34 +344,9 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                             },
                         }
                     }
-                    if !is_streaming && is_focused_group && last_assistant_pos>=0 && app.diff_files.len>0 && transcript_w>=340 {
-                        var wt_files:i64=0;
-                        var wt_add:i64=0;
-                        var wt_del:i64=0;
-                        for df in app.diff_files {
-                            if df.worktree_id==app.active_worktree_id {
-                                wt_files++;
-                                wt_add+=df.additions;
-                                wt_del+=df.deletions;
-                            }
-                        }
-                        if wt_files>0 {
-                            let _=u3.container(feed,kgpui::div(uid()).flex_row().items_center().justify_between().w_full().min_w(0)
-                                .h(38).px(12).gap(8).rounded(12).bg(th.bg_surface).border_1().border_color(th.border_subtle)
-                                .hover(th.bg_hover).pressed(th.bg_active).on_click(ACT_APPS_SELECT_BASE + 1),"Review changed files") { u4,diff_bar =>
-                                let _=u4.container(diff_bar,kgpui::div(uid()).flex_row().items_center().gap(7).flex_1().min_w(0)) { u5,l =>
-                                    let _=el_icon(u5,l,ICON_DIFF,14,th.ink_secondary);
-                                    let summary=if zh { str(wt_files," 个文件有更改") } else { str(wt_files,if wt_files==1 { " changed file" } else { " changed files" }) };
-                                    let _=el_label_grow(u5,l,summary,13,th.ink_primary,500);
-                                    if wt_add>0 { let _=el_nowrap(u5,l,str("+",wt_add),12,th.git_added,500); }
-                                    if wt_del>0 { let _=el_nowrap(u5,l,str("-",wt_del),12,th.git_deleted,500); }
-                                };
-                                let _=u4.container(diff_bar,kgpui::div(uid()).flex_row().items_center().gap(4).flex_shrink_0()) { u5,r =>
-                                    let _=el_nowrap(u5,r,tr(zh,"查看审查","Review"),12,th.codex_accent,500);
-                                    let _=el_icon(u5,r,ICON_CHEVRON_RIGHT,12,th.codex_accent);
-                                };
-                            };
-                        }
+                    if !is_streaming && is_focused_group && last_assistant_pos>=0 && changes.count>0 && !session_running(app,session_id) {
+                        let owner=chat_owner(app,group,app.messages[order[last_assistant_pos]],ji);
+                        chat_review_card(u3,feed,app,th,owner,changes,transcript_w,short_pane);
                     }
                 };
             };
@@ -325,12 +372,12 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                     let _=u2.container(lower,kgpui::div(uid()).flex_row().pt(12).max_w(608).w_full().gap(8).min_w(0).overflow_hidden()) { v,row =>
                         let plan=sidx>=0 && active_plan(app.sessions[sidx]);
                         let label=if plan { tr(zh,"退出规划","Exit plan mode") } else { tr(zh,"规划新想法","Plan an idea") };
-                        let _=v.container(row,kgpui::div(uid()).flex_row().items_center().h(28).gap(4).pl(10).pr(if compact { 10 } else { 8 }).rounded_full().border_1().border_color(th.border)
+                        let _=v.container(row,kgpui::div(uid()).flex_row().items_center().h(28).pb(1).gap(4).pl(10).pr(if compact { 10 } else { 8 }).rounded_full().border_1().border_color(th.border)
                             .bg(if plan { th.bg_active } else { rgba(0,0,0,0) }).hover(th.bg_hover).pressed(th.bg_active).aria_selected(plan).on_click(ACT_PLAN_MODE),label) { a,chip =>
                             let _=el_nowrap(a,chip,label,14,th.ink_secondary,418);
                             if !compact { let _=el_nowrap(a,chip,"⇧Tab",13,th.ink_muted); }
                         };
-                        let _=v.container(row,kgpui::div(9620).flex_row().items_center().h(28).px(9).rounded_full().border_1()
+                        let _=v.container(row,kgpui::div(9620).flex_row().items_center().h(28).pb(1).pl(9.5).pr(8.5).rounded_full().border_1()
                             .border_color(lerp_rgba(th.border,purple,mix*0.55)).bg(lerp_rgba(th.bg_canvas,purple,mix*0.12))
                             .hover(th.bg_hover).pressed(th.bg_active).aria_selected(multi).on_click(if multi { ACT_TASK_EXIT } else { ACT_MULTITASK }),
                             if multi { "Exit multitask" } else { "Multitask" }) { a,chip =>

@@ -98,11 +98,33 @@ fn test_orchestrator(app: kwrok::AppState&, repo: const u8[:]) {
 
     var w1: i64 = -1;
     var w2: i64 = -1;
+    let before=app.sessions.len;
+    let worktrees=app.worktrees.len;
+    app.sessions[0].draft_mode=kwrok::DraftMode.Ask;
+    assert_true(!kwrok::orch_spawn_worker(app,rid,"blocked","read-only task",1,"gpt-4o",3050,w1) &&
+        app.sessions.len==before && app.worktrees.len==worktrees,"read-only parent cannot create a worktree");
+    app.sessions[0].draft_mode=kwrok::DraftMode.Normal;
     assert_true(kwrok::orch_spawn_worker(app, rid, "backend", "Implement token rotation", 1, "gpt-4o", 3100, w1), "spawn worker 1");
+    app.sessions[0].permission=kwrok::PermissionMode.AskBeforeEdits;
+    app.sessions[0].draft_mode=kwrok::DraftMode.Debug;
     assert_true(kwrok::orch_spawn_worker(app, rid, "docs", "Document CLI endpoints", 1, "gpt-4o", 3200, w2), "spawn worker 2");
     assert_true(w1 > 0 && w2 > 0 && w1 != w2, "distinct worker IDs");
     assert_true(app.orch_workers.len >= 2, "workers tracked in AppState");
     assert_true(app.orch_workers[0].worktree_id != pwt && app.orch_workers[1].worktree_id != pwt, "workers isolated in own worktrees");
+    let worker=kwrok::find_session_idx(app,app.orch_workers[1].session_id);
+    assert_true(worker>=0 && app.sessions.len==before+2 && app.active_worktree_id==pwt &&
+        app.sessions[worker].permission==kwrok::PermissionMode.AskBeforeEdits &&
+        app.sessions[worker].draft_mode==kwrok::DraftMode.Debug,"worker did not inherit the policy or added an empty chat");
+    var prefs:u8[>..]=[];
+    assert_true(read_file(str(app.txt(app.kar_store_dir),"/",app.txt(app.sessions[worker].kar_chat_id),"/preferences.json"),prefs) &&
+        contains(prefs,"\"permission\":\"ask\""),"worker permission was not preserved on disk");
+    app.sessions[worker].draft_mode=kwrok::DraftMode.Normal;
+    for backend in [6,7] {
+        var argv:u8[>..]=[];
+        assert_true(kwrok::turn_cli_argv(argv,repo,backend,"fixture","model","","task",[],"",
+            kwrok::turn_policy(app.sessions[worker])) && contains(argv,if backend==6 { "--permission-mode" } else { "--sandbox" }),
+            "noninteractive background CLI must not silently skip approvals");
+    }
 
     // Persistence roundtrip through ~/.kwrok/orchestrations.json!
     assert_true(kwrok::save_orchestrations(app), "save_orchestrations");
@@ -122,6 +144,19 @@ fn test_orchestrator(app: kwrok::AppState&, repo: const u8[:]) {
     // Cancel run cleanly
     assert_true(kwrok::orch_cancel_run(app, rid, 3300), "orch_cancel_run");
     assert_true(app.orch_runs[0].completed && app.orch_workers[0].phase == kwrok::OrchPhase.Cancelled, "run marked Cancelled");
+    let i=app.messages.len;
+    assert_true(kwrok::run_turn_impl(app,psid,"/orch investigate",repo,3310,0,[],"") &&
+        app.messages[i].kind==kwrok::MsgKind.ToolApproval && app.worktrees.len==worktrees+2 && app.orch_runs.len==1,
+        "slash delegation must pause before worktree creation");
+    let approval=app.messages[i].id;
+    assert_true(kwrok::ui_action(app,kwrok::ACT_APPROVE_MSG_BASE+approval,3320) && app.messages[i].approval_state==1 &&
+        app.orch_workers.len==3 && app.worktrees.len==worktrees+3 && app.sessions.len==before+3 &&
+        app.sessions[before+2].permission==kwrok::PermissionMode.AskBeforeEdits &&
+        app.sessions[0].permission==kwrok::PermissionMode.AskBeforeEdits &&
+        !kwrok::agent_loop_handle_approval(app,approval,true,false,3321),"one delegation must not elevate or run twice");
+    let _=kwrok::orch_cancel_run(app,app.orch_runs[1].id,3330);
+    app.sessions[0].permission=kwrok::PermissionMode.FullAccess;
+    app.sessions[0].draft_mode=kwrok::DraftMode.Normal;
     // Switch back to primary worktree for subsequent tests
     kwrok::switch_active_worktree(app, pwt, 3400, true);
     kwrok::out_line("PASS Capability 5: Multi-Agent Orchestration tree, isolated worktrees, JSON persistence, report & cancel");
@@ -277,7 +312,8 @@ fn main() {
     var app = kwrok::AppState { .. };
     kwrok::init_editors();
     let store = str(home, "/.kar-k/k-v1");
-    let _ = make_dir(store);
+    kwrok::agent_ensure_dir_tree(store);
+    assert_true(is_dir(store),"create isolated Kar store");
     app.kar_store_dir = app.put_txt(store);
     let pid = kwrok::alloc_id(app);
     let wid = kwrok::alloc_id(app);

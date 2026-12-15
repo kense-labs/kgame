@@ -200,8 +200,12 @@ fn turn_cleanup(dir:const u8[:]) {
 // Keep CLI mode flags identical for plain prompts and private file input.
 // Attachment contents never appear in the script or argument list.
 fn turn_cli_argv(out:u8[>..]&,dir:const u8[:],b:i64,bin:const u8[:],model:const u8[:],thread:const u8[:],
-                 prompt:const u8[:],files:const TurnFile[:],data:const u8[:],planning:bool=false) -> bool {
+                 prompt:const u8[:],files:const TurnFile[:],data:const u8[:],policy:TurnPolicy) -> bool {
     if b!=6 && b!=7 { return false; }
+    let instruction=turn_instructions(policy);
+    // Non-interactive CLIs cannot show a Kwork edit-approval card.
+    let read_only=policy.permission==PermissionMode.PlanOnly ||
+        ((policy.mode==DraftMode.Debug || policy.background) && policy.permission==PermissionMode.AskBeforeEdits);
     let attached=files.len>0;
     let path=str(dir,"/input");
     if attached {
@@ -212,10 +216,13 @@ fn turn_cli_argv(out:u8[>..]&,dir:const u8[:],b:i64,bin:const u8[:],model:const 
     argv_push(out,bin);
     if b==6 {
         argv_push(out,"--model"); argv_push(out,model);
-        if planning {
+        if read_only {
             argv_push(out,"--permission-mode"); argv_push(out,"plan");
-            argv_push(out,"--append-system-prompt"); argv_push(out,plan_instructions());
+            if !policy.planning {
+                argv_push(out,"--tools"); argv_push(out,"Read,Glob,Grep");
+            }
         }
+        if instruction.len>0 { argv_push(out,"--append-system-prompt"); argv_push(out,instruction); }
         // A leading dash in user text must not become a CLI option.
         let positional=!attached && prompt.len>0 && prompt[0]=='-';
         argv_push(out,"-p");
@@ -232,10 +239,13 @@ fn turn_cli_argv(out:u8[>..]&,dir:const u8[:],b:i64,bin:const u8[:],model:const 
     } else {
         // --sandbox belongs to exec, not to the resume subcommand.
         argv_push(out,"exec");
-        if planning { argv_push(out,"--sandbox"); argv_push(out,"read-only"); }
+        if read_only { argv_push(out,"--sandbox"); argv_push(out,"read-only"); }
+        if !policy.planning && instruction.len>0 {
+            argv_push(out,"-c"); argv_push(out,str("developer_instructions=\"",instruction,"\""));
+        }
         if thread.len>0 { argv_push(out,"resume"); }
         argv_push(out,"--model"); argv_push(out,model); argv_push(out,"--json");
-        let question=if planning { str(plan_instructions(),"\n\n",prompt) } else { str(prompt) };
+        let question=if policy.planning { str(instruction,"\n\n",prompt) } else { str(prompt) };
         if attached && !turn_write(path,turn_text(question,files,data)) { return false; }
         for i in files.len {
             let f=files[i];

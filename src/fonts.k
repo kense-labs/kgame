@@ -7,7 +7,7 @@ import ffi;
 import std;
 
 // Owns loaded TrueType/TTC font byte buffers for the lifetime of the desktop process
-// so KGPUI's Metal glyph atlas shapes crisp San Francisco UI + Chinese CJK + Symbols + Menlo.
+// so KGPUI's Metal glyph atlas shapes crisp San Francisco UI + Chinese CJK + Symbols + SF Mono.
 // Grow-only arrays (`[>..]`) guarantee stable slice backing for `desktop::Fonts`.
 root struct FontBook {
     families: u8[>..],
@@ -150,8 +150,8 @@ fn load_system_fonts(book: FontBook&) {
 
     var mono_ok = false;
     if read_first_existing([
-        "/System/Library/Fonts/Menlo.ttc",
         "/System/Library/Fonts/SFNSMono.ttf",
+        "/System/Library/Fonts/Menlo.ttc",
         "/System/Library/Fonts/Monaco.ttf",
         "/System/Library/Fonts/Courier.ttc",
     ], book.mono_bytes) {

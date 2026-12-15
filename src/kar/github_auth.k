@@ -19,6 +19,9 @@ let ACT_GH_SIGN_OUT: i64     = 4977;
 let ACT_GH_DEVICE: i64       = 4978;
 let ACT_GH_COPY_CODE: i64    = 4979;
 let ACT_GH_OPEN_DEVICE: i64  = 4980;
+let ACT_GH_SETUP_CLIENT: i64 = 4981;
+let ACT_GH_SAVE_CLIENT: i64  = 4982;
+let ACT_GH_BACK: i64         = 4983;
 let ACT_GH_END: i64          = 4985;
 
 let GITHUB_DEVICE_URL = "https://github.com/login/device";
@@ -39,6 +42,7 @@ struct GitHubAccount {
     verified_at: i64 = 0,
     expires_at: i64 = 0,
     keychain_id: Span = Span { 0, 0 },
+    legacy: bool = false,
     error: Span = Span { 0, 0 },
 }
 
@@ -113,12 +117,22 @@ fn github_clear_account(app: AppState&) -> bool {
     removed
 }
 
+fn github_reset_field(app: AppState&, setup: bool) {
+    app.github_job.client_setup = setup;
+    app.github_account.error = arena_empty();
+    app.text_drag.id = ED_NONE;
+    for i in ed_github_token.text.len { ed_github_token.text[i] = 0; }
+    for i in ed_github_token.bytes.len { ed_github_token.bytes[i] = 0; }
+    for i in ed_github_token.preedit.len { ed_github_token.preedit[i] = 0; }
+    editor_set(ED_GITHUB_TOKEN, "");
+    field_offsets[ED_GITHUB_TOKEN] = 0;
+    app.active_editor_id = ED_GITHUB_TOKEN;
+}
+
 fn github_close_modal(app: AppState&, now: i64) {
     if !app.github_login_open { return; }
     app.github_login_open = false;
-    app.github_account.error = arena_empty();
-    app.text_drag.id = ED_NONE;
-    editor_set(ED_GITHUB_TOKEN, "");
+    github_reset_field(app, false);
     restore_workspace_focus(app, now);
 }
 
@@ -128,10 +142,7 @@ fn github_open_modal(app: AppState&) {
     app.palette_open = false;
     app.create_modal_open = false;
     app.github_login_open = true;
-    app.github_account.error = arena_empty();
-    app.text_drag.id = ED_NONE;
-    editor_set(ED_GITHUB_TOKEN, "");
-    app.active_editor_id = ED_GITHUB_TOKEN;
+    github_reset_field(app, false);
     app.pty_focused = false;
     github_read_client(app);
 }
@@ -173,7 +184,26 @@ fn github_auth_dispatch(app: AppState&, act: i64, now: i64) -> bool {
         }
     }
     if app.github_job.stage != GitHubStage.Idle { return false; }
+    if app.github_login_open && app.github_job.client_setup {
+        if act == ACT_GH_BACK {
+            github_reset_field(app, false);
+            github_read_client(app);
+            return true;
+        }
+        if act != ACT_GH_SAVE_CLIENT { return false; }
+        let id = trim_slice(ed_github_token.text);
+        if !github_public_client_id(id) {
+            app.github_account.error = app.put_txt(tr(zh, "请填写 20 位 OAuth App Client ID，勿粘贴密钥或令牌。", "Enter a 20-character OAuth App Client ID, never a secret or token."));
+        } else if !github_store_client(id) {
+            app.github_account.error = app.put_txt(tr(zh, "无法保存，请检查已有配置或目录权限。", "Could not save. Check existing settings and folder permissions."));
+        } else {
+            github_reset_field(app, false);
+            github_read_client(app);
+        }
+        return true;
+    }
     if act == ACT_GH_REFRESH && app.github_account.signed_in {
+        app.github_job.pending.legacy = app.github_account.legacy;
         let token = str(app.txt(app.github_account.token));
         let source = str(app.txt(app.github_account.source));
         show_toast(app, tr(zh, "正在刷新 GitHub 资料…", "Refreshing GitHub profile…"), false, now);
@@ -186,6 +216,10 @@ fn github_auth_dispatch(app: AppState&, act: i64, now: i64) -> bool {
         if act == ACT_GH_OPEN_LOGIN { return true; }
     }
     if !app.github_login_open { return false; }
+    if act == ACT_GH_SETUP_CLIENT && app.github_client_id.len == 0 {
+        github_reset_field(app, true);
+        return true;
+    }
     if act == ACT_GH_CREATE_TOKEN {
         let opened = github_open_external_url("https://github.com/settings/tokens/new?scopes=read:user,user:email&description=Kwork");
         if !opened { show_toast(app, tr(zh, "请访问 github.com/settings/tokens/new", "Visit github.com/settings/tokens/new"), true, now); }
@@ -214,7 +248,7 @@ fn github_login_events(app: AppState&, tree: kgpui::Tree&, events: const gfx::Ev
     var batch: gfx::Event[>..<] = [];
     for e in events {
         if e.kind == gfx::EVENT_KEY && e.down && e.scancode == gfx::scancode("Escape") {
-            return github_auth_dispatch(app, ACT_GH_CLOSE_LOGIN, now);
+            return github_auth_dispatch(app, if app.github_job.client_setup { ACT_GH_BACK } else { ACT_GH_CLOSE_LOGIN }, now);
         }
         if app.github_job.stage != GitHubStage.Idle { continue; }
         if e.kind == gfx::EVENT_MOUSE_MOTION && app.text_drag.id == ED_GITHUB_TOKEN {
@@ -233,7 +267,7 @@ fn github_login_events(app: AppState&, tree: kgpui::Tree&, events: const gfx::Ev
             if e.scancode == gfx::scancode("Return") || e.scancode == gfx::scancode("KP Enter") {
                 if e.repeat || ed_github_token.composing { continue; }
                 if batch.len > 0 { let _ = editor_edit_events(ED_GITHUB_TOKEN, batch); }
-                return github_auth_dispatch(app, ACT_GH_SUBMIT_TOKEN, now);
+                return github_auth_dispatch(app, if app.github_job.client_setup { ACT_GH_SAVE_CLIENT } else { ACT_GH_SUBMIT_TOKEN }, now);
             }
         }
         if e.kind == gfx::EVENT_KEY || e.kind == gfx::EVENT_TEXT || e.kind == gfx::EVENT_FOCUS_LOST { batch.push(e); }

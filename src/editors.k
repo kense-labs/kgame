@@ -527,7 +527,10 @@ fn paint_editor_by_id(app: AppState&, id: i64, faces: const kgpui::TrueTypeFace[
     else if id == ED_ADDRESS { paint_one_editor(ed_address, tl_address, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on, id); }
     else if id == ED_REPLACE { paint_one_editor(ed_replace, tl_replace, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on, id); }
     else if id == ED_CUSTOMIZE_RULES { paint_one_editor(ed_customize_rules, tl_customize_rules, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on, id); }
-    else if id == ED_GITHUB_TOKEN { paint_one_editor(ed_github_token, tl_github_token, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on, id, true); }
+    else if id == ED_GITHUB_TOKEN {
+        let public_id = app.github_job.client_setup && !ed_github_token.composing && github_public_client_id(ed_github_token.text);
+        paint_one_editor(ed_github_token, tl_github_token, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on, id, !public_id);
+    }
     else if id == ED_CODE {
         prepare_tokens(active_tokens,ed_code,mode);
         paint_one_editor(ed_code, tl_code, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on, id, false, false, id, active_tokens.styles, app.dark_mode,app.matches,app.find_index);

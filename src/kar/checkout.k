@@ -129,11 +129,6 @@ fn finish_checkout(app:AppState&,i:i64,now:i64) {
         return;
     }
     let id=alloc_id(app);
-    let pi=find_project_idx(app,job.project);
-    if pi>=0 {
-        var setup_log: u8[>..] = [];
-        let _ = worktree_run_setup_hooks(app.txt(app.projects[pi].path), dir, setup_log);
-    }
     app.worktrees.push(WorktreeInfo {id:id,project_id:job.project,name:job.branch,branch:job.branch,path:app.put_txt(dir),..});
     app.checkouts[i].target=id;
     // Let Git finish an already-started checkout on cancellation. Never
@@ -142,6 +137,13 @@ fn finish_checkout(app:AppState&,i:i64,now:i64) {
     if !checkout_current(app,job) {
         checkout_failed(app,i,tr(zh,"任务配置已变更，未发送","Task settings changed. Not sent."));
         return;
+    }
+    // Copying files and running setup commands are part of starting the
+    // task. A cancelled or stale checkout keeps only what Git created.
+    let pi=find_project_idx(app,job.project);
+    if pi>=0 {
+        var setup_log: u8[>..] = [];
+        let _ = worktree_run_setup_hooks(app.txt(app.projects[pi].path), dir, setup_log);
     }
     let p=TaskPreview {owner:job.parent,worktree:id,backend:job.backend,model:job.model,endpoint:job.endpoint,permission:job.permission,..};
     let prompt=str(app.txt(job.prompt));
@@ -227,6 +229,10 @@ fn checkout_action(app:AppState&,act:i64,now:i64) -> bool {
            ed_composer.composing || task_review_open(app,j.parent) || talk_input_locked() { return false; }
         let si=find_session_idx(app,j.parent);
         if si<0 { return false; }
+        if session_running(app,j.parent) {
+            show_toast(app,tr(app.zh_locale,"请在当前回复结束后恢复任务","Wait for this turn to finish before restoring the task"),false,now);
+            return true;
+        }
         if attachment_count(app,j.parent)>0 {
             show_toast(app,tr(app.zh_locale,"请先发送或移除当前附件","Send or remove current attachments first"),false,now);
             return true;

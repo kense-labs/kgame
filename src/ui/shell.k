@@ -160,7 +160,7 @@ fn build_root_ui(ui: kgpui::Elements&, app: AppState&) {
                 if left_open {
                     build_left_sidebar(u2, body, app, th, eff);
                     var ldiv = kgpui::div(ID_DIV_LEFT).w(1).h_full()
-                        .bg(if app.drag_target == DragTarget.LeftSidebar { th.focus_ring } else if th.dark { c_rgb(0x2f2f2f) } else { th.border_subtle })
+                        .bg(if app.drag_target == DragTarget.LeftSidebar { th.focus_ring } else if th.dark { c_rgb(0x232323) } else { th.border_subtle })
                         .hover(th.border_strong).flex_shrink_0().track_pointer();
                     ldiv.cursor = kgpui::CursorStyle.ResizeColumn;
                     let _ = u2.child(body, ldiv);

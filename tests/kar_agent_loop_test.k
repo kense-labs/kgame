@@ -505,6 +505,22 @@ fn test_live_autonomous_agent_loop(app: kwrok::AppState&, self_bin: const u8[:],
     var content_c: u8[>..] = [];
     assert_true(read_file(target_file, content_c) && contains(content_c, "OLD_VALUE") && !contains(content_c, "NEW_VALUE"), "PlanOnly must never mutate files");
     assert_true(app.sessions[kwrok::find_session_idx(app, sid_c)].status == kwrok::AgentStatus.Ready, "PlanOnly loop answered");
+    // A model can request an unadvertised tool. Even if the draft changes
+    // while the HTTP response is outstanding, its original ceiling must hold.
+    let sid_d=kwrok::alloc_id(app);
+    app.sessions.push(kwrok::SessionInfo {
+        id:sid_d,worktree_id:app.active_worktree_id,provider:kwrok::ProviderKind.OpenAI,
+        model:app.put_txt("gpt-4o-mini"),title:app.put_txt("Ask once"),
+        permission:kwrok::PermissionMode.FullAccess,draft_mode:kwrok::DraftMode.Ask,..
+    });
+    let sd=kwrok::find_session_idx(app,sid_d);
+    assert_true(kwrok::run_assistant_turn(app,sid_d,"Ask without edits",repo,clock_ns()/1000000),"launch Ask turn");
+    app.sessions[sd].draft_mode=kwrok::DraftMode.Normal;
+    pump_streams_until_idle(app,250);
+    var content_d:u8[>..]=[];
+    assert_true(read_file(target_file, content_d), "ask read");
+    assert_true(contains(content_d,"OLD_VALUE") && !contains(content_d,"NEW_VALUE") &&
+        app.sessions[sd].status==kwrok::AgentStatus.Ready,"Ask tool escaped during mode change");
     test_parallel_approvals(app, repo);
 
     let _ = proc_kill(pid, 15);

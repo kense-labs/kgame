@@ -29,6 +29,21 @@ fn stream_append(buf: StreamBuffer&, chunk: const u8[:]) {
     for c in chunk { buf.data[buf.len] = c; buf.len++; }
 }
 
+// Keep the request's instructions and permission ceiling through tool calls.
+// The current session can tighten the ceiling while a response is in flight.
+struct TurnPolicy {
+    mode:DraftMode=DraftMode.Normal, planning:bool=false, permission:PermissionMode=PermissionMode.FullAccess,
+    background:bool=false,
+}
+fn turn_policy(s:SessionInfo) -> TurnPolicy {
+    TurnPolicy {s.draft_mode,active_plan(s),local_permission(s),s.task_group>=0}
+}
+fn turn_permission(p:TurnPolicy,s:SessionInfo) -> PermissionMode {
+    let current=local_permission(s);
+    if p.permission==PermissionMode.PlanOnly || current==PermissionMode.PlanOnly { return PermissionMode.PlanOnly; }
+    if p.permission==PermissionMode.AskBeforeEdits { return PermissionMode.AskBeforeEdits; }
+    current
+}
 struct LiveAiStream {
     proc_id: i64 = -1,
     backend: i64 = 0,
@@ -55,6 +70,7 @@ struct LiveAiStream {
     has_attachments: bool,
     in_tokens: i64 = 0,
     out_tokens: i64 = 0,
+    policy:TurnPolicy,
 }
 
 fn stream_index(app: AppState&, sid: i64) -> i64 {
@@ -483,14 +499,26 @@ fn build_chat_payload(app: AppState&, backend: i64, session_id: i64, model: cons
 fn plan_instructions() -> const u8[:] {
     "For this turn only, provide an implementation plan in the user's language. Describe the steps and how to verify them. Do not implement the plan, execute commands, modify files, or change any external state."
 }
+fn turn_instructions(p:TurnPolicy) -> const u8[:] {
+    if p.mode==DraftMode.Ask {
+        return "For this turn only, answer the question directly in the language of the user. Use read-only inspection if needed. Do not implement changes, edit files, run commands, delegate work, or change external state.";
+    }
+    if p.planning { return plan_instructions(); }
+    if p.mode==DraftMode.Debug {
+        return "For this turn only, investigate the reported failure. Establish the symptoms, test hypotheses against evidence, identify the root cause and explain how to verify a minimal fix. Distinguish observations from assumptions. Only act within existing permissions and request any required approval before editing or running commands.";
+    }
+    ""
+}
 
 fn build_turn_payload(app:AppState&,backend:i64,session_id:i64,model:const u8[:],cwd_path:const u8[:],
                       out:u8[>..]&,user_msg_id:i64,turn:i64,files:const TurnFile[:],data:const u8[:]) {
     out.clear();
     var sys_prompt = build_system_context(app, cwd_path);
     let si = find_session_idx(app, session_id);
-    let plan_on = si >= 0 && active_plan(app.sessions[si]);
-    let read_only = si >= 0 && local_permission(app.sessions[si]) == PermissionMode.PlanOnly;
+    let li = agent_loop_idx(app, session_id);
+    let policy=if li>=0 { app.agent_loops[li].policy } else if si>=0 { turn_policy(app.sessions[si]) } else { TurnPolicy {..} };
+    let instruction=turn_instructions(policy);
+    let read_only = si >= 0 && turn_permission(policy,app.sessions[si]) == PermissionMode.PlanOnly;
     let compact_cutoff = if si >= 0 { app.sessions[si].compacted_through_turn } else { 0 };
     if si >= 0 && app.sessions[si].goal.status == GoalStatus.Active && app.sessions[si].goal.objective.len > 0 {
         sys_prompt.append("\n\nActive Persistent Goal: ");
@@ -500,11 +528,10 @@ fn build_turn_payload(app:AppState&,backend:i64,session_id:i64,model:const u8[:]
         sys_prompt.append("\n\nCompacted Earlier Conversation Summary:\n");
         sys_prompt.append(app.txt(app.sessions[si].compact_summary));
     }
-    if plan_on {
+    if instruction.len>0 {
         sys_prompt.append("\n\n");
-        sys_prompt.append(plan_instructions());
+        sys_prompt.append(instruction);
     }
-    let li = agent_loop_idx(app, session_id);
 
     if backend == 0 {
         // Anthropic Messages API
@@ -789,6 +816,8 @@ fn ensure_session_kar_chat(app: AppState&, sidx: i64, cwd_path: const u8[:]) -> 
 }
 
 fn execute_shell_tool_now(app: AppState&, session_id: i64, prov: ProviderKind, sh_cmd: const u8[:], cwd_path: const u8[:], now_ms: i64) {
+    let si=find_session_idx(app,session_id);
+    if si<0 || local_permission(app.sessions[si])==PermissionMode.PlanOnly { return; }
     var out: u8[>..] = [];
     var err: u8[>..] = [];
     let code = run_shell_sync(sh_cmd, cwd_path, out, err, 8000);
@@ -859,11 +888,84 @@ fn read_tool_preview(dir:const u8[:],path:const u8[:],out:u8[>..]&) -> i64 {
     size
 }
 
+fn block_read_only_slash(app:AppState&,si:i64,prompt:const u8[:]) -> bool {
+    let s=app.sessions[si];
+    if local_permission(s)!=PermissionMode.PlanOnly { return false; }
+    var end=0;
+    while end<prompt.len && prompt[end]>32 { end++; }
+    let cmd=prompt[..end];
+    let ask=s.draft_mode==DraftMode.Ask;
+    let blocked=cmd=="/rollback" || cmd=="/merge" || cmd=="/fork" || cmd=="/adapter" ||
+        (cmd=="/mcp" && trim_slice(prompt[end..]).len>0) ||
+        (cmd=="/orch" && trim_slice(prompt[end..])!="status") ||
+        (ask && (cmd=="/sh" || cmd=="/git" || cmd=="/test" || cmd=="/check" || cmd=="/compact" ||
+            (cmd=="/goal" && trim_slice(prompt[end..]).len>0 && trim_slice(prompt[end..])!="status")));
+    if !blocked { return false; }
+    app.messages.push(ChatMsg {id:alloc_id(app),session_id:s.id,kind:MsgKind.SystemNote,provider:s.provider,
+        title:app.put_txt(tr(app.zh_locale,"只读模式已拦截命令","Blocked in read-only mode")),
+        body:app.put_txt(str(tr(app.zh_locale,"未执行命令　","Command skipped   "),cmd)),
+        timestamp:app.put_txt("now"),expanded:true,..});
+    if !session_running(app,s.id) { app.sessions[si].status=AgentStatus.Ready; }
+    true
+}
+
+// Keep extension approvals separate from shell text. A one-time approval
+// authorizes this exact command in its original worktree, not later tool calls.
+fn request_slash_approval(app:AppState&,si:i64,prompt:const u8[:],cwd_path:const u8[:]) -> bool {
+    let s=app.sessions[si];
+    if cwd_path.len==0 {
+        app.messages.push(ChatMsg {id:alloc_id(app),session_id:s.id,kind:MsgKind.SystemNote,provider:s.provider,
+            title:app.put_txt(tr(app.zh_locale,"请先选择工作树","Select a worktree first")),..});
+        return true;
+    }
+    app.messages.push(ChatMsg {id:alloc_id(app),session_id:s.id,kind:MsgKind.ToolApproval,provider:s.provider,
+        title:app.put_txt(tr(app.zh_locale,"允许运行这条命令吗？","Run this command?")),
+        body:app.put_txt(prompt),meta:app.put_txt(path_basename(cwd_path)),timestamp:app.put_txt("now"),
+        expanded:true,slash_approval_dir:app.put_txt(cwd_path),..});
+    app.sessions[si].status=AgentStatus.NeedsYou;
+    true
+}
+
+fn handle_slash_approval(app:AppState&,mid:i64,allow:bool,always:bool,now_ms:i64) -> bool {
+    for i in app.messages.len {
+        let m=app.messages[i];
+        if m.id!=mid || m.kind!=MsgKind.ToolApproval || m.approval_state!=0 || m.slash_approval_dir.len==0 { continue; }
+        let si=find_session_idx(app,m.session_id);
+        if !allow {
+            app.messages[i].approval_state=2;
+            if si>=0 && !session_running(app,m.session_id) { app.sessions[si].status=AgentStatus.Ready; }
+            return true;
+        }
+        if si<0 || app.sessions[si].worktree_id!=app.active_worktree_id ||
+           app.txt(m.slash_approval_dir)!=active_worktree_dir(app) || session_running(app,m.session_id) ||
+           local_permission(app.sessions[si])==PermissionMode.PlanOnly {
+            show_toast(app,tr(app.zh_locale,"请在原工作树的空闲、非只读会话中确认","Approve in the original worktree when the chat is idle and writable"),false,now_ms);
+            return true;
+        }
+        let prompt=str(app.txt(m.body));
+        let cwd_path=str(app.txt(m.slash_approval_dir));
+        app.messages[i].approval_state=1;
+        app.sessions[si].status=AgentStatus.Ready;
+        if always {
+            app.sessions[si].permission=PermissionMode.FullAccess;
+            let _=save_chat_preferences(app,si);
+        }
+        if str_starts_with(prompt,"/orch ") {
+            let _=try_handle_workspace_slash_cmd(app,m.session_id,prompt,cwd_path,now_ms,true);
+        } else {
+            let _=try_handle_slash_tool(app,m.session_id,prompt,cwd_path,now_ms,true);
+        }
+        return true;
+    }
+    false
+}
+
 // Run local pure-K slash tools (`/sh`, `/read`, `/grep`, `/git`, `/diff`, `/check`, `/test`, `/rollback`, `/help`).
 // Returns true if handled locally as a slash tool.
-fn try_handle_slash_tool(app: AppState&, session_id: i64, prompt: const u8[:], cwd_path: const u8[:], now_ms: i64) -> bool {
+fn try_handle_slash_tool(app: AppState&, session_id: i64, prompt: const u8[:], cwd_path: const u8[:], now_ms: i64, approved:bool=false) -> bool {
     let sidx = find_session_idx(app, session_id);
     if sidx<0 { return false; }
+    if block_read_only_slash(app,sidx,prompt) { return true; }
     let prov = app.sessions[sidx].provider;
     let perm = local_permission(app.sessions[sidx]);
 
@@ -1031,10 +1133,17 @@ fn try_handle_slash_tool(app: AppState&, session_id: i64, prompt: const u8[:], c
 
     if str_eq(prompt, "/mcp") || str_starts_with(prompt, "/mcp ") {
         let arg = if prompt.len > 5 { trim_slice(prompt[5..]) } else { "" };
+        let execute=str_eq(arg,"refresh") || str_starts_with(arg,"call ");
+        if execute && !approved && perm==PermissionMode.AskBeforeEdits {
+            return request_slash_approval(app,sidx,prompt,cwd_path);
+        }
         var rep: u8[>..] = [];
         if str_eq(arg, "refresh") || app.mcp_servers.len == 0 {
             load_mcp_configs(app, cwd_path);
-            for i in app.mcp_servers.len { let _ = mcp_refresh_server_tools(app, i, cwd_path); }
+            // Listing configured servers must not start a process in restricted chats.
+            if perm==PermissionMode.FullAccess || (approved && arg=="refresh") {
+                for i in app.mcp_servers.len { let _ = mcp_refresh_server_tools(app, i, cwd_path); }
+            }
         }
         if str_starts_with(arg, "call ") {
             let rest = trim_slice(arg[5..]);
@@ -1111,6 +1220,9 @@ fn try_handle_slash_tool(app: AppState&, session_id: i64, prompt: const u8[:], c
     }
 
     if str_eq(prompt, "/adapters") || str_starts_with(prompt, "/adapter ") {
+        if !approved && perm==PermissionMode.AskBeforeEdits && str_starts_with(prompt,"/adapter ") {
+            return request_slash_approval(app,sidx,prompt,cwd_path);
+        }
         if app.cli_adapters.len == 0 { load_cli_adapters(app); }
         var rep: u8[>..] = [];
         if str_starts_with(prompt, "/adapter ") {
@@ -1141,9 +1253,10 @@ fn try_handle_slash_tool(app: AppState&, session_id: i64, prompt: const u8[:], c
 
 // Workspace-mutating slash commands (/fork, /merge, /orch) kept separate from try_handle_slash_tool
 // so read/tool slash checks never transitively mutate editor buffers.
-fn try_handle_workspace_slash_cmd(app: AppState&, session_id: i64, prompt: const u8[:], cwd_path: const u8[:], now_ms: i64) -> bool {
+fn try_handle_workspace_slash_cmd(app: AppState&, session_id: i64, prompt: const u8[:], cwd_path: const u8[:], now_ms: i64, approved:bool=false) -> bool {
     let sidx = find_session_idx(app, session_id);
     if sidx < 0 { return false; }
+    if block_read_only_slash(app,sidx,prompt) { return true; }
     let prov = app.sessions[sidx].provider;
 
     if str_eq(prompt, "/fork") || str_starts_with(prompt, "/fork ") {
@@ -1176,6 +1289,8 @@ fn try_handle_workspace_slash_cmd(app: AppState&, session_id: i64, prompt: const
         var rep: u8[>..] = [];
         if str_eq(arg, "status") {
             orch_format_json(app, -1, rep);
+        } else if !approved && local_permission(app.sessions[sidx])==PermissionMode.AskBeforeEdits {
+            return request_slash_approval(app,sidx,prompt,cwd_path);
         } else {
             let _ = orch_agent_tool_spawn(app, session_id, cwd_path, arg, "worker", now_ms, rep);
         }
@@ -1193,6 +1308,7 @@ fn try_handle_workspace_slash_cmd(app: AppState&, session_id: i64, prompt: const
 fn rollback_session_to_turn(app: AppState&, session_id: i64, keep_turn: i64, now_ms: i64, restore_files: bool = true) -> bool {
     let sidx = find_session_idx(app, session_id);
     if sidx < 0 || session_running(app,session_id) || keep_turn < 0 { return false; }
+    if restore_files && local_permission(app.sessions[sidx])==PermissionMode.PlanOnly { return false; }
     let cid = app.txt(app.sessions[sidx].kar_chat_id);
     if cid.len == 0 { return false; }
     let store = app.txt(app.kar_store_dir);
@@ -1392,7 +1508,7 @@ fn run_turn_direct(app: AppState&, session_id: i64, prompt: const u8[:], cwd_pat
         kar_turn: reserved_turn, started_ms: now_ms, chat_id: app.sessions[sidx].kar_chat_id,
         runtime_name: app.put_txt(rt_name), bin_name: app.put_txt(bin_str),
         cwd_path: app.put_txt(cwd_path), model_name: app.sessions[sidx].model,
-        prompt_text: app.put_txt(clean_prompt), thread_id: app.sessions[sidx].kar_thread_id, ..
+        prompt_text: app.put_txt(clean_prompt), thread_id: app.sessions[sidx].kar_thread_id, policy:turn_policy(app.sessions[sidx]), ..
     };
 
     var argv: u8[>..] = [];
@@ -1409,7 +1525,7 @@ fn run_turn_direct(app: AppState&, session_id: i64, prompt: const u8[:], cwd_pat
     }
     if backend>=6 {
         if !turn_cli_argv(argv,private_dir,backend,bin_str,model_str,thread_str,clean_prompt,files,data,
-                          active_plan(app.sessions[sidx])) {
+                          job.policy) {
             stream_launch_error(app,job,msg_idx,sidx,"Could not prepare attachments for the CLI.");
             return false;
         }
@@ -1518,7 +1634,7 @@ fn launch_agent_continuation_step(app: AppState&, loop_idx: i64, now_ms: i64) ->
         kar_turn: lp.kar_turn, started_ms: now_ms, chat_id: lp.chat_id,
         runtime_name: lp.runtime_name, bin_name: lp.bin_name,
         cwd_path: lp.cwd_path, model_name: lp.model_name,
-        prompt_text: lp.prompt_text, thread_id: lp.thread_id, ..
+        prompt_text: lp.prompt_text, thread_id: lp.thread_id, policy:lp.policy, ..
     };
 
     var payload: u8[>..] = [];

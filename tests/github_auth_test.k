@@ -16,6 +16,37 @@ fn check(ok: bool, msg: const u8[:]) {
     }
 }
 
+fn exercise_client_setup(app: kwrok::AppState&) {
+    let file = str(kwrok::config_dir_path(), "/github_client_id");
+    check(app.github_client_id.len == 0 && stat_kind(file, false) == 0, "clean setup");
+    check(kwrok::github_auth_dispatch(app, kwrok::ACT_GH_SETUP_CLIENT, 400), "start offline browser setup");
+    check(kwrok::ed_github_token.text.len == 0 && kwrok::ed_github_token.history.len == 0, "no previous token in setup");
+    for example in ["ghp_do_not_save_0000", "github_pat_example_00000000", "1234567890123456789012345678901234567890", "malformed", "Ov12345678901234567!"] {
+        check(!kwrok::github_public_client_id(example), "reject malformed client IDs and secrets");
+    }
+    kwrok::editor_set(kwrok::ED_GITHUB_TOKEN, "ghp_do_not_save_0000");
+    check(kwrok::github_auth_dispatch(app, kwrok::ACT_GH_SAVE_CLIENT, 401), "reject malformed client ID");
+    check(app.github_job.client_setup && app.github_account.error.len > 0 && stat_kind(file, false) == 0, "no secret on disk");
+    check(!kwrok::github_auth_dispatch(app, kwrok::ACT_GH_SUBMIT_TOKEN, 402) && app.github_job.pid < 0, "setup cannot submit credentials");
+    check(kwrok::github_auth_dispatch(app, kwrok::ACT_GH_BACK, 403) && !app.github_job.client_setup && app.github_login_open, "back to sign-in");
+    check(kwrok::github_auth_dispatch(app, kwrok::ACT_GH_SETUP_CLIENT, 404), "reopen browser setup");
+    let client = "Ov23li0123456789ABCD";
+    kwrok::editor_set(kwrok::ED_GITHUB_TOKEN, client);
+    check(kwrok::github_auth_dispatch(app, kwrok::ACT_GH_SAVE_CLIENT, 405), "save ID");
+    check(!app.github_job.client_setup && app.github_job.pid < 0 && kwrok::str_eq(app.txt(app.github_client_id), client), "read public client without sending request");
+    check(kwrok::ed_github_token.text.len == 0 && kwrok::ed_github_token.history.len == 0 && kwrok::ed_github_token.bytes.len == 0, "ID cannot be undone into PAT field");
+    let other = "0123456789abcdeffedc";
+    check(kwrok::github_public_client_id(other) && !kwrok::github_store_client(other), "preserve configured client");
+    check(setenv("KWORK_GITHUB_CLIENT_ID", other), "fixture environment override");
+    kwrok::github_read_client(app);
+    check(kwrok::str_eq(app.txt(app.github_client_id), other), "environment takes precedence");
+    let _ = unsetenv("KWORK_GITHUB_CLIENT_ID");
+    kwrok::github_read_client(app);
+    check(kwrok::str_eq(app.txt(app.github_client_id), client) && (stat_mode(file, false) & 63) == 0, "client file retained");
+    check(delete_file(file), "remove test ID");
+    kwrok::github_read_client(app);
+}
+
 // Interpose only the final SecItem calls. The production code still loads
 // Security.framework, builds real NSDictionary queries and decodes NSData.
 // No test may read or modify the user's macOS Keychain.
@@ -210,6 +241,7 @@ fn main() {
     if !temp_dir(tmp_root) || tmp_root.len == 0 { tmp_root.append("/tmp"); }
     let sandbox = str(tmp_root, "/kwork-gh-auth-test-", getpid(), "-", time_ns());
     check(make_dir(sandbox), "create sandbox");
+    check(setenv("HOME", sandbox), "isolated home for browser sign-in setup");
     kwrok::github_auth_path_override.clear();
     kwrok::github_auth_path_override.append(str(sandbox, "/github_auth.json"));
 
@@ -288,6 +320,8 @@ fn main() {
         }
     }
     check(found_gh_field, "GitHub Token field exposed in semantics");
+    exercise_client_setup(app);
+    kwrok::editor_set(kwrok::ED_GITHUB_TOKEN, "ghp_bad_token_000");
 
     // 3. Invalid token returns HTTP 401 -> clean error banner, stays signed out, nothing saved
     check(kwrok::handle_action(app, kwrok::ACT_GH_SUBMIT_TOKEN, 450), "submit invalid token");
@@ -359,6 +393,8 @@ fn main() {
 
     check(saved_data == 0 && saved_key == 0, "sign out deleted the Keychain item");
     check(!kwrok::str_contains_ci(app.arena_bytes, "ghp_kwork_valid_999"), "discarded profile token after sign out");
+    check(!kwrok::save_github_auth(cold) && stat_kind(kwrok::github_auth_path(), false) == 0,
+          "an older process cannot recreate a signed-out account by refreshing");
 
     // 8. Verify Step 2 fixes:
     //    (a) Customize persistence (plugins/mcps/hooks/rules_always) & Model Settings -> Providers
@@ -479,10 +515,31 @@ fn main() {
     kwrok::load_github_auth(app);
     check(!app.github_account.signed_in && saved_key == 0, "reject over-permissive session file");
     check(chmod(path, 384), "repair fixture mode");
+    reject_save = true;
+    var previous = kwrok::AppState { .. };
+    kwrok::load_github_auth(previous);
+    meta.clear();
+    check(previous.github_account.signed_in && previous.github_account.legacy && previous.toast_is_warning &&
+          saved_key == 0 && read_file(path, meta) && kwrok::str_eq(meta, legacy) && stat_mode(path, false) == 384,
+          "failed migration leaves the original owner-only v1 file unchanged");
+    reject_save = false;
     kwrok::load_github_auth(app);
     meta.clear();
-    check(app.github_account.signed_in && saved_key != 0 && read_file(path, meta) &&
+    check(app.github_account.signed_in && !app.github_account.legacy && saved_key != 0 && read_file(path, meta) &&
           !kwrok::str_contains_ci(meta, "ghp_legacy_fixture"), "migrate owner-only v1 to Keychain");
+    check(!kwrok::save_github_auth(previous) && kwrok::handle_action(previous, kwrok::ACT_GH_SIGN_OUT, 934020),
+          "an outdated v1 session cannot overwrite the migrated account");
+    check(!kwrok::save_github_auth(cold) && kwrok::handle_action(cold, kwrok::ACT_GH_SIGN_OUT, 934030),
+          "an old Keychain session cannot replace a newer account");
+    var transient = kwrok::AppState { .. };
+    transient.github_account.signed_in = true;
+    transient.github_account.login = transient.put_txt("legacy");
+    transient.github_account.token = transient.put_txt("ghp_legacy_fixture");
+    check(!kwrok::save_github_auth(transient) && kwrok::handle_action(transient, kwrok::ACT_GH_SIGN_OUT, 934040),
+          "a memory-only session with the same login and token does not own the persisted session");
+    var current: u8[>..] = [];
+    check(saved_key != 0 && saved_data != 0 && read_file(path, current) && kwrok::str_eq(meta, current),
+          "old and memory-only sign-outs leave newer metadata and credentials intact");
     reject_remove = true;
     check(kwrok::handle_action(app, kwrok::ACT_GH_SIGN_OUT, 935000) && app.toast_is_warning && stat_kind(path, false) == 0,
           "failed Keychain deletion must warn and remove the local login reference");

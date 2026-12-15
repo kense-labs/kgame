@@ -99,6 +99,7 @@ struct LiveAgentLoop {
     prompt_text: Span,
     thread_id: Span,
     tools_log: Span,
+    policy:TurnPolicy,
 }
 
 fn clear_stream_tool_calls(sid: i64) {
@@ -488,6 +489,11 @@ fn agent_write_text(path: const u8[:], body: const u8[:]) -> bool {
 fn agent_exec_tool(app: AppState&, session_id: i64, cwd_path: const u8[:], name: const u8[:],
                    args_json: const u8[:], now_ms: i64, out: u8[>..]&) -> bool {
     out.clear();
+    let si=find_session_idx(app,session_id);
+    if si>=0 && agent_tool_is_mutating(name) && local_permission(app.sessions[si])==PermissionMode.PlanOnly {
+        out.append("Blocked by PlanOnly permission mode.");
+        return false;
+    }
     var nodes: json::Node[>..] = [];
     var decoded: u8[>..] = [];
     let root, parse_err = json::parse(if args_json.len > 0 { args_json } else { "{}" }, nodes, decoded);
@@ -893,6 +899,7 @@ fn agent_loop_begin_or_get(app: AppState&, job: LiveAiStream) -> i64 {
         prompt_text: job.prompt_text,
         thread_id: job.thread_id,
         tools_log: arena_empty(),
+        policy:job.policy,
         ..
     });
     app.agent_loops.len - 1
@@ -910,7 +917,7 @@ fn agent_loop_advance(app: AppState&, loop_idx: i64, now_ms: i64) -> bool {
     let sid = app.agent_loops[loop_idx].session_id;
     let si = find_session_idx(app, sid);
     if si < 0 { agent_loop_clear(app, sid); return false; }
-    let perm = local_permission(app.sessions[si]);
+    let perm = turn_permission(app.agent_loops[loop_idx].policy,app.sessions[si]);
     let prov = app.sessions[si].provider;
     let cwd_path = str(app.txt(app.agent_loops[loop_idx].cwd_path));
 
@@ -1010,7 +1017,7 @@ fn agent_loop_handle_approval(app: AppState&, msg_id: i64, allow: bool, always: 
         }
         let si = find_session_idx(app, sid);
         if si < 0 || ci < 0 { return false; }
-        if allow && local_permission(app.sessions[si]) == PermissionMode.PlanOnly {
+        if allow && turn_permission(app.agent_loops[li].policy,app.sessions[si]) == PermissionMode.PlanOnly {
             show_toast(app, tr(app.zh_locale, "仅规划模式下无法执行工具", "Cannot run tools in plan mode"), false, now_ms);
             return true;
         }
@@ -1020,6 +1027,7 @@ fn agent_loop_handle_approval(app: AppState&, msg_id: i64, allow: bool, always: 
         }
         if always && allow {
             app.sessions[si].permission = PermissionMode.FullAccess;
+            app.agent_loops[li].policy.permission = PermissionMode.FullAccess;
             let _ = save_chat_preferences(app, si);
         }
         let tname = str(app.txt(app.agent_loop_calls[ci].name));
@@ -1048,5 +1056,5 @@ fn agent_loop_handle_approval(app: AppState&, msg_id: i64, allow: bool, always: 
         let _ = agent_loop_advance(app, li, now_ms);
         return true;
     }
-    false
+    handle_slash_approval(app,msg_id,allow,always,now_ms)
 }

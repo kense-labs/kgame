@@ -8,12 +8,18 @@
 
 ## 启用浏览器登录
 
-在自己的 GitHub OAuth App 设置中启用 [Device Flow](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps#device-flow)。将公开的 **Client ID** 单独一行写入 `~/.kwrok/github_client_id`，或在启动 Kwork 的进程中设置 `KWORK_GITHUB_CLIENT_ID`。环境变量优先，重新打开登录弹窗即生效。不要在这里填写 Client Secret 或个人访问令牌。
+未配置时，点击登录框底部的「设置浏览器登录」。在 GitHub 的开发者设置 → OAuth Apps 中打开你的应用，启用 [Device Flow](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps#device-flow)，复制公开的 **Client ID** 并粘贴到 Kwork。请勿输入 Client Secret 或个人访问令牌。按 Esc 或「返回」可放弃设置。没有 OAuth App 时可直接使用本机凭据或个人访问令牌。
+
+「保存」只在本机检查格式并创建 `~/.kwrok/github_client_id`，不会发起授权。回到登录框后，选择「在浏览器中登录」。如需更换应用，修改该文件中的单行 ID，或在启动 Kwork 的进程中设置 `KWORK_GITHUB_CLIENT_ID`。环境变量优先，重新打开登录弹窗即生效。
 
 浏览器授权申请 `read:user` 和 `user:email`。Kwork 通过 [GitHub 用户接口](https://docs.github.com/en/rest/users/users#get-the-authenticated-user) 验证身份。无权读取私有邮箱时仍可登录。
 
 ## 资料和退出
 
-令牌存入 macOS 钥匙串的 `Kwork GitHub` 项，`~/.kwrok/github_auth.json` 仅保存资料、有效期与钥匙串引用，权限为 `0600`。旧版同权限文件在加载时迁移。如果钥匙串写入失败，Kwork 会尝试删除旧版明文凭据，本次登录仅在当前进程有效，下次启动需要重新登录。启动时只从本机恢复会话。令牌过期后请重新登录。
+新登录的令牌存入 macOS 钥匙串的 `Kwork GitHub` 项。`~/.kwrok/github_auth.json` 仅保存资料、有效期与钥匙串引用，权限为 `0600`。如果无法保存，当前会话仍可使用，退出应用后需重新登录。
 
-在账号菜单选择「刷新 GitHub 资料」可重新验证。网络暂时不可用时保留会话，GitHub 返回 401 时清除失效凭据。「退出 GitHub 登录」会清除 Kwork 的本地登录记录和对应的钥匙串项。它不改变 GitHub CLI、环境变量、Git 账号或浏览器的登录状态，也不会撤销 GitHub 网站上的授权。
+启动时只从本机恢复会话。加载旧版文件时，Kwork 会尝试将令牌迁入钥匙串，成功后才替换文件。如果迁移失败，原有明文令牌仍保留在仅本人可读写的旧文件中。解锁钥匙串后，可选择「刷新 GitHub 资料」或重启 Kwork 重试。请勿分享此文件。
+
+在账号菜单选择「刷新 GitHub 资料」可重新验证。网络暂时不可用时保留会话，GitHub 返回 401 时清除失效凭据。令牌过期后请重新登录。
+
+「退出 GitHub 登录」只清除当前会话对应的本地记录和钥匙串项。旧进程或临时会话退出时，会保留其他会话的登录记录。退出不会改变 GitHub CLI、环境变量、Git 账号或浏览器的登录状态，也不会撤销 GitHub 网站上的授权。

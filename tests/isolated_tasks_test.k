@@ -38,6 +38,47 @@ fn drain(app:kwrok::AppState&) {
         sleep_ms(4);
     }
 }
+fn interrupt_creating_checkout(app:kwrok::AppState&,cancel:bool) {
+    let index=app.checkouts.len;
+    app.sessions[0].permission=kwrok::PermissionMode.AskBeforeEdits;
+    kwrok::editor_set(kwrok::ED_COMPOSER,"do not initialize");
+    check(kwrok::handle_action(app,kwrok::ACT_TASK_REVIEW,205) && kwrok::handle_action(app,kwrok::ACT_TASK_START,206) &&
+        app.checkouts.len==index+1,"queue isolated task");
+    // The first poll starts Git. Do not collect its result until after the
+    // user action, even on machines where checkout finishes immediately.
+    check(kwrok::poll_checkouts(app,207) && app.checkouts[index].phase==kwrok::CheckoutPhase.Creating,"start checkout");
+    if cancel {
+        check(kwrok::handle_action(app,kwrok::ACT_CANCEL_CHECKOUT+app.checkouts[index].id,208),"cancel running checkout");
+    } else {
+        app.sessions[0].permission=kwrok::PermissionMode.PlanOnly;
+    }
+    drain(app);
+    let job=app.checkouts[index];
+    let dir=app.txt(job.path);
+    check(job.phase==(if cancel { kwrok::CheckoutPhase.Cancelled } else { kwrok::CheckoutPhase.Failed }) &&
+        kwrok::find_worktree_idx(app,job.target)>=0 && file_exists(str(dir,"/seed.txt")) && app.sessions.len==3,
+        "retain Git checkout without starting agent");
+    check(!file_exists(str(dir,"/initialized.txt")) && !file_exists(str(dir,"/local.txt")),"stale task ran setup hooks");
+}
+
+fn check_busy_recovery(app:kwrok::AppState&,id:i64) {
+    app.sessions[0].permission=kwrok::PermissionMode.AskBeforeEdits;
+    for act in [kwrok::ACT_ASK_MODE,kwrok::ACT_PLAN_MODE] {
+        check(kwrok::handle_action(app,act,210),"enter read-only mode");
+        let original=app.sessions[0];
+        let revision=kwrok::ed_composer.revision;
+        app.streams.push(kwrok::LiveAiStream {session_id:original.id,..});
+        check(kwrok::handle_action(app,kwrok::ACT_RECOVER_CHECKOUT+id,211) &&
+            !app.sessions[0].multitask && app.sessions[0].draft_mode==original.draft_mode &&
+            app.sessions[0].planning==original.planning && kwrok::local_permission(app.sessions[0])==kwrok::PermissionMode.PlanOnly &&
+            kwrok::ed_composer.revision==revision && kwrok::ed_composer.text.len==0,"recovery changed a running turn");
+        app.streams.clear();
+    }
+    check(kwrok::handle_action(app,kwrok::ACT_RECOVER_CHECKOUT+id,212) && app.sessions[0].multitask &&
+        kwrok::ed_composer.text=="do not initialize" && !kwrok::handle_action(app,kwrok::ACT_RECOVER_CHECKOUT+id,213),
+        "recovery was consumed while busy or duplicated after retry");
+}
+
 fn main() {
     let argv=args();
     if argv.len>1 { agent(); return; }
@@ -55,6 +96,9 @@ fn main() {
     git(repo,["/usr/bin/git","add","seed.txt"]);
     git(repo,["/usr/bin/git","-c","user.name=Fixture","-c","user.email=fixture@example.invalid","commit","-qm","base"]);
     check(write_file(str(repo,"/seed.txt"),"unsaved\n"),"parent edit");
+    check(make_dir(str(repo,"/.kwrok")) && write_file(str(repo,"/local.txt"),"local") &&
+        write_file(str(repo,"/.kwrok/worktree.json"),
+            "{\"copy_ignored\":[\"local.txt\"],\"setup_commands\":[\"echo ready > initialized.txt\"]}"),"setup marker fixture");
 
     var app=kwrok::AppState {..};
     defer kwrok::stop_checkouts(app);
@@ -97,6 +141,8 @@ fn main() {
         var file:u8[>..]=[];
         var log:u8[>..]=[];
         check(wi>0 && read_file(str(app.txt(app.worktrees[wi].path),"/answer.txt"),file) && file==line,"wrong child cwd");
+        check(file_exists(str(app.txt(app.worktrees[wi].path),"/initialized.txt")) &&
+            file_exists(str(app.txt(app.worktrees[wi].path),"/local.txt")),"valid task skipped setup hooks");
         check(s.task_finished && s.task_status==kwrok::AgentStatus.Ready && s.kar_turns==1 &&
             s.permission==kwrok::PermissionMode.AskBeforeEdits && read_file(str(store,"/",app.txt(s.kar_chat_id),"/1"),log) &&
             kwrok::str_contains_ci(log,str(line," result")) && kwrok::str_contains_ci(log,app.txt(app.worktrees[wi].path)),"Kar result did not match the task");
@@ -113,5 +159,8 @@ fn main() {
     drain(app);
     check(app.checkouts[3].phase==kwrok::CheckoutPhase.Failed && app.sessions.len==3 &&
         app.worktrees.len==3 && !is_dir(app.txt(app.checkouts[3].path)),"tightened permission did not stop queued work");
-    write_stdout("PASS Git base drift, real isolated checkouts, per-task cwd and Kar, cancellation, policy and draft recovery\n");
+    interrupt_creating_checkout(app,true);
+    interrupt_creating_checkout(app,false);
+    check_busy_recovery(app,app.checkouts[4].id);
+    write_stdout("PASS Git base drift, real isolated checkouts, per-task cwd and Kar, cancellation, setup policy and busy draft recovery\n");
 }

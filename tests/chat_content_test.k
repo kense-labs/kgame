@@ -21,15 +21,18 @@ var painted:u8[>..<]=[];
 
 // Exercise the real KGPUI layout, paint and pointer pipeline without a
 // desktop Host, system clipboard, subprocess or provider request.
-fn mount(app:kwrok::AppState&,width:f32=320,height:f32=2400) {
+fn mount(app:kwrok::AppState&,width:f32=320,height:f32=2400,workspace:bool=false) {
     app.viewport_w=width; app.viewport_h=height;
     app.plan.frames[0]=kgpui::Rect {0,0,width,height};
     let th=kwrok::active_theme(app.dark_mode);
     kwrok::reset_frame_uids();
     kwrok::paint_clear();
     check(elements.render_elements(tree,state,app.plan.frames[0]) { u =>
-        let root=u.child(-1,kgpui::div(1).size_full().flex_col());
-        kwrok::build_chat_pane(u,root,app,th,0,11,width);
+        if workspace { kwrok::build_root_ui(u,app); }
+        else {
+            let root=u.child(-1,kgpui::div(1).size_full().flex_col());
+            kwrok::build_chat_pane(u,root,app,th,0,11,width);
+        }
         check(u.measure_fonts(kwrok::live_book.ui_faces,14,kwrok::live_font_scale),"font measurement");
     },"chat pane layout");
     check(elements.describe_elements(tree,state,ax),"chat semantics");
@@ -208,6 +211,25 @@ fn exercise_messages(app:kwrok::AppState&,prompt:const u8[:],answer:const u8[:],
     check(app.chat0_scroll.scroll_to_top(tree),"return to top");
     mount(app);
     kwrok::out_line("PASS KGPUI geometry, physical clicks, full-fidelity copies, folds, scrolling, stale controls");
+}
+
+fn exercise_changes(app:kwrok::AppState&,code:const u8[:]) {
+    let old=app.motion.cur_right_w;
+    let tab=app.apps_tab;
+    app.apps_tab=kwrok::AppsTab.Changes;
+    for open in [false,true,false] {
+        app.apps_panel_open=open;
+        app.motion.cur_right_w=if open { 540.0 } else { 0.0 };
+        mount(app,1280,2400,true);
+        check((kwrok::element_rect(tree,kwrok::review_scroll(0)).w>0)==open,"changes visibility");
+        // The accessibility labels can survive even when the code canvas is blank.
+        check(label_style("x.k",13,0,true) && frame_contains("code-one"),"changes erased chat code");
+        check(copy_to_memory(app,click(kwrok::ChatOp.CopyCode,22)) && copied==code &&
+            action(kwrok::ChatOp.PreviewLink,22)>0,"changes erased chat actions");
+    }
+    app.apps_tab=tab;
+    app.motion.cur_right_w=old;
+    kwrok::out_line("PASS chat code paint and actions while opening and closing Changes");
 }
 
 fn exercise_links(app:kwrok::AppState&) {
@@ -404,6 +426,7 @@ fn main() {
     app.messages.push(kwrok::ChatMsg {id:24,session_id:11,kar_turn:1,kind:kwrok::MsgKind.ToolRow,title:app.put_txt("Read"),
         body:app.put_txt(str("path/",prompt,"/tool-end")),..});
     exercise_messages(app,prompt,answer,code);
+    exercise_changes(app,code);
     exercise_links(app);
     exercise_stream(app);
     exercise_long_line(app);

@@ -38,6 +38,8 @@ let ACT_FOCUS_ED_BASE: i64         = 200; // + ED_*
 
 let ACT_REVIEW_PLAN_PERM:i64=4050;
 let ACT_PLAN_MODE:i64=864;
+let ACT_ASK_MODE:i64=4051;
+let ACT_DEBUG_MODE:i64=4052;
 let ACT_SEND_CHAT: i64             = 220;
 let ACT_STOP_CHAT: i64             = 221;
 let ACT_TOGGLE_PERM_MENU: i64      = 224;
@@ -470,6 +472,13 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         if next<=0 { return next==0; }
         act=next;
     }
+    if act==ACT_PLAN_MODE || act==ACT_ASK_MODE || act==ACT_DEBUG_MODE || act==ACT_MULTITASK || act==ACT_TASK_EXIT {
+        if talk_input_locked() { return false; }
+        if session_running(app,app.composer_session) {
+            show_toast(app,tr(app.zh_locale,"请在当前回复结束后切换模式","Wait for this turn to finish before switching modes"),false,now_ms);
+            return true;
+        }
+    }
     if act==ACT_FILE_ADD {
         let sid=attachment_owner(app);
         if sid<0 {
@@ -837,7 +846,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
                     var has_msgs = false;
                     for m in app.messages { if m.session_id == sid { has_msgs = true; break; } }
                     let draft_len = if sid == app.composer_session { ed_composer.text.len } else { s.draft.len };
-                    if !has_msgs && draft_len == 0 && attachment_count(app, sid) == 0 && !s.planning && !s.multitask {
+                    if !has_msgs && draft_len == 0 && attachment_count(app, sid) == 0 && !s.planning && !s.multitask && s.draft_mode==DraftMode.Normal {
                         close_popovers(app);
                         bind_composer(app, sid);
                         app.apps_fullscreen = false;
@@ -1070,15 +1079,17 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         if next { begin_model_menu(app); }
         return true;
     }
-    if act==ACT_PLAN_MODE {
+    if act==ACT_PLAN_MODE || act==ACT_ASK_MODE || act==ACT_DEBUG_MODE {
         let i=task_owner(app);
         if i<0 || ed_composer.composing || task_review_open(app,app.composer_session) { return false; }
-        let next=!active_plan(app.sessions[i]);
+        let next=act==ACT_PLAN_MODE && !active_plan(app.sessions[i]);
+        let mode=if act==ACT_ASK_MODE { DraftMode.Ask } else if act==ACT_DEBUG_MODE { DraftMode.Debug } else { DraftMode.Normal };
         close_popovers(app);
         if app.sessions[i].multitask { task_mode(app,i,false,now_ms); }
         // A draft mode affects the provider turn and local tools, never the
         // saved access policy. Leaving Plan cannot undo a manual restriction.
         app.sessions[i].planning=next;
+        app.sessions[i].draft_mode=if mode==app.sessions[i].draft_mode { DraftMode.Normal } else { mode };
         app.pty_focused=false;
         app.active_editor_id=ED_COMPOSER;
         return true;

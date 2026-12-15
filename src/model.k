@@ -14,6 +14,7 @@ enum PaneKind { Chat, Terminal, Diff, Editor, Browser }
 enum SplitLayout { Single, SplitHorizontal, SplitVertical, Nested }
 enum ProviderKind { Anthropic, OpenAI, OpenRouter, DeepSeek, Gemini, Ollama, ClaudeCli, CodexCli, Shell }
 enum PermissionMode { FullAccess, AskBeforeEdits, PlanOnly }
+enum DraftMode { Normal, Ask, Debug }
 enum AgentStatus { Idle, Working, NeedsYou, Ready, Error }
 enum CreateFromTab { Smart, GitHub, Branch, Name }
 enum DiffLineKind { Context, Added, Removed, Image, HunkHeader }
@@ -62,6 +63,7 @@ struct SessionInfo {
     new_output: bool = false,
     reading_offset:f32=1.0, // Scroll offsets are nonpositive. A positive value follows the latest message.
     planning:bool=false,
+    draft_mode:DraftMode=DraftMode.Normal,
     multitask: bool = false,
     composer_card: bool = false,
     task_group: i64 = -1,
@@ -83,7 +85,7 @@ struct SessionInfo {
 // Entering or leaving a draft mode must never write a permission preference.
 fn active_plan(s:SessionInfo) -> bool { s.planning && !s.multitask }
 fn local_permission(s:SessionInfo) -> PermissionMode {
-    if active_plan(s) { PermissionMode.PlanOnly } else { s.permission }
+    if active_plan(s) || s.draft_mode==DraftMode.Ask { PermissionMode.PlanOnly } else { s.permission }
 }
 
 struct ChatMsg {
@@ -101,6 +103,7 @@ struct ChatMsg {
     expanded: bool,
     approval_cmd: Span,
     approval_state: i64, // 0=pending, 1=approved, 2=rejected
+    slash_approval_dir: Span = Span { 0, 0 }, // bound worktree; body holds the exact approved slash command
     task_group: i64 = -1,
 }
 

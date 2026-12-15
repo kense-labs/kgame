@@ -153,7 +153,43 @@ fn clipped_dividers_and_focus() {
     kwrok::release_web(app);
 }
 
+fn accessibility_repaint() {
+    var sem=kgpui::Semantics {..};
+    var last=kwrok::AxPublication {..};
+    let view=kgpui::Rect {0,0,1080,680};
+    let next_view=kgpui::Rect {0,0,1081,680};
+    let bindings=[kwrok::AxBinding {7,123}];
+    let changed=[kwrok::AxBinding {7,124}];
+    for i in 0..2 {
+        sem.begin_semantics(7);
+        check(sem.add_semantic(kgpui::SemanticNode {id:1,parent: -1,role:kgpui::Role.Window,bounds:view,enabled:true,..},"Kwork")==0,"window");
+        check(sem.add_semantic(kgpui::SemanticNode {id:7,parent:0,role:kgpui::Role.Button,
+            bounds:kgpui::Rect {18,120,200,32},enabled:true,..},"Open")==1,"button");
+        if i==0 {
+            check(!kwrok::same_ax_publication(last,sem,bindings,view,2,41),"empty AX publication");
+            kwrok::remember_ax_publication(last,sem,bindings,view,2,41);
+        }
+    }
+    check(last.generation!=sem.generation && kwrok::same_ax_publication(last,sem,bindings,view,2,41),"repaint replaced AX tree");
+    check(!kwrok::same_ax_publication(last,sem,changed,view,2,41) &&
+        !kwrok::same_ax_publication(last,sem,bindings,next_view,2,41) &&
+        !kwrok::same_ax_publication(last,sem,bindings,view,1,41) &&
+        !kwrok::same_ax_publication(last,sem,bindings,view,2,42),"stale action, viewport, scale or session");
+    sem.focus=1;
+    check(!kwrok::same_ax_publication(last,sem,bindings,view,2,41),"stale AX focus");
+    sem.focus=7;
+    sem.nodes[1].bounds.y+=1;
+    check(!kwrok::same_ax_publication(last,sem,bindings,view,2,41),"stale AX bounds after scrolling");
+    sem.nodes[1].bounds.y-=1;
+    sem.bytes[sem.nodes[1].name]=97;
+    check(!kwrok::same_ax_publication(last,sem,bindings,view,2,41),"stale AX name of equal length");
+    kwrok::remember_ax_publication(last,sem,changed,view,2,41);
+    check(last.generation==sem.generation && !kwrok::published_press(last.actions,7,123) &&
+        kwrok::published_press(last.actions,7,124),"AX press after rebinding");
+}
+
 fn main() {
+    accessibility_repaint();
     kwrok::live_font_scale=2; kwrok::live_dpr=2;
     kwrok::load_system_fonts(kwrok::live_book); kwrok::init_editors();
     title_and_dividers();

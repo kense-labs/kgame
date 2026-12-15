@@ -4,7 +4,7 @@ Kwork is a macOS workbench written in [K](https://kense.ai) with [KGPUI](vendor/
 
 ## GitHub sign-in
 
-Use the account menu at the bottom of the sidebar to sign in with a local GitHub credential or a personal access token. For browser sign-in, enable Device Flow on your GitHub OAuth app and put its public client ID in `KWORK_GITHUB_CLIENT_ID` or `~/.kwrok/github_client_id`. See [data storage and network access](KWORK_DATA.md) and the [Chinese setup guide](GITHUB_LOGIN.zh.md). Model providers use their own credentials.
+Use the account menu at the bottom of the sidebar to sign in with a local GitHub credential or a personal access token. For browser sign-in, enable Device Flow on your GitHub OAuth app. Select **Set up browser sign-in** in the login dialog and enter the public Client ID. You can also configure it through `KWORK_GITHUB_CLIENT_ID` or `~/.kwrok/github_client_id`. See [data storage and network access](KWORK_DATA.md) and the [Chinese setup guide](GITHUB_LOGIN.zh.md). Model providers use their own credentials.
 
 ## Navigation and editing
 
@@ -12,7 +12,9 @@ A new chat opens with the composer centered. Use **⋯** to split a pane, start 
 
 **Fork chat here** copies the conversation through the selected reply. Removing turns from the chat UI keeps workspace files intact. An explicit `/rollback` command can also restore files from a checkpoint.
 
-Return sends a message. Shift+Return adds a line. To use ⌘Return to send, open **+ → Chat settings**. The same menu has permission modes, multitask review and file references. Follow-ups start in one row and expand as you type. Newlines inside a fenced code block stay in the draft.
+Return sends a message. Shift+Return adds a line. To use ⌘Return to send, click **+** and search for **Chat settings**. Follow-ups start in one row and expand as you type. Newlines inside a fenced code block stay in the draft.
+
+Click **+** to choose Plan, Debug, Multitask or Ask, attach files or open MCP settings. Ask keeps the current request read-only even if you change modes while a reply is in progress. Debug focuses on the cause of a problem and respects the current permissions. Search the menu for **Mention file**, **Permission mode** or **Switch worktree**.
 
 The microphone button starts on-device dictation. Use ⇧⌘Space to toggle or hold Control+M. Stop or Esc keeps the text. Cancel discards it. Send waits for the final transcript. The wave button opens voice chat. Check the displayed model and press **Start call** to start listening. Sending shares text with that model. Replies are read aloud using an installed system voice. Unmute to speak again. The voice panel and Chat settings share voice, speed and language choices.
 
@@ -61,7 +63,7 @@ Choose **+ → Browser** to open a website, a numeric localhost port, or a workt
 
 Browser tabs share an ephemeral WebKit data store within each worktree. Switching worktrees keeps live pages in memory. Normal shutdown records the URL without its query or fragment, or the relative HTML path. Paths can themselves contain private information. The layout file excludes cookies, drafts and browsing history.
 
-Each worktree remembers its layout across normal restarts. Reopened terminals start fresh shells without replaying commands. Chats can stream concurrently and have independent stop controls. Each chat keeps its provider, model and local command permissions across restarts. Permission mode applies to Kwork’s `/sh`, `/git`, `/check` and `/test`. External CLIs use their own permission settings.
+Each worktree remembers its layout across normal restarts. Reopened terminals start fresh shells without replaying commands. Chats can stream concurrently and have independent stop controls. Each chat keeps its provider, model and local command permissions across restarts. With **Ask before running** selected, Kwork asks for confirmation before running `/sh`, `/git`, `/check`, `/test`, `/adapter`, `/mcp call`, `/mcp refresh` or starting a task with `/orch`. A one-time approval applies only to that request. Child tasks inherit the parent chat’s permission limits.
 
 Press ⌘N to create a worktree. Choose an available local branch under **Branch** to check it out directly. For a new branch, use **Branch from** to search local branches, choose a cached remote-tracking ref or paste a commit SHA. The default is the selected project’s HEAD. Local PR resolves an existing `refs/pull/<number>/head`. Kwork does not fetch missing refs.
 
@@ -88,7 +90,7 @@ Click the diff icon beside **Changes** or choose **View all** from a file diff. 
 
 - Use F7 and Shift+F7 to navigate changes. Drag the file-tree divider or click it and use the arrow keys. Shift increases the step. Double-click resets the width.
 - The actions menu controls side-by-side layout, line numbers, whitespace, context folding and word wrap. Wrap shares a preference with Appearance. Narrow panes temporarily use one column. Lines above 16 KiB scroll horizontally.
-- Click a line to select it. Press C or click the plus in its gutter to add a note. Command-click opens the working copy at that line. Return saves, Shift+Return inserts a newline and Escape cancels. **Send notes** opens a recipient picker. The combined view includes unresolved notes on all changed files in this worktree. Single-file review includes only the active file. Sent notes stay in the batch until resolved. Notes live in memory.
+- Click a line to select it. Press C or click the plus in its gutter to add a note. Command-click opens the working copy at that line. Return saves, Shift+Return inserts a newline and Escape cancels. **Send notes** opens a recipient picker. The combined view includes unresolved notes on all changed files in this worktree. Single-file review includes only the active file. Sent notes stay in the batch until resolved. Saved notes are stored locally per worktree and restored after restart.
 - Combined view loads eight files at a time, with 36 patch lines per section page. Single-file mode shows 160 lines per page. Combined patches over 16 MiB or past the loading deadline show an error. Untracked text previews support UTF-8 up to 4 MiB.
 - Compare images using Split, Swipe or Overlay. Double-click the divider or opacity slider to reset. Staged images compare HEAD with the index. Unstaged images compare the index with the working copy. Image tabs are read-only. Previews accept files up to 16 MiB and show the first frame.
 
@@ -96,9 +98,9 @@ Click the diff icon beside **Changes** or choose **View all** from a file diff. 
 
 Choose **Multitask** on a new chat or type `/multitask`. Enter up to eight tasks, one per line. Blank lines are ignored. The send arrow opens a preview. **Start tasks** sends each line separately to the selected model. Editing or leaving the mode retains the draft. If a launch fails, unsent lines remain in the composer.
 
-Tasks run in separate Kar chats and **share a worktree**. Concurrent edits may conflict. CLI tools retain their own permissions. Open each chat or stop its first turn from the group card. Child chats persist across restarts. The group card and mode last for the current app session.
+Tasks run in separate Kar chats and share a worktree by default. To avoid conflicting edits, choose a separate worktree for each task in the preview. CLI tools retain their own permissions. Open each chat or stop its first turn from the group card. Child chats persist across restarts. The group card and mode last for the current app session.
 
-**Plan an idea** enables **Plan only**. You can still preview tasks. Starting a batch and running Kwork shell or build commands are disabled. The yellow tag opens the permissions menu and leaving plan mode requires an explicit selection. This setting does not enforce read-only access in external tools.
+**Plan an idea** enables **Plan only**. You can preview tasks. Kwork blocks batch launches and shell or build commands in this mode. Click the yellow tag to open the permissions menu, or remove it to return to the previous mode. Kwork requests read-only tools from supported CLI providers. Check the permissions of any external tools before use.
 
 ## Automations
 

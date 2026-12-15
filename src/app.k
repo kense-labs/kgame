@@ -690,6 +690,32 @@ fn desktop_title_hit(app:AppState&,tree:kgpui::Tree&,x:f32,y:f32) -> bool {
         (app.top_view==TopView.Workspace && is_home_empty(app,active_session_id(app)))
 }
 struct AxBinding { id:i64, action:i64 }
+// AppKit destroys all native element references when the root is replaced.
+// A repaint or a new describe_elements generation alone is not a UI change.
+root struct AxPublication {
+    generation:i64, focus:i64, viewport:kgpui::Rect, scale:f32, session:i64,
+    nodes:kgpui::SemanticNode[>..<], bytes:u8[>..<], actions:AxBinding[>..<],
+}
+fn same_ax_publication(last:AxPublication&, sem:kgpui::Semantics&, actions:const AxBinding[:],
+                       viewport:kgpui::Rect, scale:f32, session:i64) -> bool {
+    if last.generation<=0 || last.focus!=sem.focus || last.viewport!=viewport ||
+       last.scale!=scale || last.session!=session || last.nodes.len!=sem.nodes.len ||
+       last.actions.len!=actions.len || last.bytes[..]!=sem.bytes[..] { return false; }
+    for i in actions.len { if last.actions[i]!=actions[i] { return false; } }
+    for i in sem.nodes.len { if last.nodes[i]!=sem.nodes[i] { return false; } }
+    true
+}
+fn remember_ax_publication(last:AxPublication&, sem:kgpui::Semantics&, actions:const AxBinding[:],
+                           viewport:kgpui::Rect, scale:f32, session:i64) {
+    last.generation=sem.generation;
+    last.focus=sem.focus;
+    last.viewport=viewport;
+    last.scale=scale;
+    last.session=session;
+    last.nodes.clear(); last.nodes.append(sem.nodes);
+    last.bytes.clear(); last.bytes.append(sem.bytes);
+    last.actions.clear(); last.actions.append(actions);
+}
 fn published_press(actions:const AxBinding[:],id:i64,action:i64) -> bool {
     for a in actions { if a.id==id { return a.action==action; } }
     false
@@ -885,6 +911,11 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
                     let si=find_session_idx(app,app.composer_session);
                     if si>=0 && app.sessions[si].multitask {
                         if handle_action(app,ACT_TASK_EXIT,now_ms) { dirty=true; }
+                        continue;
+                    }
+                    if si>=0 && app.sessions[si].draft_mode!=DraftMode.Normal {
+                        let act=if app.sessions[si].draft_mode==DraftMode.Ask { ACT_ASK_MODE } else { ACT_DEBUG_MODE };
+                        if handle_action(app,act,now_ms) { dirty=true; }
                         continue;
                     }
                     if si>=0 && active_plan(app.sessions[si]) {
@@ -1545,6 +1576,9 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
     live_app.viewport_w = max(320.0, dim0.x / live_dpr);
     live_app.viewport_h = max(480.0, dim0.y / live_dpr);
     init_editors();
+    // Use the system choice until the user saves an explicit preference.
+    let workspace=macos::get(macos::cls("NSWorkspace"),"sharedWorkspace");
+    live_app.reduced_motion=macos::flag0(macos::system.msg,workspace,macos::selector("accessibilityDisplayShouldReduceMotion"))!=0;
     if !load_default_state(live_app) {
         live_app.apps_panel_open = false;
         live_app.sidebar_width = SIDEBAR_DEFAULT_W;
@@ -1570,7 +1604,8 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
     var ax_dirty = true;
     // Layout-dependent uids may move to a different control during a live
     // resize. Never dispatch a stale AX press to a newly occupying button.
-    var published_actions:AxBinding[>..<]=[];
+    var published=AxPublication { .. };
+    var candidate_actions:AxBinding[>..<]=[];
 
     live_app.web_enabled=true;
     defer release_web(live_app);
@@ -1677,11 +1712,12 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
         if ax_reqs.len > 0 {
             had_ax = true;
             for req in ax_reqs {
+                if req.target.generation!=published.generation { continue; }
                 let nid = req.target.id;
                 match req.kind {
                     Press => {
                         let act = live_ui_els.element_action(live_tree, nid);
-                        if act>0 && published_press(published_actions,nid,act) {
+                        if act>0 && published_press(published.actions,nid,act) {
                             if ui_action(live_app,act,now_ms) { need_rebuild=true; }
                         }
                     },
@@ -1905,13 +1941,21 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
             (!composer_menu.open || composer_menu.motion.value>=0.99) && (!talk.settings || talk.options.value>=0.99)) || ax_host.root==0) {
             if live_app.active_editor_id > 0 { live_host.state.focus = 9200 + live_app.active_editor_id; }
             if live_ui_els.describe_elements(live_tree, live_host.state, ax_sem) {
-                ax_dirty = !ax_host.install(ax_sem, kgpui::Rect { 0, 0, live_app.viewport_w, live_app.viewport_h });
-                if !ax_dirty {
-                    published_actions.clear();
-                    for node in ax_sem.nodes {
-                        let act=live_ui_els.element_action(live_tree,node.id);
-                        if act>0 { published_actions.push(AxBinding {node.id,act}); }
-                    }
+                let viewport=kgpui::Rect { 0, 0, live_app.viewport_w, live_app.viewport_h };
+                let session=active_session_id(live_app);
+                candidate_actions.clear();
+                for node in ax_sem.nodes {
+                    let act=live_ui_els.element_action(live_tree,node.id);
+                    if act>0 { candidate_actions.push(AxBinding {node.id,act}); }
+                }
+                if ax_host.generation==published.generation &&
+                   same_ax_publication(published,ax_sem,candidate_actions,viewport,live_dpr,session) && ax_host.attached() {
+                    ax_dirty=false;
+                } else if ax_host.install(ax_sem,viewport) {
+                    // A failed install may have a pending press on the old tree.
+                    // Keep the old bindings until its replacement is installed.
+                    remember_ax_publication(published,ax_sem,candidate_actions,viewport,live_dpr,session);
+                    ax_dirty=false;
                 }
             } else { ax_dirty=false; }
         }

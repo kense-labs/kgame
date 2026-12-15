@@ -50,6 +50,18 @@ fn github_login_form(ui: kgpui::Elements&, card: i64, app: AppState&, th: Theme,
     }
 }
 
+fn github_client_form(ui: kgpui::Elements&, card: i64, app: AppState&, th: Theme) {
+    let zh = app.zh_locale;
+    let _ = el_text(ui, card, tr(zh, "在 GitHub 的开发者设置 → OAuth Apps 中打开应用，启用 Device Flow，再粘贴公开的 Client ID。", "In GitHub Developer settings → OAuth Apps, open your app, enable Device Flow and paste the public Client ID."), 13, th.ink_secondary, 400, false);
+    let _ = el_editor_box(ui, card, ED_GITHUB_TOKEN, app, th, "OAuth App Client ID", 38, 13, th.bg_background, true);
+    let err = app.txt(app.github_account.error);
+    if err.len > 0 {
+        let _ = el_text(ui, card, err, 12, th.amber, 500, false);
+    } else {
+        let _ = el_text(ui, card, tr(zh, "仅保存在本机。请勿输入 Client Secret 或令牌。按 Esc 返回。", "Saved on this Mac only. Never enter a client secret or token. Press Esc to go back."), 12, th.ink_muted, 400, false);
+    }
+}
+
 fn github_login_progress(ui: kgpui::Elements&, card: i64, app: AppState&, th: Theme) {
     let zh = app.zh_locale;
     let stage = app.github_job.stage;
@@ -92,19 +104,34 @@ fn build_github_login_modal(ui: kgpui::Elements&, parent: i64, app: AppState&, t
             .opacity(vis).centered_scale(if app.reduced_motion { 1.0 } else { 0.97 + 0.03 * vis })
             .track_pointer().accessible(kgpui::Role.Dialog);
         let _ = u.container(scrim, el, "GitHub Sign-In Card") { v, card =>
+            let setup = app.github_job.client_setup;
             let _ = v.container(card, kgpui::div(uid()).flex_row().items_center().w_full().gap(10)) { w, row =>
                 let _ = el_icon(w, row, ICON_GITHUB, 22, th.ink_primary);
-                let _ = el_label_grow(w, row, tr(zh, "使用 GitHub 登录", "Sign in with GitHub"), 16, th.ink_primary, 600);
+                let title = if setup { tr(zh, "设置浏览器登录", "Set up browser sign-in") } else { tr(zh, "使用 GitHub 登录", "Sign in with GitHub") };
+                let _ = el_label_grow(w, row, title, 16, th.ink_primary, 600);
                 let _ = el_icon_btn(w, row, ICON_CLOSE, th, ACT_GH_CLOSE_LOGIN, false, 28, 13, "Close GitHub Login");
             };
             let stage = app.github_job.stage;
-            if stage == GitHubStage.Idle { github_login_form(v, card, app, th, compact); }
+            if setup { github_client_form(v, card, app, th); }
+            else if stage == GitHubStage.Idle { github_login_form(v, card, app, th, compact); }
             else { github_login_progress(v, card, app, th); }
             let _ = v.container(card, kgpui::div(uid()).flex_row().items_center().justify_end().w_full().gap(8)) { w, row =>
-                let _ = el_pill_btn(w, row, tr(zh, "取消", "Cancel"), 0, th, ACT_GH_CLOSE_LOGIN, false, false, 32, "Cancel GitHub Login");
-                if stage == GitHubStage.Poll {
+                if !setup && stage == GitHubStage.Idle && app.github_client_id.len == 0 {
+                    let _ = w.container(row, kgpui::div(uid()).flex_row().items_center().min_w(0).h(28).rounded(6).px(4).hover(th.bg_hover)
+                        .pressed(th.bg_active).accessible(kgpui::Role.Button).on_click(ACT_GH_SETUP_CLIENT), "Set up GitHub browser sign-in") { x, link =>
+                        let _ = el_text(x, link, tr(zh, "设置浏览器登录", "Set up browser sign-in"), 12, th.ink_secondary, 500);
+                    };
+                    let _ = w.child(row, kgpui::div(uid()).flex_1().min_w(0));
+                }
+                if setup {
+                    let _ = el_pill_btn(w, row, tr(zh, "返回", "Back"), 0, th, ACT_GH_BACK, false, false, 32, "Back to GitHub Login");
+                    let _ = el_pill_btn(w, row, tr(zh, "保存", "Save"), 0, th, ACT_GH_SAVE_CLIENT, true, false, 32, "Save GitHub Client ID");
+                } else {
+                    let _ = el_pill_btn(w, row, tr(zh, "取消", "Cancel"), 0, th, ACT_GH_CLOSE_LOGIN, false, false, 32, "Cancel GitHub Login");
+                }
+                if !setup && stage == GitHubStage.Poll {
                     let _ = el_pill_btn(w, row, tr(zh, "打开 GitHub", "Open GitHub"), ICON_EXTERNAL_LINK, th, ACT_GH_OPEN_DEVICE, true, false, 32, "Open GitHub Device Page");
-                } else if stage == GitHubStage.Idle {
+                } else if !setup && stage == GitHubStage.Idle {
                     let has_token = trim_slice(ed_github_token.text).len > 0;
                     let _ = el_pill_btn(w, row, tr(zh, "登录", "Sign in"), 0, th, if has_token { ACT_GH_SUBMIT_TOKEN } else { 0 }, true, false, 32,
                         "Submit GitHub Login", GITHUB_SUBMIT_NODE);

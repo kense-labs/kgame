@@ -2,24 +2,33 @@
 # Exercise the packaged CLI across separate processes using only a temporary
 # local Git repository and a two-turn Kar fixture. No model or remote access.
 set -euo pipefail
+umask 077
 root="$(cd "$(dirname "$0")/.." && pwd -P)"
 bin="${1:-$root/target/kwrok}"
 [[ -x "$bin" ]] || { echo "Build Kwork before running the CLI tests" >&2; exit 1; }
 bin="$(cd "$(dirname "$bin")" && pwd -P)/$(basename "$bin")"
-unset GITHUB_TOKEN GH_TOKEN KWORK_GITHUB_CLIENT_ID LINEAR_API_KEY
-unset ANTHROPIC_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY DEEPSEEK_API_KEY GEMINI_API_KEY
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
-unset GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
+# A test launched from a Git hook can inherit an index, object store or
+# template path pointing outside the fixture. Do not pass these to Git.
+for key in "${!GIT_@}"; do unset "$key"; done
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 ulimit -c 0
 sandbox=$(mktemp -d /private/tmp/kwork-cli.XXXXXXXX)
 trap 'rm -rf -- "$sandbox"' EXIT
-export HOME="$sandbox/home" KAR_CHAT_DIR="$sandbox/Kar" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+export HOME="$sandbox/home" KAR_CHAT_DIR="$sandbox/Kar" TMPDIR="$sandbox/tmp"
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0
+fixture_exec() {
+    /usr/bin/env -i PATH="$PATH" HOME="$HOME" KAR_CHAT_DIR="$KAR_CHAT_DIR" TMPDIR="$TMPDIR" \
+        LC_ALL=en_US.UTF-8 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 "$@"
+}
 project="$sandbox/work tree"
 id=chat-101-202
 store="$KAR_CHAT_DIR/k-v1"
 history="$store/$id"
-mkdir -p "$HOME/.kwrok" "$history" "$project"
+mkdir -p "$HOME/.kwrok" "$history" "$project" "$TMPDIR"
 printf '["%s"]\n' "$project" > "$HOME/.kwrok/projects.json"
+# Keep provider discovery off the network, including the default Ollama port.
+printf '{"active_backend":1,"active_model":"fixture","ollama_url":"file://%s/no-model"}\n' \
+    "$sandbox" > "$HOME/.kwrok/providers.json"
 cd "$project"
 git init -q -b main
 git config --local user.email e2e@kwork.invalid
@@ -41,10 +50,10 @@ for turn in 1 2; do
 done
 git reset -q HEAD -- notes.txt
 index_before=$(git write-tree)
-run_kar_cli() { "$bin" --cli "$@"; }
+run_kar_cli() { fixture_exec "$bin" --cli "$@"; }
 check_status() {
     run_kar_cli status --json > "$sandbox/status.json"
-    python3 - "$sandbox/status.json" "$@" <<'PY'
+    fixture_exec python3 -I - "$sandbox/status.json" "$@" <<'PY'
 import json
 import sys
 
@@ -54,8 +63,16 @@ assert state["app"] == "Kwork" and state["approvals"] == []
 assert state["inbox_count"] == len(state["inbox"])
 active = state["active_worktree"]
 assert any(w["id"] == active and w["branch"] == "main" for w in state["worktrees"])
-turns = [s["turns"] for s in state["sessions"] if s["worktree_id"] == active and s["turns"]]
+sessions = [s for s in state["sessions"] if s["worktree_id"] == active and s["turns"]]
+turns = [s["turns"] for s in sessions]
 assert sorted(turns) == sorted(map(int, sys.argv[2:])), turns
+assert len({s["id"] for s in sessions}) == len(sessions)
+for session in sessions:
+    actual = [(m["kind"], m["body"]) for m in state["recent_messages"] if m["session_id"] == session["id"]]
+    expected = []
+    for turn in range(1, session["turns"] + 1):
+        expected.extend([("user", f"检查记录 {turn}"), ("assistant", f"fixture-answer-{turn}")])
+    assert actual == expected, (session, actual)
 PY
 }
 check_status 2
@@ -63,6 +80,45 @@ run_kar_cli worktree list | grep -F "path=$project" >/dev/null
 run_kar_cli chat list | grep -F "$id turns=2" >/dev/null
 run_kar_cli chat search 'fixture-answer-2' | grep -F "$id #2" >/dev/null
 echo 'PASS packaged Kar CLI status, paths with spaces, history and search'
+
+# A different process may still own a pending request or the directory lock.
+# Invalid operations must leave both the original and any staged copies alone.
+fixture_exec python3 -I - "$bin" "$history" <<'PY'
+import fcntl, json, os, subprocess, sys
+from pathlib import Path
+
+binary, directory = sys.argv[1:]
+history = Path(directory)
+store = history.parent
+last = history / "2"
+good = last.read_bytes()
+
+def rejected(action, target):
+    before = {p: p.read_bytes() for p in history.iterdir() if p.is_file()}
+    result = subprocess.run([binary, "--cli", "chat", action, history.name, str(target)],
+                            capture_output=True, text=True, timeout=15)
+    assert result.returncode == 1 and result.stdout.strip() == action.capitalize() + " failed", result
+    assert {p: p.read_bytes() for p in history.iterdir() if p.is_file()} == before
+    assert list(store.glob("chat-*")) == [history] and not list(store.glob(".fork-*"))
+    assert Path("notes.txt").read_text() == "version 2\n"
+
+for op in ("rollback", "fork"):
+    rejected(op, 3)
+lock = os.open(history, os.O_RDONLY)
+try:
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    rejected("fork", 1)
+    rejected("rollback", 1)
+finally:
+    os.close(lock)
+for damaged in (b'{', json.dumps(dict(json.loads(good), status="pending")).encode()):
+    last.write_bytes(damaged)
+    rejected("fork", 2)
+    rejected("rollback", 1)
+last.write_bytes(good)
+PY
+check_status 2
+echo 'PASS locked, pending, damaged and out-of-range histories refuse mutations without orphan chats'
 for bad in -1 2x 9223372036854775808; do
     if run_kar_cli chat rollback "$id" "$bad" > "$sandbox/rejected" 2>&1; then exit 1; fi
     grep -F 'Rollback failed' "$sandbox/rejected" >/dev/null
@@ -93,25 +149,98 @@ run_kar_cli chat search 'fixture-answer-1' | grep -F 'Matched 2 Kar turn(s)' >/d
 echo 'PASS independent CLI restart, local edit guard, checkpoint files, HEAD and index'
 echo 'PASS active workspace, session counts and search after fork and rollback'
 
+# Fork an existing fork, then delete only the middle generation's first
+# turn. Restoring the pre-edit tree must leave new ignored files alone.
+fork=$(run_kar_cli chat fork "$child" 1)
+grandchild=${fork##* -> }
+[[ $grandchild == chat-* && $grandchild != "$child" && $grandchild != "$id" ]]
+grep -F "\"forked_from\":{\"chat\":\"$child\",\"turn\":1}" "$store/$grandchild/0" >/dev/null
+check_status 1 1 1
+cp "$history/1" "$sandbox/original"
+cp "$store/$grandchild/1" "$sandbox/grandchild"
+printf '/private-state\n' >> .git/info/exclude
+printf 'preserve me\n' > private-state
+run_kar_cli chat rollback "$child" 0 | grep -F "Rolled back $child to turn 0 (files -> " >/dev/null
+[[ ! -e "$store/$child/1" && -s "$store/$child/0" && $(cat notes.txt) == zero ]]
+[[ $(cat private-state) == 'preserve me' && -z $(git status --porcelain) ]]
+cmp "$history/1" "$sandbox/original"
+cmp "$store/$grandchild/1" "$sandbox/grandchild"
+check_status 1 1
+run_kar_cli chat search '检查记录 FIXTURE-ANSWER-1' > "$sandbox/hits"
+grep -F 'Matched 2 Kar turn(s)' "$sandbox/hits" >/dev/null
+grep -F "$id #1" "$sandbox/hits" >/dev/null
+grep -F "$grandchild #1" "$sandbox/hits" >/dev/null
+echo 'PASS three-generation forks, exact transcript ownership, turn zero, ignored files and multilingual search'
+
+create_secondary() {
+    run_kar_cli worktree create "$1" > "$sandbox/new-tree"
+    [[ $(git worktree list --porcelain | grep -c '^worktree ') == 2 ]]
+    secondary=$(git worktree list --porcelain | sed -n 's/^worktree //p' | tail -1)
+    [[ "$secondary" == "$sandbox"/.kwrok-worktrees/* && -d "$secondary" ]]
+    branch=$(git -C "$secondary" branch --show-current)
+    [[ -n "$branch" && "$branch" != main ]]
+    run_kar_cli worktree list | grep -F "path=$secondary" >/dev/null
+}
+expect_merge_failure() {
+    local reason="$1"
+    shift
+    if run_kar_cli worktree merge "$@" > "$sandbox/rejected" 2>&1; then
+        echo "FAIL unexpected merge success for $*" >&2
+        exit 1
+    else
+        [[ $? == 1 ]]
+    fi
+    grep -F "$reason" "$sandbox/rejected" >/dev/null
+}
+
 # A clean primary is insufficient for --cleanup. Refuse to discard either
 # staged or untracked edits in the secondary worktree before changing HEAD.
-git checkout -q -- notes.txt
-run_kar_cli worktree create cli-safety > "$sandbox/new-tree"
-secondary=$(git worktree list --porcelain | sed -n 's/^worktree //p' | tail -1)
-[[ "$secondary" == "$sandbox"/.kwrok-worktrees/* && -d "$secondary" ]]
-branch=$(git -C "$secondary" branch --show-current)
-[[ -n "$branch" && "$branch" != main ]]
+create_secondary cli-safety
+expect_merge_failure 'worktree not found' missing-tree --cleanup
+expect_merge_failure 'cannot merge primary worktree into itself' main --cleanup
+expect_merge_failure 'has no commits ahead' "$branch" --cleanup
 printf 'feature\n' > "$secondary/feature.txt"
 git -C "$secondary" add feature.txt
 git -C "$secondary" commit -qm feature
+# Attach a distinct completed turn to the secondary's actual Kar chat.
+# The primary CLI must not restore that worktree's snapshot over itself.
+secondary_id=$(fixture_exec python3 -I - "$store" "$secondary" <<'PY'
+import json, sys
+from pathlib import Path
+root, secondary = sys.argv[1:]
+matches = [p.parent.name for p in Path(root).glob("chat-*/0")
+           if json.loads(p.read_bytes())["cwd"] == secondary]
+assert len(matches) == 1, matches
+print(matches[0])
+PY
+)
+printf '{"chat":"%s","cwd":"%s","turn":1,"status":"completed","runtime":"openai","model":"fixture","prompt":"独立工作树","answer":"secondary-only","tree_before":"%s","tree_after":"%s"}\n' \
+    "$secondary_id" "$secondary" "$index_before" "$(git -C "$secondary" write-tree)" > "$store/$secondary_id/1"
+cp "$store/$secondary_id/1" "$sandbox/secondary-record"
+check_status 1 1
+fixture_exec python3 -I - "$sandbox/status.json" "$branch" <<'PY'
+import json, sys
+with open(sys.argv[1]) as stream:
+    state = json.load(stream)
+tree, = [w["id"] for w in state["worktrees"] if w["branch"] == sys.argv[2]]
+session, = [s for s in state["sessions"] if s["worktree_id"] == tree]
+assert tree != state["active_worktree"] and session["turns"] == 1
+assert [m["body"] for m in state["recent_messages"] if m["session_id"] == session["id"]] == ["独立工作树", "secondary-only"]
+PY
+if run_kar_cli chat rollback "$secondary_id" 0 > "$sandbox/rejected" 2>&1; then exit 1; fi
+grep -F 'Rollback failed' "$sandbox/rejected" >/dev/null
+cmp "$store/$secondary_id/1" "$sandbox/secondary-record"
+[[ $(cat "$secondary/feature.txt") == feature && ! -e feature.txt ]]
+printf 'primary draft\n' > notes.txt
+git add notes.txt
+expect_merge_failure 'primary worktree has uncommitted changes' "$branch" --cleanup
+[[ $(git show :notes.txt) == 'primary draft' && $(cat notes.txt) == 'primary draft' ]]
+[[ $(git rev-parse HEAD) == "$head_before" && -d "$secondary" && ! -e feature.txt ]]
+git restore --staged --worktree -- notes.txt
 printf 'keep this work\n' > "$secondary/local edit.txt"
 for state in untracked staged; do
     if [[ "$state" == staged ]]; then git -C "$secondary" add 'local edit.txt'; fi
-    if run_kar_cli worktree merge "$branch" --cleanup > "$sandbox/cleanup" 2>&1; then
-        echo "FAIL cleanup accepted $state source edits" >&2
-        exit 1
-    fi
-    grep -F 'cannot safely clean up source worktree' "$sandbox/cleanup" >/dev/null
+    expect_merge_failure 'cannot safely clean up source worktree' "$branch" --cleanup
     [[ $(cat "$secondary/local edit.txt") == 'keep this work' && $(git rev-parse HEAD) == "$head_before" ]]
     [[ ! -e feature.txt ]]
 done
@@ -120,4 +249,54 @@ run_kar_cli worktree merge "$branch" --cleanup > "$sandbox/merged"
 [[ ! -d "$secondary" && $(cat feature.txt) == feature && $(cat 'local edit.txt') == 'keep this work' ]]
 if git show-ref --verify --quiet "refs/heads/$branch"; then exit 1; fi
 [[ -z $(git status --porcelain) ]]
-echo 'PASS worktree creation, dirty source preservation, clean merge and cleanup'
+echo 'PASS worktree creation, dirty primary and source preservation, clean merge and cleanup'
+cmp "$store/$secondary_id/1" "$sandbox/secondary-record"
+run_kar_cli chat list > "$sandbox/current-chats"
+if grep -F "$secondary_id" "$sandbox/current-chats" >/dev/null; then exit 1; fi
+run_kar_cli chat search secondary-only | grep -F "$secondary_id #1" >/dev/null
+echo 'PASS worktree session mapping, cross-tree rollback refusal and searchable history after cleanup'
+
+# A squash must leave one commit, a cherry-pick must preserve both commits.
+for mode in squash cherry-pick; do
+    create_secondary "cli-$mode"
+    base=$(git rev-parse HEAD)
+    for part in one two; do
+        printf '%s\n' "$part" >> "$secondary/$mode.txt"
+        git -C "$secondary" add "$mode.txt"
+        git -C "$secondary" commit -qm "$mode $part"
+    done
+    run_kar_cli worktree merge "$branch" --cleanup "--$mode" > "$sandbox/merged"
+    expected=1
+    if [[ "$mode" == cherry-pick ]]; then expected=2; fi
+    [[ $(git rev-list --count "$base..HEAD") == "$expected" && $(cat "$mode.txt") == $'one\ntwo' ]]
+    [[ ! -d "$secondary" && -z $(git status --porcelain) ]]
+    if git show-ref --verify --quiet "refs/heads/$branch"; then exit 1; fi
+done
+check_status 1 1
+echo 'PASS squash and cherry-pick commit boundaries, branch removal and session recovery'
+
+# A conflict in the second commit must undo the earlier cherry-pick too.
+create_secondary cli-conflict
+printf 'incoming\n' > "$secondary/first.txt"
+git -C "$secondary" add first.txt
+git -C "$secondary" commit -qm first
+printf 'secondary\n' > "$secondary/notes.txt"
+git -C "$secondary" commit -qam secondary
+printf 'primary\n' > notes.txt
+git commit -qam primary
+base=$(git rev-parse HEAD)
+tip=$(git -C "$secondary" rev-parse HEAD)
+for mode in standard squash cherry-pick; do
+    if [[ "$mode" == standard ]]; then
+        expect_merge_failure 'merge conflict' "$branch" --cleanup
+    else
+        expect_merge_failure 'conflict' "$branch" "--$mode" --cleanup
+    fi
+    [[ $(git rev-parse HEAD) == "$base" && $(git -C "$secondary" rev-parse HEAD) == "$tip" ]]
+    [[ -z $(git status --porcelain) && -z $(git -C "$secondary" status --porcelain) ]]
+    [[ $(cat notes.txt) == primary && $(cat "$secondary/notes.txt") == secondary ]]
+    [[ ! -e first.txt && $(cat "$secondary/first.txt") == incoming && $(cat private-state) == 'preserve me' ]]
+    [[ ! -e .git/MERGE_HEAD && ! -e .git/CHERRY_PICK_HEAD && ! -d .git/sequencer ]]
+done
+run_kar_cli worktree list | grep -F "path=$secondary" >/dev/null
+echo 'PASS standard, squash and cherry-pick conflicts preserve both trees, source branch and index'

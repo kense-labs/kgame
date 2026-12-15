@@ -142,7 +142,10 @@ struct ChatLayout {
     // Number of physical lines that actually needed shaping this build.
     shaped:i64, shaped_bytes:i64,
 }
-var chat_layouts:ChatLayout[PANE_LIMIT]=[ChatLayout {..};PANE_LIMIT];
+// The Changes panel renders inert Markdown after the transcript. Its
+// canvases and the chat canvases both need their lines until paint.
+let REVIEW_CHAT_LANE:i64=PANE_LIMIT;
+var chat_layouts:ChatLayout[PANE_LIMIT+1]=[ChatLayout {..};PANE_LIMIT+1];
 
 fn chat_release_line(line:ChatLine&) {
     chat_bytes.free_slice(line.source);
@@ -151,13 +154,13 @@ fn chat_release_line(line:ChatLine&) {
     line=ChatLine {..};
 }
 fn chat_begin(group:i64) {
-    chat_bindings[group].count=0;
+    if group<PANE_LIMIT { chat_bindings[group].count=0; }
     chat_layouts[group].count=0;
     chat_layouts[group].shaped=0;
     chat_layouts[group].shaped_bytes=0;
 }
 fn chat_end(group:i64) {
-    chat_finish_bindings(group);
+    if group<PANE_LIMIT { chat_finish_bindings(group); }
     let lane=chat_layouts[group];
     for i in lane.count..lane.used { chat_release_line(lane.lines[i]); }
     chat_layouts[group].used=lane.count;

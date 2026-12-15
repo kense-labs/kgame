@@ -2,9 +2,13 @@
 
 ## GitHub sign-in
 
-Open the account menu and choose **Sign in with GitHub**. You can import a local credential or paste a personal access token. The browser option appears when an OAuth app with Device Flow enabled is configured. Set its public client ID in `KWORK_GITHUB_CLIENT_ID` or `~/.kwrok/github_client_id`. The device code belongs on [GitHub's device sign-in page](https://github.com/login/device). Cancel stops polling.
+Open the account menu and choose **Sign in with GitHub**. You can import a local credential or paste a personal access token. For an OAuth app with Device Flow enabled, choose **Set up browser sign-in** and enter only its public client ID. Saving creates `~/.kwrok/github_client_id` locally without starting authorization. An existing `KWORK_GITHUB_CLIENT_ID` takes precedence. Choose **Sign in via browser** and enter the device code on [GitHub's device sign-in page](https://github.com/login/device). Cancel stops polling.
 
-Kwork requests your profile from GitHub and may fetch your primary email address. The account token goes in macOS Keychain. Profile data and a reference to the Keychain entry go in `~/.kwrok/github_auth.json`. If Keychain storage fails, the new session can be used until you quit. Signing out removes the Kwork session. Manage other tokens and grants in the service that issued them.
+Kwork requests your profile from GitHub and may fetch your primary email address. New account tokens go in macOS Keychain. Profile data and a reference to the Keychain entry go in `~/.kwrok/github_auth.json` with owner-only permissions. If storage fails, the new session can be used until you quit.
+
+Earlier versions stored a plaintext token in that file. Kwork replaces the original file only after migration to Keychain succeeds. If migration fails, the original file still contains the token. Keep it private. Unlock Keychain and refresh your profile or restart Kwork to retry.
+
+Signing out removes the local record for the current session. An older or temporary session cannot remove a different session's saved profile. Manage other tokens and grants in the service that issued them.
 
 ## Local storage
 

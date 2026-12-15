@@ -205,7 +205,7 @@ fn build_left_sidebar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: The
         let pl_inset: f32 = if eff.traffic_in_sidebar { min(88.0, sw - 136.0) } else { 10.0 };
         let _ = u.container(sb, kgpui::div(if eff.traffic_in_sidebar { ID_TITLE_DRAG } else { uid() })
             .flex_row().items_center().justify_between().w_full().h(HEADER_H).pl(pl_inset).pr(12).flex_shrink_0()) { u2, hdr =>
-            let _ = u2.container(hdr, kgpui::div(uid()).flex_row().items_center().gap(4).min_w(0)) { u3, left =>
+            let _ = u2.container(hdr, kgpui::div(uid()).flex_row().items_center().gap(4).min_w(0).pt(2)) { u3, left =>
                 let _ = el_icon_btn(u3, left, ICON_SIDEBAR_LEFT, th, ACT_TOGGLE_SIDEBAR, false, 28, 14, "Toggle Left Sidebar", SIDEBAR_TOOLS + 0);
                 let _ = el_icon_btn(u3, left, ICON_SEARCH, th, ACT_OPEN_PALETTE, false, 28, 14, "Search", SIDEBAR_TOOLS + 1);
             };
@@ -230,14 +230,14 @@ fn build_left_sidebar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: The
         let current = chat_session_for_group(app, app.focused_group);
         var empty = app.top_view == TopView.Workspace && current >= 0;
         if empty { for msg in app.messages { if msg.session_id == current { empty = false; break; } } }
-        let _ = u.container(sb, kgpui::div(uid()).flex_col().w_full().px(8).pt(8).pb(11).gap(1).flex_shrink_0()) { v, nav =>
+        let _ = u.container(sb, kgpui::div(uid()).flex_col().w_full().pl(7).pr(9).pt(8).pb(11).gap(1).flex_shrink_0()) { v, nav =>
             let titles = [tr(app.zh_locale, "新建聊天", "New Chat"), tr(app.zh_locale, "自动化", "Automations"), tr(app.zh_locale, "自定义", "Customize")];
             let labels = ["New chat", "Automations", "Customize"];
             let actions = [ACT_NEW_KAR_SESSION, ACT_NAV_AUTOMATIONS, ACT_NAV_CUSTOMIZE];
             let icons = [ICON_NEW_CHAT, ICON_AGENT_TASK, ICON_CUSTOMIZE];
             for i in 0..3 {
                 let on = if i == 0 { empty || (app.top_view == TopView.Workspace && current < 0) } else if i == 1 { app.top_view == TopView.Automations } else { app.top_view == TopView.Customize };
-                let ic_col = if on { th.ink_primary } else { th.ink_muted };
+                let ic_col = if on { th.ink_secondary } else { th.ink_muted };
                 let _ = v.container(nav, sidebar_row(SIDEBAR_TOOLS + 5 + i, th, on).on_click(actions[i]), labels[i]) { a, row =>
                     sidebar_icon(a, row, icons[i], ic_col, 16);
                     let _ = el_label_grow(a, row, titles[i], 14, if on { th.ink_primary } else { th.ink_secondary }, 418);
@@ -247,7 +247,7 @@ fn build_left_sidebar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: The
 
         // Scrollable Projects + Chats lists
         let _ = u.container(sb, kgpui::div(9001).track_scroll(app.sidebar_scroll)
-            .flex_col().flex_1().min_h(0).w_full().px(8).pb(12).overflow_hidden()) { v, sc =>
+            .flex_col().flex_1().min_h(0).w_full().pl(7).pr(9).pb(12).overflow_hidden()) { v, sc =>
             if app.sidebar_show_projects {
                 let _ = v.container(sc, kgpui::div(uid()).flex_row().items_center().w_full().h(32).pl(10).pr(4).flex_shrink_0()) { a, head =>
                     let _ = el_label_grow(a, head, tr(app.zh_locale, "项目", "Projects"), 13, th.ink_muted, 418);

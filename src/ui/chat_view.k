@@ -367,7 +367,10 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                     let _=z.container(bar,kgpui::div(uid()).flex_row().items_center().min_w(0).h(24).px(6).gap(5).rounded(6)
                         .hover(th.bg_hover).pressed(th.bg_active).on_click(ACT_PANE_PERMISSIONS+group),"Change permissions") { a,btn =>
                         let _=el_icon(a,btn,ICON_SHIELD,13,th.ink_muted);
-                        if !narrow { let _=el_nowrap(a,btn,permission_label(perm,zh),12,th.ink_muted,418); }
+                        if !narrow {
+                            let ask=sidx>=0 && app.sessions[sidx].draft_mode==DraftMode.Ask;
+                            let _=el_nowrap(a,btn,if ask { tr(zh,"只读","Read only") } else { permission_label(perm,zh) },12,th.ink_muted,418);
+                        }
                     };
                 };
             };

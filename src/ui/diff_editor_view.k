@@ -81,7 +81,7 @@ fn review_note_icon(ui:kgpui::Elements&,parent:i64,th:Theme,g:i64,n:DiffNote,op:
 fn review_note_body(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,g:i64,text:const u8[:],w:f32) {
     // Same Markdown as chat, but ChatOwner.message stays negative so links
     // and images never bind actions or load remote/local resources.
-    let o=ChatOwner {group:g,tab:active_tab_id_for_group(app,g),tree:app.active_worktree_id,
+    let o=ChatOwner {group:REVIEW_CHAT_LANE,tab:active_tab_id_for_group(app,g),tree:app.active_worktree_id,
         session:-1,message:-1,kind:MsgKind.SystemNote,..};
     let _=ui.container(parent,kgpui::div(uid()).w_full().min_w(0).flex_col().flex_shrink_0()) { u,col =>
         chat_markdown(u,col,app,th,o,text,max(40.0,w-18));

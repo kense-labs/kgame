@@ -43,13 +43,92 @@ fn test_slash(dir:const u8[:]) {
     check(kwrok::try_handle_slash_tool(app,5,"/sh echo test",dir,3) &&
         app.messages[app.messages.len-1].kind==kwrok::MsgKind.SystemNote,"manual plan-only bypass");
     check(!kwrok::try_handle_slash_tool(app,42,"/sh echo test",dir,4),"unknown chat cannot run tools");
+    app.sessions[0].permission=kwrok::PermissionMode.FullAccess;
+    app.sessions[0].draft_mode=kwrok::DraftMode.Ask;
+    for cmd in ["/sh echo test","/git status","/check","/test","/rollback 0","/merge","/fork","/orch test",
+                "/mcp call x y {}","/adapter custom command","/compact","/goal set test"] {
+        check(kwrok::try_handle_slash_tool(app,5,cmd,dir,5) &&
+            app.txt(app.messages[app.messages.len-1].title)==kwrok::tr(app.zh_locale,"只读模式已拦截命令","Blocked in read-only mode"),
+            "Ask mode allowed a local mutation");
+    }
+    check(kwrok::try_handle_slash_tool(app,5,"/help",dir,6) && app.sessions[0].permission==kwrok::PermissionMode.FullAccess,
+        "Ask mode changed saved permission");
 }
-fn check_system(b:i64,body:const u8[:]) {
+fn test_extension_approvals(dir:const u8[:]) {
+    var app=kwrok::AppState {..};
+    app.active_worktree_id=20;
+    app.composer_session=10;
+    app.worktrees.push(kwrok::WorktreeInfo {id:20,path:app.put_txt(dir),..});
+    app.sessions.push(kwrok::SessionInfo {id:10,worktree_id:20,permission:kwrok::PermissionMode.AskBeforeEdits,
+        draft_mode:kwrok::DraftMode.Debug,..});
+    let marker=str(dir,"/executions");
+    let adapter=str(dir,"/adapter");
+    let server=str(dir,"/server");
+    defer { let _=delete_file(marker); let _=delete_file(adapter); let _=delete_file(server); }
+    check(write_file_atomic(adapter,"#!/bin/sh\nprintf '%s\\n' \"$1\" >> executions\necho adapter-result\n") &&
+        write_file_atomic(server,"#!/bin/sh\necho mcp >> executions\nwhile IFS= read -r line; do\ncase \"$line\" in\n*tools/call*) echo '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"rpc-result\"}]}}';;\nesac\ndone\n"),
+        "write approval fixtures");
+    let _=chmod(adapter,448);
+    let _=chmod(server,448);
+    app.cli_adapters.push(kwrok::CliAdapter {id:app.put_txt("offline"),resolved_path:app.put_txt(adapter),
+        args_template:app.put_txt("{prompt}"),available:true,..});
+    app.mcp_servers.push(kwrok::McpServerCfg {name:app.put_txt("fixture"),command:app.put_txt(server),..});
+    for mode in [kwrok::DraftMode.Ask,kwrok::DraftMode.Debug] {
+        app.sessions[0].draft_mode=mode;
+        let queries=["/orch status","/mcp","/adapters"];
+        for n in queries.len {
+            let cmd=str(queries[n]);
+            check(kwrok::run_turn_impl(app,10,cmd,dir,1,0,[],"") &&
+                app.messages[app.messages.len-1].kind==kwrok::MsgKind.SystemNote &&
+                count(app.txt(app.messages[app.messages.len-1].title),"Blocked")==0,"status query unavailable");
+        }
+    }
+    let rejected=["/orch prepare","/mcp refresh","/mcp call fixture ping {}","/adapter offline denied"];
+    for n in rejected.len {
+        let cmd=str(rejected[n]);
+        let i=app.messages.len;
+        check(kwrok::run_turn_impl(app,10,cmd,dir,2,0,[],"") && app.messages.len==i+1 &&
+            app.messages[i].kind==kwrok::MsgKind.ToolApproval && app.txt(app.messages[i].body)==cmd &&
+            app.messages[i].approval_cmd.len==0,"extension must await explicit approval without becoming shell input");
+        let mid=app.messages[i].id;
+        check(kwrok::ui_action(app,kwrok::ACT_REJECT_MSG_BASE+mid,3) && app.messages[i].approval_state==2 &&
+            !kwrok::agent_loop_handle_approval(app,mid,true,false,4),"rejected card must stay rejected");
+    }
+    check(!file_exists(marker) && app.orch_runs.len==0 && app.sessions.len==1,"a rejected command executed");
+    let allowed=["/mcp call fixture ping {}","/adapter offline once"];
+    for n in allowed.len {
+        let cmd=str(allowed[n]);
+        let i=app.messages.len;
+        check(kwrok::run_turn_impl(app,10,cmd,dir,5,0,[],"") && app.messages[i].kind==kwrok::MsgKind.ToolApproval,
+            "missing approval");
+        let mid=app.messages[i].id;
+        app.active_worktree_id=21;
+        let _=kwrok::ui_action(app,kwrok::ACT_APPROVE_MSG_BASE+mid,6);
+        check(app.messages[i].approval_state==0,"wrong worktree ran command");
+        app.active_worktree_id=20;
+        app.sessions[0].draft_mode=kwrok::DraftMode.Ask;
+        let _=kwrok::ui_action(app,kwrok::ACT_APPROVE_ALWAYS_BASE+mid,7);
+        check(app.messages[i].approval_state==0 && app.sessions[0].permission==kwrok::PermissionMode.AskBeforeEdits,
+            "old card elevated a read-only chat");
+        app.sessions[0].draft_mode=kwrok::DraftMode.Debug;
+        check(kwrok::ui_action(app,kwrok::ACT_APPROVE_MSG_BASE+mid,8) && app.messages[i].approval_state==1 &&
+            app.sessions[0].permission==kwrok::PermissionMode.AskBeforeEdits &&
+            count(app.txt(app.messages[app.messages.len-1].body),if cmd=="/adapter offline once" { "adapter-result" } else { "rpc-result" })==1,
+            "one-time extension approval did not execute the correct command");
+        let _=kwrok::ui_action(app,kwrok::ACT_APPROVE_MSG_BASE+mid,9);
+    }
+    check(kwrok::run_turn_impl(app,10,"/adapter offline always",dir,10,0,[],"") &&
+        kwrok::ui_action(app,kwrok::ACT_APPROVE_ALWAYS_BASE+app.messages[app.messages.len-1].id,11) &&
+        app.sessions[0].permission==kwrok::PermissionMode.FullAccess &&
+        kwrok::run_turn_impl(app,10,"/adapter offline full",dir,12,0,[],""),"always approve and full access");
+    var log:u8[>..]=[];
+    check(read_file(marker,log) && log=="mcp\nonce\nalways\nfull\n","wrong order or repeated extension invocation");
+}
+fn check_system(b:i64,body:const u8[:],instruction:const u8[:]) {
     var nodes:json::Node[>..]=[];
     var decoded:u8[>..]=[];
     let root,err=json::parse(body,nodes,decoded);
     check(err.len==0,"invalid HTTP JSON");
-    let instruction=kwrok::plan_instructions();
     check(count(body,instruction)==1 && count(body,"prior-response")==1 &&
         count(body,"current-question")==1 && count(body,"foreign-question")==0,"turn/context leakage");
     if b==0 {
@@ -68,6 +147,7 @@ fn check_system(b:i64,body:const u8[:]) {
 fn test_http(dir:const u8[:],files:const kwrok::TurnFile[:],data:const u8[:]) {
     var app=kwrok::AppState {..};
     app.composer_session=11;
+    app.agent_tools_enabled=true;
     app.sessions.push(kwrok::SessionInfo {id:10,..});
     app.sessions.push(kwrok::SessionInfo {id:11,..});
     app.messages.push(kwrok::ChatMsg {id:1,session_id:10,kar_turn:1,kind:kwrok::MsgKind.UserPrompt,body:app.put_txt("prior-question"),..});
@@ -78,10 +158,10 @@ fn test_http(dir:const u8[:],files:const kwrok::TurnFile[:],data:const u8[:]) {
         var body:u8[>..]=[];
         app.sessions[0].planning=true;
         kwrok::build_chat_payload(app,b,10,"model",dir,body);
-        check_system(b,body);
+        check_system(b,body,kwrok::plan_instructions());
         let submitted=if b==3 { files[..1] } else { files };
         kwrok::build_turn_payload(app,b,10,"model",dir,body,3,2,submitted,data);
-        check_system(b,body);
+        check_system(b,body,kwrok::plan_instructions());
         check(count(body,"private-note")==1 && count(body,"iVBOR")== (if b==3 { 0 } else { 1 }),"missing attachment");
         kwrok::build_chat_payload(app,b,11,"model",dir,body);
         check(count(body,kwrok::plan_instructions())==0 && count(body,"foreign-question")==1,"mode crossed sessions");
@@ -90,6 +170,27 @@ fn test_http(dir:const u8[:],files:const kwrok::TurnFile[:],data:const u8[:]) {
         kwrok::build_chat_payload(app,b,10,"model",dir,body);
         check(count(body,kwrok::plan_instructions())==0 && count(body,"private-note")==0 &&
             count(body,"current-question")==1,"mode persisted into history or manual policy triggered plan mode");
+        for mode in [kwrok::DraftMode.Ask,kwrok::DraftMode.Debug] {
+            app.sessions[0].draft_mode=mode;
+            for perm in [kwrok::PermissionMode.FullAccess,kwrok::PermissionMode.PlanOnly] {
+                app.sessions[0].permission=perm;
+                let policy=kwrok::turn_policy(app.sessions[0]);
+                let instruction=kwrok::turn_instructions(policy);
+                let blocked=mode==kwrok::DraftMode.Ask || perm==kwrok::PermissionMode.PlanOnly;
+                kwrok::build_turn_payload(app,b,10,"model",dir,body,3,2,submitted,data);
+                check_system(b,body,instruction);
+                check((count(body,"write_file")==0)==blocked && count(body,"read_file")>0,"HTTP mode tool policy");
+                for cli in [6,7] {
+                    var args:u8[>..]=[];
+                    check(kwrok::turn_cli_argv(args,dir,cli,"fixture","model","thread","current-question",[],"",policy) &&
+                        count(args,instruction)==1 && count(args,"current-question")==1,"CLI mode prompt");
+                    check((count(args,if cli==6 { "--permission-mode" } else { "--sandbox" })==1)==blocked &&
+                        count(args,if cli==6 { "--append-system-prompt" } else { "developer_instructions=" })==1,"CLI mode policy");
+                }
+                check(count(app.arena_bytes,instruction)==0,"draft instructions entered chat history");
+            }
+        }
+        app.sessions[0].draft_mode=kwrok::DraftMode.Normal;
     }
     check(app.txt(app.messages[2].body)=="current-question" && count(app.arena_bytes,kwrok::plan_instructions())==0,
         "HTTP instruction leaked into local history");
@@ -219,6 +320,7 @@ fn main() {
     let image=file(data,"image.png","image/png",png);
     let files=[t,image];
     test_slash(dir);
+    test_extension_approvals(dir);
     test_http(dir,files,data);
     test_cli(dir,6,files,data);
     test_cli(dir,7,files,data);

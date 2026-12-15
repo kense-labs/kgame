@@ -13,6 +13,38 @@ import json;
 import kwrok from "..";
 import desktop_suite;
 
+// Only a failed lookup before AXPress can be retried. A post-action read
+// failure (including delivered_unverified) is never evidence of non-delivery.
+fn stale_click_lookup(raw:const u8[:]) -> bool {
+    var nodes:json::Node[>..]=[]; var decoded:u8[>..]=[];
+    let root,err=json::parse(raw,nodes,decoded);
+    if err.len>0 || kwrok::kar_json_field(root,"command")!="click" { return false; }
+    let success,known=json::as_bool(json::member(root,"ok"));
+    let failure=json::member(root,"error");
+    if !known || success || kwrok::kar_json_field(failure,"code")!="STALE_REF" { return false; }
+    for i in nodes.len {
+        let node .= nodes[i];
+        if json::member(node,"after_action") || json::member(node,"delivery") || json::member(node,"disposition") { return false; }
+    }
+    let recovery=json::member(failure,"recovery");
+    let retry,has_retry=json::as_bool(json::member(recovery,"retryable"));
+    if has_retry && !retry { return false; }
+    let message=kwrok::kar_json_field(failure,"message");
+    if message=="Accessibility surface read failed for AXRole" ||
+       message=="Accessibility surface read failed for AXSubrole" {
+        // This lookup error has no recovery object in agent-desktop 2.7.
+        let details=json::member(failure,"details");
+        let code,has_code=json::as_i64(json::member(details,"ax_error"));
+        let complete,has_complete=json::as_bool(json::member(details,"complete"));
+        return has_code && code== -25202 && has_complete && !complete &&
+            kwrok::kar_json_field(details,"kind")=="surface_read" &&
+            message==str("Accessibility surface read failed for ",kwrok::kar_json_field(details,"attribute")) &&
+            kwrok::kar_json_field(details,"process_state")=="running";
+    }
+    has_retry && retry && (kwrok::str_starts_with(message,"Element not found:") ||
+        message=="Element became invalid while reading live state")
+}
+
 fn run(cmd:const u8[:][:],allow_stale:bool=false) -> u8[>..] {
     var output:u8[>..]=[];
     var err:u8[>..]=[];
@@ -22,10 +54,9 @@ fn run(cmd:const u8[:][:],allow_stale:bool=false) -> u8[>..] {
         if kwrok::run_cmd_sync(cmd,".",output,err,15000)==0 && kwrok::str_contains_ci(output,"\"ok\":true") {
             return output;
         }
-        if allow_stale && kwrok::str_contains_ci(output,"\"code\":\"STALE_REF\"") &&
-           kwrok::str_contains_ci(output,"\"retryable\":true") &&
-           (kwrok::str_contains_ci(output,"Element not found") ||
-            kwrok::str_contains_ci(output,"Element became invalid while reading live state")) { return str(""); }
+        if allow_stale && cmd[1]=="click" && stale_click_lookup(output) { return str(""); }
+        // Never replay a click with its original reference or a set-value.
+        if cmd[1]=="click" || cmd[1]=="set-value" { break; }
         if !kwrok::str_contains_ci(output,"POLICY_DENIED") && !kwrok::str_contains_ci(output,"global_window_inventory_unstable") {
             break;
         }
@@ -82,6 +113,9 @@ fn model_controls(raw:const u8[:],step:i64) -> bool {
 }
 fn observed(raw:const u8[:],name:const u8[:],step:i64) -> bool {
     if find_control(raw,name,false).len==0 { return false; }
+    if step==50 || step==51 || step==53 || step==55 || step==58 || step==59 || step==66 {
+        if !flow_value(raw,"Model search",model_query(step)) { return false; }
+    }
     if ((step>=49 && step<=53) || (step>=57 && step<=60) || (step>=62 && step<=64)) && !model_controls(raw,step) { return false; }
     if step==56 { return (find_control(raw,"local-fixture",false).len>0 || kwrok::str_contains_ci(raw,"local-fixture")) && find_control(raw,"Model Menu",false).len==0; }
     if step==62 || step==64 { return find_control(raw,"More models",true).len>0 && find_control(raw,"Fewer models",false).len==0; }
@@ -139,7 +173,7 @@ fn composer_item_snapshot(tool:const u8[:],win:const u8[:],item:const u8[:],quer
     // At very short heights the menu fits only its first few rows.
     let search=find_control(menu,"Command Search",true);
     if search.len==0 { abort("Missing composer action search"); }
-    let _=run([tool,"set-value",search,query]);
+    set_field_once(tool,search,query);
     let filtered=visual_ready(tool,win,item,true);
     if !flow_value(filtered,"Command Search",query) { abort("Wrong composer filter"); }
     menu.clear(); menu.append(filtered);
@@ -152,12 +186,29 @@ fn permission_entry(tool:const u8[:],win:const u8[:],raw:u8[>..]&) {
     let menu=composer_item_snapshot(tool,win,"Permission Mode","permission");
     raw.clear(); raw.append(menu);
 }
-fn set_multiline(tool:const u8[:],ref:const u8[:],value:const u8[:]) {
+fn model_query(step:i64) -> const u8[:] {
+    if step==66 { return "invalid id"; }
+    if step==50 || step==53 { return "codex"; }
+    if step==55 || step==58 { return "local-fixture"; }
+    "no-matching-model-xyz"
+}
+fn set_field_once(tool:const u8[:],ref:const u8[:],value:const u8[:]) {
     // Never retry a delivered text change. Verify the exact value on readback.
     var out:u8[>..]=[];
     var err:u8[>..]=[];
     let status=kwrok::run_cmd_sync([tool,"set-value",ref,value],".",out,err,15000);
-    if status!=0 && !kwrok::str_contains_ci(out,"delivered_unverified") { abort("Failed to enter multiline draft"); }
+    var nodes:json::Node[>..]=[]; var decoded:u8[>..]=[];
+    let root,parse_error=json::parse(out,nodes,decoded);
+    let ok,known=json::as_bool(json::member(root,"ok"));
+    if parse_error.len>0 || !known || kwrok::kar_json_field(root,"command")!="set-value" { abort("Invalid fixture text result"); }
+    if ok && status==0 { return; }
+    let failure=json::member(root,"error");
+    let after=json::member(json::member(failure,"details"),"after_action");
+    if ok || kwrok::kar_json_field(failure,"code")!="ACTION_FAILED" ||
+       kwrok::kar_json_field(after,"action")!="set-value" ||
+       kwrok::kar_json_field(json::member(after,"disposition"),"delivery")!="delivered_unverified" {
+        abort("Failed to enter fixture text");
+    }
 }
 // Exercise the composer and local permissions without contacting a provider.
 // Only send after verifying both the literal local command and the test window.
@@ -175,7 +226,7 @@ fn verify_approval(tool:const u8[:],win:const u8[:],dir:const u8[:]) {
         let ref=find_control(raw,actions[i],true);
         if ref.len==0 { abort("Missing approval control"); }
         if i==0 || i==4 {
-            let _=run([tool,"set-value",ref,"/git status -sb"]);
+            set_field_once(tool,ref,"/git status -sb");
         } else {
             if i==1 || i==5 {
                 var nodes:json::Node[>..]=[];
@@ -199,7 +250,8 @@ fn verify_approval(tool:const u8[:],win:const u8[:],dir:const u8[:]) {
         if i==6 && (find_control(raw,"Approve & Run",true).len>0 || find_control(raw,"Toast Notification",false).len>0) {
             abort("Rejected command left a live button or covered the composer");
         }
-        if find_control(raw,expect[i],false).len==0 || find_control(raw,"Tool: Bash git status -sb",false).len>0 {
+        if !visual_window(raw,win) || ((i==0 || i==4) && !flow_value(raw,"Chat Composer","/git status -sb")) ||
+           find_control(raw,expect[i],false).len==0 || find_control(raw,"Tool: Bash git status -sb",false).len>0 {
             abort("Wrong command permission state");
         }
         write_stdout(str("PASS ",i," ",actions[i]," -> ",expect[i],"\n"));
@@ -214,7 +266,8 @@ fn worktree_step(tool:const u8[:],win:const u8[:],dir:const u8[:],idx:i64,
     if name.len>0 {
         let ref=find_control(initial,name,true);
         if ref.len==0 { write_stdout(str("Missing control ",name,"\n")); abort("Unavailable worktree action"); }
-        if value.len>0 { let _=run([tool,"set-value",ref,value]); }
+        if value.len>0 { set_field_once(tool,ref,value); }
+        else if name=="New project" { fixture_control_click(tool,win,initial,name,ref); }
         else { let _=run([tool,"click",ref]); }
     }
     let key=str(dir,"/",idx);
@@ -223,11 +276,13 @@ fn worktree_step(tool:const u8[:],win:const u8[:],dir:const u8[:],idx:i64,
         sleep_ms(200);
         let fresh=run([tool,"snapshot","--window-id",win,"--app","KworkReview"]);
         raw.clear(); raw.append(fresh);
-        if find_control(raw,expect,false).len>0 { break; }
+        if visual_window(raw,win) && find_control(raw,expect,false).len>0 &&
+           (value.len==0 || flow_value(raw,name,value)) { break; }
     }
     let _=write_file(str(key,".json"),raw);
     let _=run([tool,"screenshot","--window-id",win,"--app","KworkReview",str(key,".png")]);
-    if find_control(raw,expect,false).len==0 { write_stdout(str("Missing ",expect,"\n")); abort("Wrong worktree state"); }
+    if !visual_window(raw,win) || (value.len>0 && !flow_value(raw,name,value)) ||
+       find_control(raw,expect,false).len==0 { write_stdout(str("Missing ",expect,"\n")); abort("Wrong worktree state"); }
     if (idx==16 || idx==17) && find_control(raw,"Submit Create Worktree",true).len>0 { abort("Invalid form enabled"); }
     if idx==14 && !kwrok::str_contains_ci(raw,"Draft only") { abort("Prompt not editable"); }
     if idx==15 && find_control(raw,"Worktree Prompt",false).len>0 { abort("Hidden prompt visible"); }
@@ -341,7 +396,7 @@ fn flow_step(tool:const u8[:],win:const u8[:],dir:const u8[:],idx:i64,
         if ref.len==0 { write_stdout(str("Missing control ",name,"\n")); abort("Unavailable automation action"); }
         // Keep one delivery. flow_observed verifies the exact field value
         // after accessibility catches up, even on delivered_unverified.
-        if value.len>0 { set_multiline(tool,ref,value); }
+        if value.len>0 { set_field_once(tool,ref,value); }
         else { let _=run([tool,"click",ref]); }
     }
     let key=str(dir,"/",idx);
@@ -574,40 +629,52 @@ fn composer_expected(raw:const u8[:],idx:i64,name:const u8[:],expect:const u8[:]
     }
     true
 }
-// A menu animation can invalidate an AX reference between snapshot and click.
-// Only repeat a rejected lookup, bound to the same window and native control.
-fn composer_control_id(raw:const u8[:],ref:const u8[:]) -> u8[>..] {
+// Re-resolve local view controls only. A fresh snapshot must retain the
+// exact window, fixture, name, role, native identifier and control state.
+fn fixture_control_id(raw:const u8[:],name:const u8[:],ref:const u8[:]) -> u8[>..] {
     var nodes:json::Node[>..]=[]; var decoded:u8[>..]=[];
     let _,err=json::parse(raw,nodes,decoded);
-    if err.len>0 { return str(""); }
+    if err.len>0 || ref.len==0 { return str(""); }
+    var id:u8[>..]=[];
     for i in nodes.len {
         let node .= nodes[i];
-        if kwrok::kar_json_field(node,"ref_id")==ref && allows(node,"Click") {
-            let role=kwrok::kar_json_field(node,"role");
-            let native=kwrok::kar_json_field(json::member(node,"native_id"),"value");
-            if role.len>0 && native.len>0 { return str(role,"/",native); }
-        }
+        if kwrok::kar_json_field(node,"name")!=name || !allows(node,"Click") { continue; }
+        if id.len>0 || kwrok::kar_json_field(node,"ref_id")!=ref { return str(""); }
+        let role=kwrok::kar_json_field(node,"role");
+        let native=json::member(node,"native_id");
+        let ax_id=kwrok::kar_json_field(native,"value");
+        if role.len==0 || kwrok::kar_json_field(native,"kind")!="ax_identifier" ||
+           !kwrok::str_starts_with(ax_id,"kgpui-") { return str(""); }
+        id.append(str(role,"/",ax_id,"/",kwrok::kar_json_field(node,"value")));
     }
-    str("")
+    id
 }
-fn composer_control_click(tool:const u8[:],win:const u8[:],raw:const u8[:],name:const u8[:],ref:const u8[:]) {
+fn fixture_control_click(tool:const u8[:],win:const u8[:],raw:const u8[:],name:const u8[:],ref:const u8[:]) {
+    let context=if name=="New project" { "Project: TreeFixture" }
+        else if find_control(raw,"Settings Navigation",false).len>0 { "Settings Navigation" } else { "Project: FlowFixture" };
+    if !visual_window(raw,win) || find_control(raw,context,false).len==0 || ref.len==0 ||
+       name=="Send Message" || name=="Start tasks" || name=="Approve & Run" { abort("Unexpected fixture control"); }
+    let id=fixture_control_id(raw,name,ref);
+    if id.len==0 { abort("Expected a unique clickable fixture control"); }
     if run([tool,"click",ref],true).len>0 { return; }
     let opening=kwrok::str_eq(name,"Composer actions");
     let voice=find_control(raw,"Voice Settings Menu",false).len>0;
-    let id=composer_control_id(raw,ref);
-    if id.len==0 { abort("Stale menu item had no native identifier"); }
+    var last_ref=str(ref);
     for _ in 0..2 {
         sleep_ms(160);
         let fresh=visual_ready(tool,win,name,true);
         let next=find_control(fresh,name,true);
-        let changed=if opening { find_control(fresh,"Composer menu",false).len>0 }
-                    else { voice!=(find_control(fresh,"Voice Settings Menu",false).len>0) };
-        if changed || composer_control_id(fresh,next)!=id {
-            abort("Menu changed while refreshing a stale reference");
+        if next==ref || next==last_ref || find_control(fresh,context,false).len==0 ||
+           (opening && find_control(fresh,"Composer menu",false).len>0) ||
+           (name=="New project" && find_control(fresh,"Create Worktree Dialog",false).len>0) ||
+           voice!=(find_control(fresh,"Voice Settings Menu",false).len>0) ||
+           fixture_control_id(fresh,name,next)!=id {
+            abort("Control changed while refreshing a stale reference");
         }
         if run([tool,"click",next],true).len>0 { return; }
+        last_ref.clear(); last_ref.append(next);
     }
-    abort("Could not resolve the menu item");
+    abort("Could not resolve the fixture control");
 }
 fn composer_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:]) {
     var raw=visual_ready(tool,win,"Project: FlowFixture",false);
@@ -660,17 +727,17 @@ fn composer_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:]) {
         let value:const u8[:]=if idx==208 || idx==227 { "permission" } else if idx==216 || idx==230 || idx==251 { "settings" }
             else if idx==224 { "第一行，检查输入框。\n第二行，保留草稿。" } else if idx==225 { draft[..] } else { "" };
         if idx==218 {
-            let _=run([tool,"click",find_control(raw,"Settings: Voice",true)]);
+            fixture_control_click(tool,win,raw,"Settings: Voice",find_control(raw,"Settings: Voice",true));
             let vpage=visual_ready(tool,win,"Voice language English",true);
             raw.clear(); raw.append(vpage);
         }
         if idx==222 {
-            let _=run([tool,"click",find_control(raw,"Settings: Agents",true)]);
+            fixture_control_click(tool,win,raw,"Settings: Agents",find_control(raw,"Settings: Agents",true));
             let apage=visual_ready(tool,win,"Use Command Enter to submit",true);
             raw.clear(); raw.append(apage);
         }
         if idx==254 {
-            let _=run([tool,"click",find_control(raw,"Settings: Voice",true)]);
+            fixture_control_click(tool,win,raw,"Settings: Voice",find_control(raw,"Settings: Voice",true));
             let vpage=visual_ready(tool,win,"Speech rate 0.75×",true);
             if !flow_value(vpage,"Speech rate 0.75×","1") || !flow_value(vpage,"Voice language Follow interface language","1") ||
                (find_control(vpage,"默认音色",false).len==0 && find_control(vpage,"Default voice",false).len==0) {
@@ -690,12 +757,11 @@ fn composer_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:]) {
             if ref.len==0 { write_stdout(str("Missing ",idx," ",name,"\n")); abort("Missing composer control"); }
             if idx==233 && !flow_value(raw,"Chat Composer",draft) { abort("Refusing to clear an unexpected draft"); }
             if idx==231 {
-                composer_control_click(tool,win,raw,name,ref);
+                fixture_control_click(tool,win,raw,name,ref);
                 let apage=visual_ready(tool,win,"Settings: Voice",true);
-                let _=run([tool,"click",find_control(apage,"Settings: Voice",true)]);
-            } else if idx==224 || idx==225 || idx==233 { set_multiline(tool,ref,value); }
-            else if value.len>0 { let _=run([tool,"set-value",ref,value]); }
-            else { composer_control_click(tool,win,raw,name,ref); }
+                fixture_control_click(tool,win,apage,"Settings: Voice",find_control(apage,"Settings: Voice",true));
+            } else if value.len>0 || idx==233 { set_field_once(tool,ref,value); }
+            else { fixture_control_click(tool,win,raw,name,ref); }
         }
         let key=str(dir,"/",idx);
         var ok=false;
@@ -802,12 +868,12 @@ fn attachment_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:]) {
             if ref.len==0 { write_stdout(str("Missing ",idx," ",name,"\n")); abort("Missing attachment control"); }
             if kwrok::str_eq(name,"Command Search") {
                 if find_control(raw,"Command Palette Dialog",false).len==0 { abort("Expected fixture file picker"); }
-                let _=run([tool,"set-value",ref,if idx==303 { "notes.txt" } else { "dashboard.png" }]);
+                set_field_once(tool,ref,if idx==303 { "notes.txt" } else { "dashboard.png" });
             } else if kwrok::str_eq(name,"Chat Composer") {
                 let prior=if idx==325 { draft } else if idx==327 { "@notes.txt " } else if idx==329 { "查看 @notes.txt " } else { "" };
                 if !flow_value(raw,name,prior) { abort("Unexpected attachment draft"); }
                 let value=if idx==307 { draft } else if idx==325 { "@not" } else if idx==327 { "查看 @not" } else { "" };
-                set_multiline(tool,ref,value);
+                set_field_once(tool,ref,value);
             } else { let _=run([tool,"click",ref]); }
         }
         var ok=false;
@@ -849,8 +915,13 @@ fn desktop_step(tool:const u8[:],win:const u8[:],dir:const u8[:],idx:i64,
     }
     if name.len>0 {
         let ref=find_control(before,name,true);
-        if input.len>0 { set_multiline(tool,ref,input); }
-        else { let _=run([tool,"click",ref]); }
+        if input.len>0 { set_field_once(tool,ref,input); }
+        // Replies and parallel task completions can republish the AX tree.
+        // Allow refresh for folding and navigation only, never sending or launching.
+        else if name=="Composer actions" || (idx==504 && name=="收起代码") || (idx==505 && name=="展开代码") ||
+                (idx==514 && name=="Open task: fixture-alpha") || (idx==515 && name=="Session: fixture-beta") {
+            fixture_control_click(tool,win,before,name,ref);
+        } else { let _=run([tool,"click",ref]); }
     }
     let key=str(dir,"/",idx);
     var raw:u8[>..]=[];
@@ -862,7 +933,7 @@ fn desktop_step(tool:const u8[:],win:const u8[:],dir:const u8[:],idx:i64,
         if !visual_window(raw,win) || find_control(raw,expect,false).len==0 { continue; }
         if absent.len>0 && find_control(raw,absent,false).len>0 { continue; }
         if input.len>0 && !flow_value(raw,name,input) { continue; }
-        if idx>=401 && idx<=420 && !flow_value(raw,"Chat Composer","保留草稿") { continue; }
+        if ((idx>=401 && idx<=420) || (idx>=430 && idx<=438)) && !flow_value(raw,"Chat Composer","保留草稿") { continue; }
         if idx==421 && !flow_value(raw,"Chat Composer","") { continue; }
         if idx==511 && (!flow_value(raw,"Share current worktree","1") || !flow_value(raw,"Isolate each task","0")) { continue; }
         if idx==512 && !flow_value(raw,"Isolate each task","1") { continue; }
@@ -898,6 +969,13 @@ fn workspace_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:],restart:b
     desktop_step(tool,win,dir,407,"Env Permission Ask","Send Message","","Environment Picker Menu");
     desktop_step(tool,win,dir,408,"规划新想法","Remove plan mode");
     desktop_step(tool,win,dir,409,"Remove plan mode","规划新想法","","Review plan permissions");
+    desktop_step(tool,win,dir,430,"Composer actions","Command Search");
+    desktop_step(tool,win,dir,431,"Command Search","Ask Mode","ask mode","Debug Mode");
+    desktop_step(tool,win,dir,432,"Ask Mode","Remove ask mode","","Composer menu");
+    desktop_step(tool,win,dir,433,"Composer actions","Command Search");
+    desktop_step(tool,win,dir,434,"Command Search","Debug Mode","debug","Ask Mode");
+    desktop_step(tool,win,dir,435,"Debug Mode","Remove debug mode","","Remove ask mode");
+    desktop_step(tool,win,dir,436,"Remove debug mode","Send Message","","Remove debug mode");
     desktop_step(tool,win,dir,410,"Chat options: FlowFixture session","Rename chat");
     desktop_step(tool,win,dir,411,"Rename chat","Save chat name");
     desktop_step(tool,win,dir,412,"Command Search","Save chat name","设计复核");
@@ -908,6 +986,8 @@ fn workspace_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:],restart:b
     desktop_step(tool,win,dir,417,"Dismiss Popover","Chat Composer","","Account Open Settings");
     desktop_step(tool,win,dir,418,"Account Menu","Account Sign in with GitHub");
     desktop_step(tool,win,dir,419,"Account Sign in with GitHub","GitHub Token");
+    desktop_step(tool,win,dir,437,"Set up GitHub browser sign-in","GitHub OAuth Client ID","","GitHub Token");
+    desktop_step(tool,win,dir,438,"Back to GitHub Login","GitHub Token","","GitHub OAuth Client ID");
     desktop_step(tool,win,dir,420,"Close GitHub Login","Chat Composer","","GitHub Token");
 }
 
@@ -1033,8 +1113,7 @@ fn main() {
             }
             if ref.len==0 { write_stdout(str("Missing ",step,"\n")); abort("Control not available"); }
             if kwrok::str_eq(step,"Model search") {
-                let query=if i==66 { "invalid id" } else if i==50 || i==53 { "codex" } else if i==55 || i==58 { "local-fixture" } else { "no-matching-model-xyz" };
-                let _=run([tool,"set-value",ref,query]);
+                set_field_once(tool,ref,model_query(i));
             } else {
                 let _=run([tool,"click",ref]);
             }
@@ -1044,7 +1123,7 @@ fn main() {
             sleep_ms(if attempt==0 { 200 } else { 160 });
             let next=run([tool,"snapshot","--window-id",win,"--app","KworkReview"]);
             raw.clear(); raw.append(next);
-            if observed(raw,expect[i],i) { break; }
+            if visual_window(raw,win) && observed(raw,expect[i],i) { break; }
         }
         let _=write_file(str(key,".json"),raw);
         let _=run([tool,"screenshot","--window-id",win,"--app","KworkReview",str(key,".png")]);
@@ -1053,7 +1132,7 @@ fn main() {
             abort("No new visual result");
         }
         previous.clear(); previous.append(screenshot);
-        if !observed(raw,expect[i],i) { write_stdout(str("Missing ",expect[i],"\n")); abort("Unexpected state"); }
+        if !visual_window(raw,win) || !observed(raw,expect[i],i) { write_stdout(str("Missing ",expect[i],"\n")); abort("Unexpected state"); }
         write_stdout(str("PASS ",i," ",step," -> ",expect[i],"\n"));
     }
 }

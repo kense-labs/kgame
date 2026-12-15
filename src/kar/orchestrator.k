@@ -206,6 +206,26 @@ fn orch_spawn_worker(app: AppState&, run_id: i64, role: const u8[:], prompt: con
     let pi = find_project_idx(app, run.project_id);
     if pi < 0 { return false; }
 
+    // A single approved delegation does not grant the worker unrestricted
+    // access. Only standalone CLI runs have no parent session.
+    let parent=find_session_idx(app,run.parent_session_id);
+    if run.parent_session_id>=0 && parent<0 { return false; }
+    var permission=PermissionMode.FullAccess;
+    var mode=DraftMode.Normal;
+    if parent>=0 {
+        let s=app.sessions[parent];
+        if s.worktree_id!=run.parent_worktree_id { return false; }
+        let li=agent_loop_idx(app,s.id);
+        let policy=if li>=0 { app.agent_loops[li].policy } else { turn_policy(s) };
+        permission=turn_permission(policy,s);
+        if permission==PermissionMode.PlanOnly { return false; }
+        mode=policy.mode;
+    }
+    let parent_wi=find_worktree_idx(app,run.parent_worktree_id);
+    if parent_wi<0 || app.worktrees[parent_wi].project_id!=run.project_id { return false; }
+    let parent_path=str(app.txt(app.worktrees[parent_wi].path));
+    if parent_path.len==0 { return false; }
+
     let wid = alloc_id(app);
     let eff_role = if role.len > 0 { role } else { "worker" };
     let slug = str("orch-", run_id, "-", wid);
@@ -216,7 +236,8 @@ fn orch_spawn_worker(app: AppState&, run_id: i64, role: const u8[:], prompt: con
         var tmp_sid: i64 = -1;
         var tmp_dir: u8[>..] = [];
         var tmp_br: u8[>..] = [];
-        let created = git_create_worktree_core(app, pi, slug, "", backend, CreateFromTab.Name, now_ms, tmp_sid, tmp_dir, tmp_br);
+        // Supply the worker session below, without activating an extra full-access chat.
+        let created = git_create_worktree_core(app, pi, slug, "", backend, CreateFromTab.Name, now_ms, tmp_sid, tmp_dir, tmp_br, parent_path);
         if created <= 0 { return false; }
         wt_id = created;
     }
@@ -237,7 +258,8 @@ fn orch_spawn_worker(app: AppState&, run_id: i64, role: const u8[:], prompt: con
         title: app.put_txt(title),
         age: app.put_txt("now"),
         status: AgentStatus.Idle,
-        permission: PermissionMode.FullAccess,
+        permission: permission,
+        draft_mode: mode,
         task_group: run_id,
         custom_title: true,
         ..
@@ -426,7 +448,11 @@ fn orch_agent_tool_spawn(app: AppState&, parent_sid: i64, cwd_path: const u8[:],
     out.clear();
     if trim_slice(prompt).len == 0 { out.append("error: empty prompt"); return false; }
     let si = find_session_idx(app, parent_sid);
-    let wt_id = if si >= 0 { app.sessions[si].worktree_id } else { app.active_worktree_id };
+    if si<0 || local_permission(app.sessions[si])==PermissionMode.PlanOnly {
+        out.append("error: a writable parent session is required");
+        return false;
+    }
+    let wt_id = app.sessions[si].worktree_id;
     let wi = find_worktree_idx(app, wt_id);
     if wi < 0 { out.append("error: active worktree not found"); return false; }
     let proj_id = app.worktrees[wi].project_id;

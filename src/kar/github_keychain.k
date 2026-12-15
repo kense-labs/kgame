@@ -75,14 +75,47 @@ fn github_auth_path() -> u8[>..] {
     kwrok_projects_path_sibling("github_auth.json")
 }
 
+// Read again under a directory lock. The JSON itself is atomically replaced,
+// so locking its old inode cannot protect a concurrent sign-in or refresh.
+enum GitHubRecord { Missing, Owned, Other, Unreadable }
+fn github_record(app: AppState&, path: const u8[:]) -> GitHubRecord {
+    let kind = stat_kind(path, false);
+    if kind == 0 { return GitHubRecord.Missing; }
+    if kind != 1 || stat_size(path, false) > 65536 || (stat_mode(path, false) & 63) != 0 { return GitHubRecord.Unreadable; }
+    var raw: u8[>..] = [];
+    defer github_wipe(raw);
+    if !read_file(path, raw) || !kgpui::valid_utf8(raw) { return GitHubRecord.Unreadable; }
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root, err = json::parse(raw, nodes, decoded);
+    if err.len > 0 || !root { return GitHubRecord.Unreadable; }
+    let version, ok = json::as_i64(json::member(root, "version"));
+    if !ok { return GitHubRecord.Unreadable; }
+    if version == 2 {
+        let key = kar_json_field(root, "keychain_id");
+        if !kar_valid_id(key) { return GitHubRecord.Unreadable; }
+        if str_eq(key, app.txt(app.github_account.keychain_id)) { return GitHubRecord.Owned; }
+    } else if version == 1 && app.github_account.legacy {
+        // Only an account actually loaded from v1 may migrate or remove it.
+        let token = kar_json_field(root, "token");
+        if github_token_syntax_ok(token) && str_eq(token, app.txt(app.github_account.token)) &&
+           str_eq(kar_json_field(root, "login"), app.txt(app.github_account.login)) { return GitHubRecord.Owned; }
+    }
+    GitHubRecord.Other
+}
+
 fn github_remove_auth(app: AppState&) -> bool {
     let key = app.txt(app.github_account.keychain_id);
+    if key.len == 0 && !app.github_account.legacy { return true; }
+    let path = github_auth_path();
+    let lock = kar_lock_reserved_turn(path_dirname(path));
+    if lock < 0 { return false; }
+    defer kar_unlock_fd(lock);
+    let record = github_record(app, path);
     var empty: u8[>..] = [];
     let removed = key.len == 0 || github_secret(GitHubSecretOp.Delete, key, empty);
-    let path = github_auth_path();
-    let kind = stat_kind(path, false);
-    let deleted = kind == 0 || (kind == 1 && delete_file(path));
-    removed && deleted
+    let deleted = record != GitHubRecord.Owned || delete_file(path);
+    removed && deleted && record != GitHubRecord.Unreadable
 }
 
 // The metadata file never contains a token. Commit it only after the
@@ -91,6 +124,13 @@ fn save_github_auth(app: AppState&) -> bool {
     if !app.github_account.signed_in { return github_remove_auth(app); }
     let path = github_auth_path();
     let fresh = app.github_account.keychain_id.len == 0;
+    let lock = kar_lock_reserved_turn(path_dirname(path));
+    if lock < 0 { return false; }
+    defer kar_unlock_fd(lock);
+    let record = github_record(app, path);
+    if fresh && !app.github_account.legacy {
+        if record != GitHubRecord.Missing { return false; }
+    } else if record != GitHubRecord.Owned { return false; }
     let key = if fresh { str("kwork-", random_seed(), "-", random_seed()) }
         else { str(app.txt(app.github_account.keychain_id)) };
     if fresh {
@@ -119,7 +159,10 @@ fn save_github_auth(app: AppState&) -> bool {
         }
         return false;
     }
-    if fresh { app.github_account.keychain_id = app.put_txt(key); }
+    if fresh {
+        app.github_account.keychain_id = app.put_txt(key);
+        app.github_account.legacy = false;
+    }
     true
 }
 
@@ -161,14 +204,14 @@ fn load_github_auth(app: AppState&) {
         verified_at: if ok_ver { verified } else { 0 },
         expires_at: if has_expiry { expires } else { 0 },
         keychain_id: app.put_txt(key),
+        legacy: version == 1,
         ..
     };
     app.forge_cfg.github_token = app.github_account.token;
     if github_expired(app) {
         let _ = github_clear_account(app);
     } else if version == 1 && !save_github_auth(app) {
-        let deleted = delete_file(path);
-        show_toast(app, if deleted { tr(app.zh_locale, "钥匙串不可用，仅本次登录", "Keychain unavailable. Signed in for this session only.") }
-            else { tr(app.zh_locale, "无法迁移旧版 GitHub 凭据", "Could not migrate the previous GitHub credential.") }, true, 0);
+        show_toast(app, tr(app.zh_locale, "未能迁移 GitHub 凭据，已保留原文件。请解锁钥匙串后重试。",
+            "GitHub migration failed. The original file was preserved. Unlock Keychain and retry."), true, 0);
     }
 }

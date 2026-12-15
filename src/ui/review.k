@@ -415,7 +415,7 @@ fn build_review(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,w:f32,g:i6
     let tree=all && app.review.tree && w>=610;
     let tree_w=if tree { min(app.review.tree_width,w-350.0) } else { 0.0 };
     let body_w=w-(if tree { tree_w+5.0 } else { 0.0 });
-    chat_begin(g);
+    chat_begin(REVIEW_CHAT_LANE);
     let _=ui.container(parent,kgpui::div(uid()).flex_col().flex_1().w_full().min_w(0).min_h(0).overflow_hidden().bg(th.editor_surface)) { u,root =>
         review_tools(u,root,app,th,w,g);
         let _=u.container(root,kgpui::div(uid()).flex_row().flex_1().w_full().min_w(0).min_h(0).overflow_hidden()) { v,pane =>
@@ -459,5 +459,5 @@ fn build_review(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,w:f32,g:i6
             build_review_selection_bar(u,root,app,th,w,g);
         }
     };
-    chat_end(g);
+    chat_end(REVIEW_CHAT_LANE);
 }

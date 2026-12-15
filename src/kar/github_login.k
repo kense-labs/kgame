@@ -10,6 +10,7 @@ import kgpui;
 enum GitHubStage { Idle, Cli, Keychain, Device, Poll, Profile, Emails }
 struct GitHubJob {
     stage: GitHubStage = GitHubStage.Idle,
+    client_setup: bool = false,
     pid: i64 = -1,
     deadline: i64,
     stdout_done: bool,
@@ -19,6 +20,35 @@ struct GitHubJob {
     poll_at: i64,
     interval_ms: i64,
     device_expiry: i64,
+}
+
+// Public OAuth App IDs use the Ov… format or the legacy 20 hex digits.
+// In particular a PAT, client secret or arbitrary credential must never
+// be written to the public settings file.
+fn github_public_client_id(id: const u8[:]) -> bool {
+    if id.len != 20 { return false; }
+    let modern = str_starts_with(id, "Ov");
+    for c in id {
+        if c >= '0' && c <= '9' { continue; }
+        if modern && ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) { continue; }
+        if !modern && c >= 'a' && c <= 'f' { continue; }
+        return false;
+    }
+    true
+}
+
+fn github_store_client(id: const u8[:]) -> bool {
+    if !github_public_client_id(id) { return false; }
+    var override: u8[>..] = [];
+    if env("KWORK_GITHUB_CLIENT_ID", override) && override.len > 0 { return false; }
+    let path = kwrok_projects_path_sibling("github_client_id");
+    let lock = kar_lock_reserved_turn(path_dirname(path));
+    if lock < 0 { return false; }
+    defer kar_unlock_fd(lock);
+    if stat_kind(path, false) != 0 { return false; }
+    let tmp = str(path, ".", random_seed());
+    defer { let _ = delete_file(tmp); }
+    write_file_atomic(tmp, str(id, "\n")) && chmod(tmp, 384) && rename_file(tmp, path)
 }
 
 fn github_read_client(app: AppState&) {

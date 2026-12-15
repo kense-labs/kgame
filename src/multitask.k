@@ -33,7 +33,10 @@ fn task_mode(app:AppState&,si:i64,on:bool,now:i64) {
     let s=app.sessions[si];
     let from=task_mix(app,s.id,s.multitask,now);
     app.task_motion=TaskMotion {s.id,now,from,on};
-    if on { app.sessions[si].planning=false; }
+    if on {
+        app.sessions[si].planning=false;
+        app.sessions[si].draft_mode=DraftMode.Normal;
+    }
     app.sessions[si].multitask=on;
     app.task_preview=TaskPreview {..};
     app.pty_focused=false;

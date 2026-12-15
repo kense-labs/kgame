@@ -521,9 +521,7 @@ fn update_button_feedback(app: AppState&, tree: kgpui::Tree&, ui: kgpui::Element
                 let pidx: i64 = pfound;
                 let pe = ui.records[pidx].element;
                 if pe.action == app.motion.press_action && !pe.disabled && !pe.busy {
-                    let bw = tree.nodes[pidx].bounds.w;
-                    let shrink: f32 = if bw > 0 && bw <= 42.0 { 0.03 } else if bw <= 260.0 { 0.02 } else { 0.01 };
-                    ui.records[pidx].element.visual_scale = clamp(1.0 - shrink * app.motion.press_val, 0.95, 1.0);
+                    ui.records[pidx].element.visual_scale = clamp(1.0 - 0.02 * app.motion.press_val, 0.98, 1.0);
                 }
             }
         } else {

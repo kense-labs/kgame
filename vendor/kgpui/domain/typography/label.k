@@ -106,18 +106,47 @@ fn label_stops(layout: LabelLayout&, edges: const i64[:]) {
     }
     if !layout.truncated && layout.stops.len > 1 { layout.stops[layout.stops.len - 1].x = layout.width; }
 }
-fn compose_prefix(layout: LabelLayout&, faces: const TrueTypeFace[:], text: const u8[:], size: f32, edges: const i64[:], visual: bool, base: i64) -> bool {
+// Space complete clusters in an LTR control label. Keep combining marks
+// on their base, preserve ligatures, and leave no extra space at either end.
+// Complex visual runs own their own shaping and caret stops.
+fn space_clusters(layout: LabelLayout&, edges: const i64[:], spacing: f32) {
+    var next = 1;
+    var first = 0;
+    var delta: f32 = 0;
+    var end = 0;
+    var advance: f32 = 0;
+    for i in layout.glyphs.len {
+        let g = layout.glyphs[i];
+        if next < edges.len && g.start >= edges[next] && g.start >= end {
+            if advance > 0 {
+                let gap = max(-advance, spacing);
+                layout.glyphs[first].advance += gap;
+                delta += gap;
+            }
+            first = i;
+            advance = 0;
+            while next < edges.len && edges[next] <= g.start { next++; }
+        }
+        end = max(end, g.end);
+        advance += g.advance;
+        layout.glyphs[i].x += delta;
+    }
+    layout.width += delta;
+}
+
+fn compose_prefix(layout: LabelLayout&, faces: const TrueTypeFace[:], text: const u8[:], size: f32, edges: const i64[:], visual: bool, base: i64, spacing: f32) -> bool {
     if visual { return layout.compose_visual(faces, text, size, edges, base); }
     let cut = edges[edges.len - 1];
     if !layout.compose_label(faces, text[..cut], size) { return false; }
     layout.truncated = cut < text.len;
     if layout.truncated && !layout.visual_ellipsis(faces, size, text.len) { return false; }
+    if spacing != 0 { layout.space_clusters(edges, spacing); }
     true
 }
 // A negative limit disables ellipsis. Keep the previous layout on failure.
-fn layout_label(out: LabelLayout&, faces: const TrueTypeFace[:], text: const u8[:], size: f32, limit: f32 = -1, direction: Direction = Direction.Auto) -> bool {
+fn layout_label(out: LabelLayout&, faces: const TrueTypeFace[:], text: const u8[:], size: f32, limit: f32 = -1, direction: Direction = Direction.Auto, spacing: f32 = 0) -> bool {
     if faces.len == 0 || faces.len > 64 || text.len > 4096 || !valid_utf8(text) ||
-        !(size > 0 && size <= 4096) || !is_finite(limit) { return false; }
+        !(size > 0 && size <= 4096) || !is_finite(limit) || !is_finite(spacing) || abs(spacing) > size { return false; }
     for face in faces { if face.units <= 0 { return false; } }
     var edges: i64[>..<] = [];
     edges.push(0);
@@ -128,17 +157,17 @@ fn layout_label(out: LabelLayout&, faces: const TrueTypeFace[:], text: const u8[
     }
     var layout = LabelLayout { .. };
     let use_bidi, base = label_direction(text, direction);
-    if !layout.compose_prefix(faces, text, size, edges, use_bidi, base) { return false; }
+    if !layout.compose_prefix(faces, text, size, edges, use_bidi, base, spacing) { return false; }
     if limit >= 0 && layout.width > limit {
-        if !layout.compose_prefix(faces, text, size, edges[..1], use_bidi, base) || layout.width > limit { return false; }
+        if !layout.compose_prefix(faces, text, size, edges[..1], use_bidi, base, spacing) || layout.width > limit { return false; }
         var lo = 0;
         var hi = edges.len - 1;
         while lo + 1 < hi {
             let mid = (lo + hi) / 2;
-            if !layout.compose_prefix(faces, text, size, edges[..mid + 1], use_bidi, base) { return false; }
+            if !layout.compose_prefix(faces, text, size, edges[..mid + 1], use_bidi, base, spacing) { return false; }
             if layout.width <= limit { lo = mid; } else { hi = mid; }
         }
-        if layout.visible != edges[lo] && !layout.compose_prefix(faces, text, size, edges[..lo + 1], use_bidi, base) { return false; }
+        if layout.visible != edges[lo] && !layout.compose_prefix(faces, text, size, edges[..lo + 1], use_bidi, base, spacing) { return false; }
     }
     if !use_bidi { layout.label_stops(edges); }
     out.glyphs.clear();

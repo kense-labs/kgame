@@ -95,7 +95,7 @@ fn draw_label(images: Images&, ctx: ui::Context, c: kgpui::Command, text: const 
             let size = (if t.size > 0 { t.size } else { fonts.default_size }) * scale;
             let limit: f32 = if t.ellipsis { r.w * scale } else { -1.0 };
             var layout = kgpui::LabelLayout { .. };
-            if !layout.layout_weighted(family.faces, text, size, t.weight, limit, if t.rtl { kgpui::Direction.Rtl } else { kgpui::Direction.Ltr }) { return false; }
+            if !layout.layout_weighted(family.faces, text, size, t.weight, limit, if t.rtl { kgpui::Direction.Rtl } else { kgpui::Direction.Ltr }, t.spacing * scale) { return false; }
             let x = r.x * scale + kgpui::label_offset(r.w * scale - layout.width, t.left, t.right);
             let y = r.y * scale + (r.h * scale + layout.ascent + layout.descent) / 2;
             for glyph in layout.glyphs {

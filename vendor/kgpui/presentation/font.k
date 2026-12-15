@@ -21,7 +21,7 @@ fn rasterize_label_fonts(scene: Scene&, index: i64, faces: const TrueTypeFace[:]
             if !(size > 0 && size <= 4096) { return false; }
             var layout = LabelLayout { .. };
             let limit: f32 = if t.ellipsis { r.w * scale } else { -1.0 };
-            if !layout.layout_weighted(faces, text, size, t.weight, limit, if t.rtl { Direction.Rtl } else { Direction.Ltr }) { return false; }
+            if !layout.layout_weighted(faces, text, size, t.weight, limit, if t.rtl { Direction.Rtl } else { Direction.Ltr }, t.spacing * scale) { return false; }
             if !bitmap.label_mask(layout, faces, size, r, scale, t.left, t.right) { return false; }
         },
         _ => { return false; },

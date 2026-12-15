@@ -63,9 +63,9 @@ fn paint_label_rows(ui: Elements&, record: ElementRecord, scene: Scene&, mask: R
         let bytes = text[span.start..span.end];
         let right = e.alignment == TextAlign.Right;
         if cut {
-            scene.label(clip, line, e.ink, str(bytes, "…"), e.font_size, e.alignment == TextAlign.Left, true, rtl, e.weight, right);
+            scene.label(clip, line, e.ink, str(bytes, "…"), e.font_size, e.alignment == TextAlign.Left, true, rtl, e.weight, right, e.spacing);
         } else {
-            scene.label(clip, line, e.ink, bytes, e.font_size, e.alignment == TextAlign.Left, e.ellipsis, rtl, e.weight, right);
+            scene.label(clip, line, e.ink, bytes, e.font_size, e.alignment == TextAlign.Left, e.ellipsis, rtl, e.weight, right, e.spacing);
         }
         scene.commands[scene.commands.len - 1].opacity = e.ink_alpha;
         if e.has_underline && line.h >= 2 {

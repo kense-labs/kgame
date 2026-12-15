@@ -39,7 +39,7 @@ struct Element {
     alpha:             f32 = 1,
     visual_scale:      f32 = 1,
     paint_only:        bool,
-    ink_alpha:         f32 = 1, weight: i64, leading: f32,
+    ink_alpha:         f32 = 1, weight: i64, leading: f32, spacing: f32,
 }
 fn div(id: i64, style: Style = Style { align_content: Justify.Stretch, .. }) -> Element { Element { id: id, style: style, .. } }
 // A paint-only transform around the centre of a transient surface. Layout,
@@ -61,6 +61,7 @@ fn outline(e: Element, ink: Rgba, width: f32, style: BorderStyle = BorderStyle.S
     var out = e; out.border = ink; out.layout_border = false; out.widths = uniform_border(width); out.stroke = style; out
 }
 fn font_weight(e: Element, weight: i64) -> Element { var out = e; out.weight = if weight > 0 { weight } else { -1 }; out }
+fn letter_spacing(e: Element, pixels: f32) -> Element { var out = e; out.spacing = pixels; out }
 fn line_height(e: Element, pixels: f32) -> Element { var out = e; out.leading = if pixels > 0 { pixels } else { -1 }; out }
 fn text_size(e: Element, pixels: f32) -> Element { var out = e; out.font_size = if pixels > 0 { pixels } else { -1 }; out }
 fn text_color(e: Element, ink: Rgba) -> Element { var out = e; out.ink = ink.ink; out.ink_alpha = ink.alpha; out.own_ink = true; out }
@@ -140,7 +141,7 @@ fn child(ui: Elements&, parent: i64, element: Element, text: const u8[:] = "", n
         if !(alpha >= 0 && alpha <= 1) { ui.failed = true; return -1; }
     }
     let brush, valid = prepare_quad_brush(e.background, Rect { 0, 0, 1, 1 }, 1, 1);
-    if !valid || e.max_lines < 0 || e.font_size > 512 || e.weight < 0 || e.weight > 1000 { ui.failed = true; return -1; }
+    if !valid || e.max_lines < 0 || e.font_size > 512 || e.weight < 0 || e.weight > 1000 || !is_finite(e.spacing) { ui.failed = true; return -1; }
     if !ui.bind_id(parent, e) { ui.failed = true; return -1; }
     if parent >= 0 {
         let p = ui.records[parent].element;
@@ -218,7 +219,7 @@ fn measure_fonts(ui: Elements&, faces: const TrueTypeFace[:], default_size: f32 
         var layout = LabelLayout { .. };
         if scale < 1 || scale > 8 || !(size > 0 && size <= 512) { Size { -1, -1 } }
         else if text.len == 0 { Size { 0, size } }
-        else if !layout.layout_weighted(faces, text, size * scale, e.weight, -1, if e.style.rtl { Direction.Rtl } else { Direction.Ltr }) { Size { -1, -1 } }
+        else if !layout.layout_weighted(faces, text, size * scale, e.weight, -1, if e.style.rtl { Direction.Rtl } else { Direction.Ltr }, e.spacing * scale) { Size { -1, -1 } }
         else if e.space == WhiteSpace.Normal && !layout.cluster_advances(text, scale, widths) { Size { -1, -1 } }
         else { Size { ceil(layout.width / scale) + (if e.space == WhiteSpace.Normal { 0.0 } else { 2.5 }), ceil((layout.ascent - layout.descent) / scale) + (if e.space == WhiteSpace.Normal { 0.0 } else { 2.0 }) } }
     }

@@ -94,7 +94,7 @@ fn scale_paint_group(scene:Scene&,first:i64,box:Rect,k:f32) {
         c.rect=scale_about(c.rect,cx,cy,k);
         c.clip=scale_about(c.clip,cx,cy,k);
         match c.paint {
-            Text t => { c.paint=Paint.Text {t.start,t.length,t.size*k,t.left,t.ellipsis,t.rtl,t.weight,t.right}; },
+            Text t => { c.paint=Paint.Text {t.start,t.length,t.size*k,t.left,t.ellipsis,t.rtl,t.weight,t.right,t.spacing*k}; },
             Fill f => { c.paint=Paint.Fill { f.radius*k }; },
             Stroke b => { c.paint=Paint.Stroke { b.radius*k,b.width*k }; },
             Line l => { c.paint=Paint.Line { l.width*k }; },

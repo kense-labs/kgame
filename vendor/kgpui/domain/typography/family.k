@@ -47,9 +47,9 @@ fn match_font(faces: const TrueTypeFace[:], family: const u8[:], weight: i64 = 4
 
 // Keep the caller's family fallback order. Sort only sibling weights,
 // then map glyphs back to stable face ids before atlas lookup.
-fn layout_weighted(layout: LabelLayout&, faces: const TrueTypeFace[:], text: const u8[:], size: f32, weight: i64, limit: f32 = -1, direction: Direction = Direction.Auto) -> bool {
+fn layout_weighted(layout: LabelLayout&, faces: const TrueTypeFace[:], text: const u8[:], size: f32, weight: i64, limit: f32 = -1, direction: Direction = Direction.Auto, spacing: f32 = 0) -> bool {
     if weight < 0 || weight > 1000 || faces.len > 64 { return false; }
-    if weight == 0 || faces.len < 2 { return layout.layout_label(faces, text, size, limit, direction); }
+    if weight == 0 || faces.len < 2 { return layout.layout_label(faces, text, size, limit, direction, spacing); }
     var order:  i64[>..<] = [];
     var family: u8[>..<]  = [];
     var name:   u8[>..<]  = [];
@@ -73,10 +73,10 @@ fn layout_weighted(layout: LabelLayout&, faces: const TrueTypeFace[:], text: con
     }
     var changed = false;
     for i in order.len { if order[i] != i { changed = true; break; } }
-    if !changed { return layout.layout_label(faces, text, size, limit, direction); }
+    if !changed { return layout.layout_label(faces, text, size, limit, direction, spacing); }
     var selected: TrueTypeFace[>..] = [];
     for id in order { selected.push(faces[id]); }
-    if !layout.layout_label(selected, text, size, limit, direction) { return false; }
+    if !layout.layout_label(selected, text, size, limit, direction, spacing) { return false; }
     for i in layout.glyphs.len { layout.glyphs[i].face = order[layout.glyphs[i].face]; }
     true
 }

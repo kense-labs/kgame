@@ -30,6 +30,11 @@ struct McpServerCfg {
     url: Span,
     headers_json: Span, // JSON object string of HTTP headers
     enabled: bool = true,
+    // The preference may further restrict a server but never override
+    // disabled:true in its global or project configuration.
+    configured: bool = true,
+    scope: i64 = 0,
+    preference: Span = Span {0,0},
     connected: bool = false,
     tool_count: i64 = 0,
     last_error: Span,
@@ -188,6 +193,13 @@ fn parse_skill_frontmatter(raw: const u8[:], fallback_name: const u8[:],
     }
 }
 
+fn integration_disabled(app:AppState&,key:const u8[:]) -> i64 {
+    for i in app.disabled_integrations.len {
+        if str_eq(app.txt(app.disabled_integrations[i]),key) { return i; }
+    }
+    -1
+}
+
 fn scan_skills_root(app: AppState&, root_dir: const u8[:], scope: i64,previous:const SkillEntry[:]=[]) {
     if root_dir.len == 0 || !is_dir(root_dir) { return; }
     var entries: u8[>..] = [];
@@ -228,7 +240,7 @@ fn scan_skills_root(app: AppState&, root_dir: const u8[:], scope: i64,previous:c
                 desc: app.put_txt(desc),
                 path: app.put_txt(skill_file),
                 scope: scope,
-                enabled: true,
+                enabled: integration_disabled(app,skill_file)<0,
             });
         }
     }
@@ -340,7 +352,7 @@ fn read_mcp_file(path:const u8[:],raw:u8[>..]&) {
     if !read_file(path,raw) || !kgpui::valid_utf8(raw) { raw.clear(); }
 }
 
-fn parse_mcp_file(app:AppState&,raw:const u8[:]) {
+fn parse_mcp_file(app:AppState&,raw:const u8[:],source:const u8[:],scope:i64) {
     if raw.len==0 { return; }
     var nodes: json::Node[>..] = [];
     var decoded: u8[>..] = [];
@@ -370,6 +382,8 @@ fn parse_mcp_file(app:AppState&,raw:const u8[:]) {
                 for j in app.mcp_servers.len {
                     if str_eq(app.txt(app.mcp_servers[j].name), name) { idx = j; break; }
                 }
+                // The name alone can collide with a different server in another tree.
+                let key=str("mcp:",name.len,":",name,":",source);
                 let entry = McpServerCfg {
                     name: app.put_txt(name),
                     transport: transport,
@@ -377,7 +391,10 @@ fn parse_mcp_file(app:AppState&,raw:const u8[:]) {
                     args_json: app.put_txt(args_buf),
                     url: app.put_txt(url),
                     headers_json: app.put_txt(hdr_buf),
-                    enabled: enabled,
+                    enabled: enabled && integration_disabled(app,key)<0,
+                    configured: enabled,
+                    scope: scope,
+                    preference: app.put_txt(key),
                     ..
                 };
                 if idx >= 0 { app.mcp_servers[idx] = entry; }
@@ -391,9 +408,11 @@ fn parse_mcp_file(app:AppState&,raw:const u8[:]) {
 fn load_mcp_configs(app: AppState&, cwd_path: const u8[:],reuse:bool=false) {
     var global_bytes:u8[>..]=[];
     var project:u8[>..]=[];
-    read_mcp_file(str(config_dir_path(),"/mcp.json"),global_bytes);
+    let user_path=str(config_dir_path(),"/mcp.json");
+    let project_path=str(cwd_path,"/.kwrok/mcp.json");
+    read_mcp_file(user_path,global_bytes);
     if cwd_path.len > 0 && is_dir(cwd_path) {
-        read_mcp_file(str(cwd_path,"/.kwrok/mcp.json"),project);
+        read_mcp_file(project_path,project);
     }
     let wi=find_worktree_idx(app,app.integration_tree);
     if wi>=0 {
@@ -403,8 +422,8 @@ fn load_mcp_configs(app: AppState&, cwd_path: const u8[:],reuse:bool=false) {
     }
     app.mcp_servers.clear();
     app.mcp_tools.clear();
-    parse_mcp_file(app,global_bytes);
-    parse_mcp_file(app,project);
+    parse_mcp_file(app,global_bytes,user_path,1);
+    parse_mcp_file(app,project,project_path,0);
 }
 
 fn mcp_parse_jsonrpc_line(raw: const u8[:], target_id: i64, out_result: u8[>..]&, out_err: u8[>..]&) -> bool {

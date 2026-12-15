@@ -195,6 +195,7 @@ fn close_popovers(app: AppState&) {
     if slash_menu.open { slash_close(app,app.motion.now_ms); }
     if composer_menu.open { composer_menu_close(app); }
     app.flow.menu=0;
+    market.panel.menu=false;
     if app.model_menu_open {
         if app.active_editor_id==ED_MODEL_FILTER { app.active_editor_id=app.model_menu.previous; }
         if app.text_drag.id==ED_MODEL_FILTER { app.text_drag.id=ED_NONE; }

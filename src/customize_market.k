@@ -36,6 +36,7 @@ struct MarketItem {
     components:Span=Span {0,0},
 }
 root struct CustomizeMarket {
+    panel:InstalledPanel=InstalledPanel {..},
     items:MarketItem[>..<],
     libraries:MarketLibrary[>..<],
     sources_hash:u64=0,
@@ -430,6 +431,7 @@ fn market_open(app:AppState&,manage:bool) {
     market.save_list=false;
     market.restore_list=false;
     market.managing=manage;
+    market.panel=InstalledPanel {..};
     market.adding=false;
     market.forget= -1;
     market.expanded=0;
@@ -466,6 +468,13 @@ fn market_before_layout(app:AppState&,tree:kgpui::Tree&) {
     }
 }
 fn market_after_layout(app:AppState&,tree:kgpui::Tree&) {
+    if installed_active(app) {
+        market.panel.anchor=element_rect(tree,INSTALLED_SCOPE);
+        if market.panel.reveal>=0 {
+            tree.reveal(INSTALLED_DETAIL+market.panel.reveal);
+            market.panel.reveal= -1;
+        }
+    }
     if app.top_view==TopView.Customize && market.restore_list {
         market.restore_list=false;
         let _=app.page_scroll.set_offset(tree,kgpui::Point {0,market.list_y});
@@ -474,6 +483,7 @@ fn market_after_layout(app:AppState&,tree:kgpui::Tree&) {
 
 fn market_action(app:AppState&,act:i64,now:i64) -> bool {
     if app.top_view!=TopView.Customize || shared_search_busy(app) || app.github_login_open || app.create_modal_open { return false; }
+    if act>=INSTALLED_SCOPE && act<INSTALLED_TOGGLE+INSTALLED_CAP { return installed_action(app,act,now); }
     if market.adding || act==MARKET_ADD { return market_sources_action(app,act,now); }
     if act==MARKET_MANAGE || act==MARKET_BROWSE {
         market_open(app,act==MARKET_MANAGE);
@@ -491,6 +501,7 @@ fn market_action(app:AppState&,act:i64,now:i64) -> bool {
         return true;
     }
     if app.customize_tab==2 && act>=MARKET_LOAD && act<MARKET_LOAD+app.skills.len {
+        if !installed_visible(app,act-MARKET_LOAD) { return false; }
         return customize_load_skill(app,act-MARKET_LOAD,now);
     }
     if market.managing || app.customize_tab!=0 { return false; }

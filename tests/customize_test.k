@@ -24,6 +24,7 @@ fn mount(app:kwrok::AppState&,els:kgpui::Elements&,tree:kgpui::Tree&,state:kgpui
     check(els.render_elements(tree,state,vp) { u =>
         let root=u.child(-1,kgpui::div(1).flex_col().size_full());
         kwrok::build_customize_page(u,root,app,kwrok::dark_theme(),kwrok::compute_effective_layout(app));
+        kwrok::installed_scope_menu(u,root,app,kwrok::dark_theme());
         let _=u.measure_elements() { text,size => kgpui::Size {text.len*7,18} };
     },"mount marketplace");
     kwrok::market_after_layout(app,tree);
@@ -291,6 +292,97 @@ fn fixture_switch() {
     fixture_commands(app);
     fixture_market_apply(app,home);
     fixture_rules(home);
+    installed_management(str(home,"/manage"));
+}
+
+fn installed_management(home:const u8[:]) {
+    var prev:u8[>..]=[];
+    check(env("HOME",prev) && make_dir(home) && setenv("HOME",home),"private installed list");
+    defer { let _=setenv("HOME",prev); }
+    kwrok::init_editors();
+    let left=str(home,"/left");
+    let right=str(home,"/right");
+    fixture_tools(left,"left-only");
+    fixture_tools(right,"right-only");
+    let path=str(home,"/.kwrok/mcp.json");
+    let config="{\"mcpServers\":{\"docs\":{\"command\":\"/never/start\",\"args\":[\"private-argument\"]},\"off\":{\"command\":\"/never/run\",\"disabled\":true}}}";
+    let doc="---\nname: outline\ndescription: Global text\n---\noutline";
+    check(kwrok::market_install_document(home,"outline",doc) && write_file(path,config),"global fixtures");
+    var app=kwrok::AppState {..};
+    app.worktrees.push(kwrok::WorktreeInfo {id:1,path:app.put_txt(left),..});
+    app.worktrees.push(kwrok::WorktreeInfo {id:2,path:app.put_txt(right),..});
+    app.sessions.push(kwrok::SessionInfo {id:11,worktree_id:1,..});
+    for wt in [2,1] {
+        kwrok::select_integrations(app,wt,true);
+        check(app.skills.len==2 && app.mcp_servers.len==3 && app.mcp_servers[0].scope==1 &&
+              !app.mcp_servers[1].configured && app.mcp_servers[2].scope==0,"identify sources and config restrictions");
+        for index in [0,2] {
+            app.mcp_servers[index].connected=true;
+            app.mcp_servers[index].tool_count=1;
+            app.mcp_tools.push(kwrok::McpToolInfo {server_idx:index,server_name:app.mcp_servers[index].name,name:app.put_txt("info"),..});
+        }
+    }
+    app.active_worktree_id=1;
+    app.viewport_w=1180;
+    app.viewport_h=820;
+    app.reduced_motion=true;
+    app.top_view=kwrok::TopView.Customize;
+    app.motion.cur_view_fade=1;
+    kwrok::market_open(app,true);
+    var els=kgpui::Elements {..};
+    var state=kgpui::State {..};
+    var tree=kgpui::Tree {..};
+    let base=kwrok::INSTALLED_TOGGLE;
+    let server=base+kwrok::SKILL_MAX_COUNT;
+    mount(app,els,tree,state);
+    check(market_hit(els,tree,kwrok::INSTALLED_SCOPE) && market_hit(els,tree,kwrok::INSTALLED_EDIT) &&
+          !kwrok::handle_action(app,base,1),"switch actions are inert before Edit");
+    check(kwrok::handle_action(app,kwrok::INSTALLED_SCOPE,2),"open scope filter");
+    mount(app,els,tree,state);
+    check(market_hit(els,tree,kwrok::INSTALLED_CHOOSE+2),"project filter pointer");
+    let down=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Down") as i32,down:true,..};
+    let enter=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Return") as i32,down:true,..};
+    check(kwrok::installed_events(app,tree,[down,enter],3) && kwrok::market.panel.scope==1 &&
+          !kwrok::market.panel.menu && !kwrok::installed_visible(app,0) && kwrok::installed_visible(app,1),"choose global only by keyboard");
+    let _=kwrok::installed_tick(app,4);
+    check(kwrok::handle_action(app,kwrok::INSTALLED_EDIT,5),"edit");
+    mount(app,els,tree,state);
+    check(kwrok::element_rect(tree,base+1).w==32 && kwrok::element_rect(tree,base).w==0 &&
+          !kwrok::handle_action(app,base,6) && !kwrok::handle_action(app,server+1,7),"no hidden or config-disabled switches");
+    app.agent_loops.push(kwrok::LiveAgentLoop {session_id:11,active:true,waiting_approval:true,..});
+    check(kwrok::handle_action(app,server,8) && app.mcp_servers[0].enabled && app.mcp_tools.len==2,"keep running tool bindings");
+    app.agent_loops.clear();
+    check(kwrok::handle_action(app,server,9) && !app.mcp_servers[0].enabled && !app.mcp_servers[0].connected &&
+          app.mcp_tools.len==1 && app.mcp_tools[0].server_idx==2 && app.parked_tools.len==1 &&
+          app.parked_tools[0].item.server_idx==2,"disable only the global server in both trees");
+    check(kwrok::handle_action(app,base+1,10) && !app.skills[1].enabled && !app.parked_skills[1].item.enabled &&
+          kwrok::handle_action(app,kwrok::INSTALLED_SCOPE,11) && kwrok::handle_action(app,kwrok::INSTALLED_CHOOSE+2,12),"disable global skill and select project");
+    mount(app,els,tree,state);
+    check(kwrok::handle_action(app,base,13) && !app.skills[0].enabled && app.parked_skills[0].item.enabled &&
+          kwrok::handle_action(app,server+2,14) && app.mcp_tools.len==0 && app.parked_tools.len==1,
+          "project toggles leave identical names in the other worktree alone");
+    var saved:u8[>..]=[];
+    check(read_file(path,saved) && saved==config && !kwrok::str_contains_ci(kwrok::serialize_state_json(app),"private-argument"),
+          "do not rewrite the server file or copy its arguments");
+    var restored=kwrok::AppState {..};
+    check(kwrok::load_default_state(restored) && restored.disabled_integrations.len==4,"disabled list survives restart");
+    kwrok::discover_skills(restored,left);
+    kwrok::load_mcp_configs(restored,left);
+    check(!restored.skills[0].enabled && !restored.skills[1].enabled && !restored.mcp_servers[0].enabled &&
+          !restored.mcp_servers[2].enabled && !kwrok::read_skill_body(restored,"shared",saved),"disabled after cold discovery");
+    kwrok::discover_skills(restored,right);
+    kwrok::load_mcp_configs(restored,right);
+    check(restored.skills[0].enabled && !restored.skills[1].enabled && !restored.mcp_servers[0].enabled &&
+          restored.mcp_servers[2].enabled,"scope after cold worktree change");
+    check(kwrok::handle_action(app,server+2,15) && app.mcp_servers[2].enabled && !app.mcp_servers[2].connected &&
+          app.mcp_servers[2].last_error.len==0 && app.mcp_tools.len==0,"enable without launching a process");
+    check(kwrok::handle_action(app,kwrok::INSTALLED_EDIT,16) && !kwrok::handle_action(app,server+2,17) &&
+          kwrok::handle_action(app,kwrok::INSTALLED_OPEN,18) && app.customize_tab==2,"finish editing and open specific skill");
+    mount(app,els,tree,state);
+    let _=tree.flush_scroll();
+    check(kwrok::element_rect(tree,kwrok::INSTALLED_DETAIL).h>0 && kwrok::element_rect(tree,kwrok::INSTALLED_DETAIL+1).h==0,
+          "reveal project skill below built-in commands");
+    write_stdout("PASS installed scopes, switches, inactive MCP, worktree isolation, cache eviction and cold preferences\n");
 }
 
 fn imported_catalog() {

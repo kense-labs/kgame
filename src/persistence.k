@@ -375,6 +375,12 @@ fn serialize_state_json(app: AppState&) -> u8[>..] {
     out.append("  \"customize_mcps\": "); json::format_int(out,app.customize_mcps); out.append(",\n");
     out.append("  \"customize_hooks\": "); json::format_int(out,app.customize_hooks); out.append(",\n");
     out.append("  \"customize_rules_always\": "); json::format_bool(out,app.customize_rules_always); out.append(",\n");
+    out.append("  \"disabled_integrations\": [");
+    for i in app.disabled_integrations.len {
+        if i>0 { out.push(','); }
+        json::format_string(out,app.txt(app.disabled_integrations[i]));
+    }
+    out.append("],\n");
     serialize_layouts(app,out);
     out.append("  \"diff_side_by_side\": "); json::format_bool(out, app.diff_side_by_side); out.append("\n");
     out.append("}\n");
@@ -465,6 +471,16 @@ fn apply_state_json(app: AppState&, raw: const u8[:]) -> bool {
     app.saved_tabs.clear();
     app.saved_shells.clear();
     app.last_tree = app.put_txt(kar_json_field(root,"active_tree"));
+    app.disabled_integrations.clear();
+    let disabled=json::member(root,"disabled_integrations");
+    if disabled {
+        var entry=disabled.first;
+        while entry {
+            let key,valid=json::as_string(entry);
+            if valid && key.len>0 { app.disabled_integrations.push(app.put_txt(key)); }
+            entry .= entry.next;
+        }
+    }
     let layouts = json::member(root,"layouts");
     if layouts {
         var row = layouts.first;

@@ -1194,7 +1194,7 @@ fn try_handle_slash_tool(app: AppState&, session_id: i64, prompt: const u8[:], c
             rep.append("No SKILL.md files found under `.kwrok/skills/`, `.agents/skills/`, or `~/.kwrok/skills/`.");
         } else {
             for sk in app.skills {
-                rep.append(str("- ", app.txt(sk.name), " (", if sk.scope == 0 { "project" } else { "global" }, "): ", app.txt(sk.desc), "\n"));
+                rep.append(str("- ", app.txt(sk.name), if sk.enabled { " (" } else { " [disabled] (" }, if sk.scope == 0 { "project" } else { "global" }, "): ", app.txt(sk.desc), "\n"));
             }
         }
         app.messages.push(ChatMsg {
@@ -1241,7 +1241,7 @@ fn try_handle_slash_tool(app: AppState&, session_id: i64, prompt: const u8[:], c
         } else {
             for srv in app.mcp_servers {
                 rep.append(str("- ", app.txt(srv.name), " [", if srv.transport == 1 { "http" } else { "stdio" }, "] ",
-                               if srv.connected { str("connected · ", srv.tool_count, " tools") } else { str("configured") }, "\n"));
+                               if !srv.enabled { str("disabled") } else if srv.connected { str("connected · ", srv.tool_count, " tools") } else { str("configured") }, "\n"));
             }
         }
         app.messages.push(ChatMsg {

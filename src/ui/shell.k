@@ -249,6 +249,7 @@ fn build_root_ui(ui: kgpui::Elements&, app: AppState&) {
         build_grok_popovers(u, root, app, th);
         web_options_menu(u,root,app,th,eff);
         flow_menu(u, root, app, th);
+        installed_scope_menu(u,root,app,th);
         build_composer_menu(u, root, app, th);
         build_mentions(u, root, app, th);
         build_slash_menu(u, root, app, th);

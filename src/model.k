@@ -481,6 +481,7 @@ root struct AppState {
     agent_tools_enabled: bool = true,
     notifications_enabled: bool = true,
     last_event_poll_ms: i64 = 0,
+    disabled_integrations: Span[>..<],
     skills: SkillEntry[>..<],
     mcp_servers: McpServerCfg[>..<],
     mcp_tools: McpToolInfo[>..<],

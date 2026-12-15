@@ -584,6 +584,7 @@ fn ui_action(app:AppState&,act:i64,now:i64) -> bool {
 fn open_popover_panel(app: AppState&) -> i64 {
     if app.palette_open || app.create_modal_open ||
        app.remove_target >= 0 || app.file_view.open { return 0; }
+    if installed_active(app) && market.panel.menu { return INSTALLED_MENU; }
     if web_more_open(app) { return WEB_MORE_PANEL; }
     if grok_pop_open() { return GROK_POP_NODE; }
     if composer_menu.open { return COMPOSER_MENU; }
@@ -598,6 +599,7 @@ fn open_popover_panel(app: AppState&) -> i64 {
 }
 
 fn open_popover_trigger(app: AppState&) -> i64 {
+    if installed_active(app) && market.panel.menu { return INSTALLED_SCOPE; }
     if web_more_open(app) { return WEB_MORE_BTN; }
     if grok_pop_open() {
         let k = grok_pop.kind;
@@ -619,7 +621,7 @@ fn open_popover_trigger(app: AppState&) -> i64 {
 
 fn is_popover_backdrop_action(act: i64) -> bool {
     act == ACT_CLOSE_POPOVERS || act == ACT_GROK_DISMISS || act == ACT_COMPOSER_DISMISS ||
-        act == VOICE_SETTINGS_CLOSE || act == FLOW_DISMISS
+        act == VOICE_SETTINGS_CLOSE || act == FLOW_DISMISS || act==INSTALLED_DISMISS
 }
 
 // 1-click seamless popover handoff (Grok Build Glass behavior):
@@ -669,6 +671,7 @@ fn active_choice_menu(app:AppState&) -> i64 {
     if app.github_login_open { return GITHUB_MODAL_NODE; }
     if jump_active(app) { return JUMP_PANEL; }
     if term_menu.key!=0 { return TERM_MENU_NODE; }
+    if installed_active(app) && market.panel.menu { return INSTALLED_MENU; }
     if web_more_open(app) { return WEB_MORE_PANEL; }
     if grok_pop_open() { return GROK_POP_NODE; }
     if app.file_view.open { return FILE_OVERLAY; }
@@ -795,6 +798,7 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
     if project_dialog_open(app) { return project_events(app,tree,events,now_ms); }
     if app.create_modal_open { return tree_dialog_events(app,tree,events,now_ms); }
     if jump_active(app) { return jump_events(app,tree,events,now_ms); }
+    if installed_active(app) && market.panel.menu { return installed_events(app,tree,events,now_ms); }
     if web_more_open(app) { return web_more_events(app,tree,events,now_ms); }
     if grok_pop_open() { return workspace_menu_events(app,tree,events,now_ms); }
     if app.file_view.open { return attachment_events(app,tree,events,now_ms); }
@@ -2018,6 +2022,7 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
         if prior_clis!=live_app.enabled_clis && init_preset.len==0 && !save_default_state(live_app) {
             show_toast(live_app,tr(live_app.zh_locale,"CLI 仅在本次运行中启用","CLI enabled for this session only"),true,now_ms);
         }
+        if installed_tick(live_app,now_ms) { need_rebuild=true; }
         if poll_customize_market(live_app,now_ms) { need_rebuild=true; }
         if poll_git_refresh(live_app,now_ms) { need_rebuild=true; }
         if poll_review(live_app) { need_rebuild=true; }

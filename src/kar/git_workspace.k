@@ -549,12 +549,14 @@ fn load_kar_chats_for_worktree(app: AppState&, wt_id: i64, wt_path: const u8[:])
                 for t in 1..last_t + 1 {
                     var tp: u8[>..] = []; var ta: u8[>..] = []; var tst: u8[>..] = []; var tth: u8[>..] = [];
                     var tmod: u8[>..] = []; var trt: u8[>..] = []; var tcwd: u8[>..] = []; var ttl: u8[>..] = [];
-                    if !kar_read_turn(cdir, t, tp, ta, tst, tth, tmod, trt, tcwd, ttl) {
+                    var attachment_total:i64= -1;
+                    if !kar_read_turn_with_count(cdir, t, tp, ta, tst, tth, tmod, trt, tcwd, ttl, attachment_total) {
                         model_since=t+1;
                         continue;
                     }
+                    let caption=if attachment_total!=0 { attachment_note_caption(app,tp) } else { arena_empty() };
                     if title_buf.len == 0 && tp.len > 0 {
-                        let title=canvas_user_text(tp);
+                        let title=if caption.len>0 { app.txt(caption) } else { canvas_user_text(tp) };
                         let lim = utf8_limit(title, 38);
                         title_buf.append(title[..lim]);
                     }
@@ -578,7 +580,8 @@ fn load_kar_chats_for_worktree(app: AppState&, wt_id: i64, wt_path: const u8[:])
                             provider: backend_to_provider(latest_backend),
                             title: app.put_txt("You"), body: app.put_txt(tp), meta: app.put_txt(str("#", t)),
                             delta_add: 0, delta_del: 0, timestamp: if str_eq(tst,"completed") && !str_eq(ttl,"stopped_by_user") && !str_eq(ttl,"provider_error") { app.put_txt(str("turn ", t)) } else { app.put_txt("error") },
-                            expanded: true, approval_cmd: arena_empty(), approval_state: 0,
+                            expanded: true, approval_cmd: arena_empty(), approval_state: 0, attachment_total:attachment_total,
+                            attachment_caption:caption,
                         });
                     }
                     if ta.len > 0 {

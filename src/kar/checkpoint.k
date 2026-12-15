@@ -168,8 +168,8 @@ fn kar_tree_field(key: const u8[:], sha: const u8[:]) -> u8[>..] {
 
 fn kar_reserve_turn_with_tree(store_base: const u8[:], chat_id: const u8[:], prompt: const u8[:],
                               runtime: const u8[:], bin: const u8[:], cwd_path: const u8[:],
-                              model: const u8[:], thread: const u8[:], tree_before: const u8[:]) -> i64 {
-    kar_reserve_turn(store_base, chat_id, prompt, runtime, bin, cwd_path, model, thread, tree_before)
+                              model: const u8[:], thread: const u8[:], tree_before: const u8[:], attachment_total:i64=0) -> i64 {
+    kar_reserve_turn(store_base, chat_id, prompt, runtime, bin, cwd_path, model, thread, tree_before,attachment_total)
 }
 
 fn kar_complete_turn_with_tree(store_base: const u8[:], chat_id: const u8[:], turn_num: i64,
@@ -289,7 +289,8 @@ fn kar_stage_clone(store_base: const u8[:], src_chat_id: const u8[:], at_turn: i
         var p: u8[>..] = []; var a: u8[>..] = []; var st: u8[>..] = []; var th: u8[>..] = [];
         var m: u8[>..] = []; var rt: u8[>..] = []; var cwd: u8[>..] = []; var tl: u8[>..] = [];
         var tb: u8[>..] = []; var ta: u8[>..] = [];
-        if !kar_read_turn(src_dir, t, p, a, st, th, m, rt, cwd, tl) { return false; }
+        var attachment_total:i64= -1;
+        if !kar_read_turn_with_count(src_dir, t, p, a, st, th, m, rt, cwd, tl, attachment_total) { return false; }
         if t == 0 {
             if st != "ready" { return false; }
             continue;
@@ -303,6 +304,7 @@ fn kar_stage_clone(store_base: const u8[:], src_chat_id: const u8[:], at_turn: i
         rec.append(",\"model\":"); rec.append(kar_json_quote(new_model));
         rec.append(",\"turn\":"); format(rec, t);
         rec.append(",\"prompt\":"); rec.append(kar_json_quote(p));
+        rec.append(kar_attachment_field(attachment_total));
         rec.append(",\"thread\":\"\"");
         if ckpt_valid_sha(tb) { rec.append(",\"tree_before\":"); rec.append(kar_json_quote(tb)); }
         if ckpt_valid_sha(ta) { rec.append(",\"tree_after\":"); rec.append(kar_json_quote(ta)); }

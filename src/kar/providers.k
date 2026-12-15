@@ -1547,7 +1547,7 @@ fn run_turn_direct(app: AppState&, session_id: i64, prompt: const u8[:], cwd_pat
     let bin_str = str(runtime_bin_for_backend(app, backend));
     let tree_before = capture_worktree_tree_sha(cwd_path, store);
 
-    let reserved_turn = if cid.len > 0 { kar_reserve_turn_with_tree(store,cid,clean_prompt,rt_name,bin_str,cwd_path,model_str,thread_str,tree_before) } else { -1 };
+    let reserved_turn = if cid.len > 0 { kar_reserve_turn_with_tree(store,cid,clean_prompt,rt_name,bin_str,cwd_path,model_str,thread_str,tree_before,files.len) } else { -1 };
     if reserved_turn <= 0 {
         // The pending turn may still belong to another running app.
         discard_unsent_prompt(app,session_id,clean_prompt);
@@ -1563,11 +1563,12 @@ fn run_turn_direct(app: AppState&, session_id: i64, prompt: const u8[:], cwd_pat
        app.messages[last_i].kind == MsgKind.UserPrompt && app.messages[last_i].kar_turn == 0 &&
        str_eq(trim_slice(app.txt(app.messages[last_i].body)), clean_prompt) {
         app.messages[last_i].kar_turn = reserved_turn;
+        app.messages[last_i].attachment_total=files.len;
     } else if backend < 6 {
         app.messages.push(ChatMsg {
             id: alloc_id(app), session_id: session_id, kar_turn: reserved_turn, kind: MsgKind.UserPrompt, sent_at_s:time_ns()/1000000000,
             provider: prov, title: app.put_txt("You"), body: app.put_txt(clean_prompt),
-            timestamp: app.put_txt("now"), expanded: true, ..
+            timestamp: app.put_txt("now"), expanded: true, attachment_total:files.len, ..
         });
     }
 

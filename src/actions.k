@@ -1086,6 +1086,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         if attached && trim_slice(text).len==0 { text=str(tr(app.zh_locale,"请查看附件。","Please review the attached files.")); }
         let subject=trim_slice(text);
         if subject.len==0 { return false; }
+        if attachment_missing_crop(app,sid,subject,now_ms) { return true; }
         let sidx=find_session_idx(app,sid);
         let canvas=sidx>=0 && app.sessions[sidx].canvas_pending;
         if canvas && subject[0]=='/' {

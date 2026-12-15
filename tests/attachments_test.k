@@ -212,6 +212,54 @@ fn check_delayed(dir:const u8[:],images:desktop::Images&) {
     check(app.attachments.len==0,"session removed during decode");
 }
 fn send(app:kwrok::AppState&) -> bool { kwrok::handle_action(app,kwrok::ACT_SEND_CHAT,700) }
+fn check_failed_crop(dir:const u8[:],images:desktop::Images&) {
+    var app=kwrok::AppState {..};
+    setup(app,dir);
+    defer kwrok::release_attachments(app);
+    let name="design-7-1.png";
+    let header="Web design notes\n\n#1 · page.html · design-7-1.png\nx=4, y=7, 32×32 / 640×480 px · 100%\ndiv: ";
+    let body=str(header,"keep this instruction");
+    kwrok::editor_set(kwrok::ED_COMPOSER,body);
+    check(!kwrok::attachment_missing_crop(app,10,body,1),"plain text was mistaken for a failed screenshot");
+    check(kwrok::attachment_image(app,10,name,"invalid",2),"queue cancellable screenshot");
+    app.attachments[0].note_header=app.put_txt(header);
+    check(kwrok::handle_action(app,kwrok::ATTACHMENT_REMOVE+app.attachments[0].token,3) &&
+        !kwrok::attachment_missing_crop(app,10,body,4),"manual removal blocked submission");
+    check(kwrok::attachment_image(app,10,name,"invalid",5),"queue failed screenshot");
+    app.attachments[0].note_header=app.put_txt(header);
+    check(kwrok::attachment_poll(app,images,6),"start crop decoder");
+    select_chat(app,11);
+    kwrok::editor_set(kwrok::ED_COMPOSER,body);
+    settle(app,images);
+    check(app.attachments.len==0 && !kwrok::attachment_missing_crop(app,11,body,7),
+        "missing crop blocked another session with identical text");
+    select_chat(app,10);
+    let _=kwrok::attachment_poll(app,images,8);
+    let _=kwrok::attachment_poll(app,images,9000);
+    check(send(app) && app.messages.len==0 && app.streams.len==0 && app.toast_is_warning &&
+        kwrok::str_contains_ci(app.txt(app.toast_text),"screenshot") && kwrok::ed_composer.text==body,
+        "sent a failed crop as a text-only request after its warning expired");
+    var png:u8[>..]=[];
+    check(kwrok::encode_rgba_png(1,1,[5,20,70,255],png) && kwrok::attachment_image(app,10,"replacement.png",png,10),
+        "queue replacement");
+    check(kwrok::attachment_missing_crop(app,10,body,11),"pending replacement accepted");
+    settle(app,images);
+    check(app.attachments.len==1 && !kwrok::attachment_missing_crop(app,10,body,12),"ready replacement rejected");
+    check(kwrok::attachment_image(app,10,"design-7-2.png","invalid",13),"queue another failed screenshot");
+    let next="\n\n#2 · page.html · design-7-2.png\nx=9, y=2, 88×44 / 640×480 px · 100%\n";
+    app.attachments[1].note_header=app.put_txt(next);
+    let both=str(body,next,"second");
+    kwrok::editor_set(kwrok::ED_COMPOSER,both);
+    settle(app,images);
+    check(kwrok::attachment_missing_crop(app,10,both,14) && !kwrok::attachment_missing_crop(app,10,body,15),
+        "one replacement covered multiple failed crops or a deleted paragraph still blocked sending");
+    kwrok::editor_set(kwrok::ED_COMPOSER,"keep this instruction");
+    settle(app,images);
+    check(kwrok::handle_action(app,kwrok::ATTACHMENT_REMOVE+app.attachments[0].token,16) &&
+        !kwrok::attachment_missing_crop(app,10,kwrok::ed_composer.text,17),"could not remove generated paragraphs");
+    settle(app,images);
+    kwrok::editor_set(kwrok::ED_COMPOSER,"");
+}
 fn key(name:const u8[:],mods:i32=0) -> gfx::Event {
     let code=gfx::scancode(name);
     check(code>0,"invalid preview key");
@@ -425,7 +473,7 @@ fn check_send(dir:const u8[:],host:desktop::Host&,images:desktop::Images&) {
         let _=delete_dir(store);
         let _=delete_file(str(dir,"/latest"));
     }
-    check(app.txt(app.messages[0].body)=="Please review the attached files." &&
+    check(app.txt(app.messages[0].body)=="Please review the attached files." && app.messages[0].attachment_total==2 &&
         kwrok::attachment_count(app,10)==0 && kwrok::attachment_count(app,10,mid)==2 &&
         kwrok::attachment_count(app,11)==1 && app.attachments[1].data.len==0 &&
         app.attachments[0].data=="first snapshot\n中文内容" && has_asset(images,pic.token,0,2,1),"message ownership");
@@ -437,7 +485,8 @@ fn check_send(dir:const u8[:],host:desktop::Host&,images:desktop::Images&) {
     if app.streams.len>0 { kwrok::stop_live_ai_stream(app,10,1100); abort("fixture timed out"); }
     check(!is_dir(stage) && app.txt(app.messages[1].body)=="verified snapshot","wrong fixture response or retained staging");
     var stored:u8[>..]=[];
-    check(read_file(str(store,"/1"),stored) && !kwrok::str_contains_ci(stored,"first snapshot") &&
+    check(read_file(str(store,"/1"),stored) && kwrok::str_contains_ci(stored,"\"attachment_count\":2") &&
+        !kwrok::str_contains_ci(stored,"first snapshot") &&
         !kwrok::str_contains_ci(stored,"说明 1.txt") && !kwrok::str_contains_ci(stored,"no-extension"),
         "attachment bytes or file names persisted");
     check(!kwrok::handle_action(app,kwrok::ATTACHMENT_REMOVE+pic.token,1110) &&
@@ -469,6 +518,7 @@ fn main() {
     check_readers(dir,images);
     check_background_failure(dir,images);
     check_delayed(dir,images);
+    check_failed_crop(dir,images);
     check_send(dir,host,images);
     write_stdout("PASS local files, offscreen images, worker cancellation, isolation and offline turns\n");
 }

@@ -20,6 +20,8 @@ Kwork stores preferences, workspace paths, automations, review notes and connect
 
 Kar keeps conversation history under `~/.kar-k/k-v1` by default. Setting `KAR_CHAT_DIR` moves the store to the named directory's `k-v1` subdirectory. Use a location outside repositories. Git checkpoints can include untracked files that Git does not ignore. Removing a chat turn in the UI leaves workspace files in place. An explicit checkpoint rollback can restore files.
 
+Kar records the attachment count for new chat turns. The count lets Kwork warn you about missing attachments on retry. The prompt itself can include a browser URL, screenshot name, selection coordinates and annotation text. Kar does not restore the original attachments after restart.
+
 ## Connected features
 
 - Kwork records which CLIs you enable in state.json and checks configured Claude Code, Codex and Grok Build CLIs at startup. Opening model settings can also check installed CLIs. Each CLI handles browser authorization. Kwork checks the exit status and, for Grok, matches the sign-in banner without keeping the account text. After verification Kwork can read visible model names and IDs from the local Codex model cache. The CLI may save its own conversation history outside Kwork.

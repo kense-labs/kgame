@@ -198,7 +198,7 @@ let CHAT_PROMPT_TOOLS:i64=530000000;
 fn chat_prompt_control(id:i64,copy:i64,rollback:i64) -> bool {
     (copy>0 && id==CHAT_CONTROL+copy) || (rollback>0 && id==CHAT_CONTROL+rollback)
 }
-fn chat_prompt(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner,body:const u8[:],w:f32,si:i64,sent_at_s:i64=0) {
+fn chat_prompt(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner,body:const u8[:],w:f32,si:i64,sent_at_s:i64=0,attachment_total:i64=0) {
     let zh=app.zh_locale;
     let max_width=min(w,min(560.0,max(164.0,w-82)));
     let first=chat_layouts[o.group].count;
@@ -210,7 +210,8 @@ fn chat_prompt(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner
     let more=rows>limit;
     let expanded=more && chat_folded(toggle);
     let attachments=attachment_count(app,o.session,o.message);
-    let width=min(max_width,max(if more { 126.0 } else { 42.0 },max(ceil(widest)+24,attachments*40.0+16)));
+    let missing=attachment_total-attachments;
+    let width=min(max_width,max(if missing>0 { 164.0 } else if more { 126.0 } else { 42.0 },max(ceil(widest)+24,attachments*40.0+16)));
     let rollback=chat_can_rollback(app,o,si);
     let asking=rollback && chat_asking(o,ChatOp.AskRollback,app.motion.now_ms);
     let copy_cmd=ChatCommand {owner:o,op:ChatOp.CopyMessage,..};
@@ -229,6 +230,11 @@ fn chat_prompt(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner
             .bg(if annotated && th.dark { c_rgb(0x212121) } else { th.user_bubble }).hover(if th.dark { c_rgb(0x292929) } else { c_rgb(0xeeeeee) })
             .track_pointer().overflow_hidden()) { v,bubble =>
             sent_attachments(v,bubble,app,th,o.group,o.session,o.message);
+            if missing>0 {
+                let label=if zh { str(missing," 个附件未保留") }
+                    else { str(missing,if missing==1 { " file unavailable" } else { " files unavailable" }) };
+                let _=el_nowrap(v,bubble,label,12,th.ink_muted);
+            }
             if annotated { let _=v.child(bubble,kgpui::div(uid()).h(4).flex_shrink_0()); }
             if body.len>0 {
                 var left=if expanded { rows } else { limit };

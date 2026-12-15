@@ -147,11 +147,22 @@ fn kar_create_chat(store_base: const u8[:], runtime: const u8[:], bin: const u8[
     true
 }
 
+// Only a count belongs in the transcript. Old records lack this field, so
+// their prompts cannot be assumed safe to replay without confirmation.
+fn kar_attachment_count(root:json::Node?) -> i64 {
+    let n,ok=json::as_i64(json::member(root,"attachment_count"));
+    if ok && n>=0 && n<=ATTACHMENT_LIMIT { n } else { -1 }
+}
+fn kar_attachment_field(n:i64) -> u8[>..] {
+    if n<0 || n>ATTACHMENT_LIMIT { return str(""); }
+    str(",\"attachment_count\":",n)
+}
+
 // Reserve turn n+1 atomically as `pending` before launching any AI provider or CLI.
 // Returns the reserved turn number (>0), or -1 if locked / previous turn is unresolved pending.
 fn kar_reserve_turn(store_base: const u8[:], chat_id: const u8[:], prompt: const u8[:],
                     runtime: const u8[:], bin: const u8[:], cwd_path: const u8[:],
-                    model: const u8[:], thread: const u8[:], tree_before: const u8[:] = "") -> i64 {
+                    model: const u8[:], thread: const u8[:], tree_before: const u8[:] = "", attachment_total:i64=0) -> i64 {
     if store_base.len == 0 || !kar_valid_id(chat_id) { return -1; }
     let chat_dir = str(store_base, "/", chat_id);
     let fd = kar_lock_dir(chat_dir);
@@ -178,6 +189,7 @@ fn kar_reserve_turn(store_base: const u8[:], chat_id: const u8[:], prompt: const
         ",\"model\":", kar_json_quote(model),
         ",\"turn\":", next_n,
         ",\"prompt\":", kar_json_quote(prompt),
+        kar_attachment_field(attachment_total),
         ",\"thread\":", kar_json_quote(thread),
         kar_tree_field("tree_before", tree_before),
         ",\"status\":\"pending\"}\n"
@@ -213,6 +225,7 @@ fn kar_complete_turn(store_base: const u8[:], chat_id: const u8[:], turn_num: i6
         ",\"model\":", kar_json_quote(model),
         ",\"turn\":", turn_num,
         ",\"prompt\":", kar_json_quote(prompt),
+        kar_attachment_field(kar_attachment_count(root)),
         ",\"thread\":", kar_json_quote(thread),
         kar_tree_field("tree_before", kar_json_field(root, "tree_before")),
         kar_tree_field("tree_after", tree_after),
@@ -250,6 +263,7 @@ fn kar_acknowledge_uncertain(store_base: const u8[:], chat_id: const u8[:], turn
         ",\"model\":", kar_json_quote(kar_json_field(root, "model")),
         ",\"turn\":", n,
         ",\"prompt\":", kar_json_quote(kar_json_field(root, "prompt")),
+        kar_attachment_field(kar_attachment_count(root)),
         ",\"thread\":", kar_json_quote(kar_json_field(root, "thread")),
         kar_tree_field("tree_before", kar_json_field(root, "tree_before")),
         ",\"status\":\"acknowledged\"}\n"
@@ -266,12 +280,21 @@ fn kar_rollback_to_turn(store_base: const u8[:], chat_id: const u8[:], keep_turn
 fn kar_read_turn(chat_dir: const u8[:], turn_num: i64, out_prompt: u8[>..]&, out_answer: u8[>..]&,
                  out_status: u8[>..]&, out_thread: u8[>..]&, out_model: u8[>..]&,
                  out_runtime: u8[>..]&, out_cwd: u8[>..]&, out_tools: u8[>..]&) -> bool {
+    var ignored:i64= -1;
+    kar_read_turn_with_count(chat_dir,turn_num,out_prompt,out_answer,out_status,out_thread,out_model,
+                             out_runtime,out_cwd,out_tools,ignored)
+}
+
+fn kar_read_turn_with_count(chat_dir: const u8[:], turn_num: i64, out_prompt: u8[>..]&, out_answer: u8[>..]&,
+                            out_status: u8[>..]&, out_thread: u8[>..]&, out_model: u8[>..]&,
+                            out_runtime: u8[>..]&, out_cwd: u8[>..]&, out_tools: u8[>..]&, attachment_total:i64&) -> bool {
     var data: u8[>..] = [];
     if !read_file(str(chat_dir, "/", turn_num), data) { return false; }
     var nodes: json::Node[>..] = [];
     var decoded: u8[>..] = [];
     let root, err = json::parse(data, nodes, decoded);
     if err.len > 0 { return false; }
+    attachment_total=kar_attachment_count(root);
     out_prompt.clear(); out_prompt.append(kar_json_field(root, "prompt"));
     out_answer.clear(); out_answer.append(kar_json_field(root, "answer"));
     out_status.clear(); out_status.append(kar_json_field(root, "status"));

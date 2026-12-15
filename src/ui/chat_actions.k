@@ -62,6 +62,9 @@ fn chat_body(app:AppState&,m:ChatMsg,ji:i64) -> const u8[:] {
     }
     let body=app.txt(m.body);
     if m.kind==MsgKind.UserPrompt {
+        if m.attachment_caption.len>0 && attachment_count(app,m.session_id,m.id)==0 {
+            return app.txt(m.attachment_caption);
+        }
         let end=canvas_end(body);
         if end>0 { return body[..end]; }
     }
@@ -223,28 +226,53 @@ fn chat_action_with_clipboard<F>(app:AppState&,act:i64,now:i64) -> bool {
             return true;
         }
         if op==ChatOp.RetryTurn {
-            if o.live || session_running(app,o.session) || o.group!=app.focused_group || talk_input_locked() { return false; }
+            chat_retry_pending_send=false;
+            if o.kind!=MsgKind.AssistantText || o.live || session_running(app,o.session) ||
+               o.group!=app.focused_group || talk_input_locked() { return false; }
             // Retrying must never send an unrelated draft or its attachments.
             if app.composer_session!=o.session || ed_composer.composing || ed_composer.text.len>0 ||
-               attachment_count(app,o.session)>0 || app.sessions[si].multitask {
+               attachment_count(app,o.session)>0 || app.sessions[si].multitask || app.sessions[si].canvas_pending ||
+               file_sheet.panel!=0 || attachment_owner(app)!=o.session {
                 show_toast(app,tr(zh,"请先处理当前草稿和附件，再重新生成","Finish your draft and attachments before retrying"),false,now);
                 return true;
             }
-            var prompt_txt:u8[>..]=[];
+            var source:i64= -1;
             var k=i;
             while k>0 {
                 k--;
                 let pm=app.messages[k];
                 if pm.session_id==o.session && pm.kind==MsgKind.UserPrompt && (o.turn<=0 || pm.kar_turn==o.turn) {
-                    prompt_txt.append(app.txt(pm.body));
+                    source=k;
                     break;
                 }
             }
+            if source<0 { return false; }
+            let pm=app.messages[source];
+            let raw=app.txt(pm.body);
+            let canvas=canvas_end(raw)>0;
+            let prompt_txt=if pm.attachment_caption.len>0 { app.txt(pm.attachment_caption) } else { canvas_user_text(raw) };
             if prompt_txt.len==0 { return false; }
+            let expected=max(pm.attachment_total,attachment_count(app,o.session,pm.id));
+            let legacy=pm.attachment_total<0 && (pm.attachment_caption.len>0 ||
+                prompt_txt=="请查看附件。" || prompt_txt=="Please review the attached files.");
             bind_composer(app,o.session);
             editor_set(ED_COMPOSER,prompt_txt);
+            if !str_eq(ed_composer.text,prompt_txt) {
+                editor_set(ED_COMPOSER,"");
+                show_toast(app,tr(zh,"原指令无法完整恢复，未发送","Could not restore the complete prompt. Nothing sent."),true,now);
+                return true;
+            }
+            app.sessions[si].canvas_pending=canvas;
             app.active_editor_id=ED_COMPOSER;
             app.pty_focused=false;
+            if legacy || (expected>0 && !attachment_retry_text(app,pm,now)) {
+                // Return can activate Retry and reach the editor in the same
+                // frame. Require a fresh focus or explicit Send in this case.
+                app.active_editor_id=ED_NONE;
+                show_toast(app,tr(zh,"已恢复指令，未发送。请重新添加原附件后发送。",
+                    "Prompt restored. Reattach the original files before sending."),true,now);
+                return true;
+            }
             chat_retry_pending_send=true;
             return true;
         }

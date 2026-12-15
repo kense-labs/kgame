@@ -125,6 +125,8 @@ struct ChatMsg {
     slash_approval_dir: Span = Span { 0, 0 }, // bound worktree; body holds the exact approved slash command
     task_group: i64 = -1,
     canvas:bool=false,
+    attachment_total:i64=0, // User prompt only. -1 means a legacy turn without attachment metadata.
+    attachment_caption:Span=Span {0,0}, // Derived in memory for browser notes when the crop is no longer available.
 }
 
 struct TabItem {

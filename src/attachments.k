@@ -69,6 +69,52 @@ let FILE_CACHE_LIMIT:u8=8;
 let FILE_UPLOAD_FAILED:u8=9;
 struct FileIssue {
     sid:i64,worktree:i64,label:Span,reason:u8,count:i64=1,toast:Span=Span {0,0},
+    crop:Span=Span {0,0},after_token:i64=0,checked_revision:i64= -1,
+}
+
+// Only a failed browser export can create this guard. Match the generated
+// filename and coordinate line, leaving the editable note text unrestricted.
+fn attachment_failed_crop(app:AppState&,f:Attachment) -> Span {
+    if !f.image || f.message>=0 || f.note_header.len==0 || f.label.len==0 { return arena_empty(); }
+    let header=app.txt(f.note_header);
+    let key=str(app.txt(f.label),"\nx=");
+    for at in header.len {
+        if header[at]!=key[0] || !str_starts_with(header[at..],key) { continue; }
+        var end=at+key.len;
+        while end<header.len && header[end]!='\n' { end++; }
+        return Span {f.note_header.start+at,end-at};
+    }
+    arena_empty()
+}
+
+fn attachment_missing_crop(app:AppState&,sid:i64,subject:const u8[:],now:i64) -> bool {
+    if app.file_issues.len==0 || sid!=app.composer_session { return false; }
+    var used:i64[ATTACHMENT_LIMIT]=[0;ATTACHMENT_LIMIT];
+    var count=0;
+    for i in app.file_issues.len {
+        let issue=app.file_issues[i];
+        if issue.sid!=sid || issue.worktree!=app.active_worktree_id || issue.crop.len==0 ||
+           !str_contains_ci(subject,app.txt(issue.crop)) { continue; }
+        // Existing images and other notes already in this batch cannot
+        // stand in for a missing crop. Each fresh image covers one failure.
+        var replacement:i64=0;
+        for f in app.attachments {
+            if f.sid!=sid || f.worktree!=issue.worktree || f.message>=0 || !f.ready || !f.image ||
+               f.token<=issue.after_token || (f.note_header.len>0 && app.txt(f.label)!=app.txt(issue.label)) { continue; }
+            var taken=false;
+            for j in count { if used[j]==f.token { taken=true; break; } }
+            if !taken { replacement=f.token; break; }
+        }
+        if replacement==0 || count>=ATTACHMENT_LIMIT {
+            show_toast(app,tr(app.zh_locale,"批注截图未加载。请补充图片或移除对应批注后发送。",
+                "A screenshot failed to load. Add an image or remove its annotation before sending."),true,now);
+            app.file_issues[i].toast=app.toast_text;
+            return true;
+        }
+        used[count]=replacement;
+        count++;
+    }
+    false
 }
 fn attachment_reason(zh:bool,code:u8) -> const u8[:] {
     if code==FILE_UNREADABLE { return tr(zh,"无法读取，请检查文件路径和权限","Check file location and read permissions"); }
@@ -90,6 +136,74 @@ fn attachment_count(app:AppState&,sid:i64,message:i64= -1) -> i64 {
     var n=0;
     for item in app.attachments { if item.sid==sid && item.message==message { n++; } }
     n
+}
+
+// Recover the user's directions from a generated browser note, never the
+// URL, synthetic PNG name or screenshot coordinates. A filename by itself
+// is ordinary user text. The original prompt remains intact in Kar.
+fn attachment_note_caption(app:AppState&,prompt:const u8[:]) -> Span {
+    let raw=canvas_user_text(prompt);
+    if !str_contains_ci(raw," · design-") || !str_contains_ci(raw,".png\nx=") { return arena_empty(); }
+    var out:u8[>..]=[];
+    var at=0;
+    var notes=false;
+    var coords=false;
+    var found=false;
+    for end in 0..raw.len+1 {
+        if end<raw.len && raw[end]!='\n' { continue; }
+        let line=raw[at..end];
+        at=end+1;
+        if line=="网页设计批注（位置相对各自视口快照左上角，单位 px）：" ||
+           line=="Web design notes (px from the top left of each captured viewport):" || line=="Web design notes" {
+            notes=true;
+            continue;
+        }
+        if notes && line.len>5 && line[0]=='#' && digit_byte(line[1]) &&
+           str_contains_ci(line," · design-") && line[line.len-4..]==".png" && end<raw.len &&
+           str_starts_with(raw[end+1..],"x=") {
+            coords=true;
+            found=true;
+            continue;
+        }
+        if coords { coords=false; continue; }
+        if out.len>0 { out.push('\n'); }
+        out.append(line);
+    }
+    if found { app.put_txt(trim_slice(out)) } else { arena_empty() }
+}
+
+// Snapshot text attachments can be reused within the original session.
+// Never reread a source path or copy part of a mixed image/text batch.
+fn attachment_retry_text(app:AppState&,m:ChatMsg,now:i64) -> bool {
+    let sid=m.session_id;
+    if m.kind!=MsgKind.UserPrompt || m.id<0 || attachment_owner(app)!=sid ||
+       attachment_count(app,sid)>0 { return false; }
+    var bytes=0;
+    var used=0;
+    var queued=0;
+    var count=0;
+    for f in app.attachments {
+        if f.ready { used+=f.data.len+f.w*f.h*4; }
+        if f.message<0 { queued+=f.data.len; }
+        if f.sid!=sid || f.message!=m.id { continue; }
+        if f.worktree!=app.active_worktree_id || !f.ready || f.image ||
+           f.data.len==0 || f.data.len>ATTACHMENT_TEXT { return false; }
+        bytes+=f.data.len;
+        count++;
+    }
+    if count==0 || count!=m.attachment_total || count>ATTACHMENT_LIMIT || bytes>ATTACHMENT_TOTAL ||
+       queued+bytes>67108864 || used+bytes>134217728 || app.attachments.len+count>256 || app.file_serial+count>999999 { return false; }
+    let end=app.attachments.len;
+    for i in end {
+        let f=app.attachments[i];
+        if f.sid!=sid || f.message!=m.id { continue; }
+        let data=str(f.data);
+        app.file_serial++;
+        app.attachments.push(Attachment {token:app.file_serial,sid:sid,worktree:f.worktree,label:f.label,
+            ready:true,started:now,size:f.size,data:attachment_bytes.alloc_copy(data),..});
+    }
+    app.file_reveal=sid;
+    true
 }
 fn attachment_owner(app:AppState&) -> i64 {
     if app.file_view.open || talk.call || talk_input_locked() || talk_listening() || ed_composer.composing ||
@@ -279,10 +393,11 @@ fn attachment_unload(images:desktop::Images&,token:i64) {
 fn attachment_reject(app:AppState&,index:i64,code:u8) -> bool {
     let f=app.attachments[index];
     attachment_forget(app,index);
-    var issue=FileIssue {sid:f.sid,worktree:f.worktree,label:f.label,reason:code,..};
+    let crop=attachment_failed_crop(app,f);
+    var issue=FileIssue {sid:f.sid,worktree:f.worktree,label:f.label,reason:code,crop:crop,after_token:app.file_serial,..};
     for i in app.file_issues.len {
         let prior=app.file_issues[i];
-        if prior.sid==f.sid && prior.worktree==f.worktree && prior.toast.len==0 {
+        if crop.len==0 && prior.crop.len==0 && prior.sid==f.sid && prior.worktree==f.worktree && prior.toast.len==0 {
             issue.count=prior.count+1;
             app.file_issues[i]=issue;
             return true;
@@ -302,6 +417,10 @@ fn attachment_notices(app:AppState&,now:i64) -> bool {
         let si=find_session_idx(app,issue.sid);
         let live=si>=0 && app.sessions[si].worktree_id==issue.worktree;
         let active=live && owner==issue.sid && app.composer_session==issue.sid && app.active_worktree_id==issue.worktree;
+        if active && issue.crop.len>0 && issue.checked_revision!=ed_composer.revision && !ed_composer.composing {
+            app.file_issues[i].checked_revision=ed_composer.revision;
+            if !str_contains_ci(ed_composer.text,app.txt(issue.crop)) { app.file_issues[i].crop=arena_empty(); }
+        }
         if issue.toast.len==0 && live {
             if active {
                 let reason=attachment_reason(app.zh_locale,issue.reason);
@@ -323,6 +442,7 @@ fn attachment_notices(app:AppState&,now:i64) -> bool {
                 dirty=true;
             }
         }
+        if live && app.file_issues[i].crop.len>0 { continue; }
         app.file_issues[i]=app.file_issues[app.file_issues.len-1];
         let _=app.file_issues.pop();
     }
@@ -448,11 +568,20 @@ fn attachment_note_start(app:AppState&,f:Attachment,mid:i64,start:i64) -> i64 {
 }
 fn attachment_sent(app:AppState&,sid:i64,mid:i64) {
     if mid<0 { return; }
+    for i in app.file_issues.len {
+        if app.file_issues[i].sid==sid && app.file_issues[i].worktree==app.active_worktree_id {
+            app.file_issues[i].crop=arena_empty();
+        }
+    }
     var cursor=0;
+    var browser_note=false;
     for i in app.attachments.len {
         if app.attachments[i].sid==sid && app.attachments[i].message<0 {
             let f=app.attachments[i];
             if f.note_header.len>0 {
+                browser_note=true;
+                app.attachments[i].note_start= -1;
+                app.attachments[i].note_size=0;
                 let pos=attachment_note_start(app,f,mid,cursor);
                 if pos>=0 {
                     let size=f.note_header.len+f.note_text.len;
@@ -467,6 +596,13 @@ fn attachment_sent(app:AppState&,sid:i64,mid:i64) {
                 app.attachments[i].data=attachment_bytes.items[..0];
             }
         }
+    }
+    for j in app.messages.len {
+        let m=app.messages[j];
+        if m.session_id!=sid || m.id!=mid || m.kind!=MsgKind.UserPrompt { continue; }
+        app.messages[j].attachment_total=attachment_count(app,sid,mid);
+        if browser_note { app.messages[j].attachment_caption=attachment_note_caption(app,app.txt(m.body)); }
+        break;
     }
     app.file_hover= -1;
 }

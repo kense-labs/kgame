@@ -375,7 +375,7 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                         let m_meta = app.txt(m.meta);
 
                         match m.kind {
-                            UserPrompt => chat_prompt(u3,feed,app,th,owner,m_body,transcript_w,sidx,m.sent_at_s),
+                            UserPrompt => chat_prompt(u3,feed,app,th,owner,m_body,transcript_w,sidx,m.sent_at_s,m.attachment_total),
                             ReasoningFold => chat_detail(u3,feed,app,th,owner,m,m_body,transcript_w),
                             ToolRow => chat_detail(u3,feed,app,th,owner,m,m_body,transcript_w),
                             ToolApproval => {

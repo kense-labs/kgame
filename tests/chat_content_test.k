@@ -21,7 +21,7 @@ var painted:u8[>..<]=[];
 
 // Exercise the real KGPUI layout, paint and pointer pipeline without a
 // desktop Host, system clipboard, subprocess or provider request.
-fn mount(app:kwrok::AppState&,width:f32=320,height:f32=2400,workspace:bool=false) {
+fn mount(app:kwrok::AppState&,width:f32=320,height:f32=2400,workspace:bool=false,sid:i64=11) {
     app.viewport_w=width; app.viewport_h=height;
     app.plan.frames[0]=kgpui::Rect {0,0,width,height};
     let th=kwrok::active_theme(app.dark_mode);
@@ -31,7 +31,7 @@ fn mount(app:kwrok::AppState&,width:f32=320,height:f32=2400,workspace:bool=false
         if workspace { kwrok::build_root_ui(u,app); }
         else {
             let root=u.child(-1,kgpui::div(1).size_full().flex_col());
-            kwrok::build_chat_pane(u,root,app,th,0,11,width,kwrok::chat_changes(app));
+            kwrok::build_chat_pane(u,root,app,th,0,sid,width,kwrok::chat_changes(app));
         }
         check(u.measure_fonts(kwrok::live_book.ui_faces,14,kwrok::live_font_scale),"font measurement");
     },"chat pane layout");
@@ -296,6 +296,30 @@ fn exercise_web_note(app:kwrok::AppState&) {
     mount(app,320,640);
     check(frame_contains("before") && frame_contains("after") && frame_contains("你好") &&
         !frame_contains("example.invalid"),"mixed annotation lost user text");
+    app.messages.push(kwrok::ChatMsg {id:35,session_id:11,kar_turn:1,kind:kwrok::MsgKind.AssistantText,
+        body:app.put_txt("ok"),..});
+    mount(app,640,720);
+    let retry=click(kwrok::ChatOp.RetryTurn,35);
+    check(kwrok::ed_composer.compose("拼") && kwrok::handle_action(app,retry,101) &&
+        kwrok::ed_composer.composing && kwrok::ed_composer.text.len==0,"annotation retry overwrote active IME");
+    kwrok::ed_composer.cancel_composition();
+    app.attachments.push(kwrok::Attachment {token:45,worktree:1,sid:11,ready:true,..});
+    check(kwrok::handle_action(app,retry,102) && kwrok::ed_composer.text.len==0 &&
+        kwrok::attachment_count(app,11)==1,"retry reused an unrelated attachment");
+    let _=app.attachments.pop();
+    app.composer_session=12;
+    check(kwrok::handle_action(app,retry,103) && app.composer_session==12 && kwrok::ed_composer.text.len==0,
+        "retry rebound a different composer");
+    app.composer_session=11;
+    check(kwrok::handle_action(app,retry,104) && !kwrok::chat_retry_pending_send && app.messages.len==2 &&
+        app.streams.len==0 && app.active_editor_id==kwrok::ED_NONE &&
+        kwrok::attachment_count(app,11)==0 && kwrok::attachment_count(app,11,34)==1 &&
+        kwrok::str_contains_ci(kwrok::ed_composer.text,"before") && kwrok::str_contains_ci(kwrok::ed_composer.text,"div: 你好") &&
+        kwrok::str_contains_ci(kwrok::ed_composer.text,"after") && !kwrok::str_contains_ci(kwrok::ed_composer.text,"design-") &&
+        !kwrok::str_contains_ci(kwrok::ed_composer.text,"example.invalid") && !kwrok::str_contains_ci(kwrok::ed_composer.text,"x=") &&
+        kwrok::str_contains_ci(app.txt(app.toast_text),"重新添加"),"browser note retried without the PNG or leaked crop metadata");
+    kwrok::editor_set(kwrok::ED_COMPOSER,"");
+    let _=app.messages.pop();
     app.attachments[0].message= -1;
     app.attachments[0].note_start= -1;
     app.messages[0].body=app.put_txt("user edited this note");
@@ -685,6 +709,85 @@ fn exercise_rollback(app:kwrok::AppState&,chat_dir:const u8[:]) {
     kwrok::out_line("PASS isolated Kar rollback, cancellation, stale confirmation and other-session preservation");
 }
 
+fn exercise_attachment_replay(root:const u8[:]) {
+    let store=str(root,"/retry-history");
+    var id:u8[>..]=[];
+    check(kwrok::kar_create_chat(store,"test","",root,"local",id),"retry history");
+    let dir=str(store,"/",id);
+    defer {
+        for file in ["0","1","2","3","4"] { let _=delete_file(str(dir,"/",file)); }
+        let _=delete_dir(dir);
+        let _=delete_file(str(store,"/latest"));
+        let _=delete_dir(store);
+    }
+    let raw=str("网页设计批注（位置相对各自视口快照左上角，单位 px）：\n\n",
+        "#1 · https://example.invalid/page · design-3-1.png\nx=0, y=0, 32×32 / 360×480 px · 180×240 pt · 100%\ndiv: 居中");
+    for j in 0..4 {
+        let text=if j==0 { "older plain prompt" } else if j==1 { "Please review the attached files." } else { raw[..] };
+        let count=if j==3 { 1 } else if j==1 { 2 } else { -1 };
+        check(kwrok::kar_reserve_turn(store,id,text,"test","",root,"local","","",count)==j+1,"reserve replay");
+        if j==1 { check(kwrok::kar_acknowledge_uncertain(store,id,2),"acknowledged attachment"); }
+        else { check(kwrok::kar_complete_turn(store,id,j+1,"test","",root,"local","",text,"answer",""),"complete replay"); }
+    }
+    var app=kwrok::AppState {reduced_motion:true,active_worktree_id:1,..};
+    app.kar_store_dir=app.put_txt(store);
+    app.worktrees.push(kwrok::WorktreeInfo {id:1,path:app.put_txt(root),..});
+    let sid=kwrok::load_kar_chats_for_worktree(app,1,root);
+    check(sid>0 && app.sessions.len==1 && app.messages.len==7 && app.attachments.len==0 &&
+        app.messages[0].attachment_total== -1 && app.messages[2].attachment_total==2 &&
+        app.messages[3].attachment_total== -1 && app.messages[5].attachment_total==1,
+        "attachment count lost or invented during Kar reload");
+    var fork_id:u8[>..]=[];
+    check(kwrok::kar_clone_chat_history(store,id,4,root,"test","","local",fork_id),"fork replay history");
+    let fork_dir=str(store,"/",fork_id);
+    defer {
+        for file in ["0","1","2","3","4"] { let _=delete_file(str(fork_dir,"/",file)); }
+        let _=delete_dir(fork_dir);
+    }
+    var prior:u8[>..]=[]; var current:u8[>..]=[];
+    check(read_file(str(fork_dir,"/1"),prior) && !kwrok::str_contains_ci(prior,"attachment_count") &&
+        read_file(str(fork_dir,"/4"),current) && kwrok::str_contains_ci(current,"\"attachment_count\":1"),
+        "forked history changed an unknown count or dropped a known count");
+    let _=kwrok::ensure_pane_tab(app,0,kwrok::PaneKind.Chat,"Replay",kwrok::ProviderKind.OpenAI,sid,-1);
+    kwrok::editor_set(kwrok::ED_COMPOSER,"");
+    app.zh_locale=false;
+    mount(app,720,1100,false,sid);
+    check(frame_contains("1 file unavailable") && frame_contains("2 files unavailable") &&
+        frame_contains("居中") && !frame_contains("design-3-1.png") && !frame_contains("example.invalid"),
+        "history exposed technical metadata or lost the attachment notice");
+    press(app,kwrok::ChatOp.RetryTurn,app.messages[6].id);
+    check(app.streams.len==0 && app.messages.len==7 && kwrok::ed_composer.text=="div: 居中" &&
+        kwrok::str_contains_ci(app.txt(app.toast_text),"Reattach"),"replayed a missing attachment");
+    kwrok::editor_set(kwrok::ED_COMPOSER,"");
+    while app.messages.len>5 { let _=app.messages.pop(); }
+    mount(app,720,1100,false,sid);
+    press(app,kwrok::ChatOp.RetryTurn,app.messages[4].id);
+    check(app.streams.len==0 && app.messages.len==5 && kwrok::ed_composer.text=="div: 居中",
+        "legacy annotation silently lost its screenshot");
+    kwrok::editor_set(kwrok::ED_COMPOSER,"");
+    while app.messages.len>2 { let _=app.messages.pop(); }
+    mount(app,720,1100,false,sid);
+    let retry=click(kwrok::ChatOp.RetryTurn,app.messages[1].id);
+    // Stop at the action boundary: no provider, shell or clipboard calls.
+    check(copy_to_memory(app,retry) && kwrok::chat_retry_pending_send &&
+        kwrok::ed_composer.text=="older plain prompt","legacy plain text unexpectedly blocked");
+    kwrok::chat_retry_pending_send=false;
+    kwrok::editor_set(kwrok::ED_COMPOSER,"");
+    app.messages[0].attachment_total=1;
+    app.file_serial=9;
+    app.attachments.push(kwrok::Attachment {token:9,sid:sid,worktree:1,message:app.messages[0].id,
+        label:app.put_txt("note.txt"),ready:true,data:kwrok::attachment_bytes.alloc_copy("immutable"),..});
+    check(copy_to_memory(app,retry) && kwrok::chat_retry_pending_send && app.attachments.len==2 &&
+        app.attachments[1].token!=9 && app.attachments[1].message<0 && app.attachments[1].ready &&
+        app.attachments[1].data=="immutable" && app.attachments[1].source.len==0,"text snapshot lost on retry");
+    kwrok::chat_retry_pending_send=false;
+    kwrok::attachment_forget(app,0);
+    check(app.attachments[0].data=="immutable","retry shared disposable bytes");
+    kwrok::release_attachments(app);
+    kwrok::editor_set(kwrok::ED_COMPOSER,"");
+    kwrok::out_line("PASS Kar attachment counts, unavailable crops, legacy retry and exact text snapshots");
+}
+
 fn exercise_history(root:const u8[:],cid:const u8[:]) {
     check(kwrok::kar_reserve_turn(root,cid,"later","test","",root,"local","")==1 &&
         kwrok::kar_complete_turn(root,cid,1,"test","",root,"local","","later","first answer","") &&
@@ -743,6 +846,7 @@ fn main() {
     kwrok::load_system_fonts(kwrok::live_book);
     kwrok::live_font_scale=2;
     exercise_canvas();
+    exercise_attachment_replay(root);
     var app=kwrok::AppState {..};
     app.reduced_motion=true;
     app.active_worktree_id=1;

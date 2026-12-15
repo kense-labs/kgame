@@ -138,6 +138,32 @@ fn check_hover() {
     let _=kwrok::web_design_event(app,tree,gfx::Event {kind:gfx::EVENT_MOUSE_MOTION,x:0,y:0,..},now());
     check(app.web_tabs[0].design.hover.w==0,"hover retained outside the image");
 }
+fn check_saved_parent(up:gfx::Event) {
+    // The center of the section hits div, not the aside on its left edge.
+    drag(0.15,0.50,0.15,0.50);
+    await_element("aside");
+    let child=app.web_tabs[0].design.draft.area;
+    check(kwrok::web_design_event(app,tree,up,now()),"could not expand off-center child");
+    await_element("section");
+    save_note("父级批注");
+    design(kwrok::DESIGN_PICK);
+    design(kwrok::DESIGN_OPTIONS);
+    design(kwrok::DESIGN_CHILD);
+    await_element("aside");
+    check(app.web_tabs[0].design.draft.area==child && kwrok::ed_address.text=="父级批注",
+        "reopened parent lost the selected child or note");
+    design(kwrok::DESIGN_CANCEL);
+    design(kwrok::DESIGN_PICK);
+    check(app.web_tabs[0].design.depth==1 && app.txt(app.web_tabs[0].design.draft.tag)=="section",
+        "cancel overwrote saved DOM selection");
+    drag(0.40,0.50,0.45,0.50);
+    save_note("手动移动");
+    design(kwrok::DESIGN_PICK);
+    check(app.web_tabs[0].design.depth==0 && app.web_tabs[0].design.draft.tag.len==0,
+        "manual crop retained DOM selection");
+    design(kwrok::DESIGN_OPTIONS);
+    design(kwrok::DESIGN_DELETE);
+}
 fn check_design_interaction() {
     let initial=capture(0);
     check_hover();
@@ -191,6 +217,7 @@ fn check_design_interaction() {
     check(late>0 && !kwrok::design_apply_hit(app,0,late,
         "{\"x\":10000,\"y\":10000,\"right\":90000,\"bottom\":90000,\"tag\":\"section\"}") &&
         !app.web_tabs[0].design.editing && app.web_tabs[0].design.hover.w==0,"cancelled inspection changed selection");
+    check_saved_parent(up);
     design(kwrok::DESIGN_EXIT);
     // layout_web unhides the native view after the toolbar is built. The
     // desktop loop consumes web_dirty and rebuilds the controls next frame.
@@ -535,7 +562,7 @@ fn main() {
     check(make_dir(root),"fixture directory");
     defer delete_dir(root);
     let one=str(root,"/one.html"); let two=str(root,"/two.html");
-    check(write_file(one,"<!doctype html><meta charset='utf-8'><title>Red</title><style>body{margin:0;background:#cf3227}body>div{margin-top:175vh;height:150vh;background:#249b43;display:grid;place-items:center}span{position:absolute;left:25vw;top:24vh;color:white}section{position:absolute;inset:10vh 10vw}section div{position:absolute;inset:15%}</style><span>Test region</span><section><div class='mx-auto'></div></section><div>LowerTarget</div>"),"fixture A");
+    check(write_file(one,"<!doctype html><meta charset='utf-8'><title>Red</title><style>body{margin:0;background:#cf3227}body>div{margin-top:175vh;height:150vh;background:#249b43;display:grid;place-items:center}span{position:absolute;left:25vw;top:24vh;color:white}section{position:absolute;inset:10vh 10vw}section div{position:absolute;inset:15%}aside{position:absolute;left:0;top:30%;width:12%;height:40%}</style><span>Test region</span><section><aside></aside><div class='mx-auto'></div></section><div>LowerTarget</div>"),"fixture A");
     defer delete_file(one);
     check(write_file(two,"<!doctype html><title>Blue</title><body style='background:#2242d2'>"),"fixture B");
     defer delete_file(two);

@@ -42,6 +42,8 @@ struct DesignFrame {
 struct DesignNote {
     number:i64,frame:i64,area:kgpui::Rect,text:Span,selected:bool,
     tag:Span, detail:Span,
+    // A parent's center may hit a different child than the one clicked.
+    hit_point:kgpui::Point, hit_depth:i64,
 }
 struct DesignDrag {
     mode:i64, start:kgpui::Point, before:kgpui::Rect,
@@ -220,8 +222,8 @@ fn web_design_edit(app:AppState&,i:i64,n:i64,area:kgpui::Rect,now:i64) {
     app.web_tabs[i].design.hover_pending=false;
     app.web_tabs[i].design.hover=kgpui::Rect {..};
     app.web_tabs[i].design.options=false;
-    app.web_tabs[i].design.point=kgpui::Point {area.x+area.w/2,area.y+area.h/2};
-    app.web_tabs[i].design.depth=0;
+    app.web_tabs[i].design.point=if note.tag.len>0 { note.hit_point } else { kgpui::Point {area.x+area.w/2,area.y+area.h/2} };
+    app.web_tabs[i].design.depth=note.hit_depth;
     app.web_tabs[i].design.queue=false;
     app.web_tabs[i].design.edit_index=n;
     app.web_tabs[i].design.draft=note;
@@ -334,6 +336,8 @@ fn web_design_save(app:AppState&,i:i64,now:i64) -> bool {
         return true;
     }
     var note=d.draft;
+    note.hit_point=if note.tag.len>0 { d.point } else { kgpui::Point {..} };
+    note.hit_depth=if note.tag.len>0 { d.depth } else { 0 };
     if !str_eq(app.txt(note.text),text) { note.text=app.put_txt(text); }
     if d.edit_index<0 {
         note.number=d.counter+1;

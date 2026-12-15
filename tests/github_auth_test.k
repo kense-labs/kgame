@@ -326,6 +326,67 @@ fn github_pick_index(app: kwrok::AppState&, action: i64) -> i64 {
     -1
 }
 
+fn project_refresh_layout(app:kwrok::AppState&,tree:kgpui::Tree&,els:kgpui::Elements&,state:kgpui::State&) {
+    app.viewport_w=840;
+    app.viewport_h=640;
+    app.motion.cur_create_modal=1;
+    kwrok::reset_frame_uids();
+    kwrok::paint_clear();
+    check(els.render_elements(tree,state,kgpui::Rect {0,0,840,640}) { u =>
+        let root=u.child(-1,kgpui::div(1).size_full());
+        kwrok::build_create_worktree_modal(u,root,app,kwrok::dark_theme());
+    },"mount repository picker while results arrive");
+    kwrok::project_reveal(app,tree);
+    let _=tree.flush_scroll();
+}
+
+fn test_project_refresh_focus() {
+    kwrok::init_editors();
+    defer kwrok::init_editors();
+    let up=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Up") as i32,down:true,..};
+    let enter=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Return") as i32,down:true,..};
+    let wheel=gfx::Event {kind:gfx::EVENT_MOUSE_WHEEL,y:1,..};
+    let scroll=kgpui::scroll_handle(kwrok::PROJECT_SCROLL);
+    for scenario in 0..2 {
+        let query=if scenario==0 { "" } else { "team/" };
+        var app=kwrok::AppState {..};
+        var tree=kgpui::Tree {..};
+        var els=kgpui::Elements {..};
+        var state=kgpui::State {..};
+        check(kwrok::handle_action(app,kwrok::PROJECT_NEW,1) && kwrok::handle_action(app,kwrok::PROJECT_WORKSPACE,2) &&
+            kwrok::handle_action(app,kwrok::PROJECT_MULTI,3),"open multi-repository picker");
+        app.project_options.push(kwrok::ProjectOption {app.put_txt("Excluded"),app.put_txt("/fixture/other")});
+        for i in 1..11 {
+            app.project_options.push(kwrok::ProjectOption {app.put_txt(str("Team/local-",i)),app.put_txt(str("/fixture/",i))});
+        }
+        kwrok::editor_set(kwrok::ED_SEARCH,query);
+        project_refresh_layout(app,tree,els,state);
+        check(kwrok::project_events(app,tree,[up],4) && app.project_draft.cursor>=0 &&
+            app.project_rows_visible[app.project_draft.cursor]==10,"highlight last local repository");
+        // Simulate the successful API response between arrow and Enter.
+        kwrok::project_github.repos.push(app.put_txt("team/remote"));
+        kwrok::project_merge_github(app);
+        project_refresh_layout(app,tree,els,state);
+        check(app.project_options.len==12 && app.project_draft.cursor>=0 &&
+            app.project_rows_visible[app.project_draft.cursor]==10 && scroll.offset(tree).y<0 &&
+            kwrok::project_events(app,tree,[enter],5) && app.project_chosen.len==1 && app.project_chosen[0]==10,
+            "updated list changed the selected repository or lost keyboard reveal");
+        let offset=scroll.offset(tree).y;
+        let _=kwrok::project_events(app,tree,[wheel],6);
+        kwrok::project_github.repos.push(app.put_txt("team/another"));
+        kwrok::project_merge_github(app);
+        project_refresh_layout(app,tree,els,state);
+        check(app.project_draft.cursor<0 && scroll.offset(tree).y==offset,
+            "background results reset manual scrolling");
+        kwrok::editor_set(kwrok::ED_SEARCH,"another");
+        project_refresh_layout(app,tree,els,state);
+        check(app.project_rows_visible.len==1 && scroll.offset(tree).y==0 &&
+            kwrok::project_events(app,tree,[enter],7) && app.project_chosen.len==2 && app.project_chosen[1]==12,
+            "new query must reset scroll and let Enter select its first match");
+        check(kwrok::handle_action(app,kwrok::PROJECT_CLOSE,8),"close project picker");
+    }
+}
+
 fn main() {
     var arg0: u8[>..] = [];
     var arg1: u8[>..] = [];
@@ -343,6 +404,7 @@ fn main() {
     check(project_store_fixture::test_project_store(),"project group creation, restoration and member switch");
     project_github_fixture::test_project_github();
     project_dialog_fixture::test_project_dialog();
+    test_project_refresh_focus();
     var tmp_root: u8[>..] = [];
     if !temp_dir(tmp_root) || tmp_root.len == 0 { tmp_root.append("/tmp"); }
     let sandbox = str(tmp_root, "/kwork-gh-auth-test-", getpid(), "-", time_ns());

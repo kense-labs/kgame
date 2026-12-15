@@ -138,7 +138,7 @@ fn project_name_field(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,widt
     let text=if ed_create_name.text.len==0 { hint } else { ed_create_name.text[..] };
     let w=if ed_create_name.composing { width-48 } else { min(width-48,project_text_width(text,20)+21) };
     let id=9200+ED_CREATE_NAME;
-    var el=kgpui::div(id).absolute().top(137).left((width-w)/2-1).w(w).h(28).overflow_hidden()
+    var el=kgpui::div(id).absolute().top(137.5).left((width-w)/2+0.5).w(w).h(28).overflow_hidden()
         .accessible(kgpui::Role.TextField).track_focus().on_click(ACT_FOCUS_ED_BASE+ED_CREATE_NAME);
     el.cursor=kgpui::CursorStyle.IBeam;
     let idx=ui.child(parent,el,"","Project name");
@@ -170,27 +170,27 @@ fn build_project_dialog(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
             .track_pointer().overflow_hidden().accessible(kgpui::Role.Dialog);
         let _=u.container(scrim,card,"Create Project Dialog") { v,dialog =>
             picker_shadow(v,dialog,th);
-            let _=v.container(dialog,kgpui::div(uid()).absolute().left(15).top(12).right(7).h(28).flex_row().items_center()) { a,row =>
+            let _=v.container(dialog,kgpui::div(uid()).absolute().left(16).top(13).right(8).h(28).flex_row().items_center()) { a,row =>
                 let _=el_label_grow(a,row,tr(zh,"创建项目","Create project"),15,th.ink_primary,540);
-                let _=el_icon_btn(a,row,ICON_CLOSE,th,PROJECT_CLOSE,false,28,16,"Close project dialog");
+                let _=el_icon_btn(a,row,ICON_CLOSE,th,PROJECT_CLOSE,false,28,18,"Close project dialog");
             };
-            let _=v.child(dialog,kgpui::div(uid()).absolute().left(15).top(41).right(15).text_left().whitespace_normal()
+            let _=v.child(dialog,kgpui::div(uid()).absolute().left(16).top(42).right(16).text_left().whitespace_normal()
                 .text_size(14).line_height(20).text_color(th.ink_secondary).font_weight(418),
                 tr(zh,"创建一个专注的聊天，让智能体在其中协调工作","Create a focused chat for agents to coordinate their work"));
-            let _=v.container(dialog,kgpui::div(uid()).absolute().left(w/2-17).top(85).w(32).h(32).items_center().justify_center()) { a,slot =>
+            let _=v.container(dialog,kgpui::div(uid()).absolute().left(w/2-16).top(86).w(32).h(32).items_center().justify_center()) { a,slot =>
                 let _=el_icon(a,slot,ICON_PROJECT_BOX,32,if th.dark { c_rgb(0x8d8d8d) } else { th.ink_muted });
             };
             project_name_field(v,dialog,app,th,w);
-            let _=v.container(dialog,kgpui::div(uid()).absolute().left(15).right(15).top(189).h(30).flex_row().items_center()) { a,row =>
+            let _=v.container(dialog,kgpui::div(uid()).absolute().left(16).right(15).top(191).h(30).flex_row().items_center()) { a,row =>
                 let _=el_label_grow(a,row,tr(zh,"工作区","Workspace"),14,th.ink_primary,418);
-                let _=a.container(row,kgpui::div(PROJECT_WORKSPACE).w(button_w).h(30).flex_row().items_center().px(5).gap(4)
+                let _=a.container(row,kgpui::div(PROJECT_WORKSPACE).w(button_w).h(30).flex_row().items_center().pl(6).pr(5).gap(3)
                     .rounded(8).hover(th.bg_hover).pressed(th.bg_active).on_click(PROJECT_WORKSPACE),"Project workspace") { b,btn =>
                     let _=b.aria_value(btn,workspace);
                     let _=el_label_grow(b,btn,workspace,14,th.ink_primary,460);
                     let _=el_icon(b,btn,ICON_CHEVRON_DOWN,12,th.ink_secondary);
                 };
             };
-            let _=v.container(dialog,kgpui::div(uid()).absolute().left(0).right(0).top(245).h(60).flex_row().items_center().pr(15)
+            let _=v.container(dialog,kgpui::div(uid()).absolute().left(0).right(0).top(246).h(61).flex_row().items_center().pr(16.5)
                 .border_t_1().border_color(th.border_subtle)) { a,foot =>
                 let _=a.child(foot,kgpui::div(uid()).flex_1());
                 let btn=kgpui::div(PROJECT_SUBMIT).flex_row().items_center().justify_center().w(if zh { 77 } else { 116 })

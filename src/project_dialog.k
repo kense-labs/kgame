@@ -78,18 +78,26 @@ fn project_local(app:AppState&,dir:const u8[:]) -> i64 {
     app.project_options.len-1
 }
 
-fn project_filter(app:AppState&) {
+fn project_filter(app:AppState&,refresh:bool=false) {
     let q=trim_slice(ed_search.text);
+    // Repository options are append-only during this picker session. Keep
+    // the same option used by PROJECT_CHOICE, not its filtered row number.
+    let keep=refresh && app.project_draft.revision==ed_search.revision;
+    let row=app.project_draft.cursor;
+    let selected=if keep && row>=0 && row<app.project_rows_visible.len { app.project_rows_visible[row] } else { -1 };
+    app.project_draft.cursor= -1;
     app.project_rows_visible.clear();
     for i in app.project_options.len {
         let opt=app.project_options[i];
         if q.len==0 || str_contains_ci(app.txt(opt.name),q) || str_contains_ci(app.txt(opt.path),q) {
+            if i==selected { app.project_draft.cursor=app.project_rows_visible.len; }
             app.project_rows_visible.push(i);
         }
     }
-    app.project_draft.cursor= -1;
     app.project_draft.revision=ed_search.revision;
-    app.project_draft.reveal=true;
+    // A pointer-scrolled list has no keyboard selection to reveal. Refresh
+    // its rows without sending the viewport back to the first result.
+    if !keep || app.project_draft.cursor>=0 { app.project_draft.reveal=true; }
 }
 
 fn project_workspace(app:AppState&,open:bool,now:i64) {
@@ -185,18 +193,20 @@ fn poll_project_dialog(app:AppState&,now:i64) -> bool {
         app.project_options[pending].path=project_github.cloned;
         return project_commit(app,now);
     }
-    if project_github.ready {
-        let n=app.project_options.len;
-        for slug in project_github.repos {
-            var found=false;
-            for opt in app.project_options {
-                if opt.name.len==slug.len && str_contains_ci(app.txt(opt.name),app.txt(slug)) { found=true; break; }
-            }
-            if !found { app.project_options.push(ProjectOption {slug,arena_empty()}); }
-        }
-        if n!=app.project_options.len && app.project_draft.choosing { project_filter(app); }
-    }
+    if project_github.ready { project_merge_github(app); }
     true
+}
+
+fn project_merge_github(app:AppState&) {
+    let n=app.project_options.len;
+    for slug in project_github.repos {
+        var found=false;
+        for opt in app.project_options {
+            if opt.name.len==slug.len && str_contains_ci(app.txt(opt.name),app.txt(slug)) { found=true; break; }
+        }
+        if !found { app.project_options.push(ProjectOption {slug,arena_empty()}); }
+    }
+    if n!=app.project_options.len && app.project_draft.choosing { project_filter(app,true); }
 }
 
 fn project_choose(app:AppState&,option:i64,now:i64) -> bool {
@@ -329,6 +339,7 @@ fn project_events(app:AppState&,tree:kgpui::Tree&,events:const gfx::Event[:],now
         if (e.kind==gfx::EVENT_MOUSE_BUTTON && !e.down) || e.kind==gfx::EVENT_FOCUS_LOST { app.text_drag.id=ED_NONE; }
         if choosing && (e.kind==gfx::EVENT_MOUSE_MOTION || e.kind==gfx::EVENT_MOUSE_WHEEL) {
             app.project_draft.cursor= -1;
+            if e.kind==gfx::EVENT_MOUSE_WHEEL { app.project_draft.reveal=false; }
         }
         if down && sc==gfx::scancode("Tab") { return project_dialog_action(app,PROJECT_WORKSPACE,now); }
         if choosing && down && (sc==gfx::scancode("Up") || sc==gfx::scancode("Down")) {

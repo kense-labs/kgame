@@ -79,7 +79,7 @@ struct MotionState {
     right_split_ratio: kgpui::AnimatedValue = kgpui::AnimatedValue { .. },
 
     // Grok Build micro-interaction springs
-    dock_header:f32=44,
+    dock_extra:f32=0,
     dock_session: i64 = -1,
     dock: kgpui::AnimatedValue = kgpui::AnimatedValue { .. },
     cur_dock: f32 = 0,
@@ -242,11 +242,11 @@ struct MotionTargets {
 // bottom. Opening an existing thread should never replay this transition.
 fn dock_composer(app: AppState&, sid: i64, now: i64) {
     if app.reduced_motion || app.focused_group<0 || app.focused_group>=PANE_LIMIT { return; }
-    let h=app.plan.frames[app.focused_group].h;
-    if h<480 || h-TABBAR_H-app.motion.cur_composer_height<306 { return; }
     for message in app.messages { if message.session_id==sid { return; } }
-    let eff=compute_effective_layout(app);
-    app.motion.dock_header=HEADER_H;
+    let frame=app.plan.frames[app.focused_group];
+    let extra=welcome_extra_height(app,sid,app.focused_group,frame.w);
+    if !welcome_fits(frame.h,app.motion.cur_composer_height,extra) { return; }
+    app.motion.dock_extra=extra;
     app.motion.dock_session=sid;
     app.motion.cur_dock=1.0;
     let _=app.motion.dock.follow(1.0,0,now,true);

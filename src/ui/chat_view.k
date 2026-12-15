@@ -161,22 +161,17 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
     // growing drafts collapse the welcome controls before they can clip input.
     let empty_thread=msg_count==0;
     let editor_h=if is_focused_group { app.motion.cur_composer_height } else { 46.0 };
-    let voice_space:f32=if !is_focused_group || talk.owner!=session_id { 0.0 }
-        else { (if talk.call { if talk.transcript { 142.0+clamp(app.viewport_h*0.16,108.0,160.0) } else { 138.0 } } else { 0.0 })+
-            (if talk.error<0 { 48.0 } else { 0.0 }) };
-    let file_width=min(if empty_thread { 608.0 } else { 764.0 },pane_w-composer_inset(pane_w)*2);
-    let file_space=attachment_height(app,session_id,file_width,group);
-    let room=app.plan.frames[group].h-HEADER_H-editor_h-voice_space-file_space;
-    let welcome=empty_thread && !short_pane && room>=306;
-    // The first frame of the dock animation shares the entry layout's
-    // insets, toolbar and minimum height. Both shrink with the same spring.
     let h=app.plan.frames[group].h;
-    let bottom_space=clamp(h*0.063+45.0,56.0,126.0);
+    let welcome=empty_thread && welcome_fits(h,editor_h,welcome_extra_height(app,session_id,group,pane_w));
+    // Keep the empty composer a fixed distance from the pane midpoint.
+    // Use the same inset when the first message starts the dock animation.
+    let bottom_space:f32=120;
     let phase=if !empty_thread && app.motion.dock_session==session_id && !short_pane && !app.reduced_motion {
         app.motion.cur_dock
     } else { 0.0 };
     let input_h=editor_h+max(0.0,57.0-editor_h)*(if welcome { 1.0 } else { phase });
-    let settling=max(0.0,(h-app.motion.dock_header-6.0-51.0-max(57.0,editor_h)+bottom_space)*0.5-36.0)*phase;
+    // Anchor the text field even when the attachment grid disappears on send.
+    let settling=max(0.0,(h-HEADER_H-app.motion.dock_extra-6.0-51.0-max(57.0,editor_h)+bottom_space)*0.5-36.0)*phase;
     let ready=backend_is_ready(app,backend);
     let zh=app.zh_locale;
     let pane = kgpui::div(uid())
@@ -372,12 +367,13 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                     let _=u2.container(lower,kgpui::div(uid()).flex_row().pt(12).max_w(608).w_full().gap(8).min_w(0).overflow_hidden()) { v,row =>
                         let plan=sidx>=0 && active_plan(app.sessions[sidx]);
                         let label=if plan { tr(zh,"退出规划","Exit plan mode") } else { tr(zh,"规划新想法","Plan an idea") };
-                        let _=v.container(row,kgpui::div(uid()).flex_row().items_center().h(28).pb(1).gap(4).pl(10).pr(if compact { 10 } else { 8 }).rounded_full().border_1().border_color(th.border)
+                        let _=v.container(row,kgpui::div(uid()).flex_row().items_center().h(28).pb(1).gap(4).pl(10).pr(if compact { 10.0 } else if zh { 7.5 } else { 8.0 }).rounded_full().border_1().border_color(th.border)
                             .bg(if plan { th.bg_active } else { rgba(0,0,0,0) }).hover(th.bg_hover).pressed(th.bg_active).aria_selected(plan).on_click(ACT_PLAN_MODE),label) { a,chip =>
                             let _=el_nowrap(a,chip,label,14,th.ink_secondary,418);
                             if !compact { let _=el_nowrap(a,chip,"⇧Tab",13,th.ink_muted); }
                         };
-                        let _=v.container(row,kgpui::div(9620).flex_row().items_center().h(28).pb(1).pl(9.5).pr(8.5).rounded_full().border_1()
+                        let inset=if zh { 8.0 } else { 8.5 };
+                        let _=v.container(row,kgpui::div(9620).flex_row().items_center().h(28).pb(1).pl(inset+1).pr(inset).rounded_full().border_1()
                             .border_color(lerp_rgba(th.border,purple,mix*0.55)).bg(lerp_rgba(th.bg_canvas,purple,mix*0.12))
                             .hover(th.bg_hover).pressed(th.bg_active).aria_selected(multi).on_click(if multi { ACT_TASK_EXIT } else { ACT_MULTITASK }),
                             if multi { "Exit multitask" } else { "Multitask" }) { a,chip =>

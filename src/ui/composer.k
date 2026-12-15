@@ -7,6 +7,17 @@ fn composer_inset(width:f32) -> f32 {
     // Distribute the four extra points across the compact-width range.
     round(clamp(12.0+(width-440.0)*0.1,12.0,16.0)*2.0)/2.0
 }
+// Measure the draft before sending moves the attachment tiles into the feed.
+fn welcome_extra_height(app:AppState&,sid:i64,group:i64,pane_w:f32) -> f32 {
+    let voice:f32=if group!=app.focused_group || talk.owner!=sid { 0.0 }
+        else { (if talk.call { if talk.transcript { 142.0+clamp(app.viewport_h*0.16,108.0,160.0) } else { 138.0 } } else { 0.0 })+
+            (if talk.error<0 { 48.0 } else { 0.0 }) };
+    let width=min(608.0,pane_w-composer_inset(pane_w)*2);
+    voice+attachment_height(app,sid,width,group)
+}
+fn welcome_fits(h:f32,editor_h:f32,extra:f32) -> bool {
+    h>=480 && h-HEADER_H-editor_h-extra>=306
+}
 fn composer_field(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,group:i64,si:i64,h:f32,ph:const u8[:]) {
     let focused=app.focused_group==group;
     if focused && !talk_input_locked() {

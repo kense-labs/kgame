@@ -151,6 +151,59 @@ fn sweep(vertical:bool) {
         check(f==frames[end-i-begin],"direction-dependent layout");
     }
 }
+fn check_home(w:f32,h:f32,sidebar:f32) {
+    app.viewport_w=w;
+    app.viewport_h=h;
+    app.sidebar_width=sidebar;
+    app.apps_panel_open=false;
+    kwrok::init_motion(app.motion,true,sidebar,false,app.apps_panel_width);
+    tick+=250;
+    samples++;
+    kwrok::settle_viewport(app,tick);
+    mount();
+    let box=rect(kwrok::COMPOSER_BOX);
+    near(mid(box),(w+sidebar+1)*0.5,"home composer horizontal center");
+    near(box.y,h*0.5-89,"home composer vertical offset");
+    near(box.w,608,"home composer width");
+    near(box.h,108,"home composer height");
+    let multi=rect(9620);
+    near(multi.y,box.y+box.h+12,"mode row spacing");
+    near(multi.h,28,"mode button height");
+    let hit=tree.hit_target(kgpui::Point { box.x+20,multi.y+14 });
+    check(elements.element_action(tree,hit)==kwrok::ACT_PLAN_MODE,"missing plan button");
+    let plan=rect(hit);
+    near(plan.x,box.x,"plan button left edge");
+    near(multi.x,edge(plan)+8,"gap between mode buttons");
+    // Allow half a physical pixel for fractional system font advances.
+    check(abs(plan.w-133.5)<=0.25 && abs(multi.w-63.5)<=0.25,
+        str("mode button widths ",plan.w," and ",multi.w));
+}
+fn check_attachment_dock() {
+    // Four file tiles need two rows. At 480pt the draft is already docked.
+    for i in 0..4 {
+        app.attachments.push(kwrok::Attachment {token:500+i,sid:91,worktree:71,
+            label:app.put_txt("notes.txt"),ready:true,..});
+    }
+    mount();
+    near(rect(kwrok::ATTACHMENT_GRID).h,143,"two attachment rows");
+    check(kwrok::element_rect(tree,9620).w==0,"mode buttons should be hidden");
+    kwrok::dock_composer(app,91,tick);
+    check(app.motion.dock_session<0,"already docked draft replayed the entrance");
+
+    // In a taller pane the first animation frame must preserve the field's y.
+    app.viewport_h=720;
+    tick+=250;
+    kwrok::settle_viewport(app,tick);
+    mount();
+    let _=rect(9620);
+    let start=rect(9200+kwrok::ED_COMPOSER);
+    kwrok::dock_composer(app,91,tick);
+    check(app.motion.dock_session==91,"welcome draft did not animate");
+    app.messages.push(kwrok::ChatMsg {id:100,session_id:91,kind:kwrok::MsgKind.UserPrompt,body:app.put_txt("Review"),..});
+    kwrok::attachment_sent(app,91,100);
+    mount();
+    near(rect(9200+kwrok::ED_COMPOSER).y,start.y,"first send moved the field when attachments left the draft");
+}
 fn main() {
     kwrok::load_system_fonts(book);
     kwrok::init_editors();
@@ -182,5 +235,12 @@ fn main() {
         tick+=250;
         let _=layout(960,720);
     }
-    kwrok::out_line(str("PASS ",samples," KGPUI layouts including repeated sizes, model, permissions, plan and composer menu anchors"));
+    check_home(1730,1176,248);
+    check_home(1806,1188,238);
+    check_home(1825,1208,238);
+    check_home(1100,720,248);
+    check_home(1100,540,248);
+    check_home(1100,480,248);
+    check_attachment_dock();
+    kwrok::out_line(str("PASS ",samples," KGPUI layouts including Retina home, repeated sizes, model, permissions, plan and composer menu anchors"));
 }

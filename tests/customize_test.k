@@ -23,6 +23,70 @@ fn mount(app:kwrok::AppState&,els:kgpui::Elements&,tree:kgpui::Tree&,state:kgpui
     },"mount marketplace");
 }
 
+fn market_hit(els:kgpui::Elements&,tree:kgpui::Tree&,action:i64) -> bool {
+    for target in tree.targets {
+        if !target.enabled || els.element_action(tree,target.id)!=action { continue; }
+        let b=target.bounds;
+        let hit=tree.hit_target(kgpui::Point {b.x+b.w/2,b.y+b.h/2});
+        return b.w>0 && b.h>=24 && els.element_action(tree,hit)==action;
+    }
+    false
+}
+
+fn fixture_preview(index:i64) -> u8[>..] {
+    // Substitute only the network response. The real install action below
+    // still validates the pinned path, document and exclusive destination.
+    let item=kwrok::market.items[kwrok::market.detail];
+    let name=str(kwrok::market_skill(item,index));
+    check(kwrok::market.pid<0 && kwrok::market.skill<0 && kwrok::market_raw_url(item,index).len>0,
+          "pinned offline preview");
+    kwrok::market.skill=index;
+    kwrok::market.reply.append(str("---\nname: ",name,"\ndescription: Local fixture\n---\nPreview only.\n"));
+    kwrok::market.preview_ready=kwrok::market_valid_skill(name,kwrok::market.reply);
+    name
+}
+
+fn fixture_market_apply(app:kwrok::AppState&,home:const u8[:]) {
+    var hits:i64[>..<]=[];
+    kwrok::market_matches(0,"Datadog",hits);
+    check(hits.len==1 && kwrok::handle_action(app,kwrok::ACT_NAV_CUSTOMIZE,31) &&
+          kwrok::handle_action(app,kwrok::MARKET_DETAIL+hits[0],32) &&
+          kwrok::handle_action(app,kwrok::MARKET_RELATED,33) && !kwrok::handle_action(app,kwrok::MARKET_APPLY,34),
+          "linked skill cannot load before explicit installation");
+    let first=fixture_preview(0);
+    let path=str(home,"/.kwrok/skills/",first,"/SKILL.md");
+    check(stat_kind(path,false)==0 && kwrok::handle_action(app,kwrok::MARKET_INSTALL,35) &&
+          kwrok::market.installed && !kwrok::market.preview_ready && !kwrok::handle_action(app,kwrok::MARKET_INSTALL,36) &&
+          kwrok::ed_composer.text.len==0 && app.messages.len==0,"install does not enter or submit a command");
+    check(write_file(path,str("---\nname: ",first,"\ndescription: Local fixture\n---\nChanged text.\n")) &&
+          kwrok::handle_action(app,kwrok::MARKET_APPLY,37) && !kwrok::market.installed &&
+          kwrok::ed_composer.text.len==0 && app.top_view==kwrok::TopView.Customize,
+          "changed file with same name and size must be reviewed again");
+    let next=fixture_preview(1);
+    check(kwrok::handle_action(app,kwrok::MARKET_INSTALL,38) && kwrok::market.installed,"install reviewed document");
+    var els=kgpui::Elements {..};
+    var tree=kgpui::Tree {..};
+    var state=kgpui::State {..};
+    app.viewport_w=1260;
+    app.viewport_h=900;
+    mount(app,els,tree,state);
+    check(market_hit(els,tree,kwrok::MARKET_APPLY) && !market_hit(els,tree,kwrok::MARKET_INSTALL),
+          "installed document displays a real load action");
+    kwrok::editor_set(kwrok::ED_COMPOSER,"draft");
+    let _=kwrok::ed_composer.select_range(3,1);
+    check(kwrok::handle_action(app,kwrok::MARKET_APPLY,39) && kwrok::market.installed &&
+          kwrok::ed_composer.text=="draft" && kwrok::ed_composer.selection.anchor==3 &&
+          kwrok::ed_composer.selection.cursor==1 && app.top_view==kwrok::TopView.Customize,
+          "post-install load protects the current draft and selection");
+    kwrok::editor_set(kwrok::ED_COMPOSER,"");
+    let sid=app.composer_session;
+    check(kwrok::handle_action(app,kwrok::MARKET_APPLY,40) && app.top_view==kwrok::TopView.Workspace &&
+          app.composer_session==sid && app.active_editor_id==kwrok::ED_COMPOSER &&
+          kwrok::ed_composer.text==str("/skill ",next) && app.messages.len==0 && !kwrok::market.installed &&
+          !kwrok::handle_action(app,kwrok::MARKET_APPLY,41),"prefill once without sending");
+    kwrok::editor_set(kwrok::ED_COMPOSER,"");
+}
+
 fn fixture_install() {
     let home=str("/tmp/kwork-market-",getpid(),"-",time_ns());
     let skill="fixture-only";
@@ -219,6 +283,7 @@ fn fixture_switch() {
     check(app.integration_tree==1 && app.parked_skills.len==0 && app.parked_servers.len==0 &&
           app.txt(app.skills[0].desc)=="left_only","dropping an inactive tree leaves the selected one intact");
     fixture_commands(app);
+    fixture_market_apply(app,home);
     fixture_rules(home);
 }
 
@@ -268,6 +333,25 @@ fn main() {
           !kwrok::handle_action(app,kwrok::MARKET_INSTALL,31) &&
           !kwrok::handle_action(app,kwrok::MARKET_PREVIEW,32) && kwrok::market.pid<0 &&
           kwrok::handle_action(app,kwrok::MARKET_BACK,33) && kwrok::ed_search.text=="fIgMa","listing-only plugins cannot install");
+    app.viewport_w=1260;
+    check(kwrok::handle_action(app,kwrok::MARKET_DETAIL+figma,34),"open Cursor listing");
+    mount(app,els,tree,state);
+    check(market_hit(els,tree,kwrok::MARKET_RELATED) && market_hit(els,tree,kwrok::MARKET_SOURCE) &&
+          kwrok::handle_action(app,kwrok::MARKET_RELATED,35) && kwrok::market.from_listing==figma &&
+          kwrok::market.pid<0 && kwrok::market.skill<0 && !kwrok::handle_action(app,kwrok::MARKET_INSTALL,36) &&
+          !kwrok::handle_action(app,kwrok::MARKET_RELATED,37),"linked detail keeps original source and never starts a download");
+    let related=kwrok::market.items[kwrok::market.detail];
+    check(related.group==kwrok::MARKET_GROUPS && kwrok::market_text(related.title)=="figma" &&
+          kwrok::str_starts_with(kwrok::market_source(related),"https://github.com/figma/mcp-server-guide/tree/") &&
+          kwrok::handle_action(app,kwrok::ACT_CLOSE_MODALS,38) && kwrok::market.detail==figma &&
+          kwrok::handle_action(app,kwrok::MARKET_BACK,39) && kwrok::market.detail<0 && kwrok::ed_search.text=="fIgMa",
+          "Esc returns to Cursor, then back restores search");
+    check(kwrok::market_related(kwrok::market.items[0])<0,"no invented match for Atlassian");
+    for entry in kwrok::market.items {
+        if entry.group<kwrok::MARKET_GROUPS && kwrok::market_text(entry.title)=="Quo" {
+            check(kwrok::market_related(entry)<0,"MCP-only entries must not offer a skill");
+        }
+    }
     kwrok::market_matches(kwrok::MARKET_GROUPS,"superpowers",hits);
     check(hits.len>0,"official xAI index");
     let idx=hits[0];

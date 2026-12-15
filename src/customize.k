@@ -137,7 +137,10 @@ fn customize_open_chat(app:AppState&,now:i64,insert:bool) -> bool {
 
 fn customize_load_skill(app:AppState&,index:i64,now:i64) -> bool {
     if app.top_view!=TopView.Customize || app.customize_tab!=2 || index<0 || index>=app.skills.len { return false; }
-    let skill=app.skills[index];
+    customize_prepare_skill(app,app.skills[index],now)
+}
+
+fn customize_prepare_skill(app:AppState&,skill:SkillEntry,now:i64) -> bool {
     if !composer_skill_available(app,skill) {
         show_toast(app,tr(app.zh_locale,"技能不可用，请重新扫描","Skill unavailable. Rescan skills."),true,now);
         return true;

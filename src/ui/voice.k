@@ -8,6 +8,32 @@ fn talk_clock(now:i64,from:i64) -> u8[>..] {
     str(secs/60,":",digits2(secs%60))
 }
 
+// Render the pending insertion against the same selection a final result would
+// replace. Keep provisional speech out of the editor, IME and undo history.
+fn voice_preview(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,si:i64,h:f32,ph:const u8[:]) {
+    var preview:u8[>..]=[];
+    let spoken=trim_slice(heard);
+    if spoken.len>0 && talk_listening() && si>=0 && app.sessions[si].id==talk.owner && talk_matches_draft(app) {
+        let a=min(talk.selection.anchor,talk.selection.cursor);
+        let b=max(talk.selection.anchor,talk.selection.cursor);
+        if a>=0 && b<ed_composer.boundaries.len {
+            preview.append(ed_composer.text[..ed_composer.boundaries[a]]);
+            preview.append(spoken);
+            preview.append(ed_composer.text[ed_composer.boundaries[b]..]);
+        }
+    }
+    let text=if preview.len>0 { preview[..] } else { ed_composer.text[..] };
+    let _=ui.container(parent,kgpui::div(uid()).flex_col().items_start().w_full().min_w(0).h(h).px(3).py(1).overflow_hidden()) { u,area =>
+        let label=kgpui::div(VOICE_PREVIEW).w_full().min_w(0).flex_shrink_0().text_left()
+            .text_size(15).line_height(24).accessible(kgpui::Role.Paragraph);
+        if text.len==0 {
+            let _=u.child(area,label.h(24).truncate().font_weight(500).text_color(th.ink_muted),ph);
+        } else {
+            let _=u.child(area,label.min_h(24).whitespace_normal().text_color(th.ink_primary),text);
+        }
+    };
+}
+
 fn voice_meter(ui:kgpui::Elements&,parent:i64) {
     let _=ui.child(parent,kgpui::div(VOICE_WAVEFORM).flex_1().min_w(0).h(20),"","Microphone level");
 }
@@ -62,13 +88,17 @@ fn voice_recording(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
             if !talk.call { voice_meter(v,left); }
         };
         if !talk.call { let _=el_nowrap(u,row,talk_clock(now,talk.recording),13,th.ink_secondary,418); }
+        let _=el_icon_btn(u,row,ICON_CLOSE,th,DICTATE_DISCARD,false,28,19,"Cancel dictation",9830);
         if talk.phase==SPEECH_FINISHING {
             let _=u.container(row,kgpui::div(uid()).items_center().justify_center().w(28).h(28),"Transcribing") { v,b =>
                 let _=el_spinner(v,b,16,th.ink_muted);
             };
         } else {
-            let _=el_icon_btn(u,row,ICON_CLOSE,th,DICTATE_DISCARD,false,28,16,"Cancel dictation",9830);
-            let _=el_icon_btn(u,row,ICON_STOP,th,DICTATE_KEEP,false,28,16,"Keep dictation",9831);
+            let _=u.container(row,kgpui::div(9831).items_center().justify_center().w(28).h(28).rounded(7).flex_shrink_0()
+                .hover(th.bg_hover).pressed(th.bg_active).focus_visible(th.focus_ring)
+                .on_click(DICTATE_KEEP),"Keep dictation") { v,button =>
+                let _=v.child(button,kgpui::div(VOICE_STOP_GLYPH).w(11.5).h(11.5).rounded(2).bg(th.ink_muted));
+            };
             let _=u.container(row,kgpui::div(9832).flex_row().items_center().justify_center()
                 .w(28).h(28).rounded_full().flex_shrink_0().bg(th.ink_primary)
                 .hover(th.accent_hover).pressed(th.accent_pressed).focus_visible(th.focus_ring)

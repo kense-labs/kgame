@@ -13,7 +13,7 @@ let ACT_VOICE_ROW:i64=1870;        // + visible row, never a persistent index
 let VOICE_PAGE_SIZE:i64=6;
 
 struct ChatPrefs {
-    language:i64=0, voice:i64= -1, speed:i64=2,
+    language:i64=0, voice:i64= -1, speed:i64=1,
     picker:bool=false, page:i64=0,
     submit_motion:ToggleMotion,
 }

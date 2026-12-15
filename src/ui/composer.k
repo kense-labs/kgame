@@ -41,14 +41,14 @@ fn composer_field(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,group:i6
 }
 fn composer_input(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,group:i64,si:i64,h:f32,ph:const u8[:]) {
     let focused=app.focused_group==group;
-    if focused && !talk_input_locked() {
-        let _=el_editor_box(ui,parent,ED_COMPOSER,app,th,ph,h,15,rgba(0,0,0,0),false);
+    if focused {
+        if talk_input_locked() { voice_preview(ui,parent,app,th,si,h,ph); }
+        else { let _=el_editor_box(ui,parent,ED_COMPOSER,app,th,ph,h,15,rgba(0,0,0,0),false); }
         return;
     }
-    let text=if focused && heard.len>0 { heard[..] } else if focused { ed_composer.text[..] }
-        else if si>=0 { app.txt(app.sessions[si].draft) } else { "" };
+    let text=if si>=0 { app.txt(app.sessions[si].draft) } else { "" };
     let el=kgpui::div(uid()).flex_row().w_full().min_w(0).h(h).px(3).py(1).overflow_hidden();
-    let _=ui.container(parent,if focused { el } else { el_maybe_click(el,ACT_FOCUS_GROUP_BASE+group) }) { u,row =>
+    let _=ui.container(parent,el_maybe_click(el,ACT_FOCUS_GROUP_BASE+group)) { u,row =>
         let _=el_label_grow(u,row,if text.len>0 { text } else { ph },15,if text.len>0 { th.ink_primary } else { th.ink_muted });
     };
 }
@@ -88,7 +88,8 @@ fn build_composer(ui:kgpui::Elements&,root:i64,app:AppState&,th:Theme,group:i64,
     let mix=task_mix(app,sid,multi,app.motion.now_ms);
     let attached=attachment_count(app,sid)>0;
     let pending=attached && !attachment_can_send(app,sid);
-    let card=entry || attached || available<500 || (si>=0 && app.sessions[si].composer_card);
+    // A recording replaces the whole footer, including an inline editor.
+    let card=entry || recording || attached || available<500 || (si>=0 && app.sessions[si].composer_card);
     let inline=!card && phase<=0.001;
     let reveal=if card { 1.0 } else { clamp(phase*1.45,0.0,1.0) };
     let focus=if focused { app.motion.cur_composer_focus } else { 0.0 };

@@ -118,6 +118,11 @@ fn cancel_tests(app:kwrok::AppState&) {
                 kwrok::ed_composer.history.len==0,"discarded dictation entered the editor");
             if call { check(kwrok::talk.call && kwrok::talk.muted,"discard ended the call"); }
         }
+        listen(app,call);
+        finish(app,true);
+        check(kwrok::talk_key(app,gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Escape") as i32,down:true,..},150) &&
+            !kwrok::talk_listening() && !kwrok::talk.finish_send && !commit(app,"late") &&
+            kwrok::ed_composer.text=="draft" && kwrok::talk.call==call,"Escape left a queued voice send");
     }
     listen(app,true);
     kwrok::talk.phase=kwrok::SPEECH_PENDING;
@@ -193,6 +198,12 @@ fn reply_tests(app:kwrok::AppState&) {
     kwrok::out_line("PASS reply and first prompt ownership, ending voice without altering pending jobs");
 }
 fn send_tests(app:kwrok::AppState&) {
+    kwrok::editor_set(kwrok::ED_COMPOSER,"");
+    listen(app,true);
+    finish(app,true);
+    check(kwrok::talk_action(app,kwrok::VOICE_SETTINGS,150) && !commit(app,"review") &&
+        kwrok::talk.settings && !kwrok::talk.finish_send && kwrok::ed_composer.text=="review" &&
+        app.toast_text.len>0,"settings swallowed a voice send without offering the draft for review");
     kwrok::editor_set(kwrok::ED_COMPOSER,"  ");
     listen(app,false);
     finish(app,true);
@@ -259,6 +270,8 @@ fn voice_geometry(app:kwrok::AppState&,call:bool,width:f32) {
             kwrok::voice_options_menu(u,root,app,th);
         },"voice layout failed");
         let box=kwrok::element_rect(tree,kwrok::COMPOSER_BOX);
+        let hint=kwrok::element_rect(tree,kwrok::VOICE_PREVIEW);
+        check(hint.x==box.x+12 && hint.y==box.y+8 && hint.h==24,"voice placeholder left the first line");
         let meter=kwrok::element_rect(tree,kwrok::VOICE_WAVEFORM);
         let plus=kwrok::element_rect(tree,kwrok::COMPOSER_PLUS);
         check(meter.w>0 && plus.w==28 && els.element_action(tree,kwrok::COMPOSER_PLUS)==kwrok::DICTATE_MORE,
@@ -267,6 +280,10 @@ fn voice_geometry(app:kwrok::AppState&,call:bool,width:f32) {
             let cancel=kwrok::element_rect(tree,9830);
             let keep=kwrok::element_rect(tree,9831);
             let send=kwrok::element_rect(tree,9832);
+            let stop=kwrok::element_rect(tree,kwrok::VOICE_STOP_GLYPH);
+            check(stop.w==11.5 && stop.h==11.5 && els.element_action(tree,9831)==kwrok::DICTATE_KEEP &&
+                els.element_action(tree,9830)==kwrok::DICTATE_DISCARD && els.element_action(tree,9832)==kwrok::DICTATE_SEND,
+                "dictation stop glyph or button actions changed");
             check(cancel.x>=meter.x+meter.w && keep.x-cancel.x==36 && send.x-keep.x==36 &&
                 send.x+send.w==box.x+box.w-8 && send.w==28 && plus.x==box.x+8,
                 "dictation control sizes or insets");
@@ -296,8 +313,61 @@ fn voice_geometry(app:kwrok::AppState&,call:bool,width:f32) {
     }
 }
 
+fn voice_followup(app:kwrok::AppState&,call:bool,width:f32) {
+    kwrok::editor_set(kwrok::ED_COMPOSER,"前🙂后");
+    check(kwrok::ed_composer.select_range(2,1),"select follow-up insertion");
+    listen(app,call);
+    let revision=kwrok::ed_composer.revision;
+    app.viewport_w=width;
+    app.viewport_h=720;
+    app.reduced_motion=true;
+    app.messages.push(kwrok::ChatMsg {id:77,session_id:41,kind:kwrok::MsgKind.AssistantText,..});
+    var tree=kgpui::Tree {..};
+    var state=kgpui::State {..};
+    var els=kgpui::Elements {..};
+    var ax=kgpui::Semantics {..};
+    let th=kwrok::dark_theme();
+    for pass in 0..3 {
+        if pass==1 { finish(app,true); }
+        if pass==2 { check(kwrok::ed_composer.compose("拼"),"start composition during recognition"); }
+        kwrok::reset_frame_uids();
+        kwrok::paint_clear();
+        check(els.render_elements(tree,state,kgpui::Rect {0,0,width,720}) { u =>
+            let root=u.child(-1,kgpui::div(1).size_full().flex_col().justify_end().accessible(kgpui::Role.Group));
+            kwrok::build_composer(u,root,app,th,0,41,width,false,false,0,46,0);
+        },"voice follow-up layout");
+        let box=kwrok::element_rect(tree,kwrok::COMPOSER_BOX);
+        let field=kwrok::element_rect(tree,kwrok::VOICE_PREVIEW);
+        let cancel=kwrok::element_rect(tree,9830);
+        check(field.w>0 && field.h>=24 && field.y==box.y+8 && field.y+field.h<=cancel.y &&
+            cancel.w==28 && els.element_action(tree,9830)==kwrok::DICTATE_DISCARD &&
+            (kwrok::element_rect(tree,9832).w>0)==(pass==0),"preview or cancel missing in a follow-up");
+        check(els.describe_elements(tree,state,ax),"voice follow-up accessibility");
+        var found=false;
+        for node in ax.nodes {
+            if node.id!=kwrok::VOICE_PREVIEW { continue; }
+            let want=if pass==2 { "前🙂后" } else { "前provisional后" };
+            found=!node.focusable && ax.bytes[node.name..node.value]==want;
+        }
+        check(found && kwrok::ed_composer.text=="前🙂后" && kwrok::ed_composer.history.len==0 &&
+            app.sessions[0].draft.len==0 && kwrok::heard=="provisional","preview leaked into draft or IME");
+        if pass<2 {
+            check(kwrok::ed_composer.revision==revision && kwrok::ed_composer.selection.anchor==2 &&
+                kwrok::ed_composer.selection.cursor==1,"read-only preview changed the selected text");
+        }
+    }
+    app.messages.clear();
+    check(!commit(app,"late") && kwrok::ed_composer.composing && kwrok::ed_composer.text=="前🙂后",
+        "late final displaced active IME");
+    kwrok::ed_composer.cancel_composition();
+}
+
 fn voice_ui_tests(app:kwrok::AppState&) {
     check(kwrok::talk_clock(2300,300)=="0:02" && kwrok::talk_clock(65000,0)=="1:05","voice clock format");
+    for w in [320,800] {
+        voice_followup(app,false,w);
+        voice_followup(app,true,w);
+    }
     kwrok::editor_set(kwrok::ED_COMPOSER,"");
     for w in [320,800] {
         voice_geometry(app,true,w);

@@ -62,11 +62,13 @@ fn main() {
     kwrok::init_editors();
     kwrok::editor_set(kwrok::ED_COMPOSER,"private unsent text");
     check(kwrok::apply_state_json(app,"{\"version\":7,\"zh_locale\":true}") &&
-        kwrok::voice_uses_zh(app) && app.chat.voice== -1 && app.chat.speed==2 && !app.submit_with_mod,
+        kwrok::voice_uses_zh(app) && app.chat.voice== -1 && app.chat.speed==1 && kwrok::voice_speed(app)==1 && !app.submit_with_mod,
         "legacy default preferences");
     check(kwrok::apply_state_json(app,"{\"voice_language\":9,\"voice_speed\":-1,\"voice_id\":\"org.example.test\",\"submit_with_mod\":1}") &&
-        app.chat.language==0 && app.chat.voice== -1 && app.chat.speed==2 && !app.submit_with_mod,
+        app.chat.language==0 && app.chat.voice== -1 && app.chat.speed==1 && !app.submit_with_mod,
         "malformed preferences accepted");
+    check(kwrok::apply_state_json(app,"{\"voice_speed\":2}") && app.chat.speed==2 && kwrok::voice_speed(app)==1.2,
+        "existing 1.2× speech rate was reset");
     check(!kwrok::handle_action(app,kwrok::ACT_MOD_SUBMIT,25) &&
         kwrok::handle_action(app,kwrok::ACT_CHAT_SETTINGS,26) &&
         app.top_view==kwrok::TopView.Settings && app.settings_section==kwrok::SettingsSection.Chat &&

@@ -33,6 +33,8 @@ let VOICE_OPTIONS:i64=9823;
 let VOICE_ERROR:i64=9824;
 let VOICE_TRANSCRIPT_LIST:i64=9825;
 let VOICE_PANEL_CTA:i64=9826;
+let VOICE_PREVIEW:i64=9827;
+let VOICE_STOP_GLYPH:i64=9828;
 
 // One live recorder, one owner. Provisional speech never enters the editor,
 // undo stack, saved drafts or provider before the user's decision.
@@ -70,6 +72,10 @@ fn talk_current(app:AppState&) -> bool {
     model_owner(app)==talk.owner && find_session_idx(app,talk.owner)>=0 && !task_review_open(app,talk.owner)
 }
 fn talk_input_locked() -> bool { talk_listening() || (talk.call && talk.joined && talk.waiting>=0) }
+fn talk_matches_draft(app:AppState&) -> bool {
+    talk_current(app) && ed_composer.revision==talk.revision && !ed_composer.composing &&
+        ed_composer.selection.anchor==talk.selection.anchor && ed_composer.selection.cursor==talk.selection.cursor
+}
 fn talk_release() {
     if talk_listening() { speech_cancel(); }
     voice_silence();
@@ -186,15 +192,15 @@ fn talk_request_finish(send:bool) {
 fn talk_commit(app:AppState&,text:const u8[:],now:i64) -> bool {
     if talk.phase!=SPEECH_LISTENING && talk.phase!=SPEECH_FINISHING { return false; }
     let final=trim_slice(text);
-    if !talk_current(app) || ed_composer.revision!=talk.revision || ed_composer.composing ||
-        ed_composer.selection.anchor!=talk.selection.anchor || ed_composer.selection.cursor!=talk.selection.cursor {
+    if !talk_matches_draft(app) {
         talk_close(app,now); return false;
     }
     let more=talk.finish_more && talk.phase==SPEECH_FINISHING;
     if final.len==0 && !more { talk_failure(app,SPEECH_FAILED,now); return false; }
     if final.len>0 && !ed_composer.insert_text(final) { talk_failure(app,SPEECH_FAILED,now); return false; }
     let clean=trim_slice(ed_composer.text);
-    let send=!more && talk.phase==SPEECH_FINISHING && talk.finish_send && clean.len>0 && clean[0]!='/' && talk_can_submit(app);
+    let send=!more && !talk.settings && talk.phase==SPEECH_FINISHING && talk.finish_send &&
+        clean.len>0 && clean[0]!='/' && talk_can_submit(app);
     if talk.finish_send && !send {
         show_toast(app,tr(app.zh_locale,"已保留文字，请检查后手动发送","Text kept. Review it before sending."),false,now);
     }
@@ -388,8 +394,9 @@ fn talk_tick(app:AppState&,now:i64) -> bool {
         if phase!=talk.phase || !str_eq(heard,speech_sample) { dirty=true; }
         talk.phase=phase;
         if !str_eq(heard,speech_sample) { heard.clear(); heard.append(speech_sample); }
+        let wave_at=talk.wave_at;
         for level in speech_levels { talk_wave(now,level); }
-        if !app.reduced_motion && talk.recording>=0 { dirty=true; }
+        if wave_at!=talk.wave_at || (!app.reduced_motion && talk.recording>=0) { dirty=true; }
         if talk.phase==SPEECH_PENDING && now-talk.pending<360 { dirty=true; }
     }
     if now/1000!=talk.last_second && (talk.joined || talk_listening()) {
@@ -437,7 +444,7 @@ fn talk_key(app:AppState&,e:gfx::Event,now:i64) -> bool {
     }
     if e.repeat { return false; }
     if e.scancode==gfx::scancode("Escape") {
-        if talk.phase==SPEECH_PENDING { return talk_action(app,DICTATE_DISCARD,now); }
+        if talk.phase==SPEECH_PENDING || talk.phase==SPEECH_FINISHING { return talk_action(app,DICTATE_DISCARD,now); }
         if talk.phase==SPEECH_LISTENING { return talk_action(app,DICTATE_KEEP,now); }
         if talk.call { return talk_action(app,VOICE_END,now); }
         if talk.error<0 { return talk_action(app,VOICE_DISMISS,now); }

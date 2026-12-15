@@ -198,6 +198,15 @@ fn el_switch(ui:kgpui::Elements&,parent:i64,on:bool,th:Theme,action:i64,ax_name:
     idx
 }
 
+fn picker_shadow(ui:kgpui::Elements&,box:i64,th:Theme) {
+    let alpha:f32=if th.dark { 0.14 } else { 0.09 };
+    let _=ui.set_shadows(box,[kgpui::elevation(2,5,0,alpha),kgpui::elevation(1,3,0,alpha),kgpui::elevation(0.5,1,0,alpha)]);
+}
+
+fn search_hint_ink(th:Theme) -> kgpui::Rgba {
+    if th.dark { c_rgb(0x6e6e6e) } else { th.ink_faint }
+}
+
 fn el_editor_box(ui: kgpui::Elements&, parent: i64, ed_id: i64, app: AppState&, th: Theme,
                  placeholder: const u8[:], height: f32, font_size: f32 = FS_BODY,
                  bg_col: kgpui::Rgba = rgba(0, 0, 0, 0), bordered: bool = true) -> i64 {
@@ -219,7 +228,10 @@ fn el_editor_box(ui: kgpui::Elements&, parent: i64, ed_id: i64, app: AppState&, 
         if placeholder.len > 0 { let _ = ui.aria_description(idx, placeholder); }
     }
     let line_h=if ed_id==ED_COMPOSER { 24.0 } else if ed_id==ED_FLOW_PROMPT || ed_id==ED_CUSTOMIZE_RULES { 20.0 } else { font_size+5.0 };
-    paint_reg_editor(id, ed_id, font_size, line_h, th.ink_primary, if ed_id==ED_COMPOSER { th.ink_muted } else { th.ink_faint }, placeholder, focused);
+    let hint=if ed_id==ED_COMPOSER { th.ink_muted }
+        else if !bordered && (ed_id==ED_SEARCH || ed_id==ED_MODEL_FILTER) { search_hint_ink(th) }
+        else { th.ink_faint };
+    paint_reg_editor(id, ed_id, font_size, line_h, th.ink_primary, hint, placeholder, focused);
     idx
 }
 

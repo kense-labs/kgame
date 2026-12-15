@@ -48,6 +48,16 @@ fn composer_mode_color(th:Theme,slot:i64) -> kgpui::Rgba {
     if slot==8 { return if th.dark { c_rgb(0x42cb7e) } else { c_rgb(0x19714e) }; }
     th.ink_muted
 }
+// The menu uses stronger accents than the chips on the tinted draft background.
+fn composer_action_ink(th:Theme,slot:i64) -> kgpui::Rgba {
+    if !th.dark { return composer_mode_color(th,slot); }
+    if slot==0 { return c_rgb(0xeb8e0f); }
+    if slot==7 { return c_rgb(0xfd3f49); }
+    if slot==1 { return c_rgb(0x915cfc); }
+    if slot==8 { return c_rgb(0x11b568); }
+    if slot==6 || slot==9 { return c_rgb(0x8e8e8e); }
+    th.ink_muted
+}
 fn composer_item_hint(slot:i64,zh:bool) -> const u8[:] {
     if slot==0 { return tr(zh,"生成实现计划","Create an implementation plan"); }
     if slot==1 { return tr(zh,"并行编排多个子智能体","Coordinate multiple agents in parallel"); }
@@ -318,8 +328,8 @@ fn composer_menu_row(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,i:i64
     let current=if slot==0 { active_plan(s) } else if slot==7 { s.draft_mode==DraftMode.Debug }
         else if slot==8 { s.draft_mode==DraftMode.Ask } else { slot==1 && s.multitask };
     let hint=composer_item_hint(slot,app.zh_locale);
-    let icons=[ICON_PLAN_DRAFT,ICON_MULTI_DRAFT,ICON_FILES,ICON_SHIELD,ICON_BRANCH,ICON_SETTINGS,ICON_PAPERCLIP,ICON_BUG,ICON_ASK_DRAFT,ICON_PLUG,ICON_FILES];
-    let icon_ink=composer_mode_color(th,slot);
+    let icons=[ICON_PLAN_DRAFT,ICON_MULTI_DRAFT,ICON_FILES,ICON_SHIELD,ICON_BRANCH,ICON_SETTINGS,ICON_ATTACH_FILE,ICON_BUG,ICON_ASK_DRAFT,ICON_MCP,ICON_FILES];
+    let icon_ink=composer_action_ink(th,slot);
     let selected=i==composer_menu.cursor && (i!=0 || ed_search.text.len>0 || composer_menu.highlight);
     var item=kgpui::div(COMPOSER_ITEM+slot).flex_row().items_center().w(max(0.0,w-14.0)).mx(6).min_w(0).h(32)
         .gap(8).px(7).rounded(8).bg(if selected { th.bg_hover } else { rgba(0,0,0,0) })
@@ -330,7 +340,10 @@ fn composer_menu_row(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,i:i64
         let _=el_icon(u,row,icons[slot],16,icon_ink);
         let label=composer_item_name(slot,app.zh_locale);
         if hint.len>0 && w>=270 {
-            let _=el_nowrap(u,row,label,14,th.ink_primary,500);
+            if app.zh_locale {
+                let _=u.child(row,kgpui::div(uid()).w(if slot==1 { 42 } else { 28 }).flex_shrink_0()
+                    .text_size(14).text_color(th.ink_primary).font_weight(500).whitespace_nowrap(),label);
+            } else { let _=el_nowrap(u,row,label,14,th.ink_primary,500); }
             let _=el_label_grow(u,row,hint,14,th.ink_muted,418);
         } else {
             let _=el_label_grow(u,row,label,14,th.ink_primary,if current { 500 } else { 418 });
@@ -379,11 +392,12 @@ fn build_composer_menu(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
         let _=ui.child(parent,backdrop,"","Dismiss composer actions");
     }
     var panel=kgpui::div(COMPOSER_MENU).absolute().left(b.x).top(b.y).w(b.w).h(b.h)
-        .flex_col().min_w(0).pb(5).rounded(14).bg(th.popover).border_1().border_color(th.border_strong)
-        .shadow_lg().opacity(p).centered_scale(if app.reduced_motion { 1.0 } else { 0.98+0.02*p })
+        .flex_col().min_w(0).pb(5).rounded(14).bg(th.popover).border_1().border_color(th.border)
+        .opacity(p).centered_scale(if app.reduced_motion { 1.0 } else { 0.98+0.02*p })
         .track_pointer().accessible(kgpui::Role.Menu);
     panel.paint_only=!m.open;
     let _=ui.container(parent,panel,"Composer menu") { u,box =>
+        picker_shadow(u,box,th);
         let _=u.container(box,kgpui::div(9752).flex_row().items_center().w_full().h(45)
             .px(if m.mcp { 10 } else { 11 }).gap(if m.mcp { 4 } else { 7 })
             .border_b_1().border_color(th.border_subtle)) { v,bar =>

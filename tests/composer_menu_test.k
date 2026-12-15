@@ -119,12 +119,20 @@ fn main() {
     check(bar.x==box.x+1 && bar.w==box.w-2 && bar.h==45,"edge-to-edge search separator");
     check(kwrok::element_rect(tree,9200+kwrok::ED_SEARCH).h>=30,"missing editor");
     let slots=[0,7,1,8,6,9];
+    let icons=[kwrok::ICON_PLAN_DRAFT,kwrok::ICON_BUG,kwrok::ICON_MULTI_DRAFT,kwrok::ICON_ASK_DRAFT,kwrok::ICON_ATTACH_FILE,kwrok::ICON_MCP];
     for i in slots.len {
         check(kwrok::composer_menu.rows[i]==slots[i],"mode order");
         let id=kwrok::COMPOSER_ITEM+slots[i];
         let r=kwrok::element_rect(tree,id);
         check(r.w>=590 && r.h==32 && r.y>box.y && r.y+r.h<=box.y+box.h,"visible menu item");
         check(r.x==box.x+7 && r.y==box.y+52+32*i+(if i>=4 { 13 } else { 0 }),"row or separator offset");
+        var found=false;
+        for slot in kwrok::paint_slots {
+            if slot.kind!=kwrok::PAINT_ICON || slot.a!=icons[i] { continue; }
+            let icon=kwrok::element_rect(tree,slot.node_id);
+            if icon.x==r.x+7 && icon.y==r.y+8 && icon.w==16 && icon.h==16 { found=true; }
+        }
+        check(found,"missing or misplaced composer action icon");
         check(els.element_action(tree,id)==kwrok::ACT_COMPOSER_ITEM+slots[i],"action binding");
     }
     let item=kwrok::element_rect(tree,kwrok::COMPOSER_ITEM+8);

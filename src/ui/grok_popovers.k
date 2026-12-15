@@ -573,8 +573,7 @@ fn picker_popover(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,p:f32,op
         .overflow_hidden().track_pointer().accessible(kgpui::Role.Menu);
     card.paint_only=!open;
     let _=ui.container(parent,card,if branch { "Branch Picker Menu" } else { "Project Picker Menu" }) { u,box =>
-        let alpha:f32=if th.dark { 0.22 } else { 0.10 };
-        let _=u.set_shadows(box,[kgpui::elevation(4,12,0,alpha),kgpui::elevation(2,5,0,alpha)]);
+        picker_shadow(u,box,th);
         if header>0 { picker_search(u,box,app,th,branch); }
         let _=u.container(box,kgpui::div(PICKER_LIST_NODE).flex_col().w_full().min_h(0).flex_1().pl(5)
             .pr(if branch && rows>h-chrome { 12 } else { 5 }).py(6)
@@ -662,8 +661,7 @@ fn account_card(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,r:kgpui::R
         .bg(th.popover).border_1().border_color(if th.dark { c_rgb(0x393939) } else { th.border })
         .track_scroll(kgpui::scroll_handle(id)).overflow_hidden().track_pointer().accessible(kgpui::Role.Menu);
     let _=ui.container(parent,card,if help { "Account Help Menu" } else { "Account Menu" }) { u,box =>
-        let alpha:f32=if th.dark { 0.22 } else { 0.10 };
-        let _=u.set_shadows(box,[kgpui::elevation(4,12,0,alpha),kgpui::elevation(2,5,0,alpha)]);
+        picker_shadow(u,box,th);
         if help { account_help_rows(u,box,app,th,stacked); }
         else { account_main_rows(u,box,app,th); }
     };
@@ -762,8 +760,7 @@ fn build_grok_popovers(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Th
     card.paint_only = !open;
 
     let _ = ui.container(parent, card, ax_name) { u, box =>
-        let sh_a: f32 = if th.dark { 0.22 } else { 0.10 };
-        let _ = u.set_shadows(box, [kgpui::elevation(4, 12, 0, sh_a), kgpui::elevation(2, 5, 0, sh_a), kgpui::elevation(1, 1, 0, sh_a * 0.7)]);
+        picker_shadow(u,box,th);
 
         if context {
             chat_options_panel(u,box,app,th,kind==GROK_POP_RENAME);

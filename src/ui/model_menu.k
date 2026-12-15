@@ -87,14 +87,10 @@ fn model_editor(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
 
 fn model_surface(id:i64,rect:kgpui::Rect,th:Theme,p:f32,open:bool,reduce:bool) -> kgpui::Element {
     var el=kgpui::div(id).absolute().left(rect.x).top(rect.y).w(rect.w).h(rect.h).flex_col().p(5).rounded(14)
-        .bg(th.popover).border_1().border_color(th.border).shadow_lg().track_pointer().accessible(kgpui::Role.Menu)
+        .bg(th.popover).border_1().border_color(th.border).track_pointer().accessible(kgpui::Role.Menu)
         .opacity(p).centered_scale(if reduce { 1.0 } else { 0.98+0.02*p });
     el.paint_only=!open;
     el
-}
-fn model_shadow(ui:kgpui::Elements&,box:i64,th:Theme) {
-    let alpha:f32=if th.dark { 0.18 } else { 0.09 };
-    let _=ui.set_shadows(box,[kgpui::elevation(3,8,0,alpha),kgpui::elevation(2,5,0,alpha),kgpui::elevation(1,1,0,alpha)]);
 }
 
 fn model_summary(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
@@ -108,7 +104,7 @@ fn model_summary(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
     } else { str(backend_name(b),tr(zh," · 当前对话使用的模型"," · Model for this chat")) };
     let pop=model_surface(MODEL_POPOVER,model_root_rect(app),th,app.motion.cur_model_pop,app.model_menu_open,app.reduced_motion);
     let _=ui.container(parent,pop,"Model Menu") { u,box =>
-        model_shadow(u,box,th);
+        picker_shadow(u,box,th);
         let _=u.container(box,kgpui::div(uid()).flex_col().w_full().h(58).pt(6).px(8).flex_shrink_0().overflow_hidden()) { v,text =>
             let _=v.child(text,kgpui::div(uid()).w_full().min_w(0).text_left().text_size(14).line_height(20).font_weight(418)
                 .text_color(th.ink_primary).whitespace_normal(),note);
@@ -273,10 +269,10 @@ fn model_hint(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,rect:kgpui::
     let zh=app.zh_locale;
     let y=clamp(rect.y+46+model_offset(layout,m.hover,m.count)-m.scroll,8.0,app.viewport_h-122.0);
     var card=kgpui::div(uid()).absolute().left(x).top(y).w(199).h(114).flex_col().p(9).gap(6)
-        .rounded(14).bg(th.popover).border_1().border_color(th.border).shadow_lg().overflow_hidden();
+        .rounded(14).bg(th.popover).border_1().border_color(th.border).overflow_hidden();
     card.paint_only=true;
     let _=ui.container(parent,card) { u,box =>
-        model_shadow(u,box,th);
+        picker_shadow(u,box,th);
         let _=el_text(u,box,menu_model(app,m.owner,b),14,th.ink_primary,600);
         let _=el_text(u,box,backend_name(b),14,th.ink_primary);
         let _=el_text(u,box,if backend_is_ready(app,b) { tr(zh,"已配置","Configured") } else {
@@ -302,7 +298,7 @@ fn model_popup(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
     let pop=model_surface(MODEL_CHOICES,rect,th,p*app.motion.cur_model_pop*(0.68+0.32*fade),
         app.model_menu_open && m.choices,app.reduced_motion);
     let _=ui.container(parent,pop,"Model choices") { u,box =>
-        model_shadow(u,box,th);
+        picker_shadow(u,box,th);
         if m.editing>=0 {
             model_editor(u,box,app,th);
         } else {

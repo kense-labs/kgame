@@ -46,6 +46,7 @@ fn design_toolbar(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,p:WebTab
             let _=el_icon(v,x,ICON_CLOSE,14,blue);
         };
         let help=if d.request>0 { tr(zh,"正在截取…","Capturing…") }
+            else if d.resume_until>0 { tr(zh,"正在等待网页加载…","Waiting for the page…") }
             else if d.interact { tr(zh,"松开空格键继续批注","Release Space to annotate") }
             else if d.queue { tr(zh,"勾选要加入的批注","Choose notes") }
             else if width<425 { tr(zh,"点击或拖动以选择","Click or drag to select") }
@@ -70,7 +71,7 @@ fn design_toolbar(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,p:WebTab
     };
 }
 
-fn design_floating_editor(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,p:WebTab,g:i64,w:f32,h:f32) {
+fn design_floating_editor(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,p:WebTab,g:i64,image:kgpui::Rect,w:f32,h:f32) {
     let d=p.design;
     let a=d.draft.area;
     let zh=app.zh_locale;
@@ -78,10 +79,14 @@ fn design_floating_editor(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,
     let hint=tr(zh,"描述更改","Describe changes");
     let text=if bound { ed_address.text[..] } else { app.txt(d.draft.text) };
     let tag=if d.draft.tag.len>0 { app.txt(d.draft.tag) } else { tr(zh,"区域","Area") };
-    let width=min(320.0,max(1.0,w-12));
-    let x=clamp((a.x+a.w)*w-width,6.0,max(6.0,w-width-6));
-    let above=a.y*h-59;
-    let y=clamp(if above>=5 { above } else { (a.y+a.h)*h+12 },5.0,max(5.0,h-47));
+    // Anchor to the selected pixels but allow the card to extend into the
+    // empty margins around a narrow phone or a short landscape capture.
+    let bounds=if image.w>=332 && image.h>=100 { image } else { kgpui::Rect {0,0,w,h} };
+    let width=min(320.0,max(1.0,bounds.w-12));
+    let x=clamp(image.x+(a.x+a.w)*image.w-width,bounds.x+6,max(bounds.x+6,bounds.x+bounds.w-width-6));
+    let above=image.y+a.y*image.h-59;
+    let below=image.y+(a.y+a.h)*image.h+12;
+    let y=clamp(if above>=bounds.y+5 { above } else { below },bounds.y+5,max(bounds.y+5,bounds.y+bounds.h-47));
     let bg=if th.dark { c_rgb(0x1d1d1d) } else { th.popover };
     let card=kgpui::div(design_button(g,60)).absolute().left(x).top(y).w(width).h(42)
         .flex_row().items_center().pl(13).pr(6).rounded(14).bg(bg).outline(c_rgba(0x3a96dd,0.35),1).track_pointer();
@@ -207,12 +212,15 @@ fn design_selection(ui:kgpui::Elements&,parent:i64,app:AppState&,g:i64,d:WebDesi
     }
 }
 
-fn design_image(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,page:WebTab,g:i64,room_w:f32,room_h:f32) {
+fn design_fit_image(f:DesignFrame,room:kgpui::Rect) -> kgpui::Rect {
+    let scale=min(room.w/f.w,room.h/f.h);
+    let w=f.w*scale; let h=f.h*scale;
+    kgpui::Rect {room.x+(room.w-w)/2,room.y+(room.h-h)/2,w,h}
+}
+fn design_image(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,page:WebTab,g:i64,w:f32,h:f32) {
     let d=page.design;
     let k=design_frame(d);
     let f=d.frames[k];
-    let scale=min(room_w/f.w,room_h/f.h);
-    let w=f.w*scale; let h=f.h*scale;
     let id=design_asset(f.serial);
     var frame=kgpui::div(id).relative().w(w).h(h).flex_shrink_0().overflow_hidden().track_pointer().accessible(kgpui::Role.Image);
     frame.cursor=kgpui::CursorStyle.Crosshair;
@@ -220,7 +228,6 @@ fn design_image(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,page:WebTa
     paint_slots.push(PaintSlot {node_id:id,kind:PAINT_WEB,a:f.serial,..});
     let _=ui.container(parent,frame,"Frozen viewport: click or drag to annotate") { u,surface =>
         if !d.queue && (d.editing || d.drag.mode!=0 || d.hover.w>0) { design_selection(u,surface,app,g,d,w,h); }
-        if d.editing && d.drag.mode==0 { design_floating_editor(u,surface,app,th,page,g,w,h); }
         if !d.editing && d.drag.mode==0 && !d.queue {
             for j in d.count {
                 let n=d.notes[j];
@@ -272,12 +279,16 @@ fn build_web_design(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,page:W
             else if k>=0 && d.frames[k].rgba.len>0 {
                 // Very small previews and older notes need the whole canvas
                 // for a readable editor. Keep their original aspect ratio.
-                if k==d.latest && viewport.w>=180 && viewport.h>=100 &&
-                    (page.responsive.active || page.console_open || page.viewport_preset>0) {
+                let in_slot=k==d.latest && viewport.w>=180 && viewport.h>=100 &&
+                    (page.responsive.active || page.console_open || page.viewport_preset>0);
+                let bounds=if in_slot { viewport } else { kgpui::Rect {2,2,max(1.0,w-4),max(1.0,h-4)} };
+                let image=design_fit_image(d.frames[k],bounds);
+                if in_slot {
                     let _=v.container(area,slot) { z,frame =>
-                        design_image(z,frame,app,th,page,g,viewport.w,viewport.h);
+                        design_image(z,frame,app,th,page,g,image.w,image.h);
                     };
-                } else { design_image(v,area,app,th,page,g,max(1.0,w-4),max(1.0,h-4)); }
+                } else { design_image(v,area,app,th,page,g,image.w,image.h); }
+                if d.editing && d.drag.mode==0 { design_floating_editor(v,area,app,th,page,g,image,w,h); }
             }
             else if d.request>0 { let _=el_spinner(v,area,18,th.codex_accent); }
             else if d.cache_full { let _=el_text(v,area,tr(app.zh_locale,"快照缓存已满，请先删除旧批注","Snapshot cache full. Remove older notes."),FS_SMALL,th.ink_secondary); }

@@ -438,6 +438,9 @@ fn poll_web(app:AppState&, now:i64) -> bool {
         }
     }
     web_events.clear();
+    for i in app.web_tabs.len {
+        if app.web_tabs[i].design.active && web_design_poll(app,i,now) { changed=true; }
+    }
     changed
 }
 
@@ -630,13 +633,16 @@ fn web_drain(app:AppState&, images:desktop::Images&) -> bool {
             changed=true;
         }
         if i>=0 && result.serial>0 && result.serial==app.web_tabs[i].design.request {
-            if !web_keep_capture(app,images,i,result) { web_design_failed(app,i); }
+            if current_web(app)!=i || app.web_tabs[i].owner!=app.active_worktree_id {
+                let _=web_design_leave(app,i,app.motion.now_ms);
+            } else if !web_keep_capture(app,images,i,result) { web_design_failed(app,i); }
             app.web_dirty=true;
             changed=true;
         }
         let console=i>=0 && result.serial>0 && result.serial==app.web_tabs[i].probe.console_serial;
         if console { app.web_tabs[i].probe.console_serial=0; }
         let design_hit=i>=0 && result.serial>0 && result.serial==app.web_tabs[i].design.lookup;
+        if design_hit && app.web_tabs[i].design.hover_pending { app.web_check=0; }
         if design_hit && result.js_str==0 { app.web_tabs[i].design.lookup=0; }
         if result.js_str != 0 {
             let js_bytes = web_js_string(result.js_str);

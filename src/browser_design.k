@@ -51,6 +51,8 @@ struct WebDesign {
     request:i64, started:i64, latest:i64= -1, cache_full:bool,
     count:i64, counter:i64, draft:DesignNote, drag:DesignDrag,
     options:bool, interact:bool, lookup:i64, probe_at:i64, point:kgpui::Point, depth:i64,
+    resume_until:i64, resume_view:u64,
+    probe_point:kgpui::Point, probe_depth:i64, hover_pending:bool, hover_point:kgpui::Point,
     hover:kgpui::Rect, caption:Span, caption_capacity:i64,
     notes:DesignNote[DESIGN_LIMIT]=[DesignNote {..};DESIGN_LIMIT],
     frames:DesignFrame[DESIGN_FRAMES]=[DesignFrame {..};DESIGN_FRAMES],
@@ -147,8 +149,8 @@ fn design_lookup(page:WebTab&,point:kgpui::Point,depth:i64) -> bool {
         "return JSON.stringify({tag:e.localName.slice(0,24),cls:(e.classList[0]||'').slice(0,36),",
         "x:p(r.left/w),y:p(r.top/h),right:p(r.right/w),bottom:p(r.bottom/h)})})()");
     if !web_eval_js(page,DESIGN_DOM,script) { return false; }
-    page.design.point=point;
-    page.design.depth=depth;
+    page.design.probe_point=point;
+    page.design.probe_depth=depth;
     true
 }
 fn design_valid_label(text:const u8[:]) -> bool {
@@ -162,7 +164,7 @@ fn design_apply_hit(app:AppState&,i:i64,serial:i64,data:const u8[:]) -> bool {
     let d=page.design;
     if serial<=0 || d.lookup!=serial { return false; }
     app.web_tabs[i].design.lookup=0;
-    if !d.active || d.interact || d.queue || d.drag.mode!=0 || d.latest<0 || design_frame(d)!=d.latest ||
+    if !d.active || d.interact || d.queue || d.hover_pending || d.drag.mode!=0 || d.latest<0 || design_frame(d)!=d.latest ||
        page.url!=d.frames[d.latest].url || page.loading || page.pending || page.failed ||
        page.owner!=app.active_worktree_id || current_web(app)!=i || data.len<2 || data.len>512 { return false; }
     var nodes:json::Node[>..]=[];
@@ -178,7 +180,10 @@ fn design_apply_hit(app:AppState&,i:i64,serial:i64,data:const u8[:]) -> bool {
     if !ax || !ay || !ar || !ab || x<0 || y<0 || right>100000 || bottom>100000 || right<=x || bottom<=y ||
        tag.len==0 || tag.len>24 || !design_valid_label(tag) { return false; }
     let r=kgpui::Rect {x/100000.0,y/100000.0,(right-x)/100000.0,(bottom-y)/100000.0};
-    if !kgpui::inside(r,d.point.x,d.point.y) { return false; }
+    if !kgpui::inside(r,d.probe_point.x,d.probe_point.y) { return false; }
+    // An empty reply at the root must not consume an Up/Down step.
+    app.web_tabs[i].design.point=d.probe_point;
+    app.web_tabs[i].design.depth=d.probe_depth;
     let label=if cls.len>0 && cls.len<=36 && design_valid_label(cls) { str(tag," .",cls) } else { str(tag) };
     if d.editing {
         app.web_tabs[i].design.draft.area=r;
@@ -195,6 +200,7 @@ fn design_apply_hit(app:AppState&,i:i64,serial:i64,data:const u8[:]) -> bool {
 }
 fn design_adjust(page:WebTab&,up:bool) -> bool {
     let d=page.design;
+    if d.lookup!=0 || d.hover_pending { return true; }
     if d.editing && d.draft.tag.len==0 {
         let delta=if up { -0.01 } else { 0.01 };
         page.design.draft.area.y=clamp(d.draft.area.y+delta,0.0,1.0-d.draft.area.h);
@@ -211,6 +217,7 @@ fn web_design_edit(app:AppState&,i:i64,n:i64,area:kgpui::Rect,now:i64) {
     }
     let note=if n>=0 { d.notes[n] } else { DesignNote {frame:d.latest,area:area,selected:true,..} };
     app.web_tabs[i].design.lookup=0;
+    app.web_tabs[i].design.hover_pending=false;
     app.web_tabs[i].design.hover=kgpui::Rect {..};
     app.web_tabs[i].design.options=false;
     app.web_tabs[i].design.point=kgpui::Point {area.x+area.w/2,area.y+area.h/2};
@@ -252,7 +259,10 @@ fn web_design_leave(app:AppState&,i:i64,now:i64) -> bool {
     }
     app.web_tabs[i].design.active=false;
     app.web_tabs[i].design.lookup=0;
+    app.web_tabs[i].design.hover_pending=false;
     app.web_tabs[i].design.interact=false;
+    app.web_tabs[i].design.resume_until=0;
+    app.web_tabs[i].design.resume_view=0;
     app.web_tabs[i].design.hover=kgpui::Rect {..};
     app.web_tabs[i].design.queue=false;
     app.web_tabs[i].design.request=0;
@@ -260,6 +270,51 @@ fn web_design_leave(app:AppState&,i:i64,now:i64) -> bool {
     app.web_tabs[i].design.drag=DesignDrag {..};
     web_design_collect(app,i);
     true
+}
+
+// Keep at most one normal hover request in flight and remember the last
+// pointer coordinate even when motion stops before the throttle expires.
+fn design_probe_hover(page:WebTab&,now:i64) {
+    let d=page.design;
+    if !d.hover_pending || now-d.probe_at<45 || (d.lookup!=0 && now-d.probe_at<500) { return; }
+    page.design.hover_pending=false;
+    page.design.lookup=0;
+    page.design.probe_at=now;
+    let _=design_lookup(page,d.hover_point,0);
+}
+
+// A Space interaction may have followed a link. Keep WebKit visible until
+// its URL and loading state have settled, then capture this tab only.
+fn web_design_poll(app:AppState&,i:i64,now:i64) -> bool {
+    let page=app.web_tabs[i];
+    let d=page.design;
+    if !d.active { return false; }
+    let here=page.owner==app.active_worktree_id && current_web(app)==i;
+    if d.interact {
+        if !here || !desktop_surface_open(app) || (d.resume_until>0 &&
+           (page.view!=d.resume_view || app.active_editor_id!=ED_NONE)) {
+            return web_design_leave(app,i,now);
+        }
+        if d.resume_until==0 { return false; }
+        if page.failed || now>=d.resume_until {
+            let _=web_design_leave(app,i,now);
+            show_toast(app,tr(app.zh_locale,"网页未能就绪，请重新开启批注","Page not ready. Open Annotate again."),true,now);
+            return true;
+        }
+        if !page.visible || !web_same_document(app,page) { return false; }
+        let _=web_design_leave(app,i,now);
+        let _=web_design_start(app,i,now);
+        return true;
+    }
+    if !here && d.request>0 { return web_design_leave(app,i,now); }
+    if !here || d.queue || !desktop_surface_open(app) {
+        app.web_tabs[i].design.lookup=0;
+        app.web_tabs[i].design.hover_pending=false;
+        app.web_tabs[i].design.hover=kgpui::Rect {..};
+        return d.hover.w>0;
+    }
+    if d.hover_pending && !d.editing && d.drag.mode==0 { design_probe_hover(app.web_tabs[i],now); }
+    false
 }
 fn web_design_save(app:AppState&,i:i64,now:i64) -> bool {
     let d=app.web_tabs[i].design;
@@ -562,12 +617,14 @@ fn web_design_event(app:AppState&,tree:kgpui::Tree&,e:gfx::Event,now:i64) -> boo
         let d=page.design;
         let focus=page.owner==app.active_worktree_id && current_web(app)==i;
         if d.interact {
-            if !focus || !open || escape || e.kind==gfx::EVENT_FOCUS_LOST || (space && !e.down) {
-                app.web_tabs[i].design.interact=false;
-                if page.visible {
-                    let _=web_design_leave(app,i,now);
-                    if focus && open && !escape && e.kind!=gfx::EVENT_FOCUS_LOST { let _=web_design_start(app,i,now); }
-                }
+            if !focus || !open || escape || e.kind==gfx::EVENT_FOCUS_LOST {
+                let _=web_design_leave(app,i,now);
+                return true;
+            }
+            if space && !e.down && d.resume_until==0 {
+                app.web_tabs[i].design.resume_until=now+10000;
+                app.web_tabs[i].design.resume_view=page.view;
+                app.web_check=0;
                 return true;
             }
             if space { return true; }
@@ -583,6 +640,7 @@ fn web_design_event(app:AppState&,tree:kgpui::Tree&,e:gfx::Event,now:i64) -> boo
             if space && e.down && !e.repeat && !d.editing && app.active_editor_id==ED_NONE {
                 app.web_tabs[i].design.interact=true;
                 app.web_tabs[i].design.lookup=0;
+                app.web_tabs[i].design.hover_pending=false;
                 app.web_tabs[i].design.hover=kgpui::Rect {..};
                 return true;
             }
@@ -614,12 +672,16 @@ fn web_design_event(app:AppState&,tree:kgpui::Tree&,e:gfx::Event,now:i64) -> boo
             if d.editing || !focus { continue; }
             if !kgpui::inside(r,e.x,e.y) || !design_surface_at(tree,design_asset(d.frames[k].serial),app.focused_group,e.x,e.y) {
                 app.web_tabs[i].design.lookup=0;
+                app.web_tabs[i].design.hover_pending=false;
                 app.web_tabs[i].design.hover=kgpui::Rect {..};
                 return d.hover.w>0;
             }
-            if now-d.probe_at>=45 && (d.lookup==0 || now-d.probe_at>500) {
-                app.web_tabs[i].design.probe_at=now;
-                let _=design_lookup(app.web_tabs[i],p,0);
+            app.web_tabs[i].design.hover_pending=true;
+            app.web_tabs[i].design.hover_point=p;
+            design_probe_hover(app.web_tabs[i],now);
+            if d.hover.w>0 && !kgpui::inside(d.hover,p.x,p.y) {
+                app.web_tabs[i].design.hover=kgpui::Rect {..};
+                return true;
             }
             continue;
         }
@@ -629,6 +691,7 @@ fn web_design_event(app:AppState&,tree:kgpui::Tree&,e:gfx::Event,now:i64) -> boo
             if !design_surface_at(tree,design_asset(d.frames[k].serial),app.focused_group,e.x,e.y) { return false; }
             let mode=if d.editing { design_drag_mode(d.draft.area,p,r) } else { DESIGN_DRAW };
             app.web_tabs[i].design.lookup=0;
+            app.web_tabs[i].design.hover_pending=false;
             app.web_tabs[i].design.options=false;
             app.web_tabs[i].design.drag=DesignDrag {mode,p,d.draft.area};
             return true;

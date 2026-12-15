@@ -92,7 +92,9 @@ fn capture(channel:i64) -> i64 {
     f.serial
 }
 fn drag(x:f32,y:f32,end_x:f32,end_y:f32) {
-    let r=image_rect();
+    drag_in(image_rect(),x,y,end_x,end_y);
+}
+fn drag_in(r:kgpui::Rect,x:f32,y:f32,end_x:f32,end_y:f32) {
     let down=gfx::Event {kind:gfx::EVENT_MOUSE_BUTTON,down:true,button:gfx::MOUSE_LEFT,x:r.x+x*r.w,y:r.y+y*r.h,..};
     let move=gfx::Event {kind:gfx::EVENT_MOUSE_MOTION,x:r.x+end_x*r.w,y:r.y+end_y*r.h,..};
     let up=gfx::Event {kind:gfx::EVENT_MOUSE_BUTTON,button:gfx::MOUSE_LEFT,x:move.x,y:move.y,..};
@@ -113,8 +115,32 @@ fn await_element(tag:const u8[:]) {
     let d=app.web_tabs[0].design;
     check(d.lookup==0 && d.editing && app.txt(d.draft.tag)==tag,"wrong DOM element or late inspection");
 }
+fn check_hover() {
+    let r=image_rect();
+    let t=now();
+    let a=gfx::Event {kind:gfx::EVENT_MOUSE_MOTION,x:r.x+r.w*0.15,y:r.y+r.h*0.15,..};
+    let b=gfx::Event {kind:gfx::EVENT_MOUSE_MOTION,x:r.x+r.w*0.50,y:r.y+r.h*0.50,..};
+    let _=kwrok::web_design_event(app,tree,a,t);
+    let serial=app.web_tabs[0].design.lookup;
+    let _=kwrok::web_design_event(app,tree,b,t);
+    check(serial>0 && app.web_tabs[0].design.hover_pending && app.web_tabs[0].design.lookup==serial,
+        "second hover point lost during throttle");
+    let reply="{\"x\":10000,\"y\":10000,\"right\":90000,\"bottom\":90000,\"tag\":\"section\"}";
+    check(!kwrok::design_apply_hit(app,0,serial,reply) && app.web_tabs[0].design.hover.w==0,
+        "late hover result flashed over the final pointer location");
+    for n in 0..160 {
+        tick();
+        if !app.web_tabs[0].design.hover_pending && app.web_tabs[0].design.lookup==0 { break; }
+    }
+    let d=app.web_tabs[0].design;
+    check(d.hover.w>0 && app.txt(d.caption)=="div .mx-auto" && abs(d.point.x-0.5)<0.01,
+        "hover did not inspect the final point without further motion");
+    let _=kwrok::web_design_event(app,tree,gfx::Event {kind:gfx::EVENT_MOUSE_MOTION,x:0,y:0,..},now());
+    check(app.web_tabs[0].design.hover.w==0,"hover retained outside the image");
+}
 fn check_design_interaction() {
     let initial=capture(0);
+    check_hover();
     let bar=kwrok::element_rect(tree,kwrok::WEB_TOOLBAR);
     let frame=kwrok::element_rect(tree,kwrok::design_button(0,61));
     let mobile=action_rect(kwrok::web_button(0,kwrok::WEB_RESPONSIVE));
@@ -129,7 +155,7 @@ fn check_design_interaction() {
     space.down=false;
     check(kwrok::web_design_event(app,tree,space,now()),"Space release did not recapture");
     mount();
-    for i in 0..350 { tick(); if app.web_tabs[0].design.request==0 { break; } }
+    wait_recapture();
     mount();
     let page=app.web_tabs[0];
     check(!page.visible && !page.design.interact && page.design.latest>=0 &&
@@ -146,6 +172,12 @@ fn check_design_interaction() {
     check(kwrok::web_design_event(app,tree,up,now()),"Up did not select parent");
     await_element("section");
     check(app.web_tabs[0].design.draft.area.w>rect.w,"parent did not expand the crop");
+    let point=app.web_tabs[0].design.point;
+    let parent_area=app.web_tabs[0].design.draft.area;
+    check(kwrok::design_lookup(app.web_tabs[0],point,15),"probe beyond DOM root");
+    await_element("section");
+    check(app.web_tabs[0].design.depth==1 && app.web_tabs[0].design.draft.area==parent_area,
+        "empty DOM reply consumed a parent step");
     design(kwrok::DESIGN_OPTIONS);
     design(kwrok::DESIGN_CHILD);
     await_element("div");
@@ -153,7 +185,12 @@ fn check_design_interaction() {
     kwrok::editor_set(kwrok::ED_ADDRESS,"保留内容");
     check(!kwrok::web_design_event(app,tree,space,now()) && !kwrok::web_design_event(app,tree,up,now()),
         "selection shortcuts took over text editing");
+    check(kwrok::design_lookup(app.web_tabs[0],point,1),"inspect immediately before cancel");
+    let late=app.web_tabs[0].design.lookup;
     design(kwrok::DESIGN_CANCEL);
+    check(late>0 && !kwrok::design_apply_hit(app,0,late,
+        "{\"x\":10000,\"y\":10000,\"right\":90000,\"bottom\":90000,\"tag\":\"section\"}") &&
+        !app.web_tabs[0].design.editing && app.web_tabs[0].design.hover.w==0,"cancelled inspection changed selection");
     design(kwrok::DESIGN_EXIT);
     // layout_web unhides the native view after the toolbar is built. The
     // desktop loop consumes web_dirty and rebuilds the controls next frame.
@@ -172,8 +209,58 @@ fn check_live_phone(slot:kgpui::Rect) {
         abs(r.x-slot.x)<1 && abs(r.y-slot.y)<1 && abs(r.w-slot.w)<1 && abs(r.h-slot.h)<1,
         str("phone preview moved or changed zoom: ",r.x,",",r.y," ",frame.w,"x",frame.h," at ",zoom));
 }
+fn wait_recapture() {
+    for n in 0..350 {
+        tick();
+        if !app.web_tabs[0].design.interact && app.web_tabs[0].design.request==0 { return; }
+    }
+    abort("annotation did not return after Space");
+}
+fn return_from_page(root:const u8[:]) {
+    var space=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Space") as i32,down:true,..};
+    check(kwrok::web_design_event(app,tree,space,now()),"interact before navigation");
+    mount();
+    if root.len>0 { kwrok::web_load(app.web_tabs[0],root,"two.html"); }
+    space.down=false;
+    check(kwrok::web_design_event(app,tree,space,now()) && app.web_tabs[0].design.resume_until>0,
+        "Space release lost pending annotation");
+    if root.len>0 {
+        check(app.web_tabs[0].loading && !kwrok::web_design_poll(app,0,now()) &&
+            app.web_tabs[0].design.interact && app.web_tabs[0].design.request==0,"captured while navigating");
+    }
+}
+fn check_resume_navigation(root:const u8[:]) {
+    let original=app.web_tabs[0].tab;
+    let first=capture(0);
+    return_from_page(root);
+    wait_recapture();
+    mount();
+    let _=image_rect();
+    let d=app.web_tabs[0].design;
+    let f=d.frames[d.latest];
+    check(f.serial>first && app.txt(f.url)=="two.html" && color_at(f,2)>130 && color_at(f,0)<100,
+        "annotation used the prior document after a link");
+    return_from_page("");
+    let esc=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Escape") as i32,down:true,..};
+    check(kwrok::web_design_event(app,tree,esc,now()),"cancel pending recapture");
+    wait_page("Blue");
+    check(app.web_tabs[0].design.resume_until==0 && app.web_tabs[0].design.request==0,
+        "Escape left a delayed recapture armed");
+    let _=capture(2);
+    return_from_page("");
+    check(kwrok::web_new(app,0,"",now()) && kwrok::current_web(app)==1,"switch tab during return");
+    let other=app.web_tabs[1].tab;
+    mount();
+    tick();
+    check(!app.web_tabs[0].design.active && app.web_tabs[0].design.resume_until==0 &&
+        !app.web_tabs[1].design.active,"annotation followed a different tab");
+    check(kwrok::close_tab(app,other,now()) && kwrok::select_tab(app,original,now()) &&
+        kwrok::web_navigate(app,0,"one.html",now()),"restore first tab");
+    wait_page("Red");
+    kwrok::out_line("PASS Space across navigation, cancelled return and tab switch");
+}
 fn check_frozen_phone(slot:kgpui::Rect) -> i64 {
-    for n in 0..350 { tick(); if app.web_tabs[0].design.request==0 { break; } }
+    wait_recapture();
     mount();
     let r=image_rect();
     let d=app.web_tabs[0].design;
@@ -233,6 +320,41 @@ fn check_phone_interaction() {
     mount();
     check(abs(app.web_tabs[0].applied_scale-1.1)<0.001,"ordinary page zoom not restored");
     kwrok::out_line("PASS 390x844 phone at 50%, address history overlay, stacked console, Space recapture and DOM target");
+}
+fn check_tiny_editor() {
+    press(kwrok::web_button(0,kwrok::WEB_RESPONSIVE));
+    for j in 0..2 {
+        let w=if j==0 { 100 } else { 1000 };
+        let h=if j==0 { 1000 } else { 100 };
+        kwrok::web_rp_size(app.web_tabs[0],w,h);
+        mount();
+        for n in 0..8 { tick(); }
+        mount();
+        press(kwrok::web_button(0,kwrok::WEB_DESIGN));
+        wait_recapture();
+        mount();
+        let d=app.web_tabs[0].design;
+        check(d.latest>=0,"custom viewport capture failed");
+        let f=d.frames[d.latest];
+        let r=kwrok::element_rect(tree,kwrok::design_asset(f.serial));
+        check(f.device_w==w && f.device_h==h && min(r.w,r.h)>30 && min(r.w,r.h)<80 &&
+            abs(r.h*f.w/f.h-r.w)<1,"custom viewport changed aspect ratio");
+        drag_in(r,0.2,0.2,0.8,0.8);
+        let a=app.web_tabs[0].design.draft.area;
+        let card=kwrok::element_rect(tree,kwrok::design_button(0,60));
+        check(abs(a.x-0.2)<0.001 && abs(a.h-0.6)<0.001 && abs(card.w-320)<1 &&
+            abs(card.h-42)<1 && app.active_editor_id==kwrok::ED_ADDRESS,"small device clipped the note or changed its crop");
+        kwrok::editor_set(kwrok::ED_ADDRESS,"窄屏批注");
+        mount();
+        let _=action_rect(kwrok::design_button(0,kwrok::DESIGN_SAVE));
+        design(kwrok::DESIGN_OPTIONS);
+        design(kwrok::DESIGN_CANCEL);
+        design(kwrok::DESIGN_EXIT);
+    }
+    press(kwrok::web_button(0,kwrok::WEB_RESPONSIVE));
+    for n in 0..8 { tick(); }
+    mount();
+    kwrok::out_line("PASS custom portrait and landscape viewport crops and unobscured note controls");
 }
 fn color_at(f:kwrok::DesignFrame,channel:i64) -> i64 { f.rgba[((f.h/2)*f.w+f.w/4)*4+channel] }
 fn check_geometry() {
@@ -384,6 +506,8 @@ fn main() {
     for n in 0..8 { tick(); }
     check_design_interaction();
     check_phone_interaction();
+    check_tiny_editor();
+    check_resume_navigation(root);
     press(kwrok::web_button(0,kwrok::WEB_DESIGN));
     let abandoned=app.web_tabs[0].design.request;
     design(kwrok::DESIGN_EXIT);

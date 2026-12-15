@@ -124,7 +124,10 @@ fn sync_grok_pop_anchor(app: AppState&, tree: kgpui::Tree&) -> bool {
         else if k == GROK_POP_ENV { COMPOSER_ENV_BTN + grok_pop.group }
         else if k == GROK_POP_HEADER { HEADER_MENU_NODE + grok_pop.group }
         else { SIDEBAR_SESSION_NODE + grok_pop.owner };
-    let r = element_rect(tree, node_id);
+    var r = element_rect(tree, node_id);
+    if r.w <= 0 && (k == GROK_POP_CHAT || k == GROK_POP_RENAME) {
+        r = element_rect(tree, HEADER_TITLE_NODE + grok_pop.group);
+    }
     if r.w<=0 && grok_pop.anchor.w>0 {
         grok_pop_hide(app,app.motion.now_ms);
         grok_pop.motion=MenuMotion {..};
@@ -139,10 +142,10 @@ fn sync_grok_pop_anchor(app: AppState&, tree: kgpui::Tree&) -> bool {
 
 // Returns 0 when handled locally, -1 when ignored, or a positive action ID to forward cleanly inside handle_action.
 fn grok_pop_dispatch(app: AppState&, act: i64, now: i64) -> i64 {
-    if app.palette_open || app.file_view.open || app.create_modal_open || app.floating_terminal_open || talk.settings { return -1; }
+    if app.palette_open || app.file_view.open || app.create_modal_open || app.github_login_open || app.floating_terminal_open || talk.settings { return -1; }
     if act>=ACT_CHAT_OPTIONS && act<ACT_CHAT_OPTIONS+1000000 {
         let sid=act-ACT_CHAT_OPTIONS;
-        if !workspace_session(app,sid) || !app.sidebar_open { return -1; }
+        if !workspace_session(app,sid) || (!app.sidebar_open && app.top_view!=TopView.Workspace) { return -1; }
         grok_pop_open_kind(app,GROK_POP_CHAT,now,sid);
         return 0;
     }
@@ -250,6 +253,7 @@ fn grok_pop_dispatch(app: AppState&, act: i64, now: i64) -> i64 {
     if act==ACT_GROK_JUMP { return ACT_OPEN_PALETTE; }
     if act==ACT_GROK_FLOAT_TERM { return ACT_APPS_SELECT_BASE + 3; }
     if act==ACT_GROK_GO_HOME { return ACT_NAV_WORKSPACE; }
+    if act >= ACT_GH_OPEN_LOGIN && act < ACT_GH_END { return act; }
     -1
 }
 
@@ -372,22 +376,26 @@ fn build_grok_popovers(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Th
         }
         grok_pop.first=clamp(grok_pop.first,0,max(0,count-grok_pop.capacity));
     }
-    let content_h:f32=if kind==GROK_POP_ACCOUNT { 12+52+6*32+2*13 }
+    let content_h:f32=if kind==GROK_POP_ACCOUNT {
+            if app.github_account.signed_in { 12+52+9*32+4*13 } else { 12+52+7*32+3*13 }
+        }
         else if kind==GROK_POP_SIDEBAR { 12+2*24+7*32+2*13 }
         else if kind==GROK_POP_PROJECT { project_chrome+max(1,min(count,grok_pop.capacity))*52 }
         else if kind==GROK_POP_CHAT { 12+5*32+13 }
         else if kind==GROK_POP_RENAME { 12+24+38+40 }
-        else if kind==GROK_POP_HEADER { 12+6*32+13+(if app.split_layout!=SplitLayout.Single { 32 } else { 0 }) }
+        else if kind==GROK_POP_HEADER { 12+7*32+13+(if app.split_layout!=SplitLayout.Single { 32 } else { 0 }) }
         else { 12+2*24+52+5*32+2*13 };
     let h=min(content_h,app.viewport_h-16);
     let footer=kind==GROK_POP_ACCOUNT || kind==GROK_POP_SIDEBAR;
     let context=kind==GROK_POP_CHAT || kind==GROK_POP_RENAME;
+    let header_context = context && a.y < HEADER_H;
     let open_up=footer || (!context && kind!=GROK_POP_HEADER && below<h && above>below);
-    let raw_x: f32 = if context { a.x+a.w+6 }
+    let raw_x: f32 = if header_context { a.x }
+        else if context { a.x+a.w+6 }
         else if kind == GROK_POP_SIDEBAR || kind == GROK_POP_HEADER { max(8.0, a.x + a.w - width) }
         else { a.x };
     let x = clamp(raw_x, 8.0, max(8.0, app.viewport_w - width - 8.0));
-    let raw_y: f32 = if context { a.y } else if open_up { a.y-h-6 } else { a.y+a.h+6 };
+    let raw_y: f32 = if header_context { a.y+a.h+6 } else if context { a.y } else if open_up { a.y-h-6 } else { a.y+a.h+6 };
     let y = clamp(raw_y,8.0,max(8.0,app.viewport_h-h-8.0));
 
     let ax_name = if kind == GROK_POP_ACCOUNT { "Account Menu" }
@@ -418,21 +426,46 @@ fn build_grok_popovers(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Th
                 grok_pop_row(u, box, th, ICON_CLOSE, tr(zh, "关闭分屏", "Single Pane"), "", false, ACT_SPLIT_SINGLE, "Single Pane");
             }
             grok_pop_divider(u, box, th);
+            grok_pop_row(u, box, th, ICON_FORK, tr(zh, "分支此对话", "Fork chat"), "", false, ACT_FORK_CHAT, "Header Fork Chat");
             grok_pop_row(u, box, th, ICON_SIDEBAR_RIGHT, if app.apps_panel_open { tr(zh, "隐藏应用面板", "Hide Apps") } else { tr(zh, "显示应用面板", "Show Apps") }, "⌘⌥B", app.apps_panel_open, ACT_APPS_TOGGLE, "Header Toggle Apps");
             grok_pop_row(u, box, th, ICON_DIFF, tr(zh, "审查工作区变更", "Review Changes"), "", false, ACT_APPS_SELECT_BASE + 1, "Header Review Changes");
             grok_pop_row(u, box, th, ICON_TERMINAL, tr(zh, "打开终端", "Open Terminal"), "", false, ACT_APPS_SELECT_BASE + 3, "Header Open Terminal");
             grok_pop_row(u, box, th, ICON_NEW_CHAT, tr(zh, "新建聊天", "New Chat"), "⌘N", false, ACT_NEW_KAR_SESSION, "Header New Chat");
         } else if kind == GROK_POP_ACCOUNT {
+            let gh_on = app.github_account.signed_in;
+            var av_init: u8[>..] = [];
+            github_avatar_initial(app, av_init);
             let _ = u.container(box, kgpui::div(uid()).flex_row().items_center().w_full().min_w(0).h(52).px(8).gap(9).rounded(8).flex_shrink_0(), "Account Workspace Header") { v, hdr =>
-                let _ = v.container(hdr, kgpui::div(uid()).w(28).h(28).flex_shrink_0().rounded_full()
-                    .bg(if th.dark { c_rgb(0x233830) } else { c_rgb(0xdcece5) }).items_center().justify_center()) { w, av =>
-                    let _ = el_nowrap(w, av, "G", 12, if th.dark { c_rgb(0x96d9be) } else { c_rgb(0x1f6b52) }, 600);
-                };
-                let _ = v.container(hdr, kgpui::div(uid()).flex_col().flex_1().min_w(0).gap(1)) { w, col =>
-                    let _ = el_text(w, col, "Grok Build", 13, th.ink_primary, 550);
-                    let _ = el_text(w, col, str(app.sessions.len, tr(zh, " 个本地对话", " local chats")), 11, th.ink_muted);
-                };
+                if gh_on {
+                    let _ = v.container(hdr, kgpui::div(uid()).w(28).h(28).flex_shrink_0().rounded_full()
+                        .bg(if th.dark { c_rgb(0x233830) } else { c_rgb(0xdcece5) }).items_center().justify_center()) { w, av =>
+                        let _ = el_nowrap(w, av, av_init, 12, if th.dark { c_rgb(0x96d9be) } else { c_rgb(0x1f6b52) }, 600);
+                    };
+                    let _ = v.container(hdr, kgpui::div(uid()).flex_col().flex_1().min_w(0).gap(1)) { w, col =>
+                        let _ = el_text(w, col, github_display_name(app), 13, th.ink_primary, 550);
+                        let email = app.txt(app.github_account.email);
+                        let sub: u8[>..] = if email.len > 0 { str("@", app.txt(app.github_account.login), " · ", email) }
+                            else { str("@", app.txt(app.github_account.login), " · GitHub") };
+                        let _ = el_text(w, col, sub, 11, th.ink_muted);
+                    };
+                } else {
+                    let _ = v.container(hdr, kgpui::div(uid()).w(28).h(28).flex_shrink_0().rounded_full()
+                        .bg(if th.dark { c_rgb(0x282828) } else { c_rgb(0xe8e8e8) }).items_center().justify_center()) { w, av =>
+                        let _ = el_icon(w, av, ICON_GITHUB, 15, th.ink_primary);
+                    };
+                    let _ = v.container(hdr, kgpui::div(uid()).flex_col().flex_1().min_w(0).gap(1)) { w, col =>
+                        let _ = el_text(w, col, tr(zh, "GitHub 账号", "GitHub Account"), 13, th.ink_primary, 550);
+                        let _ = el_text(w, col, tr(zh, "未登录 · 仅本机模式", "Signed out · Local mode"), 11, th.ink_muted);
+                    };
+                }
             };
+            grok_pop_divider(u, box, th);
+            if gh_on {
+                grok_pop_row(u, box, th, ICON_EXTERNAL_LINK, tr(zh, "打开 GitHub 主页", "Open GitHub Profile"), "", false, ACT_GH_OPEN_PROFILE, "Account Open GitHub Profile");
+                grok_pop_row(u, box, th, ICON_REFRESH, tr(zh, "刷新 GitHub 资料", "Refresh GitHub Profile"), "", false, ACT_GH_REFRESH, "Account Refresh GitHub");
+            } else {
+                grok_pop_row(u, box, th, ICON_GITHUB, tr(zh, "使用 GitHub 登录", "Sign in with GitHub"), "", false, ACT_GH_OPEN_LOGIN, "Account Sign in with GitHub", true);
+            }
             grok_pop_divider(u, box, th);
             grok_pop_row(u, box, th, ICON_SETTINGS, tr(zh, "设置", "Settings"), "⌘,", false, ACT_GROK_OPEN_SETTINGS, "Account Open Settings");
             grok_pop_row(u, box, th, if app.dark_mode { ICON_MOON } else { ICON_SUN },
@@ -447,6 +480,10 @@ fn build_grok_popovers(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Th
             grok_pop_row(u, box, th, ICON_FOLDER, tr(zh, "已归档对话", "Archived chats"), "", app.sidebar_chat_filter == 3, ACT_GROK_ARCHIVED, "Account Toggle Archived");
             grok_pop_row(u, box, th, ICON_COMMAND, tr(zh, "快捷键", "Shortcuts"), "", false, ACT_GROK_OPEN_SHORTCUTS, "Account Open Shortcuts");
             grok_pop_row(u, box, th, ICON_SEARCH, tr(zh, "命令与帮助", "Commands & Search"), "⌘K", false, ACT_GROK_JUMP, "Account Open Search");
+            if gh_on {
+                grok_pop_divider(u, box, th);
+                grok_pop_row(u, box, th, ICON_CLOSE, tr(zh, "退出 GitHub 登录", "Sign out of GitHub"), "", false, ACT_GH_SIGN_OUT, "Account Sign out of GitHub");
+            }
         } else if kind == GROK_POP_SIDEBAR {
             grok_pop_section(u, box, tr(zh, "筛选", "Filters"), th);
             grok_pop_row(u, box, th, ICON_MSG_SQUARE, tr(zh, "全部聊天", "All chats"), "", app.sidebar_chat_filter == 0, ACT_GROK_FILTER_ALL, "Sidebar Filter All");

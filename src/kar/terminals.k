@@ -195,6 +195,21 @@ fn prepare_terminals(app: AppState&, tree: kgpui::Tree&) {
         }
         if g == app.focused_group && !app.floating_terminal_open { bind_terminal_input(app,layout.keys[layout.focus]); }
     }
+    if app.apps_panel_open && app.apps_tab == AppsTab.Terminal {
+        let ti = apps_find_tab_of_kind(app, PaneKind.Terminal);
+        if ti >= 0 {
+            let tid = app.tabs[ti].id;
+            let layout = terminal_layout(app, tid);
+            var plan = PanePlan { .. };
+            plan_shells(app, app.tabs[ti].group, layout, plan);
+            for i in 0..plan.count+1 {
+                let key = layout.keys[visible_shell(layout, plan.count, i)];
+                let _ = terminal_slot(app, key);
+                if app.run_shells { let _ = start_terminal(app, key, app.motion.now_ms); }
+            }
+            if !app.floating_terminal_open { bind_terminal_input(app, layout.keys[layout.focus]); }
+        }
+    }
 }
 
 // Use the actual screen bounds after layout, including split drags, drawers

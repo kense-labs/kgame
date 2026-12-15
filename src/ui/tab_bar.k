@@ -10,6 +10,7 @@ import math;
 
 let TAB_TOOLS: i64 = 88000000;
 let HEADER_MENU_NODE: i64 = 88000030;
+let HEADER_TITLE_NODE: i64 = 88000040;
 
 fn pane_kind_icon(t: TabItem) -> i64 {
     match t.kind {
@@ -34,7 +35,7 @@ fn build_tab_bar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, e
                  group: i64, show_global_controls: bool, traffic_inset: bool, pane_w: f32, sid: i64) {
     let zh = app.zh_locale;
     let home = eff.groups == 1 && is_home_empty(app, sid);
-    let pl_inset: f32 = if traffic_inset { 76.0 } else { 12.0 };
+    let pl_inset: f32 = if traffic_inset { 80.0 } else { 12.0 };
     let menu_open = grok_pop.kind == GROK_POP_HEADER && grok_pop.group == group;
 
     let bar = kgpui::div(if traffic_inset { ID_TITLE_DRAG } else { uid() })
@@ -56,7 +57,7 @@ fn build_tab_bar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, e
                     let t = app.txt(app.sessions[si].title);
                     if t.len > 0 { str(t) } else { str(tr(zh, "新聊天", "New chat")) }
                 } else { str(tr(zh, "新聊天", "New chat")) };
-                let _ = u2.container(left, kgpui::div(uid()).flex_row().items_center().gap(6).h(28).px(6).rounded(7).min_w(0)
+                let _ = u2.container(left, kgpui::div(HEADER_TITLE_NODE + group).flex_row().items_center().gap(6).h(28).px(6).rounded(7).min_w(0)
                     .hover(th.bg_hover).pressed(th.bg_active)
                     .on_click(if si >= 0 { ACT_CHAT_OPTIONS + sid } else { ACT_HEADER_CHAT_MENU }), str("Chat Title: ", title)) { a, btn =>
                     if si >= 0 && app.sessions[si].status == AgentStatus.Working {

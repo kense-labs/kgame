@@ -347,19 +347,32 @@ fn build_apps_panel(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme
                     let _ = el_icon_btn(u3, strip, ICON_SIDEBAR_LEFT, th, ACT_TOGGLE_SIDEBAR, false, 28, 14, "Toggle Left Sidebar");
                 }
                 let active_slot = apps_tab_slot(app.apps_tab);
+                var open_cnt: i64 = 0;
+                for s in 1..5 {
+                    if (app.apps_open_mask & (1 << s)) != 0 || active_slot == s { open_cnt++; }
+                }
+                let has_side_toggle = (app.apps_tab == AppsTab.Changes || app.apps_tab == AppsTab.Files) && rw >= 520.0;
+                let ctrls_w: f32 = if has_side_toggle { 92.0 } else { 60.0 };
+                let left_btn_w: f32 = if app.apps_fullscreen && eff.left_w < 4.0 { 31.0 } else { 0.0 };
+                let strip_avail = max(120.0, rw - pl_inset - 10.0 - ctrls_w - 6.0 - left_btn_w - 28.0 - 3.0 * max(1, open_cnt));
+                let tab_max_w = clamp(floor(strip_avail / max(1, open_cnt)), 56.0, 168.0);
+                let compact_tab = tab_max_w < 112.0;
+                let tab_px: f32 = if compact_tab { 5.0 } else { 9.0 };
+                let tab_gap: f32 = if compact_tab { 3.0 } else { 6.0 };
+                let tab_ic: f32 = if compact_tab { 12.0 } else { 13.0 };
+                let label_max_w = max(14.0, tab_max_w - tab_px * 2.0 - tab_gap * 2.0 - tab_ic - 16.0 - 2.0);
                 for slot in 1..5 {
                     if (app.apps_open_mask & (1 << slot)) == 0 && active_slot != slot { continue; }
                     let on = active_slot == slot;
                     let title = apps_tab_title(app, slot);
-                    let compact_tab = rw < 500.0;
                     let tab_el = kgpui::div(APPS_TAB_NODE + slot).flex_row().items_center()
-                        .gap(if compact_tab { 4 } else { 6 }).h(28).px(if compact_tab { 6 } else { 9 }).max_w(if compact_tab { 96 } else { 168 }).rounded(8).flex_shrink_0()
+                        .gap(tab_gap).h(28).px(tab_px).min_w(48).max_w(tab_max_w).rounded(8).flex_shrink_0()
                         .bg(if on { th.bg_active } else { rgba(0, 0, 0, 0) })
                         .hover(if on { th.bg_active_hover } else { th.bg_hover }).pressed(th.bg_active)
                         .accessible(kgpui::Role.Tab).aria_selected(on).on_click(ACT_APPS_SELECT_BASE + slot);
                     let _ = u3.container(strip, tab_el, str("App Tab: ", title)) { a, pill =>
-                        let _ = el_icon(a, pill, apps_tab_icon(slot), 13, if on { th.ink_primary } else { th.ink_muted });
-                        let _ = a.child(pill, kgpui::div(uid()).min_w(0).max_w(if compact_tab { 42 } else { 104 }).text_size(13).font_weight(if on { 500 } else { 400 })
+                        let _ = el_icon(a, pill, apps_tab_icon(slot), tab_ic, if on { th.ink_primary } else { th.ink_muted });
+                        let _ = a.child(pill, kgpui::div(uid()).min_w(0).max_w(label_max_w).text_size(13).font_weight(if on { 500 } else { 400 })
                             .text_color(if on { th.ink_primary } else { th.ink_secondary }).whitespace_nowrap().truncate(), title);
                         let _ = el_icon_btn(a, pill, ICON_CLOSE, th, ACT_APPS_CLOSE_BASE + slot, false, 16, 10, str("Close App Tab: ", title), APPS_CLOSE_NODE + slot);
                     };
@@ -397,7 +410,7 @@ fn build_apps_panel(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme
                     };
                 },
                 Changes => {
-                    let show_side = app.apps_changes_list_open && rw >= 540.0;
+                    let show_side = app.apps_changes_list_open && rw >= 520.0;
                     let side_w: f32 = if show_side { clamp(rw * 0.30, 196.0, 240.0) } else { 0.0 };
                     if show_side { apps_changes_sidebar(u2, body, app, th, side_w); }
                     let diff_w = max(240.0, rw - side_w);

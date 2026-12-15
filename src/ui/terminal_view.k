@@ -158,7 +158,7 @@ fn build_terminal_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Th
     if layout.tree.count==0 { build_shell(ui,parent,app,th,tab,layout,0,pane_w,false); return; }
     var plan=PanePlan { .. };
     plan_shells(app,tab.group,layout,plan);
-    let canvas=kgpui::div(uid()).relative().flex_1().w_full().min_w(0).min_h(0).overflow_hidden().bg(th.border_subtle);
+    let canvas=kgpui::div(uid()).relative().flex_1().w_full().h_full().min_w(0).min_h(0).overflow_hidden().bg(th.border_subtle);
     let _=ui.container(parent,canvas) { u, root =>
         for i in 0..plan.count+1 {
             let box=plan.frames[i];
@@ -188,7 +188,7 @@ fn build_shell(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, tab
     let status = if live { str("PID ",app.terminals[i].child_pid) }
         else if app.terminals[i].attempted { str(tr(app.zh_locale,"已退出","Exited")) }
         else { str(tr(app.zh_locale,"未启动","Idle")) };
-    let pane = kgpui::div(uid()).flex_col().flex_1().w_full().min_w(0).min_h(0).overflow_hidden().bg(th.editor_surface);
+    let pane = kgpui::div(uid()).flex_col().flex_1().w_full().h_full().min_w(0).min_h(0).overflow_hidden().bg(th.editor_surface);
     let _ = ui.container(parent,pane) { u, root =>
         let selected=editing && layout.tree.count>0;
         let _ = u.container(root,kgpui::div(uid()).flex_row().items_center().w_full().h(PANE_HEADER_H).px(8).gap(4)

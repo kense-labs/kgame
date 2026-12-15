@@ -120,6 +120,7 @@ struct MotionState {
     cur_tree_picker:f32=0,
     cur_tree_prompt:f32=0,
     create_modal: kgpui::Transition = kgpui::Transition { .. },
+    github_modal: kgpui::Transition = kgpui::Transition { .. },
     palette_modal: kgpui::Transition = kgpui::Transition { .. },
     review_pop: kgpui::Transition = kgpui::Transition { .. },
     perm_pop: MenuMotion = MenuMotion { .. },
@@ -139,6 +140,7 @@ struct MotionState {
     cur_view_fade: f32 = 1.0,
 
     cur_create_modal: f32 = 0.0,
+    cur_github_modal: f32 = 0.0,
     cur_palette_modal: f32 = 0.0,
     cur_review_pop: f32 = 0.0,
     cur_perm_pop: f32 = 0.0,
@@ -170,6 +172,7 @@ fn init_motion(m: MotionState&, sidebar_open: bool, sidebar_target: f32, right_o
     m.last_view_key = -1;
 
     m.create_modal.retarget(false, OMEGA_PANEL, 0, true);
+    m.github_modal.retarget(false, OMEGA_PANEL, 0, true);
     m.palette_modal.retarget(false, OMEGA_SNAPPY, 0, true);
     m.review_pop.retarget(false, OMEGA_SNAPPY, 0, true);
     m.perm_pop=MenuMotion {..};
@@ -196,6 +199,7 @@ struct MotionTargets {
     right_split_target: f32,
     right_split_dragging: bool = false,
     create_modal_open: bool,
+    github_login_open: bool = false,
     tree_picker:bool=false,
     tree_prompt:bool=false,
     palette_open: bool,
@@ -364,6 +368,11 @@ fn step_motion(m: MotionState&, t: MotionTargets, now_ms: i64) -> bool {
     m.cur_tree_picker=clamp(ch.value,0.0,1.0);
     m.cur_tree_prompt=clamp(prompt.value,0.0,1.0);
     if cm.active || ch.active || prompt.active { active = true; }
+
+    m.github_modal.retarget(t.github_login_open, OMEGA_PANEL, now_ms, red);
+    let gm = m.github_modal.transition_sample(OMEGA_PANEL, now_ms, red);
+    m.cur_github_modal = clamp(gm.value, 0.0, 1.0);
+    if gm.active { active = true; }
 
     m.palette_modal.retarget(t.palette_open, OMEGA_SNAPPY, now_ms, red);
     let pm = m.palette_modal.transition_sample(OMEGA_SNAPPY, now_ms, red);

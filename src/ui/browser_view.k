@@ -212,7 +212,7 @@ fn build_web_design(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,page:W
     let d=page.design;
     let k=design_frame(d);
     let h=max(1.0,app.plan.frames[g].h-TABBAR_H-88);
-    let body=kgpui::div(uid()).flex_col().flex_1().w_full().min_h(0).min_w(0).overflow_hidden().bg(th.bg_canvas);
+    let body=kgpui::div(uid()).flex_col().flex_1().w_full().h_full().min_h(0).min_w(0).overflow_hidden().bg(th.bg_canvas);
     let _=ui.container(parent,body) { u,box =>
         design_toolbar(u,box,app,th,page,g,w);
         let stage=kgpui::div(WEB_NODE+page.tab).relative().flex_col().flex_1().w_full().min_h(0).min_w(0)
@@ -237,7 +237,7 @@ fn build_web_pane(ui:kgpui::Elements&, parent:i64, app:AppState&, th:Theme, tab:
     if page.design.active { build_web_design(ui,parent,app,th,page,g,width); return; }
     let editing=app.web_editing==tab.id && app.focused_group==g;
     let placeholder=tr(zh,"搜索或输入网址","Search or enter address");
-    let root=kgpui::div(uid()).flex_col().flex_1().w_full().min_h(0).min_w(0).overflow_hidden().bg(th.bg_canvas);
+    let root=kgpui::div(uid()).flex_col().flex_1().w_full().h_full().min_h(0).min_w(0).overflow_hidden().bg(th.bg_canvas);
     let _=ui.container(parent,root) { u, body =>
         let _=u.container(body,kgpui::div(uid()).flex_row().items_center().w_full().h(44).px(9).gap(4).flex_shrink_0().border_b_1().border_color(th.border_subtle)) { v, bar =>
             let _=el_icon_btn(v,bar,ICON_ARROW_LEFT,th,if page.back { web_button(g,WEB_BACK) } else { 0 },false,24,15,"Back");

@@ -301,7 +301,8 @@ fn reveal_and_quick_actions(root:const u8[:]) {
         app.messages.len==2 && app.messages[1].kind==kwrok::MsgKind.SystemNote,"quick action duplicated split chat");
     check(kwrok::handle_action(app,kwrok::ACT_QUICK_SLASH_BASE+1,5) &&
         app.sessions[0].status==kwrok::AgentStatus.Error && app.messages.len==4 &&
-        kwrok::str_contains_ci(app.txt(app.messages[3].body),"Git diff failed"),"non-repository reported clean");
+        (kwrok::str_contains_ci(app.txt(app.messages[3].body),"Git diff failed") ||
+         kwrok::str_contains_ci(app.txt(app.messages[3].body),"Git 差异检查失败")),"non-repository reported clean");
     let count=app.messages.len;
     app.active_worktree_id=31;
     check(kwrok::handle_action(app,kwrok::ACT_QUICK_SLASH_BASE+2,6) && app.messages.len==count &&
@@ -341,6 +342,7 @@ fn nested_layout(root: const u8[:]) {
     app.viewport_w=1550;
     app.viewport_h=940;
     check(kwrok::compute_effective_layout(app).groups==5,"lost expanded groups");
+    let _=kwrok::select_tab(app,three,15);
     let raw=kwrok::serialize_state_json(app);
     var restored=kwrok::AppState { .. };
     defer kwrok::release_documents(restored);
@@ -434,7 +436,7 @@ fn restore_shells(root: const u8[:]) {
     app.worktrees.push(kwrok::WorktreeInfo {id:11,path:app.put_txt(root), .. });
     app.viewport_w=1200;
     app.viewport_h=800;
-    let _=kwrok::handle_action(app,kwrok::ACT_NEW_TERMINAL,1);
+    let _=kwrok::new_terminal(app,0,1);
     let tab=app.active_tab_g0;
     kwrok::editor_set(kwrok::ED_TERMINAL,"private-input");
     check(kwrok::handle_action(app,kwrok::ACT_TERM_RIGHT,2) && kwrok::handle_action(app,kwrok::ACT_TERM_DOWN,3),"terminal splits");
@@ -650,7 +652,7 @@ fn multitask_test(root:const u8[:]) {
         var listing:u8[>..]=[];
         check(read_file(str(dir,"/sidebar.json"),listing) &&
             !kwrok::str_contains_ci(listing,app.txt(app.sessions[i].title)),"sidebar state duplicated task prompt");
-        for file in ["0","1","preferences.json","sidebar.json"] { let _=delete_file(str(dir,"/",file)); }
+        for file in ["0","1","preferences.json","sidebar.json","usage.json"] { let _=delete_file(str(dir,"/",file)); }
         let _=delete_dir(dir);
     }
     let _=delete_file(str(store,"/latest"));

@@ -196,7 +196,7 @@ fn main() {
     check(kwrok::pty_waitpid(pr,reaped,1)<0 && kwrok::pty_waitpid(pbot,reaped,1)<0,"unreaped split shells");
     kwrok::out_line("PASS nested shell PID, cwd, draft, focus, splice, last survivor and tab teardown");
     let kept = kwrok::live_terminal_count(app,1);
-    check(kept >= 2 && kwrok::live_terminal_count(app,2)==2,"unexpected number of live shells");
+    check(kept >= 2 && kwrok::live_terminal_count(app,2)==1,"unexpected number of live shells");
     kwrok::close_terminals(app,2);
     check(kwrok::live_terminal_count(app)==kept && pid(app,b)==pb && pid(app,drawer)==pd && kwrok::terminal_index(app,-2)<0,"owner cleanup");
     kwrok::close_terminals(app);

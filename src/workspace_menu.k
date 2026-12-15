@@ -57,7 +57,7 @@ fn workspace_session(app:AppState&,sid:i64) -> bool {
 }
 fn workspace_menu_valid(app:AppState&) -> bool {
     let k=grok_pop.kind;
-    if k==GROK_POP_NONE || app.file_view.open || app.palette_open || app.create_modal_open ||
+    if k==GROK_POP_NONE || app.file_view.open || app.palette_open || app.create_modal_open || app.github_login_open ||
        app.floating_terminal_open || app.top_view==TopView.Settings { return false; }
     if k==GROK_POP_PROJECT || k==GROK_POP_ENV {
         return grok_pop.group==app.focused_group && grok_pop.owner==model_owner(app) &&
@@ -65,8 +65,10 @@ fn workspace_menu_valid(app:AppState&) -> bool {
             workspace_session(app,grok_pop.owner) && !task_review_open(app,grok_pop.owner);
     }
     if k==GROK_POP_HEADER { return app.top_view==TopView.Workspace; }
+    if k==GROK_POP_CHAT || k==GROK_POP_RENAME {
+        return workspace_session(app,grok_pop.owner) && (app.sidebar_open || app.top_view==TopView.Workspace);
+    }
     if !app.sidebar_open { return false; }
-    if k==GROK_POP_CHAT || k==GROK_POP_RENAME { return workspace_session(app,grok_pop.owner); }
     true
 }
 
@@ -80,8 +82,13 @@ fn workspace_choices(app:AppState&) {
     grok_pop.revision=ed_search.revision;
     let k=grok_pop.kind;
     if k==GROK_POP_ACCOUNT {
-        workspace_rows.append([ACT_GROK_OPEN_SETTINGS,ACT_GROK_TOGGLE_THEME,ACT_GROK_TOGGLE_LANG,
-            ACT_GROK_ARCHIVED,ACT_GROK_OPEN_SHORTCUTS,ACT_GROK_JUMP]);
+        if app.github_account.signed_in {
+            workspace_rows.append([ACT_GH_OPEN_PROFILE,ACT_GH_REFRESH,ACT_GROK_OPEN_SETTINGS,ACT_GROK_TOGGLE_THEME,ACT_GROK_TOGGLE_LANG,
+                ACT_GROK_ARCHIVED,ACT_GROK_OPEN_SHORTCUTS,ACT_GROK_JUMP,ACT_GH_SIGN_OUT]);
+        } else {
+            workspace_rows.append([ACT_GH_OPEN_LOGIN,ACT_GROK_OPEN_SETTINGS,ACT_GROK_TOGGLE_THEME,ACT_GROK_TOGGLE_LANG,
+                ACT_GROK_ARCHIVED,ACT_GROK_OPEN_SHORTCUTS,ACT_GROK_JUMP]);
+        }
     } else if k==GROK_POP_SIDEBAR {
         workspace_rows.append([ACT_GROK_FILTER_ALL,ACT_GROK_FILTER_WT,ACT_GROK_FILTER_UNREAD,ACT_GROK_ARCHIVED,
             ACT_GROK_TOGGLE_PROJECTS,ACT_GROK_MARK_ALL_READ,ACT_GROK_OPEN_SETTINGS]);
@@ -89,8 +96,9 @@ fn workspace_choices(app:AppState&) {
         workspace_rows.append([ACT_GROK_ENV_PERM_BASE,ACT_GROK_ENV_PERM_BASE+1,ACT_GROK_ENV_PERM_BASE+2,
             ACT_GROK_CREATE_WT,ACT_GROK_FLOAT_TERM]);
     } else if k==GROK_POP_HEADER {
-        workspace_rows.append([ACT_SPLIT_RIGHT,ACT_SPLIT_DOWN,ACT_SPLIT_SINGLE,
-            ACT_APPS_TOGGLE,ACT_APPS_SELECT_BASE+1,ACT_APPS_SELECT_BASE+3,ACT_NEW_KAR_SESSION]);
+        workspace_rows.append([ACT_SPLIT_DOWN,ACT_SPLIT_RIGHT]);
+        if app.split_layout!=SplitLayout.Single { workspace_rows.push(ACT_SPLIT_SINGLE); }
+        workspace_rows.append([ACT_FORK_CHAT,ACT_APPS_TOGGLE,ACT_APPS_SELECT_BASE+1,ACT_APPS_SELECT_BASE+3,ACT_NEW_KAR_SESSION]);
     } else if k==GROK_POP_CHAT {
         workspace_rows.append([ACT_GROK_PIN,ACT_GROK_RENAME,ACT_GROK_READ,ACT_FORK_CHAT,ACT_GROK_ARCHIVE]);
     } else if k==GROK_POP_RENAME {

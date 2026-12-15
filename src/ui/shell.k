@@ -192,6 +192,7 @@ fn build_root_ui(ui: kgpui::Elements&, app: AppState&) {
         voice_options_menu(u, root, app, th);
         build_floating_terminal_drawer(u, root, app, th);
         build_create_worktree_modal(u, root, app, th);
+        build_github_login_modal(u, root, app, th);
         build_command_palette(u, root, app, th);
         build_file_view(u, root, app, th);
         build_toast(u, root, app, th);

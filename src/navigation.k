@@ -365,6 +365,11 @@ fn picker_refresh(app: AppState&, keep: bool = false) {
         for i in acts.len {
             offer_pick(app,q,labels[i],keys[i],icons[i],acts[i],6);
         }
+        if app.github_account.signed_in {
+            offer_pick(app, q, tr(zh, "退出 GitHub 登录", "Sign out of GitHub"), str("@", app.txt(app.github_account.login)), ICON_GITHUB, ACT_GH_SIGN_OUT, 6);
+        } else {
+            offer_pick(app, q, tr(zh, "使用 GitHub 登录", "Sign in with GitHub"), "GitHub", ICON_GITHUB, ACT_GH_OPEN_LOGIN, 7);
+        }
         if app.top_view==TopView.Workspace {
             offer_pick(app,q,tr(zh,"向右分屏","Split right"),"Pane",ICON_SPLIT_H,ACT_SPLIT_RIGHT,5);
             offer_pick(app,q,tr(zh,"向下分屏","Split down"),"Pane",ICON_SPLIT_V,ACT_SPLIT_DOWN,5);

@@ -862,6 +862,7 @@ fn hydrate_real_workspace(app: AppState&, now_ms: i64, spawn_live_pty: bool) {
     load_mcp_configs(app, act_dir);
     load_cli_adapters(app);
     load_forge_config(app);
+    load_github_auth(app);
     load_orchestrations(app);
     load_event_rules(app);
     scan_listening_ports(app);

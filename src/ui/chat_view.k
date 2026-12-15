@@ -62,7 +62,7 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
         app.motion.cur_dock
     } else { 0.0 };
     let input_h=editor_h+max(0.0,57.0-editor_h)*(if welcome { 1.0 } else { phase });
-    let settling=max(0.0,(h-app.motion.dock_header-6.0-51.0-max(57.0,editor_h)+bottom_space)*0.5-16.0)*phase;
+    let settling=max(0.0,(h-app.motion.dock_header-6.0-51.0-max(57.0,editor_h)+bottom_space)*0.5-36.0)*phase;
     let ready=backend_is_ready(app,backend);
     let zh=app.zh_locale;
     let pane = kgpui::div(uid())

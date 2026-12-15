@@ -146,6 +146,7 @@ fn build_motion_targets(app: AppState&, now_ms: i64) -> MotionTargets {
         right_split_target: app.right_split_ratio,
         right_split_dragging: app.drag_target == DragTarget.PaneCut,
         create_modal_open: app.create_modal_open || app.remove_target>=0,
+        github_login_open: app.github_login_open,
         tree_picker: tree_choice_open(app),
         tree_prompt: app.create_modal_open && app.create_advanced_open,
         palette_open: app.palette_open,
@@ -199,6 +200,8 @@ fn apply_scene_preset(app: AppState&, preset: const u8[:], now_ms: i64) {
     app.zh_locale = true;
     app.top_view = TopView.Workspace;
     app.create_modal_open = false;
+    app.github_login_open = false;
+    app.github_account = GitHubAccount { .. };
     app.palette_open = false;
     app.palette_tab = 0;
     app.permission_menu_open = false;
@@ -305,6 +308,28 @@ fn apply_scene_preset(app: AppState&, preset: const u8[:], now_ms: i64) {
         editor_set(ED_CREATE_NAME, "Speed up checkout CI");
         editor_set(ED_CREATE_PROMPT, "Add Anthropic & Ollama streaming verification tests");
         app.active_editor_id = ED_CREATE_NAME;
+    } else if str_eq(preset, "github_login") {
+        app.github_login_open = true;
+        app.github_account.error = arena_empty();
+        editor_set(ED_GITHUB_TOKEN, "ghp_example_token_123456");
+        app.active_editor_id = ED_GITHUB_TOKEN;
+    } else if str_eq(preset, "github_signed_in") {
+        app.github_account = GitHubAccount {
+            signed_in: true,
+            login: app.put_txt("octocat"),
+            name: app.put_txt("The Octocat"),
+            email: app.put_txt("octocat@github.com"),
+            avatar_url: arena_empty(),
+            html_url: app.put_txt("https://github.com/octocat"),
+            plan: app.put_txt("pro"),
+            source: app.put_txt("token"),
+            token: app.put_txt("ghp_demo_token_readonly"),
+            public_repos: 42,
+            verified_at: now_ms,
+            error: arena_empty(),
+        };
+        app.top_view = TopView.Settings;
+        app.settings_section = SettingsSection.General;
     } else if str_eq(preset, "editor_find") {
         let _ = open_document(app, "src/syntax.k", 1, 1, now_ms);
         let _ = find_action(app, ACT_FIND_REPLACE, now_ms);
@@ -361,7 +386,13 @@ fn sync_composer_anchors(app:AppState&,tree:kgpui::Tree&) -> bool {
     }
     if app.model_menu_open {
         let r=element_rect(tree,MODEL_BUTTON+app.focused_group);
-        if r.w>0 && r!=app.model_anchor { app.model_anchor=r; moved=true; }
+        if r.w>0 {
+            if r!=app.model_anchor { app.model_anchor=r; moved=true; }
+            app.model_menu.anchor_vh=app.viewport_h;
+            let before_side=app.model_menu.side;
+            model_place(app);
+            if app.model_menu.side!=before_side { moved=true; }
+        }
     }
     if sync_grok_pop_anchor(app, tree) { moved=true; }
     moved
@@ -723,6 +754,12 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
             }
             continue;
         }
+        if app.github_login_open && (e.kind == gfx::EVENT_MOUSE_WHEEL || e.kind == gfx::EVENT_MOUSE_BUTTON || e.kind == gfx::EVENT_MOUSE_MOTION) {
+            if e.kind == gfx::EVENT_MOUSE_BUTTON && e.button == gfx::MOUSE_LEFT && e.down {
+                if point_in_editor(app, tree, e.x, e.y, max(1, e.clicks), (e.mods & gfx::MOD_SHIFT) != 0) { dirty = true; }
+            }
+            continue;
+        }
         if e.kind==gfx::EVENT_MOUSE_WHEEL && !app.create_modal_open && !app.floating_terminal_open &&
            hit_element_bounds(tree,9200+ED_COMPOSER,host.pointer.x,host.pointer.y) {
             if scroll_composer(-e.y*32.0,now_ms) { dirty=true; }
@@ -800,7 +837,7 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
             let alt = (e.mods & gfx::MOD_ALT) != 0;
             let sc = e.scancode;
 
-            if !app.palette_open && !app.create_modal_open && !app.floating_terminal_open && app.top_view==TopView.Workspace && !cmd && !ctrl && !alt {
+            if !app.palette_open && !app.create_modal_open && !app.github_login_open && !app.floating_terminal_open && app.top_view==TopView.Workspace && !cmd && !ctrl && !alt {
                 let ti=find_tab_idx(app,active_tab_id_for_group(app,app.focused_group));
                 if ti>=0 && app.tabs[ti].kind==PaneKind.Chat && app.active_editor_id==ED_COMPOSER &&
                    !ed_composer.composing && !e.repeat && ed_composer.text.len==0 && text_events.len==0 &&
@@ -857,6 +894,10 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
             }
             // Global macOS Command shortcuts
             if sc == gfx::scancode("Escape") {
+                if app.github_login_open {
+                    if handle_action(app, ACT_GH_CLOSE_LOGIN, now_ms) { dirty = true; }
+                    continue;
+                }
                 if !app.palette_open && task_owner(app)>=0 && task_review_open(app,app.composer_session) {
                     if multitask_action(app,ACT_TASK_EDIT,now_ms) { dirty=true; }
                     continue;
@@ -981,9 +1022,10 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
                 continue;
             }
 
-            // Command Palette Up/Down & Left/Right tab keyboard navigation
-            if app.palette_open && app.picker == Picker.All && ed_search.text.len == 0 && (sc == gfx::scancode("Left") || sc == gfx::scancode("Right")) {
-                let next_tab = (app.palette_tab + (if sc == gfx::scancode("Right") { 1 } else { 2 })) % 3;
+            // Command Palette Up/Down, Tab/Shift+Tab & Left/Right tab keyboard navigation
+            if app.palette_open && app.picker == Picker.All && (sc == gfx::scancode("Tab") || (ed_search.text.len == 0 && (sc == gfx::scancode("Left") || sc == gfx::scancode("Right")))) {
+                let back = sc == gfx::scancode("Left") || (sc == gfx::scancode("Tab") && (e.mods & gfx::MOD_SHIFT) != 0);
+                let next_tab = (app.palette_tab + (if back { 2 } else { 1 })) % 3;
                 let _ = handle_action(app, ACT_PALETTE_TAB_BASE + next_tab, now_ms);
                 dirty = true;
                 continue;
@@ -999,6 +1041,14 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
 
             // Editor submit keys
             if sc == gfx::scancode("Return") || sc==gfx::scancode("KP Enter") {
+                if app.github_login_open && app.active_editor_id == ED_GITHUB_TOKEN {
+                    if text_events.len > 0 {
+                        let _ = editor_edit_events(ED_GITHUB_TOKEN, text_events);
+                        text_events.clear();
+                    }
+                    if handle_action(app, ACT_GH_SUBMIT_TOKEN, now_ms) { dirty = true; }
+                    continue;
+                }
                 if app.palette_open {
                     if ed_search.composing { continue; }
                     if text_events.len > 0 {
@@ -1252,7 +1302,7 @@ fn run_headless_smoke() -> i32 {
     let fonts = ui_fonts(book);
     let _ = host.render_view(tree, ui_els, fonts) { draft => build_root_ui(draft, app); };
 
-    let scenes = ["build_dark", "build_light", "build_en", "chat_active", "apps_empty", "apps_changes", "apps_files", "apps_terminal", "apps_browser", "apps_fullscreen", "split_chat", "create_modal", "settings", "settings_providers", "settings_appearance", "customize", "customize_mcps", "customize_skills", "customize_rules", "automations", "palette_all", "quick_open", "jump", "composer_long", "code_light", "editor_find", "review_all"];
+    let scenes = ["build_dark", "build_light", "build_en", "chat_active", "apps_empty", "apps_changes", "apps_files", "apps_terminal", "apps_browser", "apps_fullscreen", "split_chat", "create_modal", "github_login", "github_signed_in", "settings", "settings_providers", "settings_appearance", "customize", "customize_mcps", "customize_skills", "customize_rules", "automations", "palette_all", "quick_open", "jump", "composer_long", "code_light", "editor_find", "review_all"];
     var dark_sum: i64 = 0;
     var light_sum: i64 = 0;
     var sem = kgpui::Semantics { .. };
@@ -1307,6 +1357,8 @@ fn run_headless_smoke() -> i32 {
         ACT_CUSTOMIZE_TAB_BASE + 6,
         ACT_CUSTOMIZE_TAB_BASE + 0,
         ACT_NAV_SETTINGS,
+        ACT_GH_OPEN_LOGIN,
+        ACT_GH_CLOSE_LOGIN,
         ACT_NAV_WORKSPACE,
     ];
     for act in extra_acts {

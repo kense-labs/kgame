@@ -194,13 +194,13 @@ fn chat_prompt(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner
     let zh=app.zh_locale;
     let max_width=min(w,min(560.0,max(164.0,w-82)));
     let first=chat_layouts[o.group].count;
-    let rows,widest=chat_literal_lines(o.group,body,max(10.0,max_width-24),ChatStyle {flow:ChatFlow.Literal,..});
+    let rows,widest=chat_literal_lines(o.group,body,max(10.0,max_width-30),ChatStyle {flow:ChatFlow.Literal,..});
     let limit=8;
     let toggle=ChatCommand {owner:o,op:ChatOp.TogglePrompt,..};
     let more=rows>limit;
     let expanded=more && chat_folded(toggle);
     let attachments=attachment_count(app,o.session,o.message);
-    let width=min(max_width,max(if more { 126.0 } else { 42.0 },max(ceil(widest)+26,attachments*40.0+16)));
+    let width=min(max_width,max(if more { 126.0 } else { 42.0 },max(ceil(widest)+32,attachments*40.0+16)));
     let rollback=chat_can_rollback(app,o,si);
     let asking=rollback && chat_asking(o,ChatOp.AskRollback,app.motion.now_ms);
     let _=ui.container(parent,kgpui::div(uid()).relative().flex_col().items_end().min_w(0).w_full().flex_shrink_0()) { u,row =>

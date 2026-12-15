@@ -279,6 +279,8 @@ root struct AppState {
     terminal_sequence: i64 = 2,
 
     // Overlays, modals, popovers & drag state
+    github_account: GitHubAccount = GitHubAccount { .. },
+    github_login_open: bool = false,
     create_modal_open: bool = false,
     tree_choice: TreeChoice = TreeChoice.Closed,
     create_return_field: i64 = ED_NONE,
@@ -676,7 +678,8 @@ fn active_pane_is_terminal(app: AppState&) -> bool {
     if app.floating_terminal_open { return true; }
     let tid = active_tab_id_for_group(app, app.focused_group);
     let idx = find_tab_idx(app, tid);
-    idx >= 0 && app.tabs[idx].kind == PaneKind.Terminal
+    if idx >= 0 && app.tabs[idx].kind == PaneKind.Terminal { return true; }
+    app.apps_panel_open && app.apps_tab == AppsTab.Terminal
 }
 
 fn any_agent_working(app: AppState&) -> bool {

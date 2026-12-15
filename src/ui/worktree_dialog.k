@@ -113,6 +113,10 @@ fn tree_create_page(ui:kgpui::Elements&,card:i64,app:AppState&,th:Theme) {
     let project=if pi>=0 && pi<app.projects.len { app.txt(app.projects[pi].name) } else { tr(zh,"选择项目","Choose project") };
     let _=ui.container(card,kgpui::div(uid()).flex_row().items_center().w_full().gap(9).h(28)) { u,h =>
         let _=el_label_grow(u,h,tr(zh,"新建工作树","New worktree"),17,th.ink_primary,600);
+        if app.github_account.signed_in {
+            let _=el_icon(u,h,ICON_GITHUB,13,th.ready);
+            let _=el_nowrap(u,h,str("@",app.txt(app.github_account.login)),FS_SM,th.ink_secondary,500);
+        }
         let _=el_icon(u,h,ICON_LAPTOP,15,th.ink_muted);
         let _=el_nowrap(u,h,tr(zh,"这台 Mac","This Mac"),FS_SM,th.ink_muted);
         let _=el_icon_btn(u,h,ICON_CLOSE,th,ACT_CLOSE_MODALS,false,25,13,"Close Modal");

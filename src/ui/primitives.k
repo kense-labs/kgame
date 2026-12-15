@@ -213,7 +213,7 @@ fn el_editor_box(ui: kgpui::Elements&, parent: i64, ed_id: i64, app: AppState&, 
     if bdr.alpha > 0.01 { el = el.border_1().border_color(bdr); }
     let idx = ui.child(parent, el, "", editor_ax_name(ed_id));
     var cur_val: u8[>..] = [];
-    if ed_id != ED_API_KEY { editor_text_copy(ed_id, cur_val); }
+    if ed_id != ED_API_KEY && ed_id != ED_GITHUB_TOKEN { editor_text_copy(ed_id, cur_val); }
     if idx >= 0 {
         let _ = ui.aria_value(idx, cur_val);
         if placeholder.len > 0 { let _ = ui.aria_description(idx, placeholder); }

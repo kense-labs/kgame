@@ -595,6 +595,7 @@ fn test_panes() {
     for j in 0..120 { kwrok::pty_feed_bytes(app.terminals[term_idx],str("line-",j,"\n")); }
     let _ = kwrok::step_motion(app.motion,kwrok::build_motion_targets(app,5000),5000);
     assert_true(host.begin_frame(tree,[]) && kwrok::render_kwrok_frame(host,tree,elements,scene,images,book,app,0.1),"apps terminal render");
+    assert_true(host.begin_frame(tree,[]) && kwrok::render_kwrok_frame(host,tree,elements,scene,images,book,app,0.15),"apps terminal scroll flush");
     let scroll = kgpui::scroll_handle(kwrok::terminal_scroll_id(tid));
     assert_true(scroll.max_offset(tree).y>800 && scroll.is_scrolled_to_end(tree),"terminal scroll to end");
     let _ = scroll.set_offset(tree,kgpui::Point {0,-110});
@@ -662,7 +663,7 @@ fn test_panes() {
     var actions: i64[>..<]=[];
     for zh in [false,true] {
         assert_true(kwrok::macos_install_app_menus(menu,zh),"install native menus");
-        for command in [kwrok::ACT_APPS_TOGGLE,kwrok::ACT_NEW_KAR_SESSION,kwrok::ACT_NEW_TERMINAL,kwrok::ACT_BROWSER,
+        for command in [kwrok::ACT_APPS_TOGGLE,kwrok::ACT_NEW_KAR_SESSION,kwrok::ACT_NEW_TERMINAL,kwrok::ACT_APPS_SELECT_BASE+3,kwrok::ACT_APPS_SELECT_BASE+4,
                         kwrok::ACT_WEB_LOCATION,kwrok::ACT_WEB_RELOAD,kwrok::ACT_WEB_BACK,kwrok::ACT_WEB_FORWARD,
                         kwrok::ACT_TERM_RIGHT,kwrok::ACT_TERM_DOWN,kwrok::ACT_TOGGLE_FLOATING_TERM] {
             actions.clear();

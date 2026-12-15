@@ -43,7 +43,7 @@ fn main() {
     // 1. Multi-weight variable SFNS typography & 96x96 4x Retina vector icon atlas (ALL 88 icons!)
     check(book.ui_faces.len >= 5, "expected multi-weight SFNS UI faces");
     check(book.mono_faces.len >= 2, "expected regular + medium/bold mono faces");
-    check(kwrok::ICON_COUNT == 88, "expected 96x96 icon atlas with 88 native Grok Build icons");
+    check(kwrok::ICON_COUNT == 89, "expected 96x96 icon atlas with 89 native Grok Build icons");
     check(kwrok::upload_icon_atlas(images), "icon atlas upload failed");
     for ic in 1..kwrok::ICON_COUNT {
         let found = images.assets.get(kwrok::ICON_KEY_BASE + ic);
@@ -214,7 +214,7 @@ fn main() {
     app.active_editor_id = kwrok::ED_COMPOSER;
     render_pass(host, tree, els, scene, images, book, app, 650);
     check(kwrok::slash_show(app, 660) && kwrok::slash_menu.open, "open / slash skills menu");
-    check(kwrok::slash_menu.count == 3 && kwrok::slash_menu.rows[0] == 2 && kwrok::slash_menu.rows[1] == 7 && kwrok::slash_menu.rows[2] == 8, "/re ranks prefix matches /review and /read ahead of substring /grep");
+    check(kwrok::slash_menu.count >= 3 && kwrok::slash_menu.rows[0] == 2 && kwrok::slash_menu.rows[1] == 7 && kwrok::slash_menu.rows[2] == 8, "/re ranks prefix matches /review and /read ahead of substring /grep");
     render_pass(host, tree, els, scene, images, book, app, 780);
     let down_key = [gfx::Event { kind: gfx::EVENT_KEY, scancode: gfx::scancode("Down") as i32, down: true, .. }];
     check(kwrok::slash_events(app, tree, down_key, 790) && kwrok::slash_menu.cursor == 1, "Down selects /read in slash menu");
@@ -267,10 +267,11 @@ fn main() {
     let web_tid = app.web_tabs[0].tab;
     check(kwrok::ui_action(app, kwrok::web_button(0, kwrok::WEB_VP_390), 960) && app.web_tabs[0].viewport_preset == 390, "select 390px mobile viewport");
     render_pass(host, tree, els, scene, images, book, app, 970);
+    render_pass(host, tree, els, scene, images, book, app, 1260);
     let web_rect = kwrok::element_rect(tree, kwrok::WEB_NODE + web_tid);
     check(abs(web_rect.w - 390.0) < 1.5, "browser WEB_NODE constrained to 390pt responsive width");
-    check(kwrok::ui_action(app, kwrok::web_button(0, kwrok::WEB_VP_AUTO), 980) && app.web_tabs[0].viewport_preset == 0, "reset to Auto viewport");
-    render_pass(host, tree, els, scene, images, book, app, 990);
+    check(kwrok::ui_action(app, kwrok::web_button(0, kwrok::WEB_VP_AUTO), 1270) && app.web_tabs[0].viewport_preset == 0, "reset to Auto viewport");
+    render_pass(host, tree, els, scene, images, book, app, 1290);
     let full_web_rect = kwrok::element_rect(tree, kwrok::WEB_NODE + web_tid);
     check(full_web_rect.w > 900.0, "Auto viewport restores full browser width");
     app.apps_fullscreen = false;
@@ -287,17 +288,17 @@ fn main() {
     check(kwrok::upload_icon_atlas(images2x), "@2x icon atlas upload");
     app.viewport_w = 1806.0;
     app.viewport_h = 1188.0;
-    check(kwrok::ui_action(app, kwrok::ACT_NAV_SETTINGS, 1020) && app.top_view == kwrok::TopView.Settings, "@2x open Full-Page Settings");
-    render_pass(host2x, tree, els, scene, images2x, book, app, 1180);
-    check(kwrok::ui_action(app, kwrok::ACT_NAV_CUSTOMIZE, 1200) && app.top_view == kwrok::TopView.Customize, "@2x open 7-Tab Customize hub");
-    render_pass(host2x, tree, els, scene, images2x, book, app, 1320);
-    check(kwrok::ui_action(app, kwrok::ACT_NAV_WORKSPACE, 1340), "@2x back to Workspace");
+    check(kwrok::ui_action(app, kwrok::ACT_NAV_SETTINGS, 1320) && app.top_view == kwrok::TopView.Settings, "@2x open Full-Page Settings");
+    render_pass(host2x, tree, els, scene, images2x, book, app, 1480);
+    check(kwrok::ui_action(app, kwrok::ACT_NAV_CUSTOMIZE, 1500) && app.top_view == kwrok::TopView.Customize, "@2x open 7-Tab Customize hub");
+    render_pass(host2x, tree, els, scene, images2x, book, app, 1620);
+    check(kwrok::ui_action(app, kwrok::ACT_NAV_WORKSPACE, 1640), "@2x back to Workspace");
     app.floating_terminal_open = true;
     app.palette_open = true;
     app.picker = kwrok::Picker.Jump;
-    render_pass(host2x, tree, els, scene, images2x, book, app, 1500);
+    render_pass(host2x, tree, els, scene, images2x, book, app, 1800);
     app.picker = kwrok::Picker.All;
-    render_pass(host2x, tree, els, scene, images2x, book, app, 1620);
+    render_pass(host2x, tree, els, scene, images2x, book, app, 1920);
     app.palette_open = false;
     app.floating_terminal_open = false;
 

@@ -105,16 +105,28 @@ fn sidebar_footer(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme) 
     let filt_open = grok_pop.kind == GROK_POP_SIDEBAR;
     let filt_active = app.sidebar_chat_filter != 0 || !app.sidebar_show_projects;
     let bar_col = if filt_active { th.codex_accent } else if filt_open { th.ink_primary } else { th.ink_muted };
+    let gh_on = app.github_account.signed_in;
+    var av_init: u8[>..] = [];
+    github_avatar_initial(app, av_init);
+    let footer_label: u8[>..] = if gh_on { str(github_display_name(app)) }
+        else { str(tr(app.zh_locale, "登录 GitHub", "Sign in with GitHub")) };
     let _ = ui.container(parent, kgpui::div(uid()).flex_row().items_center().w_full().h(SIDEBAR_FOOTER_H).px(12).gap(6).flex_shrink_0()) { u, ft =>
-        // Left: Avatar + Account Name (`Grok Build`)
+        // Left: GitHub Account (signed-in monogram + name, or signed-out Octocat + Sign in with GitHub)
         let _ = u.container(ft, kgpui::div(SIDEBAR_TOOLS + 3).flex_row().items_center().gap(8).h(32).pl(2).pr(6).flex_1().min_w(0)
             .rounded(8).bg(if acc_open { th.bg_active } else { rgba(0, 0, 0, 0) }).hover(th.bg_hover).pressed(th.bg_active)
             .aria_expanded(acc_open).on_click(ACT_GROK_ACCOUNT), "Account Menu") { v, row =>
-            let _ = v.container(row, kgpui::div(uid()).w(24).h(24).flex_shrink_0().rounded_full()
-                .bg(if th.dark { c_rgb(0x233830) } else { c_rgb(0xdcece5) }).items_center().justify_center()) { a, avatar =>
-                let _ = el_nowrap(a, avatar, "G", 11, if th.dark { c_rgb(0x96d9be) } else { c_rgb(0x1f6b52) }, 600);
-            };
-            let _ = el_label_grow(v, row, "Grok Build", 13, if acc_open { th.ink_primary } else { th.ink_secondary }, 400);
+            if gh_on {
+                let _ = v.container(row, kgpui::div(uid()).w(24).h(24).flex_shrink_0().rounded_full()
+                    .bg(if th.dark { c_rgb(0x233830) } else { c_rgb(0xdcece5) }).items_center().justify_center()) { a, avatar =>
+                    let _ = el_nowrap(a, avatar, av_init, 11, if th.dark { c_rgb(0x96d9be) } else { c_rgb(0x1f6b52) }, 600);
+                };
+            } else {
+                let _ = v.container(row, kgpui::div(uid()).w(24).h(24).flex_shrink_0().rounded_full()
+                    .bg(if th.dark { c_rgb(0x282828) } else { c_rgb(0xe8e8e8) }).items_center().justify_center()) { a, avatar =>
+                    let _ = el_icon(a, avatar, ICON_GITHUB, 13, th.ink_primary);
+                };
+            }
+            let _ = el_label_grow(v, row, footer_label, 13, if acc_open || gh_on { th.ink_primary } else { th.ink_secondary }, if gh_on { 500 } else { 400 });
         };
         // Right: ONLY Customize Sidebar (`funnel-simple`) — ZERO Orca Tasks or Crosshair buttons!
         let _ = u.container(ft, kgpui::div(SIDEBAR_TOOLS + 4).w(28).h(28).flex_row().items_center().justify_center().flex_shrink_0()
@@ -135,7 +147,7 @@ fn build_left_sidebar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: The
 
     let _ = ui.container(parent, outer) { u, sb =>
         // 44px Header: Traffic lights inset | [Hide Sidebar] [Search] | spacer | [Back] [Forward]
-        let pl_inset: f32 = if eff.traffic_in_sidebar { 76.0 } else { 10.0 };
+        let pl_inset: f32 = if eff.traffic_in_sidebar { 80.0 } else { 10.0 };
         let _ = u.container(sb, kgpui::div(if eff.traffic_in_sidebar { ID_TITLE_DRAG } else { uid() })
             .flex_row().items_center().justify_between().w_full().h(HEADER_H).pl(pl_inset).pr(12).flex_shrink_0()) { u2, hdr =>
             let _ = u2.container(hdr, kgpui::div(uid()).flex_row().items_center().gap(4).min_w(0)) { u3, left =>

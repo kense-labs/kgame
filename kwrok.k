@@ -11,6 +11,7 @@ import src.kar.checkpoint;
 import src.kar.worktree_ops;
 import src.kar.orchestrator;
 import src.kar.forge_sync;
+import src.kar.github_auth;
 import src.kar.inbox;
 import src.kar.companion;
 import src.kar.governance;

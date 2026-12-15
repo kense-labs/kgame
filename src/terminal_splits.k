@@ -224,6 +224,33 @@ fn detach_shell(app: AppState&, key: i64, dst: TabDrop, now: i64) -> bool {
 fn start_shell_resize(app: AppState&, tree: kgpui::Tree&, x: f32, y: f32, clicks: i64) -> bool {
     if app.top_view!=TopView.Workspace || app.create_modal_open || app.model_menu_open || app.palette_open ||
        app.permission_menu_open || app.floating_terminal_open { return false; }
+    if app.apps_panel_open && app.apps_tab == AppsTab.Terminal {
+        let ti = apps_find_tab_of_kind(app, PaneKind.Terminal);
+        if ti >= 0 {
+            let tid = app.tabs[ti].id;
+            let g = app.tabs[ti].group;
+            let li = terminal_layout_index(app, tid);
+            if li >= 0 {
+                let layout = app.terminal_layouts[li];
+                var plan = PanePlan { .. };
+                plan_shells(app, g, layout, plan);
+                var i = plan.count;
+                while i > 0 {
+                    if hit_element_bounds(tree, TERM_CUT_NODE + g * PANE_LIMIT + i, x, y) {
+                        if clicks >= 2 { app.terminal_layouts[li].tree.cuts[i].ratio = 0.5; return true; }
+                        app.drag_target = DragTarget.TerminalCut;
+                        app.drag_terminal_tab = tid;
+                        app.drag_cut = i;
+                        app.drag_start_x = x;
+                        app.drag_start_y = y;
+                        app.drag_start_val = clamp(layout.tree.cuts[i].ratio, plan.minimum[i], plan.maximum[i]);
+                        return true;
+                    }
+                    i--;
+                }
+            }
+        }
+    }
     for g in 0..app.plan.count+1 {
         let tid=active_tab_id_for_group(app,g);
         let li=terminal_layout_index(app,tid);
@@ -254,7 +281,8 @@ fn resize_shell(app: AppState&, dx: f32, dy: f32) {
     let ti=find_tab_idx(app,app.drag_terminal_tab);
     if li<0 || ti<0 { return; }
     let g=app.tabs[ti].group;
-    if g<0 || g>app.plan.count || active_tab_id_for_group(app,g)!=app.drag_terminal_tab { return; }
+    let in_apps = app.apps_panel_open && app.apps_tab == AppsTab.Terminal && apps_find_tab_of_kind(app, PaneKind.Terminal) == ti;
+    if !in_apps && (g<0 || g>app.plan.count || active_tab_id_for_group(app,g)!=app.drag_terminal_tab) { return; }
     var plan=PanePlan { .. };
     plan_shells(app,g,app.terminal_layouts[li],plan);
     let i=app.drag_cut;

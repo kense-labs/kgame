@@ -516,7 +516,9 @@ fn handle_review(app:AppState&, act:i64, now:i64) -> bool {
         app.top_view=TopView.Workspace;
         app.pty_focused=false;
         app.active_editor_id=ED_NONE;
-        let _=ensure_pane_tab(app,app.focused_group,PaneKind.Diff,tr(zh,"全部变更","All changes"),ProviderKind.Anthropic,active_session_id(app),-1);
+        app.apps_panel_open=true;
+        app.apps_tab=AppsTab.Changes;
+        app.apps_open_mask |= (1 << 1);
         begin_review(app,0);
         return true;
     }
@@ -576,7 +578,9 @@ fn open_diff_file(app:AppState&,idx:i64) -> bool {
         let dir = str(active_worktree_dir(app));
         let _ = git_load_diff_for_file(app, dir, idx);
         app.top_view = TopView.Workspace;
-        let _ = ensure_pane_tab(app, app.focused_group, PaneKind.Diff, str("Diff · ", path_basename(app.txt(app.diff_files[idx].path))), ProviderKind.Anthropic, active_session_id(app), idx);
+        app.apps_panel_open = true;
+        app.apps_tab = AppsTab.Changes;
+        app.apps_open_mask |= (1 << 1);
         app.pty_focused = false;
         return true;
     }

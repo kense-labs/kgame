@@ -359,6 +359,10 @@ fn serialize_state_json(app: AppState&) -> u8[>..] {
     out.append("  \"diff_spaces\": "); json::format_bool(out,app.review.spaces); out.append(",\n");
     out.append("  \"diff_collapse\": "); json::format_bool(out,app.review.collapse); out.append(",\n");
     out.append("  \"diff_tree_width\": "); json::format_int(out,app.review.tree_width as! i64); out.append(",\n");
+    out.append("  \"customize_plugins\": "); json::format_int(out,app.customize_plugins); out.append(",\n");
+    out.append("  \"customize_mcps\": "); json::format_int(out,app.customize_mcps); out.append(",\n");
+    out.append("  \"customize_hooks\": "); json::format_int(out,app.customize_hooks); out.append(",\n");
+    out.append("  \"customize_rules_always\": "); json::format_bool(out,app.customize_rules_always); out.append(",\n");
     serialize_layouts(app,out);
     out.append("  \"diff_side_by_side\": "); json::format_bool(out, app.diff_side_by_side); out.append("\n");
     out.append("}\n");
@@ -409,6 +413,14 @@ fn apply_state_json(app: AppState&, raw: const u8[:]) -> bool {
     if ok_collapse { app.review.collapse=rcollapse; }
     let rtree_width,ok_tree_width=json::as_i64(json::member(root,"diff_tree_width"));
     if ok_tree_width { app.review.tree_width=clamp(rtree_width,150,400); }
+    let cplug,ok_cplug=json::as_i64(json::member(root,"customize_plugins"));
+    if ok_cplug { app.customize_plugins=cplug & 0x1f; }
+    let cmcp,ok_cmcp=json::as_i64(json::member(root,"customize_mcps"));
+    if ok_cmcp { app.customize_mcps=cmcp & 0x0f; }
+    let chook,ok_chook=json::as_i64(json::member(root,"customize_hooks"));
+    if ok_chook { app.customize_hooks=chook & 0x0f; }
+    let crules,ok_crules=json::as_bool(json::member(root,"customize_rules_always"));
+    if ok_crules { app.customize_rules_always=crules; }
     let ds, ok_ds = json::as_bool(json::member(root, "diff_side_by_side"));
     if ok_ds { app.diff_side_by_side = ds; }
     let auto, has_auto = json::as_bool(json::member(root,"auto_save"));

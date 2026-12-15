@@ -7,7 +7,7 @@ import std;
 
 fn build_page_header(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, eff: EffectiveLayout,
                      title: const u8[:], subtitle: const u8[:]) {
-    let pl_inset: f32 = if eff.traffic_in_center { 76.0 } else { 14.0 };
+    let pl_inset: f32 = if eff.traffic_in_center { 80.0 } else { 14.0 };
     let _ = ui.container(parent, kgpui::div(if eff.traffic_in_center { ID_TITLE_DRAG } else { uid() })
         .flex_row().items_center().justify_between().w_full().h(HEADER_H).pl(pl_inset).pr(12).gap(8).flex_shrink_0().overflow_hidden()
         .bg(th.bg_canvas)) { u, hdr =>
@@ -143,15 +143,42 @@ fn voice_options(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,count:i64
 fn settings_general(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
     let zh=app.zh_locale;
     let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().min_w(0).gap(8)) { u,sec =>
-        settings_caption(u,sec,tr(zh,"账号与本地环境","Account & Environment"),th);
+        settings_caption(u,sec,tr(zh,"GitHub 账号与本地环境","GitHub Account & Environment"),th);
         let _=u.container(sec,settings_card(th)) { v,card =>
             let _=v.container(card,setting_row(SET_GENERAL+1,th).gap(12)) { w,row =>
-                let _=w.container(row,kgpui::div(uid()).w(34).h(34).rounded_full().flex_shrink_0()
-                    .bg(th.bg_active).items_center().justify_center()) { a,av =>
-                    let _=el_nowrap(a,av,"G",14,th.ink_primary,600);
-                };
-                setting_text(w,row,"Grok Build",tr(zh,"本地原生工作台 · 这台 Mac","Local native workbench · This Mac"),th);
-                let _=el_badge(w,row,tr(zh,"本机模式","Local"),th.pill_bg,th.ink_secondary);
+                if app.github_account.signed_in {
+                    var av_init: u8[>..] = [];
+                    github_avatar_initial(app, av_init);
+                    let _=w.container(row,kgpui::div(uid()).w(36).h(36).rounded_full().flex_shrink_0()
+                        .bg(if th.dark { c_rgb(0x233830) } else { c_rgb(0xdcece5) }).items_center().justify_center()) { a,av =>
+                        let _=el_nowrap(a,av,av_init,14,if th.dark { c_rgb(0x96d9be) } else { c_rgb(0x1f6b52) },600);
+                    };
+                    let login = app.txt(app.github_account.login);
+                    let email = app.txt(app.github_account.email);
+                    let sub: u8[>..] = if email.len > 0 {
+                        str("@", login, " · ", email, " · ", app.github_account.public_repos, tr(zh, " 个仓库", " repos"))
+                    } else {
+                        str("@", login, " · ", app.github_account.public_repos, tr(zh, " 个公开仓库", " public repos"))
+                    };
+                    setting_text(w,row,github_display_name(app),sub,th);
+                    let _=w.container(row,kgpui::div(uid()).flex_row().items_center().gap(6).flex_shrink_0()) { a,acts =>
+                        let _=el_badge(a,acts,tr(zh,"GitHub 已登录","GitHub Connected"),th.ready_bg,th.ready);
+                        let _=el_pill_btn(a,acts,tr(zh,"主页","Profile"),ICON_EXTERNAL_LINK,th,ACT_GH_OPEN_PROFILE,false,false,26,"Open GitHub Profile");
+                        let _=el_pill_btn(a,acts,tr(zh,"刷新","Refresh"),ICON_REFRESH,th,ACT_GH_REFRESH,false,false,26,"Refresh GitHub Account");
+                        let _=el_pill_btn(a,acts,tr(zh,"退出","Sign Out"),0,th,ACT_GH_SIGN_OUT,false,false,26,"Sign Out of GitHub");
+                    };
+                } else {
+                    let _=w.container(row,kgpui::div(uid()).w(36).h(36).rounded_full().flex_shrink_0()
+                        .bg(th.bg_active).items_center().justify_center()) { a,av =>
+                        let _=el_icon(a,av,ICON_GITHUB,17,th.ink_primary);
+                    };
+                    setting_text(w,row,tr(zh,"GitHub 账号","GitHub Account"),
+                        tr(zh,"连接 GitHub 以同步个人资料、PR 与 Issue","Connect GitHub for profile, PR & Issue sync"),th);
+                    let _=w.container(row,kgpui::div(uid()).flex_row().items_center().gap(6).flex_shrink_0()) { a,acts =>
+                        let _=el_pill_btn(a,acts,tr(zh,"本机凭据","Local"),ICON_SHIELD_CHECK,th,ACT_GH_IMPORT_LOCAL,false,false,26,"Import Local GitHub Credentials");
+                        let _=el_pill_btn(a,acts,tr(zh,"使用 GitHub 登录","Sign in with GitHub"),ICON_GITHUB,th,ACT_GH_OPEN_LOGIN,true,false,26,"Sign in with GitHub");
+                    };
+                }
             };
             settings_divider(v,card,th);
             let _=v.container(card,setting_row(SET_GENERAL+2,th)) { w,row =>

@@ -18,6 +18,7 @@ let ACT_CUSTOMIZE_TRY_SKILL_BASE: i64   = 4672; // + 0..10
 let ACT_CUSTOMIZE_USE_BACKEND_BASE: i64 = 4685; // + 0..7
 let ACT_CUSTOMIZE_MCP_BASE: i64         = 4695; // + 0..3
 let ACT_CUSTOMIZE_HOOK_BASE: i64        = 4700; // + 0..3
+let ACT_CUSTOMIZE_OPEN_PROVIDERS: i64   = 4705;
 let ACT_CUSTOMIZE_END: i64              = 4710;
 
 // Collision-free Kar capability actions (4900..4970)
@@ -161,16 +162,23 @@ fn customize_dispatch(app: AppState&, act: i64, now_ms: i64) -> i64 {
     if act >= ACT_CUSTOMIZE_MCP_BASE && act < ACT_CUSTOMIZE_MCP_BASE + 4 {
         let idx = act - ACT_CUSTOMIZE_MCP_BASE;
         app.customize_mcps = app.customize_mcps ^ (1 << idx);
+        let _ = save_default_state(app);
         return 0;
     }
     if act >= ACT_CUSTOMIZE_HOOK_BASE && act < ACT_CUSTOMIZE_HOOK_BASE + 4 {
         let idx = act - ACT_CUSTOMIZE_HOOK_BASE;
         app.customize_hooks = app.customize_hooks ^ (1 << idx);
+        let _ = save_default_state(app);
         return 0;
     }
     if act == ACT_CUSTOMIZE_RULES_ALWAYS {
         app.customize_rules_always = !app.customize_rules_always;
+        let _ = save_default_state(app);
         return 0;
+    }
+    if act == ACT_CUSTOMIZE_OPEN_PROVIDERS {
+        app.settings_section = SettingsSection.Providers;
+        return ACT_NAV_SETTINGS;
     }
     if act == ACT_CUSTOMIZE_RULES_TEMPLATE {
         customize_sync_rules(app);
@@ -381,7 +389,8 @@ fn build_customize_skills(ui: kgpui::Elements&, parent: i64, app: AppState&, th:
             tr(zh, "在聊天输入框键入 / 唤起内置智能体技能", "Type / in the composer to invoke agent skills")
         };
         let _ = el_label_grow(u, hdr, caption, 13, th.ink_secondary, 420);
-        let _ = el_badge(u, hdr, str(SLASH_TOTAL, tr(zh, " 项", " items")), th.pill_bg, th.ink_secondary);
+        let item_count = if commands_only { max(0, SLASH_TOTAL - 3) } else { SLASH_TOTAL };
+        let _ = el_badge(u, hdr, str(item_count, tr(zh, " 项", " items")), th.pill_bg, th.ink_secondary);
     };
     let _ = ui.container(parent, settings_card(th)) { u, card =>
         var shown = 0;
@@ -494,7 +503,7 @@ fn build_customize_subagents(ui: kgpui::Elements&, parent: i64, app: AppState&, 
         let _ = el_label_grow(u, hdr, tr(zh, "智能体与本机模型引擎", "Subagents & Local Model Runtimes"), 13, th.ink_secondary, 500);
         let _ = u.container(hdr, kgpui::div(uid()).flex_row().items_center().gap(8).flex_shrink_0()) { v, acts =>
             let _ = el_pill_btn(v, acts, tr(zh, "重新扫描", "Rescan"), ICON_REFRESH, th, ACT_REFRESH_PROVIDERS, false, false, 26, "Rescan local providers");
-            let _ = el_pill_btn(v, acts, tr(zh, "模型设置", "Model Settings"), ICON_SETTINGS, th, ACT_NAV_SETTINGS, true, false, 26, "Configure provider keys");
+            let _ = el_pill_btn(v, acts, tr(zh, "模型设置", "Model Settings"), ICON_SETTINGS, th, ACT_CUSTOMIZE_OPEN_PROVIDERS, true, false, 26, "Configure provider keys");
         };
     };
     let _ = ui.container(parent, settings_card(th)) { u, card =>

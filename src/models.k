@@ -28,6 +28,7 @@ struct ModelMenu {
     primary:i64=0,
     expanded:bool=false,
     side:i64=0,
+    anchor_vh:f32=0.0,
     pointer_x:f32= -1,
     pointer_y:f32= -1,
     previous:i64=ED_NONE,
@@ -205,6 +206,7 @@ fn model_count(app:AppState&) -> i64 {
 fn model_place(app:AppState&) {
     let a=app.model_anchor;
     if a.w<=0 || a.h<=0 { return; }
+    if app.model_menu.anchor_vh > 0.0 && abs(app.model_menu.anchor_vh - app.viewport_h) > 0.5 { return; }
     let above=a.y;
     let below=app.viewport_h-a.y-a.h;
     let side=app.model_menu.side;

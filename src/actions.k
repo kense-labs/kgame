@@ -320,6 +320,20 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         if act==ACT_CLOSE_POPOVERS || act==ACT_CLOSE_MODALS { return flow_pick(app,FLOW_DISMISS); }
         return flow_pick(app,act);
     }
+    if app.github_login_open {
+        if act == ACT_CLOSE_MODALS || act == ACT_GH_CLOSE_LOGIN {
+            return github_auth_dispatch(app, ACT_GH_CLOSE_LOGIN, now_ms);
+        }
+        if act == ACT_FOCUS_ED_BASE + ED_GITHUB_TOKEN {
+            app.active_editor_id = ED_GITHUB_TOKEN;
+            app.pty_focused = false;
+            return true;
+        }
+        if act >= ACT_GH_OPEN_LOGIN && act < ACT_GH_END {
+            return github_auth_dispatch(app, act, now_ms);
+        }
+        return false;
+    }
     if app.remove_target>=0 {
         let target=app.remove_target;
         if act==TREE_CONFIRM_REMOVE {
@@ -609,6 +623,9 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         }
         return false;
     }
+    if act >= ACT_GH_OPEN_LOGIN && act < ACT_GH_END {
+        return github_auth_dispatch(app, act, now_ms);
+    }
     if act>=SET_GENERAL && act<SET_LIMIT { return settings_action(app,act,now_ms); }
     if act>=CHAT_CONTENT_BASE && act<CHAT_CONTENT_END {
         chat_retry_pending_send=false;
@@ -673,12 +690,18 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         if g == PANE_LIMIT {
             if !app.floating_terminal_open { return false; }
         } else {
-            let ti = apps_find_tab_of_kind(app, PaneKind.Terminal);
-            if ti < 0 { return false; }
-            let tid = app.tabs[ti].id;
+            var tid = active_tab_id_for_group(app, g);
+            var ti = find_tab_idx(app, tid);
+            if ti < 0 || app.tabs[ti].kind != PaneKind.Terminal || app.tabs[ti].worktree_id != app.active_worktree_id {
+                if app.apps_panel_open && app.apps_tab == AppsTab.Terminal {
+                    ti = apps_find_tab_of_kind(app, PaneKind.Terminal);
+                    tid = if ti >= 0 { app.tabs[ti].id } else { -1 };
+                } else { return false; }
+            }
+            if ti < 0 || tid <= 0 { return false; }
             let layout=terminal_layout(app,tid);
             if leaf>layout.tree.count { return false; }
-            if app.floating_terminal_open || app.terminal_editor_key!=layout.keys[leaf] || leaf!=layout.focus {
+            if app.floating_terminal_open || app.focused_group != g || app.terminal_editor_key!=layout.keys[leaf] || leaf!=layout.focus {
                 if !focus_shell(app,tid,leaf,now_ms) { return false; }
             }
         }

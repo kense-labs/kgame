@@ -36,6 +36,7 @@ struct EventRule {
     catch_up: bool = false,
     last_marker: Span,     // last seen HEAD SHA / mtime / run ID / comment count
     fire_count: i64 = 0,
+    source_hash:u64=0,
 }
 
 fn event_trigger_name(t: i64) -> const u8[:] {
@@ -49,6 +50,16 @@ fn event_trigger_name(t: i64) -> const u8[:] {
 
 fn event_rules_path() -> u8[>..] {
     kwrok_projects_path_sibling("event_rules.json")
+}
+
+// A background tick must not run a stale, since-disabled rule or replace
+// a different window's marker/configuration with an old snapshot.
+fn event_rules_current(app:AppState&) -> bool {
+    if app.event_rules.len==0 || app.event_rules[0].source_hash==0 { return true; }
+    let path=event_rules_path();
+    var raw:u8[>..]=[];
+    stat_kind(path,false)==1 && stat_size(path,false)<=1048576 &&
+        read_file(path,raw) && hash(raw)==app.event_rules[0].source_hash
 }
 
 fn save_event_rules(app: AppState&) -> bool {
@@ -75,7 +86,10 @@ fn save_event_rules(app: AppState&) -> bool {
     }
     out.append("]}\n");
     let path = event_rules_path();
-    write_file_atomic(path, out) && chmod(path, 384)
+    if !event_rules_current(app) || !write_file_atomic(path,out) || !chmod(path,384) { return false; }
+    let stamp=hash(out);
+    for i in app.event_rules.len { app.event_rules[i].source_hash=stamp; }
+    true
 }
 
 fn load_event_rules(app: AppState&) {
@@ -84,6 +98,7 @@ fn load_event_rules(app: AppState&) {
     if stat_kind(path, false) != 1 || stat_size(path, false) > 1048576 { return; }
     var raw: u8[>..] = [];
     if !read_file(path, raw) || !kgpui::valid_utf8(raw) { return; }
+    let stamp=hash(raw);
     var nodes: json::Node[>..] = [];
     var decoded: u8[>..] = [];
     let root, err = json::parse(raw, nodes, decoded);
@@ -116,6 +131,7 @@ fn load_event_rules(app: AppState&) {
                 catch_up: cu_val,
                 last_marker: app.put_txt(kar_json_field(c, "last_marker")),
                 fire_count: max(0, fc_val),
+                source_hash:stamp,
             });
             if id >= app.next_id { app.next_id = id + 1; }
         }
@@ -187,6 +203,8 @@ fn event_probe_marker(app: AppState&, r: EventRule, out_marker: u8[>..]&) -> boo
 
 // Evaluate all enabled event rules; fires any rule whose marker changed since last observation!
 fn poll_event_rules(app: AppState&, now_ms: i64) -> i64 {
+    if app.event_rules.len==0 || app.flow.readonly || app.flow.observing { return 0; }
+    if !event_rules_current(app) { load_event_rules(app); return 0; }
     var fired: i64 = 0;
     var dirty = false;
     for i in app.event_rules.len {
@@ -195,64 +213,35 @@ fn poll_event_rules(app: AppState&, now_ms: i64) -> i64 {
         var marker: u8[>..] = [];
         if !event_probe_marker(app, r, marker) || marker.len == 0 { continue; }
         let prev = app.txt(r.last_marker);
-        if prev.len == 0 {
-            // Establish initial baseline marker without spurious first-tick firing unless GitDirty
+        if prev.len==0 && r.trigger!=EVENT_GIT_DIRTY {
             app.event_rules[i].last_marker = app.put_txt(marker);
             dirty = true;
-            if r.trigger != EVENT_GIT_DIRTY { continue; }
-        } else if str_eq(prev, marker) {
             continue;
-        } else {
-            app.event_rules[i].last_marker = app.put_txt(marker);
-            dirty = true;
         }
-
-        // Trigger matched! Execute local Git check or spawn Kar agent turn.
-        let dir = str(app.txt(r.dir));
-        var detail: u8[>..] = [];
-        var ok = false;
-        if r.kind == FLOW_STATUS || r.kind == FLOW_DIFF {
-            ok = flow_git_report(dir, r.kind, detail);
-        } else {
-            let prompt = str("[Event ", event_trigger_name(r.trigger), "] ", app.txt(r.prompt));
-            var cid: u8[>..] = [];
-            let store = str(app.txt(app.kar_store_dir));
-            let model = if r.model.len > 0 { str(app.txt(r.model)) } else { str(backend_default_model(r.backend)) };
-            if store.len > 0 && kar_create_chat(store, backend_name(r.backend), runtime_bin_for_backend(app, r.backend), dir, model, cid) {
-                let sid = alloc_id(app);
-                app.sessions.push(SessionInfo {
-                    id: sid, worktree_id: app.active_worktree_id, kar_chat_id: app.put_txt(cid),
-                    provider: backend_to_provider(r.backend), model: app.put_txt(model),
-                    title: app.put_txt(str("[Event] ", app.txt(r.name))), age: app.put_txt("now"),
-                    status: AgentStatus.Idle, permission: PermissionMode.FullAccess, custom_title: true, ..
-                });
-                if backend_is_ready(app, r.backend) {
-                    ok = run_assistant_turn(app, sid, prompt, dir, now_ms);
-                    detail.append(str("launched agent chat ", cid));
-                } else {
-                    detail.append(str("queued event chat ", cid, " (backend offline)"));
-                    ok = true;
-                }
-            }
+        if str_eq(prev,marker) { continue; }
+        if app.flow.file.len==0 && !load_automations(app,kwrok_projects_path_sibling("automations.json")) { return fired; }
+        if app.flow.observing || !event_rules_current(app) { return fired; }
+        // A probe may still be pending on startup. Leave the marker intact
+        // until the provider is known and the same durable claim as a
+        // scheduled task has been made, before launching any agent turn.
+        var a=Automation {id:time_ns(),dir:r.dir,kind:r.kind,backend:r.backend,..};
+        if flow_checking_login(app,a) { continue; }
+        let label=str("[",event_trigger_name(r.trigger),"] ",app.txt(r.name));
+        var clean:u8[>..]=[];
+        flow_preview(label,192,clean);
+        for k in clean.len { if clean[k]<32 || clean[k]==127 { clean[k]=' '; } }
+        a.name=app.put_txt(clean);
+        if r.kind==FLOW_AGENT {
+            a.model=if r.model.len>0 { r.model } else { app.put_txt(str(configured_model(app,r.backend))) };
+            a.prompt=app.put_txt(str("[Event ",event_trigger_name(r.trigger),"] ",app.txt(r.prompt)));
         }
-
-        let stamp = flow_now().stamp;
-        app.flow_runs.push(FlowRun {
-            id: alloc_id(app),
-            stamp: stamp,
-            name: app.put_txt(str("[", event_trigger_name(r.trigger), "] ", app.txt(r.name))),
-            dir: r.dir,
-            chat: arena_empty(),
-            detail: app.put_txt(detail[..min(detail.len, 1024)]),
-            pending: false,
-            ok: ok,
-            sid: -1,
-        });
+        if !flow_claim(app,-1,a,flow_now(),false,now_ms) { app.flow.failures++; continue; }
+        app.event_rules[i].last_marker=app.put_txt(marker);
         app.event_rules[i].fire_count++;
         fired++;
         dirty = true;
     }
-    if dirty { let _ = save_event_rules(app); }
+    if dirty && !save_event_rules(app) { app.flow.failures++; }
     fired
 }
 

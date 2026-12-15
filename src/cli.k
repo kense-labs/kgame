@@ -89,7 +89,7 @@ fn run_cli(start_idx: i64) -> i32 {
     var app = AppState { .. };
     init_editors();
     let check_models=cmd=="providers" || cmd=="agents" || (cmd=="orch" && arg1=="spawn");
-    if check_models { let _=load_default_state(app); }
+    if check_models || (cmd=="automation" && arg1=="tick") { let _=load_default_state(app); }
     hydrate_real_workspace(app, 0, false);
     if check_models {
         // Headless commands do not have the desktop's per-frame login poll.
@@ -364,8 +364,11 @@ fn run_cli(start_idx: i64) -> i32 {
             return 0;
         }
         if str_eq(sub, "tick") {
-            let _ = poll_automations(app, now_ms, time_ns() / 1000000000);
-            let fired = poll_event_rules(app, now_ms);
+            let fired,ok=flow_cli_tick(app,time_ns()/1000000000);
+            if !ok {
+                out_line("Automation tick failed. Check recent runs and automation storage.");
+                return 1;
+            }
             out_line(str("Automation tick complete. Event rules fired: ", fired));
             return 0;
         }

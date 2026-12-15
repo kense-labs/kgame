@@ -13,6 +13,10 @@ fn check_flow(ok:bool,msg:const u8[:]) {
 }
 extern fn duplicate_flow_fd(fd:i32) -> i32 = "dup";
 fn main() {
+    let argv=args();
+    if argv.len==4 && argv[1]=="--cli" && argv[2]=="automation" && argv[3]=="tick" {
+        exit(kwrok::run_cli(2));
+    }
     kwrok::init_editors();
     test_form();
     test_provider_choices();
@@ -39,6 +43,15 @@ fn main() {
     let mon=kwrok::FlowClock {202612140913,1};
     let sat=kwrok::FlowClock {202612190913,6};
     check_flow(kwrok::flow_due(a,mon) && kwrok::flow_due(a,sat),"daily");
+    var midnight=a;
+    midnight.hm=0;
+    midnight.last=202612312359;
+    let next_day=kwrok::FlowClock {202701010000,5};
+    check_flow(kwrok::flow_due(midnight,next_day) && !kwrok::flow_due(midnight,kwrok::FlowClock {202701010001,5}),
+        "midnight year rollover must not catch up a missed minute");
+    midnight.last=next_day.stamp;
+    check_flow(!kwrok::flow_due(midnight,next_day) && kwrok::flow_due(midnight,kwrok::FlowClock {202701020000,6}),
+        "midnight deduplication suppressed the next day");
     a.cadence=2;
     check_flow(kwrok::flow_due(a,mon) && !kwrok::flow_due(a,sat),"weekdays");
     a.cadence=3;
@@ -68,7 +81,7 @@ fn main() {
     test_git_preview(root,repo);
 
     app.kar_store_dir=app.put_txt(str(root,"/store"));
-    let exe=str(root,"/fixture");
+    let exe=str(root,"/codex");
     // Unattended runs must not prompt for or silently grant edit access.
     let mock=str("#!/bin/sh\n",
         "[ \"$#\" -eq 8 ] && [ \"$1\" = exec ] && [ \"$2\" = --sandbox ] && [ \"$3\" = read-only ] || exit 2\n",
@@ -76,7 +89,9 @@ fn main() {
         "printf '%s\\n' '{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"offline-result\"}}'\n");
     check_flow(write_file(exe,mock) && chmod(exe,448),"offline fixture");
     test_scheduled_login(root,repo,exe);
-    app.runtimes.push(kwrok::DetectedRuntime {backend_id:7,available:true,bin_path:app.put_txt(exe),..});
+    test_cli_tick(root,repo,argv[0]);
+    test_cli_timeout(root,repo);
+    app.runtimes.push(kwrok::DetectedRuntime {backend_id:7,available:true,bin_path:app.put_txt(exe),cli_status:kwrok::CliStatus.SignedIn,..});
     app.provider_cfg.models[7]=app.put_txt("fake");
     app.flows[0].kind=kwrok::FLOW_AGENT;
     app.flows[0].backend=7;
@@ -100,6 +115,103 @@ fn main() {
     check_flow(kwrok::flow_start(app,0,c,true,7) && !app.flow_runs[3].ok && app.sessions.len==1,"missing target never falls back");
     check_flow(write_file(file,"{invalid") && !kwrok::load_automations(app,file) && !kwrok::save_automations(app),"preserve corrupt file");
     write_stdout("PASS offline model, slash rejection, missing target and invalid storage\n");
+}
+
+fn test_cli_tick(root:const u8[:],repo:const u8[:],binary:const u8[:]) {
+    var exe:u8[>..]=[];
+    var dir:u8[>..]=[];
+    check_flow(realpath(binary,exe) && realpath(repo,dir),"absolute tick fixture paths");
+    let home=str(root,"/tick-home");
+    let config=str(home,"/.kwrok");
+    let store=str(home,"/Kar");
+    let file=str(config,"/automations.json");
+    let cli=str(home,"/.local/bin/codex");
+    check_flow(make_dir(home) && make_dir(config) && make_dir(str(home,"/.local")) &&
+        make_dir(str(home,"/.local/bin")) && chmod(str(home,"/.local/bin"),448),"isolated CLI home");
+    let reply=str("#!/bin/sh\n",
+        "if [ \"$1\" = login ] && [ \"$2\" = status ]; then exit 0; fi\n",
+        "[ \"$#\" -eq 8 ] && [ \"$1\" = exec ] && [ \"$2\" = --sandbox ] && [ \"$3\" = read-only ] || exit 2\n",
+        "[ \"$4\" = --model ] && [ \"$5\" = fake ] && [ \"$6\" = --json ] && [ \"$7\" = -- ] || exit 3\n",
+        "[ \"$8\" = summary ] || [ \"$8\" = '[Event file_change] summary' ] || exit 4\n",
+        "printf '%s\\n' '{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"background-result\"}}'\n");
+    check_flow(write_file(cli,reply) && chmod(cli,448) &&
+        write_file(str(config,"/projects.json"),str("[\"",dir,"\"]")) &&
+        write_file(str(config,"/providers.json"),str("{\"active_backend\":7,\"active_model\":\"fake\",\"ollama_url\":\"file://",home,"/offline\"}")) &&
+        write_file(str(config,"/event_rules.json"),str("{\"version\":1,\"rules\":[{\"id\":31,\"name\":\"Watch\",",
+            "\"dir\":\"",dir,"\",\"trigger\":2,\"target_path\":\"report.txt\",\"kind\":2,\"backend\":7,",
+            "\"model\":\"fake\",\"enabled\":true,\"prompt\":\"summary\",\"last_marker\":\"before\"}]}")),
+        "offline CLI and event settings");
+    var app=kwrok::AppState {..};
+    check_flow(kwrok::load_automations(app,file),"headless schedule store");
+    let path=app.put_txt(dir);
+    let name=app.put_txt("Background");
+    let c=kwrok::flow_now();
+    // The subprocess may enter the following minute during startup. Each
+    // pair must run at most once, even across two separate tick processes.
+    for j in 0..2 {
+        let minute=(c.stamp%100+j)%60;
+        app.flows.push(kwrok::Automation {id:10+j,name:name,dir:path,cadence:0,hm:minute,enabled:true,..});
+        app.flows.push(kwrok::Automation {id:20+j,name:name,dir:path,kind:kwrok::FLOW_AGENT,
+            prompt:app.put_txt("summary"),backend:7,model:app.put_txt("fake"),cadence:0,hm:minute,enabled:true,..});
+    }
+    for i in kwrok::FLOW_LIMIT {
+        app.flow_runs.push(kwrok::FlowRun {id:100+i,stamp:c.stamp,name:name,dir:path,ok:true,..});
+    }
+    check_flow(kwrok::save_automations(app),"seed a full history");
+    for _ in 0..2 {
+        var out:u8[>..]=[];
+        var err:u8[>..]=[];
+        let code=kwrok::run_cmd_sync(["/usr/bin/env","-i","PATH=/usr/bin:/bin:/usr/sbin:/sbin",str("HOME=",home),
+            str("KAR_CHAT_DIR=",store),str("TMPDIR=",home),"GIT_CONFIG_GLOBAL=/dev/null","GIT_CONFIG_NOSYSTEM=1",
+            "GIT_TERMINAL_PROMPT=0",exe,"--cli","automation","tick"],dir,out,err,20000);
+        check_flow(code==0 && kwrok::str_contains_ci(out,"tick complete") && kwrok::load_automations(app,file) &&
+            app.flow_runs.len==kwrok::FLOW_LIMIT && !app.flow.observing,str("headless tick completion: ",out," ",err));
+        var git=0;
+        var agents=0;
+        var events=0;
+        for i in app.flow_runs.len {
+            let r=app.flow_runs[i];
+            check_flow(!r.pending && r.ok,str("unfinished tick result: ",app.txt(r.detail)));
+            if r.id>=100 && r.id<100+kwrok::FLOW_LIMIT { continue; }
+            for j in 0..i { check_flow(app.flow_runs[j].id!=r.id,"tick replayed a scheduled minute"); }
+            if r.id==10 || r.id==11 {
+                git++;
+                check_flow(kwrok::str_contains_ci(app.txt(r.detail),"report.txt"),"Git job exited before result");
+            } else {
+                if r.id==20 || r.id==21 { agents++; } else { events++; }
+                var turn:u8[>..]=[];
+                check_flow(r.chat.len>0 && read_file(str(store,"/k-v1/",app.txt(r.chat),"/1"),turn) &&
+                    kwrok::str_contains_ci(turn,"background-result"),"headless model result missing");
+            }
+        }
+        check_flow(git>0 && agents==git && events==1,"lost or replayed scheduled/event job");
+    }
+    write_stdout("PASS separate offline CLI ticks, Git and agent completion, event deduplication and bounded history\n");
+}
+
+fn test_cli_timeout(root:const u8[:],repo:const u8[:]) {
+    let file=str(root,"/timeout.json");
+    let exe=str(root,"/slow/codex");
+    var app=kwrok::AppState {..};
+    app.zh_locale=false;
+    check_flow(make_dir(str(root,"/slow")) && write_file(exe,"#!/bin/sh\nexec /bin/sleep 2\n") &&
+        chmod(exe,448) && kwrok::load_automations(app,file),"bounded headless job");
+    app.kar_store_dir=app.put_txt(str(root,"/timeout-store"));
+    let dir=app.put_txt(repo);
+    app.worktrees.push(kwrok::WorktreeInfo {id:1,path:dir,..});
+    app.runtimes.push(kwrok::DetectedRuntime {backend_id:7,available:true,bin_path:app.put_txt(exe),
+        cli_status:kwrok::CliStatus.SignedIn,..});
+    app.provider_cfg.models[7]=app.put_txt("fake");
+    let seconds=1770000000;
+    let c=kwrok::flow_clock(seconds);
+    app.flows.push(kwrok::Automation {id:11,name:app.put_txt("Slow"),dir:dir,kind:kwrok::FLOW_AGENT,
+        prompt:app.put_txt("summary"),backend:7,model:app.provider_cfg.models[7],cadence:0,hm:c.stamp%100,enabled:true,..});
+    let _,ok=kwrok::flow_cli_tick(app,seconds,0);
+    check_flow(!ok && app.streams.len==0 && app.flow.run_lock<0 && kwrok::load_automations(app,file) &&
+        app.flow_runs.len==1 && !app.flow_runs[0].pending && !app.flow_runs[0].ok &&
+        kwrok::str_contains_ci(app.txt(app.flow_runs[0].detail),"timed out") && !kwrok::flow_due(app.flows[0],c),
+        "headless timeout left a worker or replayable claim");
+    write_stdout("PASS headless deadline stops its own task and persists failure\n");
 }
 
 fn test_scheduled_login(root:const u8[:],repo:const u8[:],exe:const u8[:]) {
@@ -286,6 +398,22 @@ fn test_form() {
     let _=kwrok::flow_action(app,kwrok::FLOW_DAY,0);
     check_flow(kwrok::flow_events(app,tree,[down,esc],0) && app.flow.draft.weekday==1 && app.flow.menu==0 && app.flow.editing,"dismiss menu");
     check_flow(kwrok::flow_events(app,tree,[esc],0) && !app.flow.editing && app.active_editor_id==kwrok::ED_NONE,"escape editor");
+    app.flows.push(kwrok::Automation {id:9,name:app.put_txt("Saved"),dir:app.worktrees[0].path,..});
+    kwrok::flow_edit(app,0);
+    check_flow(kwrok::flow_events(app,tree,[tab],1) && kwrok::ed_flow_time.select_range(5,0) &&
+        kwrok::ed_flow_time.insert_text("10:15") && kwrok::ed_flow_time.select_range(5,3) &&
+        kwrok::flow_action(app,kwrok::FLOW_DELETE,2) && app.flow.deleting==0 && app.active_editor_id==kwrok::ED_NONE,
+        "prepare pending deletion with an unsaved time");
+    app.flow_runs.push(kwrok::FlowRun {id:9,pending:true,..});
+    check_flow(kwrok::flow_action(app,kwrok::FLOW_CONFIRM,3) && app.flow.deleting==0 && app.flows.len==1,
+        "a schedule started while confirmation was open, deletion must be blocked");
+    check_flow(kwrok::flow_events(app,tree,[esc],4) && app.flow.deleting<0 && app.flow.editing &&
+        app.active_editor_id==kwrok::ED_FLOW_TIME && app.flow_reveal==9200+kwrok::ED_FLOW_TIME &&
+        kwrok::ed_flow_time.text=="10:15" && kwrok::ed_flow_time.selection.anchor==5 &&
+        kwrok::ed_flow_time.selection.cursor==3 && app.flows[0].hm==900,
+        "cancel deletion must restore the focused field, selection and unsaved draft");
+    check_flow(kwrok::flow_events(app,tree,[esc],5) && !app.flow.editing && app.flows[0].hm==900,
+        "cancel editing changed the stored schedule");
     write_stdout("PASS form focus, keyboard navigation, menu dismissal and worktree selection\n");
 }
 
@@ -302,7 +430,7 @@ fn test_provider_choices() {
     app.runtimes.push(kwrok::DetectedRuntime {backend_id:0,available:false,..});
     app.runtimes.push(kwrok::DetectedRuntime {backend_id:1,available:false,..});
     app.runtimes.push(kwrok::DetectedRuntime {backend_id:3,available:false,..});
-    app.runtimes.push(kwrok::DetectedRuntime {backend_id:7,available:true,..});
+    app.runtimes.push(kwrok::DetectedRuntime {backend_id:7,available:true,cli_status:kwrok::CliStatus.SignedIn,..});
     check_flow(kwrok::flow_action(app,kwrok::FLOW_TEMPLATE+kwrok::FLOW_AGENT,0) && app.flow.draft.model.len==0,
         "unconfigured default or inferred CLI model");
     check_flow(kwrok::flow_action(app,kwrok::FLOW_SAVE,1) && app.flow.invalid==menu && app.flow_reveal==9511 &&

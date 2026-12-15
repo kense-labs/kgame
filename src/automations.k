@@ -70,11 +70,13 @@ struct FlowState {
     fingerprint:u64=0, write_pending:bool=false, retry_at:i64=0,
     locked:bool=false, claim_retry_at:i64=0,
     run_lock:i32= -1, observing:bool=false, observe_at:i64=0,
+    failures:i64=0,
     menu:i64=0, last_menu:i64=0, cursor:i64=0, anchor:kgpui::Rect,
     pointer:kgpui::Point=kgpui::Point {-1,-1},
     menu_models:Span[BACKEND_COUNT]=[Span {0,-1};BACKEND_COUNT],
     explore:bool=false, filters:bool=false, template_visibility:i64=0,
     live_agent:bool=false, invalid:i64=0, editing:bool=false, deleting:i64= -1, detail:i64= -1,
+    delete_focus:i64=0,
     draft:Automation=Automation {..},
 }
 fn flow_due(a:Automation,c:FlowClock) -> bool {
@@ -271,6 +273,7 @@ fn flow_finish(app:AppState&,id:i64,ok:bool,text:const u8[:],now:i64) {
         app.flow_runs[i].check_until=0;
         app.flow_runs[i].checking=Automation {..};
         app.flow_runs[i].ok=ok;
+        if !ok { app.flow.failures++; }
         app.flow_runs[i].detail=app.put_txt(text[..utf8_limit(text,4096)]);
         if !save_automations(app) {
             if !app.flow.write_pending { flow_error(app,now); }
@@ -388,9 +391,17 @@ fn flow_checking_login(app:AppState&,a:Automation) -> bool {
     status==CliStatus.Pending || status==CliStatus.Checking
 }
 fn flow_start(app:AppState&,index:i64,c:FlowClock,manual:bool,now:i64) -> bool {
-    if index<0 || index>=app.flows.len || app.flow.readonly || app.flow.observing || !flow_stamp_valid(c.stamp) { return false; }
+    if index<0 || index>=app.flows.len { return false; }
     let a=app.flows[index];
-    if !flow_valid(app,a) || flow_busy(app,a.id) || (!manual && !flow_due(a,c)) { return false; }
+    if !manual && !flow_due(a,c) { return false; }
+    flow_claim(app,index,a,c,manual,now)
+}
+
+// Event rules have no schedule row (index -1). They still need the same
+// bounded history, exclusive claim and durable chat association.
+fn flow_claim(app:AppState&,index:i64,a:Automation,c:FlowClock,manual:bool,now:i64) -> bool {
+    if app.flow.readonly || app.flow.observing || !flow_stamp_valid(c.stamp) ||
+       !flow_valid(app,a) || flow_busy(app,a.id) { return false; }
     // Drop only a finished record. A slow first job must not prevent every
     // other scheduled task or manual run from starting.
     var evict= -1;
@@ -403,17 +414,17 @@ fn flow_start(app:AppState&,index:i64,c:FlowClock,manual:bool,now:i64) -> bool {
         let _=app.flow_runs.pop();
     }
     // A manual start in its scheduled minute also consumes that slot.
-    if flow_due(a,c) { app.flows[index].last=c.stamp; }
+    if index>=0 && flow_due(a,c) { app.flows[index].last=c.stamp; }
     app.flow_runs.push(FlowRun {id:a.id,name:a.name,dir:a.dir,stamp:c.stamp,pending:true,..});
     let ri=app.flow_runs.len-1;
-    let wait=!manual && flow_checking_login(app,a);
+    let wait=index>=0 && !manual && flow_checking_login(app,a);
     if wait {
         app.flow_runs[ri].check_until=now+CLI_CHECK_MS;
         app.flow_runs[ri].checking=app.flows[index];
         app.flow_runs[ri].detail=app.put_txt(tr(app.zh_locale,"正在检查 CLI 登录状态","Checking CLI sign-in"));
     }
     if !save_automations(app) {
-        app.flows[index]=a;
+        if index>=0 { app.flows[index]=a; }
         let _=app.flow_runs.pop();
         if evict>=0 {
             app.flow_runs.push(prior);
@@ -421,7 +432,7 @@ fn flow_start(app:AppState&,index:i64,c:FlowClock,manual:bool,now:i64) -> bool {
             while j>evict { app.flow_runs[j]=app.flow_runs[j-1]; j--; }
             app.flow_runs[evict]=prior;
         }
-        if app.flow.locked && !manual { app.flow.claim_retry_at=now+1000; }
+        if app.flow.locked && !manual && index>=0 { app.flow.claim_retry_at=now+1000; }
         else { flow_error(app,now); }
         return false;
     }
@@ -429,6 +440,16 @@ fn flow_start(app:AppState&,index:i64,c:FlowClock,manual:bool,now:i64) -> bool {
         app.flow.detail=if app.flow.detail==evict { -1 } else { app.flow.detail-1 };
     }
     if wait { app.flow.live_agent=true; return true; }
+    if index<0 && a.kind!=FLOW_AGENT {
+        // Existing event callers expect the local report immediately.
+        let dir=str(app.txt(a.dir));
+        let git=str(dir,"/.git");
+        var detail:u8[>..]=[];
+        let ok=(is_dir(git) || file_exists(git)) && flow_git_report(dir,a.kind,detail);
+        flow_finish(app,a.id,ok,if detail.len>0 { detail[..] } else if ok { tr(app.zh_locale,"没有变更","No changes") }
+            else { tr(app.zh_locale,"Git 运行失败","Git check failed") },now);
+        return true;
+    }
     flow_launch(app,a,ri,now)
 }
 fn flow_launch(app:AppState&,a:Automation,ri:i64,now:i64) -> bool {
@@ -578,6 +599,66 @@ fn stop_automations(app:AppState&) {
     app.flow.run_lock= -1;
 }
 
+// A launchd tick has no desktop event loop. Only claim its starting minute,
+// then drain the workers and CLI checks owned by this process. Never wait on
+// or cancel another window's pending record.
+fn flow_cli_tick(app:AppState&,seconds:i64,limit_ms:i64=600000) -> i64,bool {
+    if app.flow.readonly || app.flow.file.len==0 || app.flow.live_agent || app.flow.editing || app.flow.run_lock>=0 ||
+       app.flow_jobs.len>0 || app.streams.len>0 || app.flow.write_pending { return 0,false; }
+    if app.flow.observing { return 0,true; }
+    let start=clock_ns()/1000000;
+    let before=app.flow.failures;
+    let c=flow_clock(seconds);
+    var login=false;
+    for a in app.flows {
+        if flow_due(a,c) && flow_checking_login(app,a) { login=true; }
+    }
+    for r in app.event_rules {
+        if r.enabled && flow_checking_login(app,Automation {kind:r.kind,backend:r.backend,..}) { login=true; }
+    }
+    if login { let _=provider_login_tick(app,start); }
+    let _=poll_automations(app,start,seconds);
+    var fired:i64=0;
+    var events=app.event_rules.len>0;
+    var ok=true;
+    var write_deadline:i64=0;
+    while true {
+        let now=clock_ns()/1000000;
+        let expired=now-start>=limit_ms;
+        if login && provider_login_busy() { let _=provider_login_tick(app,now); }
+        if events && !expired && (!login || !provider_login_busy()) {
+            fired=poll_event_rules(app,now);
+            events=false;
+        }
+        let _=poll_ai_stream(app,now);
+        for i in app.flow_runs.len {
+            let r=app.flow_runs[i];
+            if !r.pending || r.sid<0 || !session_running(app,r.sid) { continue; }
+            let li=agent_loop_idx(app,r.sid);
+            let approval=li>=0 && app.agent_loops[li].waiting_approval;
+            if !approval && !expired { continue; }
+            stop_live_ai_stream(app,r.sid,now);
+            flow_finish(app,r.id,false,if approval {
+                tr(app.zh_locale,"后台任务需要审批，已停止","Background task stopped because approval was required")
+            } else { tr(app.zh_locale,"后台任务超时，已停止","Background task timed out") },now);
+        }
+        if expired { ok=false; break; }
+        let retry=app.flow.claim_retry_at>0 && now-start<5000 && time_ns()/60000000000==seconds/60;
+        let _=poll_automations(app,now,if retry { seconds } else { -1 });
+        if !app.flow.write_pending { write_deadline=0; }
+        else if write_deadline==0 { write_deadline=now+5000; }
+        if !events && app.flow_jobs.len==0 && !app.flow.live_agent &&
+           (!retry || app.flow.claim_retry_at==0) && (!app.flow.write_pending || now>=write_deadline) {
+            break;
+        }
+        sleep_ms(12);
+    }
+    stop_automations(app);
+    if login { provider_login_stop(); }
+    for a in app.flows { if flow_due(a,c) { ok=false; } }
+    return fired,ok && !app.flow.write_pending && app.flow.failures==before;
+}
+
 let FLOW_NEW:i64=2500;
 let FLOW_BACK:i64=2501;
 let FLOW_SAVE:i64=2502;
@@ -640,6 +721,7 @@ fn flow_reset(app:AppState&) {
     app.flow.last_menu=0;
     app.flow.editing=false;
     app.flow.deleting= -1;
+    app.flow.delete_focus=ED_NONE;
     app.flow.detail= -1;
     app.active_editor_id=ED_NONE;
     app.text_drag.id=ED_NONE;
@@ -725,8 +807,19 @@ fn flow_action(app:AppState&,act:i64,now:i64) -> bool {
        (act<FLOW_FILTER || act>FLOW_CLEAR_QUERY) { return false; }
     if app.flow.deleting>=0 {
         let i=app.flow.deleting;
-        if act==FLOW_CANCEL { app.flow.deleting= -1; return true; }
-        if act!=FLOW_CONFIRM || i>=app.flows.len || flow_busy(app,app.flows[i].id) { return false; }
+        if act==FLOW_CANCEL {
+            app.flow.deleting= -1;
+            let id=app.flow.delete_focus;
+            app.flow.delete_focus=ED_NONE;
+            app.active_editor_id=if id>=ED_FLOW_NAME && id<=ED_FLOW_TIME && tree_field_visible(app,id) { id } else { ED_FLOW_NAME };
+            app.flow_reveal=9200+app.active_editor_id;
+            return true;
+        }
+        if act!=FLOW_CONFIRM || i>=app.flows.len || app.flows[i].id!=app.flow.draft.id { return false; }
+        if flow_busy(app,app.flows[i].id) {
+            show_toast(app,tr(app.zh_locale,"任务正在运行，请在结束后重试","This task is running. Retry after it finishes."),false,now);
+            return true;
+        }
         let old=app.flows[i];
         for j in i..app.flows.len-1 { app.flows[j]=app.flows[j+1]; }
         let _=app.flows.pop();
@@ -752,6 +845,7 @@ fn flow_action(app:AppState&,act:i64,now:i64) -> bool {
             for i in app.flows.len {
                 if app.flows[i].id==app.flow.draft.id && !flow_busy(app,app.flows[i].id) {
                     app.flow.deleting=i;
+                    app.flow.delete_focus=app.active_editor_id;
                     app.active_editor_id=ED_NONE;
                 }
             }

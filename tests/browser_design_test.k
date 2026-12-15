@@ -270,6 +270,72 @@ fn check_frozen_phone(slot:kgpui::Rect) -> i64 {
         abs(r.w-slot.w)<1 && abs(r.h-slot.h)<1,"frozen phone no longer matches its live page");
     f.serial
 }
+fn phone_divider_down() -> gfx::Event {
+    let bar=kwrok::element_rect(tree,kwrok::ID_DIV_RIGHT);
+    let down=gfx::Event {kind:gfx::EVENT_MOUSE_BUTTON,down:true,button:gfx::MOUSE_LEFT,clicks:1,
+        x:bar.x+bar.w/2,y:bar.y+bar.h/2,..};
+    check(bar.w>0 && kwrok::handle_shortcuts_and_events(app,host,tree,[down],false,now()) &&
+        app.drag_target==kwrok::DragTarget.RightSidebar,"start a divider resize over live annotation");
+    down
+}
+fn check_phone_divider(slot:kgpui::Rect) {
+    let original=app.web_tabs[0].view;
+    let before=app.web_tabs[0].design.frames[app.web_tabs[0].design.latest].serial;
+    var space=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Space") as i32,down:true,..};
+    check(kwrok::handle_shortcuts_and_events(app,host,tree,[space],false,now()),"start live phone resize");
+    mount();
+    let _=phone_divider_down();
+    mount();
+    app.palette_open=true;
+    check(!kwrok::design_live_resize(app),"a modal overlay still allowed live annotation");
+    app.palette_open=false;
+    let lost=gfx::Event {kind:gfx::EVENT_FOCUS_LOST,..};
+    check(kwrok::handle_shortcuts_and_events(app,host,tree,[lost],false,now()) &&
+        app.drag_target==kwrok::DragTarget.None && !app.web_tabs[0].design.active,
+        "focus loss left a live annotation or divider gesture behind");
+    mount();
+    check_live_phone(slot);
+    check(!kwrok::web_divider.dragging,"focus loss left WebKit unable to receive clicks");
+    press(kwrok::web_button(0,kwrok::WEB_DESIGN));
+    let resumed=check_frozen_phone(slot);
+    check(resumed>before && kwrok::handle_shortcuts_and_events(app,host,tree,[space],false,now()),
+        "restart live annotation after losing focus");
+    mount();
+    // A fast drag may have no motion event before the button comes up.
+    var release=phone_divider_down();
+    release.down=false;
+    release.x+=32;
+    check(kwrok::handle_shortcuts_and_events(app,host,tree,[release],false,now()) &&
+        app.drag_target==kwrok::DragTarget.None && app.web_tabs[0].design.interact,
+        "annotation swallowed divider release");
+    mount();
+    let moved=kwrok::element_rect(tree,kwrok::WEB_NODE+app.web_tabs[0].tab);
+    check(abs(moved.x-slot.x-16)<1 && app.web_tabs[0].view==original,"live phone did not follow divider");
+    check_live_phone(moved);
+    // Drag back, this time releasing Space before the pointer. The native
+    // page must remain visible until the last pointer position is applied.
+    release=phone_divider_down();
+    let move=gfx::Event {kind:gfx::EVENT_MOUSE_MOTION,x:release.x-16,y:release.y,..};
+    check(kwrok::handle_shortcuts_and_events(app,host,tree,[move],false,now()),"move active phone divider");
+    mount();
+    check(kwrok::web_divider.dragging && app.web_tabs[0].view==original,"lost native pointer capture");
+    space.down=false;
+    check(kwrok::handle_shortcuts_and_events(app,host,tree,[space],false,now()) &&
+        app.web_tabs[0].design.resume_until>0 && !kwrok::web_design_poll(app,0,now()) &&
+        app.web_tabs[0].design.interact && app.web_tabs[0].design.request==0,
+        "started a capture while the divider was moving");
+    let middle=kwrok::element_rect(tree,kwrok::WEB_NODE+app.web_tabs[0].tab);
+    check(abs(middle.x-slot.x-8)<1,"first live resize motion was swallowed");
+    check_live_phone(middle);
+    release.down=false;
+    release.x-=32;
+    check(kwrok::handle_shortcuts_and_events(app,host,tree,[release],false,now()) &&
+        app.drag_target==kwrok::DragTarget.None,"divider capture survived release");
+    mount();
+    check_live_phone(slot);
+    check(!kwrok::web_divider.dragging && check_frozen_phone(slot)>resumed,"stale phone after live divider resize");
+    kwrok::out_line("PASS Space plus divider resize, coalesced release, native capture and final phone recapture");
+}
 fn check_phone_interaction() {
     press(kwrok::web_button(0,kwrok::WEB_RESPONSIVE));
     check(kwrok::web_responsive_action(app,kwrok::WEB_RP_PHONE,now()) &&
@@ -305,6 +371,7 @@ fn check_phone_interaction() {
     check(kwrok::web_design_event(app,tree,space,now()),"recapture phone");
     mount();
     check(check_frozen_phone(slot)>initial,"stale phone capture");
+    check_phone_divider(slot);
     drag(0.50,0.50,0.50,0.50);
     await_element("div");
     let note=app.web_tabs[0].design.draft;

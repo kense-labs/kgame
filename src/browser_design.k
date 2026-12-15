@@ -283,6 +283,12 @@ fn design_probe_hover(page:WebTab&,now:i64) {
     let _=design_lookup(page,d.hover_point,0);
 }
 
+// A live divider resize keeps WebKit in place. Other drags and overlays
+// still suspend interaction just as they do on a frozen page.
+fn design_live_resize(app:AppState&) -> bool {
+    web_divider_drag(app) && app.tab_drag.phase==kgpui::DragPhase.Idle && !web_blocked(app)
+}
+
 // A Space interaction may have followed a link. Keep WebKit visible until
 // its URL and loading state have settled, then capture this tab only.
 fn web_design_poll(app:AppState&,i:i64,now:i64) -> bool {
@@ -291,11 +297,12 @@ fn web_design_poll(app:AppState&,i:i64,now:i64) -> bool {
     if !d.active { return false; }
     let here=page.owner==app.active_worktree_id && current_web(app)==i;
     if d.interact {
-        if !here || !desktop_surface_open(app) || (d.resume_until>0 &&
+        let resizing=design_live_resize(app);
+        if !here || (!resizing && !desktop_surface_open(app)) || (d.resume_until>0 &&
            (page.view!=d.resume_view || app.active_editor_id!=ED_NONE)) {
             return web_design_leave(app,i,now);
         }
-        if d.resume_until==0 { return false; }
+        if d.resume_until==0 || resizing { return false; }
         if page.failed || now>=d.resume_until {
             let _=web_design_leave(app,i,now);
             show_toast(app,tr(app.zh_locale,"网页未能就绪，请重新开启批注","Page not ready. Open Annotate again."),true,now);
@@ -617,9 +624,17 @@ fn web_design_event(app:AppState&,tree:kgpui::Tree&,e:gfx::Event,now:i64) -> boo
         let d=page.design;
         let focus=page.owner==app.active_worktree_id && current_web(app)==i;
         if d.interact {
-            if !focus || !open || escape || e.kind==gfx::EVENT_FOCUS_LOST {
+            let resizing=design_live_resize(app);
+            if !focus || (!open && !resizing) || escape || e.kind==gfx::EVENT_FOCUS_LOST {
                 let _=web_design_leave(app,i,now);
-                return true;
+                // The shell owns the pointer until release or focus loss.
+                return !(web_divider_drag(app) && (button || motion || e.kind==gfx::EVENT_FOCUS_LOST));
+            }
+            if resizing && button && !e.down && d.resume_until>0 {
+                // Space came up first. Capture after the final frame has
+                // been applied, even if this was a long drag.
+                app.web_tabs[i].design.resume_until=now+10000;
+                app.web_check=0;
             }
             if space && !e.down && d.resume_until==0 {
                 app.web_tabs[i].design.resume_until=now+10000;

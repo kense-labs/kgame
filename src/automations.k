@@ -42,6 +42,16 @@ fn flow_parse_schedule_time(t:const u8[:], hourly:bool) -> i64 {
 let FLOW_STATUS:i64=0;
 let FLOW_DIFF:i64=1;
 let FLOW_AGENT:i64=2;
+// Existing schedules persist their numeric action. Do not reinterpret existing
+// Git checks as permission to run a game.
+let FLOW_SMOKE:i64=3;
+let FLOW_REGRESSION:i64=4;
+fn flow_kind_slot(kind:i64) -> i64 {
+    if kind>=FLOW_SMOKE { kind-FLOW_SMOKE } else { kind }
+}
+fn flow_slot_kind(app:AppState&,slot:i64) -> i64 {
+    if app.flow.game_checks && slot<FLOW_AGENT { FLOW_SMOKE+slot } else { slot }
+}
 let FLOW_LIMIT:i64=64;
 let FLOW_FILE_LIMIT:i64=4194304;
 
@@ -79,7 +89,7 @@ struct FlowState {
     explore:bool=false, filters:bool=false, template_visibility:i64=0,
     live_agent:bool=false, invalid:i64=0, editing:bool=false, deleting:i64= -1, detail:i64= -1,
     delete_focus:i64=0, history:bool=false, schedule_open:bool=true,
-    draft:Automation=Automation {..},
+    game_checks:bool=false, draft:Automation=Automation {..},
     testing_id:i64=0, editing_memory:bool=false,
     tool_names:Span[64]=[Span {0,0};64], tool_count:i64=0,
 }
@@ -111,7 +121,7 @@ fn flow_identity_valid(name:const u8[:],dir:const u8[:]) -> bool {
 }
 fn flow_valid(app:AppState&,a:Automation) -> bool {
     if a.id<=0 || !flow_identity_valid(app.txt(a.name),app.txt(a.dir)) || a.hm<0 || a.hm>2359 || a.hm%100>=60 ||
-       a.weekday<0 || a.weekday>6 || a.cadence<0 || a.cadence>3 || a.kind<0 || a.kind>2 ||
+       a.weekday<0 || a.weekday>6 || a.cadence<0 || a.cadence>3 || a.kind<0 || a.kind>FLOW_REGRESSION ||
        (a.last!=0 && !flow_stamp_valid(a.last)) || a.backend<0 || a.backend>=BACKEND_COUNT || a.model.len>256 { return false; }
     if a.memory.len>4096 || !kgpui::valid_utf8(app.txt(a.memory)) { return false; }
     for b in app.txt(a.memory) { if b==0 { return false; } }
@@ -373,10 +383,35 @@ fn flow_git_report(dir:const u8[:],kind:i64,out:u8[>..]&) -> bool {
     if index.len>0 { out.append("[index]\n"); flow_preview(index,4096,out); }
     true
 }
-thread_fn flow_git(var dir:u8[>..],kind:i64,pipe:channel::ByteChannel) {
+// Run the bundled launcher, never a project's Python file. The project
+// supplies only game data and KX sources. No shell or server is involved.
+fn flow_game_report(dir:const u8[:],kind:i64,bundle:const u8[:],zh:bool,report:u8[>..]&) -> bool {
+    report.clear();
+    if !game_is_project(dir) || (kind!=FLOW_SMOKE && kind!=FLOW_REGRESSION) {
+        report.append(tr(zh,"请在项目中选择含 game.json、game.k 和 run.py 的游戏目录","Select a game folder containing game.json, game.k and run.py"));
+        return false;
+    }
+    let mode=if kind==FLOW_SMOKE { "--check" } else { "--regression" };
+    let launcher=str("__file__='run.py'\n",game_sources[2]);
+    var output:u8[>..]=[];
+    var err:u8[>..]=[];
+    let a=str("KRUN=",bundle,"/Helpers/krun");
+    let b=str("KRUN_KNIX_BIN=",bundle,"/Helpers/knix");
+    let code=if bundle.len>0 {
+        run_cmd_sync(["/usr/bin/env","-i","PATH=/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin",a,b,"/usr/bin/python3","-I","-c",launcher,mode],dir,output,err,180000)
+    } else {
+        run_cmd_sync(["/usr/bin/python3","-I","-c",launcher,mode],dir,output,err,180000)
+    };
+    let ok=code==0 && str_contains_ci(output,"PASS KX / KRun");
+    if ok || err.len==0 { flow_preview(output,4096,report); }
+    else { flow_preview(err,4096,report); }
+    if report.len==0 { report.append(tr(zh,"游戏测试未返回结果，请检查 KRun 和 Python 3","Game check returned no result. Check KRun and Python 3.")); }
+    ok
+}
+thread_fn flow_local(var dir:u8[>..],kind:i64,var bundle:u8[>..],zh:bool,pipe:channel::ByteChannel) {
     defer channel::close(pipe);
     var report:u8[>..]=[];
-    let ok=flow_git_report(dir,kind,report);
+    let ok=if kind>=FLOW_SMOKE { flow_game_report(dir,kind,bundle,zh,report) } else { flow_git_report(dir,kind,report) };
     var result:u8[>..]=[];
     result.push(if ok { 1 } else { 0 });
     result.append(report);
@@ -448,7 +483,7 @@ fn flow_claim(app:AppState&,index:i64,a:Automation,c:FlowClock,manual:bool,now:i
         app.flow.detail=if app.flow.detail==evict { -1 } else { app.flow.detail-1 };
     }
     if wait { app.flow.live_agent=true; return true; }
-    if index<0 && !manual && a.kind!=FLOW_AGENT {
+    if index<0 && !manual && a.kind<FLOW_AGENT {
         // Existing event callers expect the local report immediately.
         let dir=str(app.txt(a.dir));
         let git=str(dir,"/.git");
@@ -473,7 +508,7 @@ fn flow_launch(app:AppState&,a:Automation,ri:i64,now:i64) -> bool {
     let zh=app.zh_locale;
     let git=str(dir,"/.git");
     let pi=if wi>=0 { find_project_idx(app,app.worktrees[wi].project_id) } else { -1 };
-    let expects_git=a.kind!=FLOW_AGENT || (pi>=0 && app.projects[pi].is_git);
+    let expects_git=a.kind<FLOW_AGENT || (a.kind==FLOW_AGENT && pi>=0 && app.projects[pi].is_git);
     if wi<0 || !is_dir(dir) {
         flow_finish(app,a.id,false,tr(zh,"工作树不存在，请重新选择","Worktree unavailable. Choose a new target."),now);
     } else if expects_git && !is_dir(git) && !file_exists(git) {
@@ -482,7 +517,7 @@ fn flow_launch(app:AppState&,a:Automation,ri:i64,now:i64) -> bool {
         flow_finish(app,a.id,false,tr(zh,"目标目录不是 Git 工作树","Target is not a Git worktree"),now);
     } else if a.kind!=FLOW_AGENT {
         let pipe=channel::open_bytes(1,8192);
-        let worker=thread_spawn(flow_git,str(dir),a.kind,pipe);
+        let worker=thread_spawn(flow_local,str(dir),a.kind,provider_cli_bundle(),zh,pipe);
         app.flow_jobs.push(FlowJob {a.id,worker,pipe});
     } else {
         let model=str(app.txt(a.model));
@@ -712,6 +747,8 @@ let FLOW_TOGGLE:i64=FLOW_RUN+FLOW_LIMIT;
 let FLOW_MORE:i64=FLOW_TOGGLE+FLOW_LIMIT;
 let FLOW_DETAIL:i64=2900;
 fn flow_label(zh:bool,kind:i64) -> const u8[:] {
+    if kind==FLOW_SMOKE { return tr(zh,"启动测试","Smoke test"); }
+    if kind==FLOW_REGRESSION { return tr(zh,"玩法回归","Regression"); }
     if kind==FLOW_STATUS { return tr(zh,"Git 状态","Git status"); }
     if kind==FLOW_DIFF { return tr(zh,"变更摘要","Diff summary"); }
     tr(zh,"模型任务","Agent task")
@@ -723,16 +760,17 @@ fn flow_templates_visible(app:AppState&) -> bool {
 fn flow_open_template(app:AppState&,i:i64) {
     let zh=app.zh_locale;
     flow_edit(app,-1);
-    app.flow.draft.kind=if i==FLOW_TEST_PLAN { FLOW_AGENT } else { i };
+    app.flow.game_checks=true;
+    app.flow.draft.kind=if i<FLOW_AGENT { FLOW_SMOKE+i } else { FLOW_AGENT };
     app.flow.draft.cadence=if i==FLOW_STATUS { 1 } else if i==FLOW_DIFF { 3 } else { 2 };
     editor_set(ED_FLOW_NAME,flow_template_title(zh,i));
     if app.flow.draft.kind==FLOW_AGENT {
         let prompt=if i==FLOW_TEST_PLAN {
-            tr(zh,"检查当前工作树的变更和已有测试，按优先级列出遗漏的测试用例和预期结果。请勿修改文件或运行测试。",
-                "Review changes and existing tests in this worktree. List missing test cases and expected results in priority order. Do not edit files or run tests.")
+            tr(zh,"阅读游戏规则和最近的改动，重点检查碰撞边界、同时输入、暂停恢复和最后一帧的胜负判定。用 KRun 执行项目已有的回归测试，记录可复现的输入序列、实际结果和预期结果。未运行的项目请明确标注原因。请勿修改文件。",
+                "Review collision boundaries, simultaneous inputs, pause/resume and last-frame outcomes. Run the existing KRun regression checks. List reproducible inputs, expected and actual behavior, and anything untested. Do not edit files.")
         } else {
-            tr(zh,"汇总当前工作树的变更，列出值得复查的风险。请勿修改文件。",
-                "Summarize changes in this worktree and flag risks for review. Do not edit files.")
+            tr(zh,"读取游戏说明、最近变更和失败日志，针对最近的游戏 Bug 用 KRun 验证最短复现步骤。记录关卡、输入顺序、首次异常帧、预期结果和实际结果。无法复现时说明已尝试的操作和阻塞原因。请勿修改文件。",
+                "Use the game brief, changes and logs to reproduce the most recent gameplay bug in KRun. Record level, shortest input sequence, first failing frame and expected versus actual results. Report blocked or unsuccessful attempts. Do not edit files.")
         };
         editor_set(ED_FLOW_PROMPT,prompt);
         app.active_editor_id=ED_FLOW_PROMPT;
@@ -770,6 +808,7 @@ fn flow_edit(app:AppState&,index:i64) {
         }
     }
     app.flow.draft=a;
+    app.flow.game_checks=a.kind>=FLOW_SMOKE || ((index<0 || a.kind==FLOW_AGENT) && game_is_project(app.txt(a.dir)));
     app.flow.editing=true;
     editor_set(ED_FLOW_NAME,app.txt(a.name));
     editor_set(ED_FLOW_PROMPT,app.txt(a.prompt));
@@ -995,7 +1034,7 @@ fn flow_dispatch(app:AppState&,act:i64,now:i64) -> bool {
             }
         }
         else if act>=FLOW_KIND && act<FLOW_KIND+3 {
-            app.flow.draft.kind=act-FLOW_KIND;
+            app.flow.draft.kind=flow_slot_kind(app,act-FLOW_KIND);
             if app.flow.invalid==ED_FLOW_PROMPT || app.flow.invalid==FLOW_PROVIDER { app.flow.invalid=ED_NONE; }
             if app.active_editor_id==ED_FLOW_PROMPT && app.flow.draft.kind!=FLOW_AGENT { app.active_editor_id=ED_FLOW_NAME; }
         } else if act>=FLOW_CADENCE && act<FLOW_CADENCE+4 { app.flow.draft.cadence=act-FLOW_CADENCE; }
@@ -1322,7 +1361,12 @@ fn flow_pick(app:AppState&,act:i64) -> bool {
         app.active_editor_id=ED_FLOW_TIME;
         app.flow_reveal=9200+ED_FLOW_TIME;
     } else if app.flow.menu==FLOW_DAY { app.flow.draft.weekday=i; }
-    else { app.flow.draft.dir=app.worktrees[i].path; }
+    else {
+        app.flow.draft.dir=app.worktrees[i].path;
+        if app.flow.draft.kind==FLOW_AGENT {
+            app.flow.game_checks=game_is_project(app.txt(app.flow.draft.dir));
+        }
+    }
     app.flow.menu=0;
     return true;
 }

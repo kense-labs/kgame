@@ -556,6 +556,20 @@ fn restore_shells(root: const u8[:]) {
     kgame::out_line("PASS cold terminal splits, focus, ratios, fresh keys, no replay, edge detach without duplication, closed pane removal");
 }
 
+fn game_command_routes(state:kgame::AppState&) {
+    let queries=["/game","/automate","/回归测试"];
+    let slots=[kgame::SLASH_GAME,kgame::SLASH_AUTOMATE,kgame::SLASH_AUTOMATE];
+    let targets=[kgame::ACT_NAV_CUSTOMIZE,kgame::ACT_NAV_AUTOMATIONS,kgame::ACT_NAV_AUTOMATIONS];
+    for i in queries.len {
+        kgame::editor_set(kgame::ED_COMPOSER,queries[i]);
+        check(kgame::slash_show(state,1900) && kgame::slash_menu.count>0 && kgame::slash_menu.rows[0]==slots[i],
+            "game or QA command did not rank first");
+        check(kgame::slash_dispatch(state,kgame::ACT_SLASH_ITEM+slots[i],1901)==targets[i] &&
+            kgame::ed_composer.text.len==0 && state.messages.len==0 && !kgame::slash_menu.open,
+            "game or QA command must navigate without sending a chat");
+    }
+}
+
 fn command_palette_and_apps_panel(root:const u8[:]) {
     var state=kgame::AppState { .. };
     defer kgame::release_web(state);
@@ -569,10 +583,19 @@ fn command_palette_and_apps_panel(root:const u8[:]) {
     state.sessions.push(kgame::SessionInfo { id:43,worktree_id:42,title:state.put_txt("Main Chat"), .. });
     let _=kgame::ensure_pane_tab(state,0,kgame::PaneKind.Chat,"Main Chat",kgame::ProviderKind.OpenAI,43,-1);
     state.active_editor_id=kgame::ED_COMPOSER;
+    game_command_routes(state);
     kgame::editor_set(kgame::ED_COMPOSER,"pending");
 
     // 3-tab Grok Command Palette (0=All, 1=Chats, 2=Files)
     check(kgame::handle_action(state,kgame::ACT_OPEN_PALETTE,2000) && state.palette_open && state.palette_tab==0 && state.active_editor_id==kgame::ED_SEARCH,"palette focus");
+    kgame::editor_set(kgame::ED_SEARCH,"Bug");
+    kgame::picker_refresh(state);
+    check(state.pick_rows.len>0 && state.pick_rows[0].action==kgame::ACT_NAV_AUTOMATIONS,"Bug search must find test automation");
+    kgame::editor_set(kgame::ED_SEARCH,"/game");
+    kgame::picker_refresh(state);
+    check(state.pick_rows.len>0 && state.pick_rows[0].action==kgame::ACT_NAV_CUSTOMIZE,"game creation shortcut");
+    kgame::editor_set(kgame::ED_SEARCH,"");
+    kgame::picker_refresh(state);
     check(kgame::handle_action(state,kgame::ACT_PALETTE_TAB_BASE+1,2005) && state.palette_tab==1 && state.pick_rows.len>=1,"chats tab results");
     check(kgame::handle_action(state,kgame::ACT_PALETTE_TAB_BASE+2,2010) && state.palette_tab==2,"files tab selected");
     while kgame::index_step(state) {}

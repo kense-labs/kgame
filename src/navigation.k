@@ -344,8 +344,8 @@ fn picker_refresh(app: AppState&, keep: bool = false) {
             tr(zh,"打开终端","Open Terminal"),
             tr(zh,"打开内置浏览器","Open Browser"),
             tr(zh,"悬浮终端","Floating terminal"),
-            tr(zh,"自动化","Automations"),
-            tr(zh,"自定义","Customize"),
+            tr(zh,"自动化测试与 Bug 复现","Test automations and bug reproduction"),
+            tr(zh,"创建游戏","Create game"),
             tr(zh,"单栏","Single pane"),
             tr(zh,"左右分屏","Split horizontally"),
             tr(zh,"上下分屏","Split vertically"),
@@ -357,7 +357,8 @@ fn picker_refresh(app: AppState&, keep: bool = false) {
             tr(zh,"设置","Settings"),
         ];
         let keys = [
-            "⌘N","⌘O","⌥⌘N","⌘⌥B","Apps","Apps","Apps","Apps","⌘⌥A","","",
+            "⌘N","⌘O","⌥⌘N","⌘⌥B","Apps","Apps","Apps","Apps","⌘⌥A","QA · /automate",
+            tr(zh,"自定义 · 游戏模板 · /game","Customize · Templates · /game"),
             "⌘1","⌘2","⌘3","Dark / Light","中文 / English","Motion","⌘P","⌘J","⌘,",
         ];
         let acts = [
@@ -376,7 +377,11 @@ fn picker_refresh(app: AppState&, keep: bool = false) {
         ];
         offer_pick(app,q,tr(zh,"任务看板","Task board"),"Agents",ICON_KANBAN,ACT_NAV_CREW,6);
         for i in acts.len {
-            offer_pick(app,q,labels[i],keys[i],icons[i],acts[i],6);
+            // Exact slash shortcuts outrank settings that mention Kgame.
+            let cmd=if acts[i]==ACT_NAV_CUSTOMIZE { slash_cmd_name(SLASH_GAME) }
+                else if acts[i]==ACT_NAV_AUTOMATIONS { slash_cmd_name(SLASH_AUTOMATE) } else { "" };
+            let exact=cmd.len>0 && (pick_score(q,cmd,"")==100 || pick_score(q,cmd[1..],"")==100);
+            offer_pick(app,q,labels[i],keys[i],icons[i],acts[i],if exact { 80 } else { 6 });
         }
         if app.github_account.signed_in {
             offer_pick(app, q, tr(zh, "退出 GitHub 登录", "Sign out of GitHub"), str("@", app.txt(app.github_account.login)), ICON_GITHUB, ACT_GH_SIGN_OUT, 6);
@@ -384,6 +389,9 @@ fn picker_refresh(app: AppState&, keep: bool = false) {
             offer_pick(app, q, tr(zh, "使用 GitHub 登录", "Sign in with GitHub"), "GitHub", ICON_GITHUB, ACT_GH_OPEN_LOGIN, 7);
         }
         if app.top_view==TopView.Workspace {
+            if app.game_project && app.run_shells {
+                offer_pick(app,q,tr(zh,"运行游戏","Play game"),"KRun",ICON_PLAY,ACT_GAME_PLAY,5);
+            }
             offer_pick(app,q,tr(zh,"在 IDE 中编辑","Edit in IDE"),"KStudio  ⇧⌘N",ICON_EXTERNAL_LINK,ACT_EDIT_IN_IDE,5);
             offer_pick(app,q,tr(zh,"向右拆分","Split right"),"⌘D",ICON_SPLIT_H,ACT_SPLIT_RIGHT,5);
             offer_pick(app,q,tr(zh,"向下拆分","Split down"),"⇧⌘D",ICON_SPLIT_V,ACT_SPLIT_DOWN,5);

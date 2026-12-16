@@ -43,12 +43,14 @@ struct MarketItem {
     related:i64= -1,
     description:i64= -1,
     repo:Span, documents:Span, server:Span, endpoint:Span,
+    game_group:i64= -1,
 }
 root struct CustomizeMarket {
     panel:InstalledPanel=InstalledPanel {..},
     items:MarketItem[>..<],
     packages:i64[>..<],
     gallery:i64[>..<],
+    game_tools:i64[>..<],
     all_skills:bool=false,
     libraries:MarketLibrary[>..<],
     sources_hash:u64=0,
@@ -185,6 +187,56 @@ fn market_build_gallery(count:i64) {
         }
         if !found { market.gallery.push(i); }
     }
+    // Select only installable entries. Keep their original indices, pinned
+    // sources and receipts so this view never changes an existing install.
+    market.game_tools.clear();
+    for name in game_featured {
+        for i in market.gallery {
+            if market_title(market.items[i])!=name { continue; }
+            market.items[i].game_group=0;
+            market.game_tools.push(i);
+            break;
+        }
+    }
+    for i in market.gallery {
+        let item=market.items[i];
+        if item.game_group==0 { continue; }
+        let group=market_game_group(market_title(item));
+        if group<0 { continue; }
+        market.items[i].game_group=group;
+        market.game_tools.push(i);
+    }
+}
+
+let game_featured=["Unity","Figma","Playwright","Sentry","Datadog","Supabase","Browserstack","GitHub","ElevenLabs"];
+
+fn market_game_group(name:const u8[:]) -> i64 {
+    for tool in game_featured { if name==tool { return 0; } }
+    for tool in ["Chrome DevTools","Chrome Devtools for Agents","Browser Use","Postman","Jam","Meticulous",
+                 "NVIDIA TAO","Nvidia Skills","AMD","Roboflow","GitLab","Superpowers","React Doctor","Browserbase"] {
+        if name==tool { return 1; }
+    }
+    for tool in ["Cloudflare","Netlify","Railway","Vercel","PubNub","Cloudinary","MongoDB","MongoDB Atlas","Neon"] {
+        if name==tool { return 2; }
+    }
+    for tool in ["Expo","GSAP","Motion","Remotion","Modern Web Guidance","Dart and Flutter","Meta Reality Labs"] {
+        if name==tool { return 8; }
+    }
+    for tool in ["Artlist","Cartesia","Excalidraw","fal","HTML/CSS to Image","Krea","OpenArt","Runway","Streamline Icons","tldraw","VideoGen"] {
+        if name==tool { return 11; }
+    }
+    -1
+}
+
+fn market_section_name(group:i64,zh:bool) -> const u8[:] {
+    if market.filter<=2 {
+        if group==0 { return tr(zh,"游戏开发精选","Game development essentials"); }
+        if group==1 { return tr(zh,"开发与测试","Development and testing"); }
+        if group==2 { return tr(zh,"游戏后端与部署","Game services and deployment"); }
+        if group==8 { return tr(zh,"动画与跨平台开发","Animation and cross-platform development"); }
+        if group==11 { return tr(zh,"美术与音频","Art and audio"); }
+    }
+    market_group_name(group,zh)
 }
 
 fn load_market_catalog() {
@@ -315,20 +367,25 @@ fn market_matches(group:i64,q:const u8[:],out:i64[>..<]&) {
 fn market_section_matches(group:i64,q:const u8[:],out:i64[>..<]&) {
     out.clear();
     if market.filter==1 {
-        if group<MARKET_GROUPS { market_matches(group,q,out); }
+        for i in market.items.len {
+            let item=market.items[i];
+            if item.group>=MARKET_GROUPS { break; }
+            if market_game_group(market_title(item))==group && market_match(item,q) { out.push(i); }
+        }
     } else if group>MARKET_GROUPS {
         if market.filter==0 || market.filter==group-MARKET_GROUPS+2 { market_matches(group,q,out); }
     } else if group<MARKET_GROUPS && market.filter==0 {
-        for i in market.gallery {
+        for i in market.game_tools {
             let item=market.items[i];
-            if market_category(item)!=group { continue; }
-            if market_match(item,q) { out.push(i); }
+            if item.game_group!=group { continue; }
+            if market_match(item,q) || str_contains_ci(market_section_name(group,true),q) ||
+               str_contains_ci(market_section_name(group,false),q) { out.push(i); }
             else if item.related>=0 && market_match(market.items[item.related],q) { out.push(item.related); }
         }
     } else if group<MARKET_GROUPS && market.filter==2 {
         for i in market.packages {
             let item=market.items[i];
-            if market_category(item)==group && market_match(item,q) { out.push(i); }
+            if market_game_group(market_title(item))==group && market_match(item,q) { out.push(i); }
         }
     }
 }
@@ -980,7 +1037,7 @@ fn market_toolbar(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,manage:b
                 if !shared_search_busy(app) {
                     let hint=if !manage && game_genre_library() { tr(zh,"搜索类型，或输入自定义玩法…","Search genres or describe your own game…") }
                         else if !manage && market.filter==GAME_MARKET_ONLY { tr(zh,"搜索游戏模板、类型和制作技能…","Search game templates, genres and skills…") }
-                        else if !manage && market.filter==0 { tr(zh,"搜索模板、技能、插件和 MCP…","Search templates, skills, plugins and MCP…") }
+                        else if !manage && market.filter==0 { tr(zh,"搜索游戏开发工具、测试和美术资源…","Search game development, testing and art tools…") }
                         else { tr(zh,"搜索插件、技能、MCP…","Search plugins, skills, MCP…") };
                     let _=el_editor_box(w,input,ED_SEARCH,app,th,hint,26,14,rgba(0,0,0,0),false);
                 }
@@ -1009,10 +1066,10 @@ fn market_filters(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
         for i in 0..3+market.libraries.len {
             let active=market.filter==i;
             if i==1 && !active { continue; }
-            let label=if i==0 { tr(zh,"全部","All") } else if i==1 { tr(zh,"第三方目录","External listings") }
+            let label=if i==0 { tr(zh,"开发工具","Game tools") } else if i==1 { tr(zh,"第三方目录","External listings") }
                 else if i==2 { market_group_name(MARKET_GROUPS,zh) }
                 else { market_text(market.libraries[i-3].name) };
-            let name=if i==0 { "All marketplaces" } else if i==1 { "External listings" }
+            let name=if i==0 { "Game tools" } else if i==1 { "External listings" }
                 else if i==2 { market_group_name(MARKET_GROUPS,false) } else { label };
             let _=u.container(bar,market_chip(CUSTOMIZE_TAB_NODE+i,th,active,MARKET_FILTER+i).max_w(210).min_w(0)
                 .accessible(kgpui::Role.Tab).aria_selected(active),name) { v,pill =>
@@ -1135,7 +1192,7 @@ fn build_market_entries(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,wi
         let _=ui.container(parent,kgpui::div(MARKET_SECTION_NODE+group).flex_col().w_full().min_w(0)
             .pt(if groups>0 { 55 } else if games { 20 } else { 0 }).flex_shrink_0()) { u,section =>
             let _=u.child(section,kgpui::div(uid()).w_full().h(24).pl(8).text_left().text_size(16).font_weight(500)
-                .text_color(th.ink_primary).accessible(kgpui::Role.Heading).aria_level(2),market_group_name(group,zh));
+                .text_color(th.ink_primary).accessible(kgpui::Role.Heading).aria_level(2),market_section_name(group,zh));
             let _=u.container(section,kgpui::div(uid()).flex_col().w_full().min_w(0).pt(12).gap(8).flex_shrink_0()) { v,list =>
                 var start:i64=0;
                 while start<visible {
@@ -1156,7 +1213,7 @@ fn build_market_entries(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,wi
                     let _=v.container(footer,kgpui::div(MARKET_MORE+group).px(8).h(28).rounded(7).flex_row().items_center()
                         .hover(th.bg_hover).pressed(th.bg_active).focus_visible(th.focus_ring)
                         .accessible(kgpui::Role.Button).aria_expanded(expanded).on_click(MARKET_MORE+group),
-                        str(if expanded { "Collapse " } else { "Show more " },market_group_name(group,false))) { w,button =>
+                        str(if expanded { "Collapse " } else { "Show more " },market_section_name(group,false))) { w,button =>
                         let _=el_nowrap(w,button,text,14,if th.dark { c_rgb(0xbbbbbb) } else { th.ink_muted });
                     };
                 };

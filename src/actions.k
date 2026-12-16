@@ -505,6 +505,12 @@ fn build_local_plan(app:AppState&,mi:i64,now:i64) -> bool {
     true
 }
 
+fn open_automation_library(app:AppState&) {
+    app.top_view=TopView.Automations;
+    flow_reset(app);
+    flow_clear_filter(app);
+    close_popovers(app);
+}
 fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
     var act = raw_act;
     var initial_name:u8[>..]=[];
@@ -976,7 +982,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         return true;
     }
     if act>=CREW_LANES && act<=CREW_MORE { return crew_action(app,act,now_ms); }
-    if act == ACT_NAV_AUTOMATIONS { app.top_view = TopView.Automations; flow_reset(app); flow_clear_filter(app); close_popovers(app); return true; }
+    if act == ACT_NAV_AUTOMATIONS { open_automation_library(app); return true; }
     if act == ACT_NAV_SETTINGS {
         enter_settings(app);
         sync_provider_editors(app);
@@ -1213,6 +1219,13 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         let sidx=find_session_idx(app,sid);
         // Pasting a local navigation command or dismissing the list before
         // Return must not forward the command to a remote model.
+        if subject=="/game" || subject=="/automate" {
+            if subject=="/game" {
+                if customize_dispatch(app,ACT_NAV_CUSTOMIZE,now_ms)!=0 { return false; }
+            } else { open_automation_library(app); }
+            editor_set(ED_COMPOSER,"");
+            return true;
+        }
         if subject=="/canvas" || subject=="/create-rule" {
             if !slash_open_local(app,if subject=="/canvas" { SLASH_CANVAS } else { SLASH_RULE },now_ms) { return false; }
             editor_set(ED_COMPOSER,"");

@@ -120,7 +120,7 @@ def build(files, arches, dest):
     (dest / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
 
-def guest(arch):
+def guest(arch, scratch=None):
     files = sources()
     signature = fingerprint(files)
     cache = ROOT / "build" / arch
@@ -134,8 +134,9 @@ def guest(arch):
             continue
     print("游戏源码已更改或没有匹配的预编译程序，正在通过 K 和 Zig 编译。"
           "\nBuilding changed or missing guest with K and Zig.", file=sys.stderr)
-    build(files, (arch,), cache)
-    return cache / f"game-{arch}"
+    destination = scratch if scratch is not None else cache
+    build(files, (arch,), destination)
+    return destination / f"game-{arch}"
 
 
 def config(path):
@@ -182,6 +183,58 @@ class Game:
             elif self.scene["end"] == 0:
                 self.scene = self.frame(self.scene["state"], mask, steps)
             return self.scene
+
+
+def regression(game):
+    """Compare two real input runs, then exercise the final tick without waiting for the clock."""
+    first = game.initial
+    if first["state"][0] != 0 or first["end"] != 0:
+        raise RuntimeError("初始状态异常 / invalid starting state")
+    forward = game.settings["mode"] == "frontier"
+    move = 4 if forward else 2
+    inputs = ((move, 3), (move | 16, 2), (0, 1), (1, 2))
+    idle = game.frame(first["state"], 0, 3)["state"]
+
+    def replay():
+        frames = []
+        tick = 0
+        for mask, steps in inputs:
+            frame = game.advance(mask, steps)
+            tick += steps
+            if frame["state"][0] != tick or frame["end"] != 0:
+                raise RuntimeError(f"第 {tick} 步模拟异常 / unexpected state at tick {tick}")
+            frames.append(frame)
+        return frames
+
+    baseline = replay()
+    moved = baseline[0]["state"]
+    if moved[1:3] == idle[1:3] or moved[1:3] == first["state"][1:3]:
+        raise RuntimeError("移动输入无效 / movement input had no effect")
+    if game.advance(0, 0) != first or game.frame([], 0, 0) != first:
+        raise RuntimeError("重开状态不一致 / restart mismatch")
+    if replay() != baseline:
+        raise RuntimeError("相同输入回放不一致 / replay mismatch")
+
+    ending = game.scene["state"].copy()
+    ending[0] = game.limit - 1
+    final = game.frame(ending, 0, 3)
+    if final["end"] != 2 or final["state"][0] != game.limit:
+        raise RuntimeError("超时未正确判负 / incorrect timeout result")
+
+
+def run_regression(path):
+    mode = path.name
+    try:
+        settings = config(path)
+        mode = settings["mode"]
+        arch = host_arch()
+        # Never update the project's build cache during unattended testing.
+        with tempfile.TemporaryDirectory(prefix="kgame-test-") as tmp:
+            regression(Game(tool("krun"), guest(arch, Path(tmp)), settings))
+    except (OSError, ValueError, RuntimeError) as exc:
+        cause = " ".join(str(exc).split())[:260]
+        raise RuntimeError(f"FAIL {mode} 游戏回归失败 / regression failed — {cause}") from exc
+    print(f"PASS KX / KRun {arch} {mode} regression | movement, restart, replay, timeout")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -240,14 +293,19 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("--game", type=Path, default=ROOT / "game.json", help="JSON configuration")
-    args.add_argument("--check", action="store_true", help="exercise the guest without serving")
-    args.add_argument("--pack", action="store_true", help="build both Linux guest architectures")
+    action = args.add_mutually_exclusive_group()
+    action.add_argument("--check", action="store_true", help="exercise the guest without serving")
+    action.add_argument("--regression", action="store_true", help="verify movement, restart, replay and timeout")
+    action.add_argument("--pack", action="store_true", help="build both Linux guest architectures")
     args.add_argument("--output", type=Path, default=ROOT / "prebuilt", help="--pack destination")
     args.add_argument("--port", type=int, default=8765, help="0 selects a free port")
     args.add_argument("--open", action="store_true", help="open the game in your browser")
     opt = args.parse_args()
     if opt.pack:
         build(sources(), ARCHES, opt.output)
+        return
+    if opt.regression:
+        run_regression(opt.game)
         return
     settings = config(opt.game)
     arch = host_arch()

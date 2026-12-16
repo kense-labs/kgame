@@ -53,7 +53,7 @@ let settings_pages = [
     SettingsPage { SET_REMOTE, SettingsSection.General, 1, ICON_REMOTE_CONTROL, "远程控制", "Remote Control", "Settings: Remote Control", "mobile companion 伴侣 配对" },
     SettingsPage { SET_SOURCE, SettingsSection.Source, 1, ICON_SOURCE_CONTROL, "源代码管理", "Source Control", "Settings: Source Control", "git diff review 版本控制 差异审查" },
     SettingsPage { SET_INTELLIGENCE, SettingsSection.General, 1, ICON_DATABASE, "代码智能", "Code Intelligence", "Settings: Code Intelligence", "index files refresh 代码索引 重建 索引文件" },
-    SettingsPage { SET_USAGE, SettingsSection.General, 2, ICON_CREDIT_CARD, "套餐与用量", "Plans & Usage", "Settings: Plans & Usage", "usage tokens billing 用量 消耗 统计" },
+    SettingsPage { SET_USAGE, SettingsSection.General, 2, ICON_CREDIT_CARD, "模型用量", "Model Usage", "Settings: Model Usage", "usage tokens 用量 消耗 统计" },
     SettingsPage { SET_BETA, SettingsSection.General, 2, ICON_FLASK, "Beta", "Beta", "Settings: Beta", "experimental labs 实验 测试" },
     SettingsPage { SET_VOICE, SettingsSection.Voice, 1, ICON_MIC, "语音", "Voice", "Settings: Voice", "speech dictation tts 语音 听写 朗读 音色" },
     SettingsPage { SET_EDITOR, SettingsSection.Terminal, 4, ICON_TERMINAL, "编辑器与终端", "Editor & Terminal", "Settings: Editor & Terminal", "files file editing zsh pty shell 文件编辑 终端 命令行" },

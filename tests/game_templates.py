@@ -136,6 +136,20 @@ def http_test(project, game, mode):
     # A valid prebuilt or cache must work even when the compilers are absent.
     command = [sys.executable, "-I", "run.py"]
     subprocess.run(command+["--check"], cwd=project, env=env, check=True, timeout=25)
+    # Exercise both the standalone CLI and the desktop automation's embedded launcher.
+    def project_files():
+        return {p: p.stat().st_mtime_ns for p in project.rglob("*")}
+    before = project_files()
+    embedded = '__file__="run.py"\n' + (project/"run.py").read_text(encoding="utf-8")
+    for invoke in (command, [sys.executable, "-I", "-c", embedded]):
+        result = subprocess.run(invoke+["--regression"], cwd=project, env=env, timeout=45,
+                                check=True, stdout=subprocess.PIPE)
+        assert f"{mode} regression".encode() in result.stdout
+    assert project_files() == before, "regression changed the project"
+    failed = subprocess.run(command+["--regression"], cwd=project, timeout=10, capture_output=True,
+                            env=dict(env, KRUN=str(project/"absent-krun")))
+    assert failed.returncode and f"FAIL {mode} ".encode() in failed.stderr and b"KRUN" in failed.stderr
+    print(f"PASS {mode} / standalone and embedded regression, read-only, missing runtime")
     server = subprocess.Popen(command+["--port", "0"], cwd=project, stdout=subprocess.PIPE,
                               text=True, env=env)
     try:

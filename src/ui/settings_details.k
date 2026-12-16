@@ -67,9 +67,9 @@ fn settings_usage(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f3
         }
         settings_divider(u,card,th);
         let _=u.container(card,setting_row(uid(),th,compact)) { v,row =>
-            setting_text(v,row,tr(zh,"套餐与账单","Plans and billing"),tr(zh,
-                "套餐、剩余额度和账单由各模型服务商管理。",
-                "Each model provider manages your plan, remaining quota and billing."),th,compact);
+            setting_text(v,row,tr(zh,"智能体模型","Agent models"),tr(zh,
+                "为新对话和 Explore 智能体选择默认模型。",
+                "Choose default models for new chats and the Explore agent."),th,compact);
             settings_link(v,row,th,tr(zh,"模型设置","Model settings"),SET_MODELS,"Usage model settings");
         };
     };
@@ -82,16 +82,16 @@ fn settings_beta(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32
         if find_worktree_idx(app,app.active_worktree_id)>=0 {
             let _=u.container(card,setting_row(uid(),th,compact)) { v,row =>
                 setting_text(v,row,tr(zh,"浏览器批注","Browser annotations"),tr(zh,
-                    "在内置浏览器中选取网页元素，添加批注并发送到对话。",
-                    "Select a page element in the built-in browser and send an annotated snapshot to chat."),th,compact);
+                    "在内置浏览器中打开游戏预览，标注画面问题并将截图发到对话。",
+                    "Open a game in the built-in browser and send an annotated screenshot to chat."),th,compact);
                 settings_link(v,row,th,tr(zh,"打开浏览器","Open browser"),ACT_APPS_SELECT_BASE+4,"Beta browser annotations");
             };
             settings_divider(u,card,th);
         }
         let _=u.container(card,setting_row(uid(),th,compact)) { v,row =>
             setting_text(v,row,tr(zh,"命令行工具接入","CLI integrations"),tr(zh,
-                "在模型设置中连接本机安装的 Claude Code、Codex 或 Grok。",
-                "Connect an installed Claude Code, Codex or Grok CLI in model settings."),th,compact);
+                "连接本机的 Claude Code、Codex 或 Grok，协助测试玩法和修复游戏问题。",
+                "Connect Claude Code, Codex or Grok to help test gameplay and fix bugs."),th,compact);
             settings_link(v,row,th,tr(zh,"模型设置","Model settings"),SET_MODELS,"Beta CLI settings");
         };
         settings_divider(u,card,th);

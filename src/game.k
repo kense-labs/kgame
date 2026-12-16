@@ -215,6 +215,13 @@ fn game_play(app:AppState&,now:i64) -> bool {
     true
 }
 fn game_cli(action:const u8[:],id:const u8[:],parent:const u8[:]) -> i32 {
+    if action=="check" || action=="regression" {
+        var report:u8[>..]=[];
+        let ok=flow_game_report(if id.len==0 { "./" } else { id },
+            if action=="check" { FLOW_SMOKE } else { FLOW_REGRESSION },provider_cli_bundle(),false,report);
+        out_line(trim_slice(report));
+        return if ok { 0 } else { 1 };
+    }
     if action=="list" {
         for i in game_template_ids.len { out_line(str(game_template_ids[i],"  ",game_template_name(i,false))); }
         return 0;

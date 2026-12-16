@@ -756,14 +756,16 @@ fn main() {
     kgame::editor_set(kgame::ED_SEARCH,"KRUN-QA");
     mount(app,els,tree,state);
     check(market_hit(els,tree,kgame::GAME_MARKET_INSTALL+7) && !market_hit(els,tree,kgame::GAME_MARKET_INSTALL) &&
-          kgame::handle_action(app,kgame::MARKET_FILTER,10),"game skill ID search and switch to all sources");
+          kgame::handle_action(app,kgame::MARKET_FILTER,10),"game skill ID search and switch to game tools");
     mount(app,els,tree,state);
     check(market_hit(els,tree,kgame::GAME_MARKET_INSTALL+7) && kgame::handle_action(app,kgame::MARKET_CLEAR,10),
-          "all sources include game skills and preserve the query");
+          "game tools include game skills and preserve the query");
     mount(app,els,tree,state);
     kgame::market_matches(kgame::MARKET_GROUPS,"",hits);
     check(hits.len>=34 && market_hit(els,tree,kgame::MCP_OPEN) &&
-          kgame::element_rect(tree,kgame::MARKET_ITEM_NODE).w>0,"all sources offer installable packages and MCP");
+          kgame::market.game_tools.len>=20 && kgame::element_rect(tree,kgame::MARKET_ITEM_NODE+kgame::market.game_tools[0]).w>0 &&
+          kgame::element_rect(tree,kgame::MARKET_ITEM_NODE).w==0 && !kgame::str_contains_ci(els.bytes,"Google Drive") &&
+          !kgame::str_contains_ci(els.bytes,"Atlassian"),"game tools show installable game packages and MCP without office recommendations");
     check(kgame::market.gallery.len>=450,"combined market has verified public bindings");
     for idx in kgame::market.gallery {
         let item=kgame::market.items[idx];
@@ -780,7 +782,7 @@ fn main() {
     }
     check(kgame::market_raw_url(kgame::market.items[0],0)=="https://raw.githubusercontent.com/atlassian/atlassian-mcp-server/9de1ab435251042efbb6839a1ca748eacecf4727/skills/capture-tasks-from-meeting-notes/SKILL.md",
         "actual skill source, not display title");
-    check(kgame::handle_action(app,kgame::MARKET_DETAIL,1),"open Atlassian");
+    check(kgame::handle_action(app,kgame::MARKET_DETAIL,1),"existing direct package links still support developer setup");
     mount(app,els,tree,state);
     check(kgame::str_contains_ci(els.bytes,"atlassian/atlassian-mcp-server · 9de1ab435251") &&
         market_hit(els,tree,kgame::MARKET_CONNECT) && market_hit(els,tree,kgame::MARKET_PREVIEW+4) &&
@@ -800,7 +802,15 @@ fn main() {
         let item=kgame::market.items[i];
         check(kgame::market_document(item,0) || kgame::mcp_install_available(kgame::market_text(item.title)),
               "every Kgame card has a supported component");
-        kgame::market_section_matches(kgame::market_category(item),"",section);
+        let category=kgame::market_game_group(kgame::market_title(item));
+        if category<0 {
+            for group in kgame::MARKET_GROUPS {
+                kgame::market_section_matches(group,"",section);
+                for j in section { check(j!=i,"unrelated packages stay out of the game market"); }
+            }
+            continue;
+        }
+        kgame::market_section_matches(category,"",section);
         var found=0;
         for j in section { if j==i { found++; } }
         check(found==1 && kgame::market_summary(item,true)!=kgame::market_summary(item,false),
@@ -819,9 +829,9 @@ fn main() {
     var developer:i64[>..<]=[];
     kgame::market_section_matches(1,"",developer);
     kgame::market_section_matches(0,"",section);
-    check(section.len>=9 && developer.len>4 && market_hit(els,tree,kgame::MARKET_MORE) &&
+    check(section.len>4 && developer.len>4 && market_hit(els,tree,kgame::MARKET_MORE) &&
           market_hit(els,tree,kgame::MARKET_MORE+1),"both expand buttons are clickable after scrolling to the catalog");
-    let featured=["Atlassian","Datadog","Figma","Google Drive"];
+    let featured=["Unity","Figma","Sentry","Datadog"];
     for j in featured.len {
         let item=kgame::market.items[section[j]];
         check(kgame::market_title(item)==featured[j] && item.icon>0 && market_hit(els,tree,kgame::MARKET_DETAIL+section[j]),
@@ -870,16 +880,20 @@ fn main() {
     check(kgame::handle_action(app,kgame::MARKET_ADD,11) && kgame::handle_action(app,kgame::MARKET_FILTER+1,12),
           "external directory is opt-in");
     mount(app,els,tree,state);
-    let first=kgame::element_rect(tree,kgame::MARKET_ITEM_NODE);
-    let second=kgame::element_rect(tree,kgame::MARKET_ITEM_NODE+1);
+    kgame::market_section_matches(0,"",section);
+    kgame::market_section_matches(1,"",developer);
+    check(section.len>4 && developer.len>0 && !kgame::str_contains_ci(els.bytes,"Atlassian") &&
+          !kgame::str_contains_ci(els.bytes,"Google Drive"),"external directory only recommends relevant game tools");
+    let first=kgame::element_rect(tree,kgame::MARKET_ITEM_NODE+section[0]);
+    let second=kgame::element_rect(tree,kgame::MARKET_ITEM_NODE+section[1]);
     let search=kgame::element_rect(tree,kgame::MARKET_SEARCH_NODE);
     check(first.w>300 && first.y==second.y && first.x+first.w<second.x &&
-          search.h==28 && kgame::element_rect(tree,kgame::MARKET_ITEM_NODE+4).w==0,
+          search.h==28 && kgame::element_rect(tree,kgame::MARKET_ITEM_NODE+section[4]).w==0,
           "two columns and four initial cards");
-    check(first.h==53 && kgame::element_rect(tree,kgame::MARKET_ITEM_NODE+2).y-first.y==61 &&
-          kgame::element_rect(tree,kgame::MARKET_ITEM_NODE+9).y-first.y==254,"market row and section rhythm");
+    check(first.h==53 && kgame::element_rect(tree,kgame::MARKET_ITEM_NODE+section[2]).y-first.y==61 &&
+          kgame::element_rect(tree,kgame::MARKET_ITEM_NODE+developer[0]).y-first.y==254,"market row and section rhythm");
     let _=app.page_scroll.set_offset(tree,kgpui::Point {0,-255});
-    check(app.page_scroll.offset(tree).y== -255 && kgame::handle_action(app,kgame::MARKET_DETAIL+9,16),"scrolled listing");
+    check(app.page_scroll.offset(tree).y== -255 && kgame::handle_action(app,kgame::MARKET_DETAIL+developer[0],16),"scrolled listing");
     mount(app,els,tree,state);
     check(app.page_scroll.offset(tree).y==0 && kgame::handle_action(app,kgame::MARKET_BACK,17),"detail starts at top");
     mount(app,els,tree,state);
@@ -891,15 +905,15 @@ fn main() {
     mount(app,els,tree,state);
     check(kgame::handle_action(app,kgame::MARKET_MORE,20),"expand featured plugins");
     mount(app,els,tree,state);
-    check(kgame::element_rect(tree,kgame::MARKET_ITEM_NODE+4).w>0,"expanded card visible");
+    check(kgame::element_rect(tree,kgame::MARKET_ITEM_NODE+section[4]).w>0,"expanded card visible");
     app.viewport_w=470;
     mount(app,els,tree,state);
-    let narrow=kgame::element_rect(tree,kgame::MARKET_ITEM_NODE);
-    let next=kgame::element_rect(tree,kgame::MARKET_ITEM_NODE+1);
+    let narrow=kgame::element_rect(tree,kgame::MARKET_ITEM_NODE+section[0]);
+    let next=kgame::element_rect(tree,kgame::MARKET_ITEM_NODE+section[1]);
     check(narrow.w>0 && narrow.x==next.x && next.y>narrow.y,"single column at compact width");
     kgame::editor_set(kgame::ED_SEARCH,"fIgMa");
     mount(app,els,tree,state);
-    check(kgame::element_rect(tree,kgame::MARKET_ITEM_NODE).w==0 &&
+    check(kgame::element_rect(tree,kgame::MARKET_ITEM_NODE+section[0]).w==0 &&
           kgame::element_rect(tree,kgame::MARKET_ITEM_NODE+figma).w>0,"search filters mounted cards");
     check(kgame::handle_action(app,kgame::MARKET_DETAIL+figma,30) &&
           !kgame::handle_action(app,kgame::MARKET_INSTALL,31) &&

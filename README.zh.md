@@ -71,16 +71,31 @@
 - 在「设置 → 模型」中连接模型 API、Ollama、Claude Code、Codex 或 Grok。试试 `/plan 让第一次投递更容易，保留最后一个浮标的位置`。先看方案，实施后在「更改」里检查修改。
 - 启用 Grok 后，可输入 `/orch --backend grok 检查船与岛礁的碰撞规则`，用 `/orch status` 跟进进度。在 Git 项目中，各智能体从父工作树的 HEAD 创建独立工作树，彼此看不到尚未提交的修改。
 
+## 自动化测试
+
+打开游戏项目，在侧栏选择**自动化**。点击模板后先检查项目路径和触发时间。点「测试」试跑，查看执行记录，确认后再保存定时任务。
+
+| 模板 | 检查内容 | 执行方式 |
+| --- | --- | --- |
+| 游戏启动测试 | 加载游戏，检查第一帧是否响应移动输入 | 本机 KRun |
+| 玩法回归测试 | 检查移动、重开、相同输入回放和超时判负 | 本机 KRun |
+| 复现游戏 Bug | 根据变更和失败日志定位触发条件，记录最短复现步骤 | 已配置的智能体 |
+| 排查玩法边界 | 检查碰撞、组合按键、暂停恢复和最后一帧的胜负判定 | 已配置的智能体 |
+
+前两项可离线运行，适用于内置原型。修改玩法规则后，请同步调整项目测试。智能体任务可在执行前修改提示词，实际覆盖范围取决于项目现有测试和模型能力。
+
 ## 命令行
 
-安装应用后，可以从终端列出模板并创建项目。最后一条命令会输出项目路径。
+安装应用后，可以从终端列出模板并创建项目。创建命令返回项目路径，可直接传给测试命令。
 
 ```sh
 kgame=/Applications/Kgame.app/Contents/MacOS/Kgame
 "$kgame" --cli game list
 "$kgame" --cli game genres
 "$kgame" --cli game new 3d-farming .
-"$kgame" --cli game new tide .
+project=$("$kgame" --cli game new tide .)
+"$kgame" --cli game check "$project"
+"$kgame" --cli game regression "$project"
 ```
 
 如需独立运行，请解压 [Kgame-0.4.1-starters.zip](https://github.com/kense-labs/Kgame/releases/download/v0.4.1/Kgame-0.4.1-starters.zip)，打开其中任一游戏文件夹。安装 Python 3 和[带 knix 的 KRun](https://github.com/kense-labs/krun/releases)，在包含 `game.json` 的目录里运行以下命令。
@@ -92,7 +107,7 @@ python3 run.py --port 0 --open
 
 ### 平台限制
 
-模板包提供 ARM64 和 x86-64 两种 Linux 游戏程序。五款游戏在 Apple 芯片 Mac、[Linux ARM64、Linux x86-64 和 Windows x64](https://github.com/kense-labs/Kgame/actions/runs/49808991615) 上均通过了 KRun 玩法和本地 HTTP 接口测试。图形和输入在 macOS WebKit 中验证。其他系统需要对应平台的 KRun 和 knix。预览服务只监听 `127.0.0.1`。运行第三方项目之前请先检查代码。若修改了 `run.py`，请核对内容后手动启动。
+模板包提供 ARM64 和 x86-64 两种 Linux 游戏程序。五款游戏在 Apple 芯片 Mac、[Linux ARM64、Linux x86-64 和 Windows x64](https://github.com/kense-labs/Kgame/actions/runs/49811527202) 上均通过了 KRun 玩法和本地 HTTP 接口测试。图形和输入在 macOS WebKit 中验证。其他系统需要对应平台的 KRun 和 knix。预览服务只监听 `127.0.0.1`。运行第三方项目之前请先检查代码。若修改了 `run.py`，请核对内容后手动启动。
 
 ## 开发与验证
 

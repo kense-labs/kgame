@@ -306,7 +306,8 @@ fn layout_sweep(app:kgame::AppState&) {
         "update preferences survive restart");
     click(app,"View keyboard shortcuts");
     check(kgame::settings_current_page(app).id==kgame::SET_KEYS,"keyboard link");
-    click(app,"Settings: Plans & Usage");
+    click(app,"Settings: Model Usage");
+    check(node("Worktree token usage").id>0,"model usage summary");
     let _=target(app,"Usage model settings");
     click(app,"Settings: Beta");
     let _=target(app,"Beta CLI settings");

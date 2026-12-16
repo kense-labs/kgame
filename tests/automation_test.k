@@ -26,6 +26,7 @@ fn main() {
     let file=str(root,"/automations.json");
     check_flow(make_dir(root) && make_dir(repo),"fixture");
     test_flow_editor(root,repo);
+    test_game_flows(root,repo);
     var out:u8[>..]=[];
     var err:u8[>..]=[];
     check_flow(kgame::run_cmd_sync(["/usr/bin/git","init","-b","main"],repo,out,err)==0 && write_file(str(repo,"/report.txt"),"data\n"),"git fixture");
@@ -648,19 +649,37 @@ fn test_flow_library() {
         toolbar.y==524 && toolbar.h==28 && kgame::element_rect(tree,9558).w==160,
         "desktop three-column grid, tabs and search");
     let daily=els.element_action(tree,tree.hit_target(kgpui::Point {first.x+first.w-36,first.y+24}));
-    check_flow(daily==kgame::FLOW_TEMPLATE+kgame::FLOW_STATUS && kgame::handle_action(app,daily,1) &&
-        app.flow.editing && !app.flow.draft.enabled && app.flow.draft.cadence==1 &&
-        kgame::ed_flow_name.text=="每日工作树检查","daily worktree check opens a paused daily draft");
+    check_flow(daily==kgame::FLOW_TEMPLATE && kgame::handle_action(app,daily,1) &&
+        app.flow.editing && app.flow.game_checks && !app.flow.draft.enabled && app.flow.draft.cadence==1 &&
+        app.flow.draft.kind==kgame::FLOW_SMOKE && kgame::ed_flow_name.text=="游戏启动测试","game smoke test opens a paused daily draft");
     var schedule=app.flow.draft;
     schedule.enabled=true;
     check_flow(kgame::flow_due(schedule,kgame::FlowClock {202612190900,6}) &&
         kgame::flow_due(schedule,kgame::FlowClock {202612200900,0}) &&
         !kgame::flow_due(schedule,kgame::FlowClock {202612200901,0}),"daily template includes both weekend mornings");
     let _=kgame::handle_action(app,kgame::FLOW_BACK,1);
+    let weekly=flow_control_action(tree,els,70820001);
+    check_flow(weekly==kgame::FLOW_TEMPLATE+1 && kgame::handle_action(app,weekly,1) &&
+        app.flow.editing && app.flow.game_checks && !app.flow.draft.enabled && app.flow.schedule_open &&
+        app.flow.draft.kind==kgame::FLOW_REGRESSION && app.flow.draft.cadence==3 &&
+        kgame::ed_flow_name.text=="玩法回归测试" && kgame::ed_flow_prompt.text.len==0,
+        "second card opens a paused weekly KRun regression draft without agent instructions");
+    schedule=app.flow.draft;
+    schedule.enabled=true;
+    check_flow(kgame::flow_due(schedule,kgame::FlowClock {202612140900,1}) &&
+        !kgame::flow_due(schedule,kgame::FlowClock {202612150900,2}) &&
+        !kgame::flow_due(schedule,kgame::FlowClock {202612140901,1}) &&
+        kgame::handle_action(app,kgame::FLOW_BACK,1),"weekly regression runs on Mondays at nine");
+    let bug=flow_control_action(tree,els,70820002);
+    check_flow(bug==kgame::FLOW_TEMPLATE+2 && kgame::handle_action(app,bug,1) &&
+        app.flow.draft.kind==kgame::FLOW_AGENT && !app.flow.draft.enabled &&
+        kgame::ed_flow_name.text=="复现游戏 Bug" && kgame::str_contains_ci(kgame::ed_flow_prompt.text,"KRun") &&
+        kgame::str_contains_ci(kgame::ed_flow_prompt.text,"请勿修改文件") &&
+        app.sessions.len==0 && kgame::handle_action(app,kgame::FLOW_BACK,1),"bug reproduction opens a read-only agent prompt");
     let click=els.element_action(tree,tree.hit_target(kgpui::Point {fourth.x+fourth.w-36,fourth.y+24}));
     check_flow(click==kgame::FLOW_TEMPLATE+kgame::FLOW_TEST_PLAN && kgame::handle_action(app,click,1) &&
         app.flow.editing && app.flow.draft.kind==kgame::FLOW_AGENT && !app.flow.draft.enabled &&
-        kgame::ed_flow_name.text=="测试建议" && kgame::str_contains_ci(kgame::ed_flow_prompt.text,"请勿修改文件") &&
+        kgame::ed_flow_name.text=="排查玩法边界" && kgame::str_contains_ci(kgame::ed_flow_prompt.text,"请勿修改文件") &&
         app.flows.len==1 && app.flow_runs.len==1 && app.sessions.len==0,"template opens a paused draft without executing");
     let _=kgame::handle_action(app,kgame::FLOW_BACK,2);
     app.viewport_w=1130;
@@ -717,6 +736,16 @@ fn test_flow_library() {
     check_flow(els.element_action(tree,70804002)==kgame::ACT_QUICK_SLASH_BASE+2 &&
         els.element_action(tree,70820001)==kgame::FLOW_TEMPLATE+1 && els.element_action(tree,70801000)==0,
         "explore has local commands and templates");
+    app.game_project=true;
+    layout_flow_list(app,tree,els,state,606);
+    for i in 3 {
+        check_flow(els.element_action(tree,70804000+i)==kgame::FLOW_TEMPLATE+i,"game quick actions open the three game templates");
+    }
+    check_flow(kgame::handle_action(app,els.element_action(tree,70804001),8) && app.flow.editing &&
+        app.flow.draft.kind==kgame::FLOW_REGRESSION && !app.flow.draft.enabled &&
+        app.flows.len==1 && app.flow_runs.len==1 && app.flow_jobs.len==0 && app.sessions.len==0 &&
+        kgame::handle_action(app,kgame::FLOW_BACK,8),"quick regression only opens a draft");
+    app.game_project=false;
     check_flow(kgame::handle_action(app,kgame::FLOW_SHOW_HISTORY,8) && !app.flow.explore && app.flow_reveal==9559 &&
         app.flow_filter==1 && kgame::handle_action(app,kgame::FLOW_CLEAR,9) && kgame::flow_matches(app,app.flows[0]),
         "history returns to My automations and filters can be reset");
@@ -725,6 +754,67 @@ fn test_flow_library() {
         kgame::handle_action(app,kgame::FLOW_SHOW_TEMPLATES,11) && kgame::flow_templates_visible(app),"read-only template guards");
     kgame::flow_clear_filter(app);
     write_stdout("PASS automation library, draft-only templates, compact controls, search and history\n");
+}
+
+fn test_game_flows(root:const u8[:],repo:const u8[:]) {
+    let game=str(root,"/game");
+    let path=str(root,"/game-flows.json");
+    check_flow(make_dir(game) && write_file(str(game,"/game.json"),kgame::game_modes[0]) &&
+        write_file(str(game,"/game.k"),kgame::game_sources[0]) && write_file(str(game,"/run.py"),kgame::game_sources[2]),
+        "game automation fixture");
+    var app=kgame::AppState {zh_locale:true,top_view:kgame::TopView.Automations,..};
+    app.worktrees.push(kgame::WorktreeInfo {id:1,path:app.put_txt(game),..});
+    app.worktrees.push(kgame::WorktreeInfo {id:2,path:app.put_txt(repo),..});
+    app.active_worktree_id=1;
+    app.game_project=true;
+    check_flow(kgame::load_automations(app,path) && kgame::flow_action(app,kgame::FLOW_NEW,1) &&
+        app.flow.game_checks && kgame::flow_slot_kind(app,0)==kgame::FLOW_SMOKE &&
+        kgame::flow_slot_kind(app,1)==kgame::FLOW_REGRESSION,"game project offers native checks");
+    check_flow(kgame::flow_action(app,kgame::FLOW_TARGET,1) && kgame::flow_action(app,kgame::FLOW_CHOOSE+1,1) &&
+        !app.flow.game_checks && kgame::flow_slot_kind(app,1)==kgame::FLOW_DIFF &&
+        kgame::flow_action(app,kgame::FLOW_TARGET,1) && kgame::flow_action(app,kgame::FLOW_CHOOSE,1) &&
+        app.flow.game_checks && kgame::flow_action(app,kgame::FLOW_BACK,1),"agent draft follows the selected worktree");
+    for i in 2 {
+        check_flow(kgame::flow_action(app,kgame::FLOW_TEMPLATE+i,2) && !app.flow.draft.enabled &&
+            app.flow.draft.kind==kgame::FLOW_SMOKE+i && kgame::flow_kind_slot(app.flow.draft.kind)==i,
+            "native game template maps to the correct selector slot");
+        check_flow(kgame::flow_action(app,kgame::FLOW_KIND+2,2) && app.flow.draft.kind==kgame::FLOW_AGENT,
+            "agent stays available for games");
+        kgame::editor_set(kgame::ED_FLOW_PROMPT,"Agent-only instructions");
+        check_flow(kgame::flow_action(app,kgame::FLOW_KIND+i,2) && app.flow.draft.kind==kgame::FLOW_SMOKE+i,
+            "return to local game check");
+        if i==1 { check_flow(kgame::flow_action(app,kgame::FLOW_ENABLE,2),"enable weekly checks"); }
+        kgame::editor_set(kgame::ED_FLOW_TIME,if i==0 { "08:15" } else { "11:23" });
+        check_flow(kgame::flow_action(app,kgame::FLOW_SAVE,3) && !app.flow.editing && app.flows.len==i+1 &&
+            app.flow_jobs.len==0 && app.flow_runs.len==0 && app.sessions.len==0,"save game schedule without a model or run");
+    }
+    app.flows.push(kgame::Automation {id:77,name:app.put_txt("Existing Git task"),dir:app.worktrees[0].path,kind:kgame::FLOW_DIFF,..});
+    check_flow(kgame::save_automations(app),"save mixed game and legacy schedules");
+    var cold=kgame::AppState {top_view:kgame::TopView.Automations,..};
+    cold.worktrees.push(kgame::WorktreeInfo {id:1,path:cold.put_txt(game),..});
+    cold.active_worktree_id=1;
+    cold.game_project=true;
+    check_flow(kgame::load_automations(cold,path) && cold.flows.len==3 && cold.flow_runs.len==0,"reload game schedules");
+    for i in 2 {
+        let a=cold.flows[i];
+        check_flow(a.id==app.flows[i].id && a.kind==kgame::FLOW_SMOKE+i && a.enabled==(i==1) &&
+            a.hm==(if i==0 { 815 } else { 1123 }) && a.cadence==(if i==0 { 1 } else { 3 }) && a.weekday==1 &&
+            a.prompt.len==0 && a.memory.len==0 && cold.txt(a.dir)==game &&
+            cold.txt(a.name)==kgame::flow_template_title(true,i),"persist local game settings without agent instructions");
+        check_flow(kgame::flow_action(cold,kgame::FLOW_EDIT+i,4) && cold.flow.game_checks &&
+            kgame::flow_slot_kind(cold,i)==a.kind && kgame::flow_action(cold,kgame::FLOW_BACK,4),
+            "reopen saved game check with its native selector");
+    }
+    check_flow(kgame::flow_action(cold,kgame::FLOW_EDIT+2,4) && !cold.flow.game_checks &&
+        cold.flow.draft.kind==kgame::FLOW_DIFF && kgame::flow_slot_kind(cold,1)==kgame::FLOW_DIFF,
+        "legacy Git schedule in a game directory keeps its original action");
+    var invalid=cold.flows[1];
+    invalid.kind=kgame::FLOW_REGRESSION+1;
+    check_flow(!kgame::flow_valid(cold,invalid),"unknown automation kinds stay invalid");
+    var report:u8[>..]=[];
+    check_flow(!kgame::flow_game_report(repo,kgame::FLOW_REGRESSION,"",false,report) &&
+        kgame::str_contains_ci(report,"game.json"),"non-game target reports a missing game project");
+    write_stdout("PASS game checks, worktree selection, schedule persistence and legacy Git actions\n");
 }
 
 fn test_flow_draft(root:const u8[:],repo:const u8[:]) {

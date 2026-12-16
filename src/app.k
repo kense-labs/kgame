@@ -162,7 +162,7 @@ fn build_motion_targets(app: AppState&, now_ms: i64) -> MotionTargets {
         composer_height: composer_height_target(app),
         composer_focused: app.window_focused && app.active_editor_id == ED_COMPOSER && !app.pty_focused,
         composer_has_text: !session_running(app,app.composer_session) && trim_slice(ed_composer.text).len > 0,
-        flow_open:app.flow.menu!=0, flow_kind:app.flow.draft.kind, flow_cadence:app.flow.draft.cadence, flow_enabled:app.flow.draft.enabled,
+        flow_open:app.flow.menu!=0, flow_kind:flow_kind_slot(app.flow.draft.kind), flow_cadence:app.flow.draft.cadence, flow_enabled:app.flow.draft.enabled,
         create_from_index: create_from_slot_index(app.create_from_tab),
         dark_mode: app.dark_mode,
         zh_locale: app.zh_locale,

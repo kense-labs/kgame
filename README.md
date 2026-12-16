@@ -71,16 +71,31 @@ Open the **Task board** in the sidebar. Group by status to find approvals and ru
 - Connect a model API, Ollama, Claude Code, Codex or Grok in **Settings → Models**. Try `/plan Make the first delivery easier without moving the last buoy`. Review the plan and inspect edits in **Changes**.
 - With Grok enabled, use `/orch --backend grok Review the reef collision rules` and track the worker with `/orch status`. In a Git project, workers start in separate worktrees at the parent’s HEAD. They cannot see one another’s uncommitted edits.
 
+## Automate playtests
+
+Open your game folder and select **Automations**. A template opens a draft. Check the project and trigger, choose **Test** to inspect a run, then save the schedule when ready.
+
+| Template | What it checks | Runs with |
+| --- | --- | --- |
+| Game smoke test | Start the game and confirm movement on the first tick | Local KRun |
+| Gameplay regression | Check movement, restart, deterministic replay and timeout | Local KRun |
+| Reproduce a bug | Use changes and logs to find the shortest sequence that triggers a failure | Configured agent |
+| Gameplay edge cases | Check collisions, simultaneous input, pause and final-frame results | Configured agent |
+
+The two local checks work offline and assume the rules of the bundled prototypes. Add project tests when those rules change. You can edit each agent prompt before running it. Coverage depends on the available tests and model.
+
 ## CLI
 
-List templates and create a new game from Terminal. The last command prints the project path.
+List templates and create a new game from Terminal. The creation command prints the project path for use in both checks.
 
 ```sh
 kgame=/Applications/Kgame.app/Contents/MacOS/Kgame
 "$kgame" --cli game list
 "$kgame" --cli game genres
 "$kgame" --cli game new 3d-farming .
-"$kgame" --cli game new tide .
+project=$("$kgame" --cli game new tide .)
+"$kgame" --cli game check "$project"
+"$kgame" --cli game regression "$project"
 ```
 
 To play without the desktop app, extract [Kgame-0.4.1-starters.zip](https://github.com/kense-labs/Kgame/releases/download/v0.4.1/Kgame-0.4.1-starters.zip) and open a game folder. Install Python 3 and [KRun with knix](https://github.com/kense-labs/krun/releases). Run these commands from the folder containing `game.json`.
@@ -92,7 +107,7 @@ python3 run.py --port 0 --open
 
 ### Platform limits
 
-The ZIP contains ARM64 and x86-64 Linux game binaries. All five games passed gameplay and HTTP tests through KRun on Apple silicon and [Linux ARM64, Linux x86-64 and Windows x64](https://github.com/kense-labs/Kgame/actions/runs/49808991615). Rendering and browser controls were tested in WebKit on macOS. Install KRun and knix for your host. The preview listens only on `127.0.0.1`. Review third-party code before running it. If you edit `run.py`, review and launch it manually.
+The ZIP contains ARM64 and x86-64 Linux game binaries. All five games passed gameplay and HTTP tests through KRun on Apple silicon and [Linux ARM64, Linux x86-64 and Windows x64](https://github.com/kense-labs/Kgame/actions/runs/49811527202). Rendering and browser controls were tested in WebKit on macOS. Install KRun and knix for your host. The preview listens only on `127.0.0.1`. Review third-party code before running it. If you edit `run.py`, review and launch it manually.
 
 ## Development
 

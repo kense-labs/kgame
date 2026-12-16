@@ -7,10 +7,12 @@ import math;
 let SLASH_MENU: i64 = 9858;
 let ACT_SLASH_ITEM: i64 = 4720;
 let SLASH_ROW: i64 = 85500000;
+let SLASH_AUTOMATE:i64=20;
 let SLASH_CANVAS:i64=21;
 let SLASH_RULE:i64=22;
 let SLASH_ORCH:i64=23;
-let SLASH_TOTAL:i64=24;
+let SLASH_GAME:i64=24;
+let SLASH_TOTAL:i64=SLASH_GAME+1;
 let SLASH_MODEL_FIRST:i64=SLASH_TOTAL+SKILL_MAX_COUNT;
 let SLASH_CAPACITY:i64=SLASH_MODEL_FIRST+MODEL_SLOT_COUNT;
 // Reserve a separate action range. Extending 4720 through all packages
@@ -98,10 +100,11 @@ fn slash_cmd_name(slot: i64) -> const u8[:] {
     if slot == 16 { return "/mcp"; }
     if slot == 17 { return "/search-chats"; }
     if slot == 19 { return "/add-plugin"; }
-    if slot == 20 { return "/automate"; }
+    if slot==SLASH_AUTOMATE { return "/automate"; }
     if slot==SLASH_CANVAS { return "/canvas"; }
     if slot==SLASH_RULE { return "/create-rule"; }
     if slot==SLASH_ORCH { return "/orch"; }
+    if slot==SLASH_GAME { return "/game"; }
     "/web-errors"
 }
 
@@ -111,7 +114,7 @@ fn slash_cmd_desc(slot: i64, zh: bool) -> const u8[:] {
     if slot == 2 { return tr(zh, "打开本地代码差异审查与行级批注", "Open Git diff review and inline notes"); }
     if slot == 3 { return tr(zh, "汇总当前工作树的已暂存与未暂存变更", "Summarize staged and unstaged Git changes"); }
     if slot == 4 { return tr(zh, "自动检测并运行项目构建与类型检查", "Auto-detect and run build & type check"); }
-    if slot == 5 { return tr(zh, "运行当前工作树的本地测试检查", "Run local workspace test verification"); }
+    if slot == 5 { return tr(zh, "运行当前游戏项目的本地测试", "Run the game project's local tests"); }
     if slot == 6 { return tr(zh, "在当前工作树执行本地 Shell 命令", "Run a local shell command in worktree"); }
     if slot == 7 { return tr(zh, "读取工作树内的文本文件内容", "Read a UTF-8 file from the worktree"); }
     if slot == 8 { return tr(zh, "在当前代码库中快速搜索文本", "Search code across the active repository"); }
@@ -122,19 +125,22 @@ fn slash_cmd_desc(slot: i64, zh: bool) -> const u8[:] {
     if slot == 13 { return tr(zh, "从指定回合分叉到独立工作树与模型", "Fork this conversation & tree into an isolated worktree"); }
     if slot == 14 { return tr(zh, "将当前工作树合并回主分支（支持 --squash/--cleanup）", "Merge active worktree into primary (--squash/--cleanup)"); }
     if slot == 15 { return tr(zh, "列出项目与全局发现的 SKILL.md 技能包", "List discovered project and global SKILL.md skills"); }
-    if slot == 16 { return tr(zh, "检查并刷新本地 stdio/HTTP MCP 工具服务器", "Inspect and refresh configured stdio/HTTP MCP servers"); }
-    if slot == 17 { return tr(zh, "跨项目全文搜索本地 Kar 对话历史", "Full-text search across all local Kar chat transcripts"); }
-    if slot==19 { return tr(zh,"为此智能体添加插件","Add a plugin to this agent"); }
-    if slot==SLASH_CANVAS { return tr(zh,"创建文档或 Markdown 草稿","Create a document or Markdown draft"); }
+    if slot == 16 { return tr(zh, "检查并刷新游戏开发工具的 MCP 连接", "Inspect and refresh MCP connections to game development tools"); }
+    if slot == 17 { return tr(zh, "跨项目搜索本地开发对话", "Search local development chats across projects"); }
+    if slot==19 { return tr(zh,"为智能体添加游戏开发插件","Add game development plugins to this agent"); }
+    if slot==SLASH_CANVAS { return tr(zh,"起草玩法设计或关卡方案","Draft a game mechanic or level design"); }
     if slot==SLASH_RULE { return tr(zh,"编辑当前工作区的持久规则","Edit persistent rules for this workspace"); }
     if slot==SLASH_ORCH { return tr(zh,"分配子任务，可用 --backend 和 --model 指定模型","Delegate a task with optional --backend and --model"); }
-    if slot==20 { return tr(zh,"根据触发器或计划运行智能体。","Run an agent on a trigger or schedule."); }
+    if slot==SLASH_AUTOMATE { return tr(zh,"按计划或触发条件运行游戏回归测试、复现 Bug","Schedule or trigger game regression tests and bug reproduction"); }
+    if slot==SLASH_GAME { return tr(zh,"从模板创建游戏，或设计自己的玩法","Create a game from a template or design your own gameplay"); }
     tr(zh, "采集内置浏览器 Console 报错、失败请求与 DOM 快照", "Collect browser console errors, failed network, and DOM")
 }
 
-fn slash_title(slot:i64) -> const u8[:] {
+fn slash_title(slot:i64,zh:bool=false) -> const u8[:] {
     let labels=["Plan","Multitask","Code Review","Diff","Check","Test","Shell","Read","Grep","Git",
-        "Help","Goal","Compact","Fork","Merge","Skills","MCP","Search Chats","Web Errors","Add Plugin","Automate","Canvas","Create Rule","Orchestrate"];
+        "Help","Goal","Compact","Fork","Merge","Skills","MCP","Search Chats","Web Errors",
+        tr(zh,"游戏插件","Game Plugins"),tr(zh,"自动化测试","Automated Game Tests"),tr(zh,"游戏设计画布","Game Design Canvas"),
+        "Create Rule","Orchestrate",tr(zh,"创建游戏","Create Game")];
     labels[slot]
 }
 
@@ -157,8 +163,8 @@ fn slash_needs_arg(slot: i64) -> bool {
 }
 
 fn slash_navigation(slot:i64) -> i64 {
-    if slot==19 { return ACT_NAV_CUSTOMIZE; }
-    if slot==20 { return ACT_NAV_AUTOMATIONS; }
+    if slot==19 || slot==SLASH_GAME { return ACT_NAV_CUSTOMIZE; }
+    if slot==SLASH_AUTOMATE { return ACT_NAV_AUTOMATIONS; }
     0
 }
 
@@ -223,13 +229,14 @@ fn slash_filter(app:AppState&) {
         "fork branch worktree 分叉 回合", "merge squash cherry-pick 合并 工作树",
         "skills skill.md 技能包", "mcp server tools 工具服务器",
         "search chats history transcript 搜索 历史对话", "web errors console dom network 浏览器 报错",
-        "add plugin 插件 市场 自定义","automations 自动化 定时任务",
-        "canvas document 画布 文档","create rule rules 规则 工作区规则","delegate worker 协作 编排 子任务"
+        "add plugin 游戏插件 市场 自定义","automations qa regression bug 自动化测试 回归测试 Bug 复现 定时任务",
+        "canvas design level 游戏设计画布 玩法设计 关卡设计","create rule rules 规则 工作区规则","delegate worker 协作 编排 子任务",
+        "game templates starter 创建游戏 游戏模板 游戏类型 自定义玩法"
     ];
     if q.len==0 {
         // Promote the goal and plugin actions, then show the other available
         // commands by display name. IDs remain stable across searches.
-        let order=[11,19,20,SLASH_CANVAS,4,2,12,SLASH_RULE,3,13,9,8,10,16,14,1,SLASH_ORCH,0,7,17,6,15,5,18];
+        let order=[11,19,SLASH_AUTOMATE,SLASH_CANVAS,SLASH_GAME,4,2,12,SLASH_RULE,3,13,9,8,10,16,14,1,SLASH_ORCH,0,7,17,6,15,5,18];
         for slot in order { slash_menu.rows[slash_menu.count]=slot; slash_menu.count++; }
         for i in slash_menu.package_count {
             slash_menu.rows[slash_menu.count]=SLASH_TOTAL+i;
@@ -580,7 +587,7 @@ fn build_slash_menu(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme
                     let installed=slot>=SLASH_TOTAL && !model;
                     let item=if installed { slash_menu.packages[slot-SLASH_TOTAL] } else { SkillEntry {..} };
                     let title=if model { slash_text(slash_models[slot-SLASH_MODEL_FIRST].title) }
-                        else if installed { app.txt(item.name) } else { slash_title(slot) };
+                        else if installed { app.txt(item.name) } else { slash_title(slot,app.zh_locale) };
                     let ax=if model { str("Select model: ",title," · ",backend_name(model_slot_backend(slash_models[slot-SLASH_MODEL_FIRST].slot))) }
                         else if installed { str("Skill: /skill ",title) } else { str("Skill: ",slash_cmd_name(slot)) };
                     let action=if installed || model { slash_menu.package_action+(slot-SLASH_TOTAL) } else { ACT_SLASH_ITEM+slot };

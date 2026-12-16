@@ -2,6 +2,8 @@
 
 ## [0.4.1] - 2026-12-16
 
+- Keep the automation editor and schedule controls. Add local smoke and replay checks, plus agent templates for bug reproduction and gameplay edge cases.
+- Focus the tools catalog and command search on game development. Keep existing schedules, user libraries and install records.
 - Fit KX games inside the KRun guest mapping budget on Linux and Windows.
 - Rebuild stale games when the guest compiler options change.
 - Use this installer or extract the new standalone starter projects. Existing game folders are left untouched.

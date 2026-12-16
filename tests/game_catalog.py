@@ -13,9 +13,12 @@ def check(contents, home):
                KRUN=str(contents / 'Helpers/krun'), KRUN_KNIX_BIN=str(contents / 'Helpers/knix'),
                K=str(home / 'no-compiler'), ZIG=str(home / 'no-zig'))
 
-    def cli(*args):
-        return subprocess.check_output([binary, '--cli', 'game', *args], env=env, cwd=home,
-                                       timeout=10).decode().strip()
+    def cli(*args, exit_code=0):
+        result = subprocess.run([binary, '--cli', 'game', *args], env=env, cwd=home,
+                                capture_output=True, encoding='utf-8', timeout=30)
+        if result.returncode != exit_code:
+            raise RuntimeError(f"game {args[0]} exited with {result.returncode}: {result.stdout} {result.stderr}")
+        return result.stdout.strip()
 
     catalog = [line.split('  ') for line in cli('genres').splitlines()]
     slugs = {row[0] for row in catalog}
@@ -39,8 +42,24 @@ def check(contents, home):
                 if 'GAME_BRIEF.md' not in (game / 'AGENTS.md').read_text():
                     raise RuntimeError("Missing link for agents")
                 if expected not in played:
-                    subprocess.run([sys.executable, '-IB', game / 'run.py', '--check'],
-                                   env=env, cwd=root, check=True, timeout=20)
+                    smoke = subprocess.check_output([sys.executable, '-IB', game / 'run.py', '--check'],
+                                                    env=env, cwd=root, timeout=20, encoding='utf-8').strip()
+                    print(smoke, flush=True)
+                    # Packaged checks must use the embedded launcher, even in a modified project.
+                    (game / 'run.py').write_text('raise SystemExit("Unexpected project launcher")\n')
+                    if not smoke.startswith('PASS KX / KRun ') or not smoke.endswith(' ' + expected):
+                        raise RuntimeError(f"Unexpected {expected} smoke result: {smoke}")
+                    if cli('check', game) != smoke:
+                        raise RuntimeError(f"Packaged smoke result differs for {expected}")
+                    result = cli('regression', game)
+                    if result != f'{smoke} regression | movement, restart, replay, timeout':
+                        raise RuntimeError(f"Unexpected {expected} regression result: {result}")
+                    if not played:
+                        (game / 'game.k').unlink()
+                        for action in ('check', 'regression'):
+                            error = cli(action, game, exit_code=1)
+                            if 'game.json, game.k and run.py' not in error or 'PASS' in error:
+                                raise RuntimeError(f"Unexpected missing-file report for {action}: {error}")
                     played.add(expected)
     print(f'PASS {len(catalog)} unique genres, {len(briefs)} distinct briefs, {len(played)} playable bases')
 

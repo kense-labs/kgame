@@ -19,11 +19,11 @@ fn flow_segments(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,kind:bool
     let seg=uid();
     let count=if kind { 3 } else { 4 };
     let base=if kind { FLOW_KIND } else { FLOW_CADENCE };
-    let cur=if kind { app.flow.draft.kind } else { app.flow.draft.cadence };
+    let cur=if kind { flow_kind_slot(app.flow.draft.kind) } else { app.flow.draft.cadence };
     let pos=if kind { app.motion.cur_flow_kind } else { app.motion.cur_flow_cadence };
     let _=ui.container(parent,kgpui::div(seg).flex_row().w_full().h(34).p(3).rounded(9).bg(th.bg_surface).flex_shrink_0()) { u,strip =>
         for i in count {
-            let label=if kind { flow_label(app.zh_locale,i) } else { flow_repeat(app.zh_locale,i) };
+            let label=if kind { flow_label(app.zh_locale,flow_slot_kind(app,i)) } else { flow_repeat(app.zh_locale,i) };
             let _=u.container(strip,kgpui::div(9520+base-FLOW_KIND+i).flex_row().items_center().justify_center().flex_1().min_w(0).h_full().rounded(6)
                 .hover(th.bg_hover).pressed(th.bg_active).focus_visible(th.focus_ring).accessible(kgpui::Role.Tab).aria_selected(i==cur)
                 .on_click(base+i),label) { v,btn =>
@@ -215,7 +215,8 @@ fn flow_form(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32) {
     let _=ui.container(parent,kgpui::div(9545).flex_col().w_full().min_w(0).p(if compact { 4 } else { 10 }).gap(6)
         .rounded(12).bg(th.bg_surface).border_1().border_color(th.border_subtle)) { u,box =>
         flow_segments(u,box,app,th,true);
-        let hint=if a.kind==FLOW_AGENT { tr(zh,"运行时会向所选模型发送任务，并新建对话。定时运行需要保持应用打开。","Runs send these instructions to the selected model in a new chat. Leave Kgame open for schedules.") }
+        let hint=if a.kind>=FLOW_SMOKE { tr(zh,"在本机用 KRun 测试游戏，无需调用模型。定时运行需要保持应用打开。","KRun tests the game locally without a model. Leave Kgame open for schedules.") }
+            else if a.kind==FLOW_AGENT { tr(zh,"运行时会向所选模型发送任务，并新建对话。定时运行需要保持应用打开。","Runs send these instructions to the selected model in a new chat. Leave Kgame open for schedules.") }
             else { tr(zh,"在本机只读检查 Git。定时运行需要保持应用打开。","Read-only local Git check. Leave Kgame open for schedules.") };
         let _=u.child(box,kgpui::div(uid()).w_full().min_w(0).px(8).pb(4).text_size(13).line_height(20).text_left()
             .text_color(th.ink_muted).whitespace_normal(),hint);
@@ -236,8 +237,8 @@ fn flow_heading(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32)
                 };
             }
         };
-        let desc=if width<600 { tr(zh,"在 Kgame 打开时，按计划检查工作树或运行模型任务。","Schedule worktree checks or model tasks while Kgame is open.") }
-            else { tr(zh,"使用智能体自动处理重复任务，或定时检查工作树。计划在 Kgame 打开时按本机时间运行。","Automate recurring work with agents or schedule worktree checks. Schedules use local time while Kgame is open.") };
+        let desc=if width<600 { tr(zh,"保持 Kgame 打开，定时测试游戏或排查 Bug。","Keep Kgame open to schedule game tests and bug checks.") }
+            else { tr(zh,"用 KRun 测试游戏启动和玩法变化，或让智能体复现 Bug。计划在 Kgame 打开时按本机时间运行。","Run local game tests with KRun or ask an agent to reproduce bugs. Schedules use local time while Kgame is open.") };
         let _=u.child(head,kgpui::div(uid()).w_full().text_left().text_size(14).line_height(20).text_color(th.ink_secondary).whitespace_normal(),desc);
     };
 }
@@ -260,19 +261,19 @@ fn flow_section(ui:kgpui::Elements&,parent:i64,th:Theme,title:const u8[:],id:i64
     };
 }
 fn flow_template_title(zh:bool,i:i64) -> const u8[:] {
-    if i==FLOW_STATUS { return tr(zh,"每日工作树检查","Daily worktree check"); }
-    if i==FLOW_DIFF { return tr(zh,"每周变更摘要","Weekly diff summary"); }
-    if i==FLOW_TEST_PLAN { return tr(zh,"测试建议","Test suggestions"); }
-    tr(zh,"审查代码风险","Review code risks")
+    if i==0 { return tr(zh,"游戏启动测试","Game smoke test"); }
+    if i==1 { return tr(zh,"玩法回归测试","Gameplay regression"); }
+    if i==2 { return tr(zh,"复现游戏 Bug","Reproduce a bug"); }
+    tr(zh,"排查玩法边界","Gameplay edge cases")
 }
 fn flow_template_note(zh:bool,i:i64) -> const u8[:] {
-    if i==FLOW_STATUS { return tr(zh,"检查当前分支和未提交的文件。","Check the branch and uncommitted files."); }
-    if i==FLOW_DIFF { return tr(zh,"统计暂存区和工作区的改动。","Summarize staged and unstaged changes."); }
-    if i==FLOW_TEST_PLAN { return tr(zh,"根据代码变更列出缺失的测试用例。","Find missing tests for recent changes."); }
-    tr(zh,"在新对话中审查代码变更和潜在风险。","Review changes for potential issues.")
+    if i==0 { return tr(zh,"启动游戏，验证首帧和移动输入。","Check startup and the first movement."); }
+    if i==1 { return tr(zh,"验证移动、重开、回放和超时结算。","Test movement, restart, replay and timeout."); }
+    if i==2 { return tr(zh,"复现异常并记录触发步骤和实际结果。","Trace a bug and document how to repeat it."); }
+    tr(zh,"检查碰撞边界、计时与胜负判定。","Check collisions, timing and win conditions.")
 }
 fn flow_template_icon(i:i64) -> i64 {
-    let icons=[ICON_BRANCH,ICON_DIFF,ICON_SHIELD_CHECK,ICON_BUG];
+    let icons=[ICON_PLAY,ICON_CHECKS,ICON_BUG,ICON_CROSSHAIR];
     icons[i]
 }
 fn flow_template_action(app:AppState&,i:i64) -> i64 {
@@ -304,7 +305,7 @@ fn flow_templates(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f3
                             let i=j*cols+k;
                             if i>=FLOW_TEMPLATE_COUNT { break; }
                             let act=flow_template_action(app,i);
-                            let ax=if i==FLOW_TEST_PLAN { "Test suggestions" } else { flow_label(false,i) };
+                            let ax=flow_template_title(false,i);
                             var cell=kgpui::div(70820000+i).relative().flex_col().w(cell_width).min_w(0).p(if compact { 12 } else { 16 })
                                 .rounded(12).bg(th.bg_surface).border_1().border_color(if th.dark { c_rgb(0x292929) } else { th.border_subtle })
                                 .hover(th.bg_elevated).pressed(th.bg_active);
@@ -323,7 +324,7 @@ fn flow_templates(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f3
                                 let _=x.container(card,kgpui::div(uid()).flex_row().items_center().w_full().min_w(0).gap(8).h(20)) { y,line =>
                                     let _=y.child(line,kgpui::div(uid()).min_w(0).text_left().text_size(14).line_height(20).font_weight(500).text_color(th.ink_primary).truncate(),
                                         flow_template_title(zh,i));
-                                    if width/cols>=280 { let _=el_nowrap(y,line,if i<FLOW_AGENT { tr(zh,"只读","Read only") } else { tr(zh,"模型任务","Agent task") },14,th.ink_muted); }
+                                    if width/cols>=280 { let _=el_nowrap(y,line,if i<2 { tr(zh,"本地 KRun","Local KRun") } else { tr(zh,"模型任务","Agent task") },14,th.ink_muted); }
                                 };
                                 let _=x.child(card,kgpui::div(uid()).w_full().min_w(0).mt(2).text_left().text_size(14).line_height(20).text_color(th.ink_muted)
                                     .whitespace_normal(),flow_template_note(zh,i));
@@ -550,13 +551,20 @@ fn flow_discover(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32
         let icons=[ICON_BRANCH,ICON_DIFF,ICON_MSG_SQUARE];
         for i in 0..3 {
             if i>0 { flow_rule(u,list,th); }
-            let title=if i==2 { tr(zh,"本地命令帮助","Local commands") } else { flow_label(zh,i) };
-            let _=u.container(list,kgpui::div(70804000+i).flex_row().items_center().w_full().h(40).min_w(0).px(8).gap(8).rounded(8)
-                .hover(th.bg_hover).pressed(th.bg_active).on_click(ACT_QUICK_SLASH_BASE+i),str("Run Automation: ",cmds[i])) { v,row =>
-                let _=el_icon(v,row,icons[i],16,th.ink_muted);
+            let game=app.game_project;
+            let title=if game { flow_template_title(zh,i) } else if i==2 { tr(zh,"本地命令帮助","Local commands") } else { flow_label(zh,i) };
+            let act=if game { flow_template_action(app,i) } else { ACT_QUICK_SLASH_BASE+i };
+            let ax=if game { str("Open game check: ",flow_template_title(false,i)) } else { str("Run Automation: ",cmds[i]) };
+            let line=kgpui::div(70804000+i).flex_row().items_center().w_full().h(40).min_w(0).px(8).gap(8).rounded(8)
+                .hover(th.bg_hover).pressed(th.bg_active);
+            let _=u.container(list,el_maybe_click(line,act),ax) { v,row =>
+                let _=el_icon(v,row,if game { flow_template_icon(i) } else { icons[i] },16,th.ink_muted);
                 let _=el_label_grow(v,row,title,14,th.ink_primary);
-                if width>=420 { let _=el_nowrap(v,row,if i==0 { "/sh git status -sb" } else { cmds[i] },13,th.ink_muted); }
-                let _=el_icon(v,row,ICON_PLAY,14,th.ink_muted);
+                if width>=420 {
+                    let hint=if game { tr(zh,"打开草稿","Open draft") } else if i==0 { "/sh git status -sb" } else { cmds[i] };
+                    let _=el_nowrap(v,row,hint,13,th.ink_muted);
+                }
+                let _=el_icon(v,row,if game { ICON_CHEVRON_RIGHT } else { ICON_PLAY },14,th.ink_muted);
             };
         }
     };
@@ -567,7 +575,7 @@ fn flow_discover(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32
             if i>0 { flow_rule(u,list,th); }
             let line=kgpui::div(70820000+i).flex_row().items_center().w_full().h(52).min_w(0).px(8).gap(8).rounded(8)
                 .hover(th.bg_hover).pressed(th.bg_active);
-            let ax=if i==FLOW_TEST_PLAN { "Test suggestions" } else { flow_label(false,i) };
+            let ax=flow_template_title(false,i);
             let _=u.container(list,el_maybe_click(line,flow_template_action(app,i)),str("Template: ",ax)) { v,row =>
                 let _=el_icon(v,row,flow_template_icon(i),16,th.ink_muted);
                 choice_text(v,row,th,flow_template_title(zh,i),flow_template_note(zh,i),false);

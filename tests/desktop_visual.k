@@ -500,8 +500,9 @@ fn flow_step(tool:const u8[:],win:const u8[:],dir:const u8[:],idx:i64,
         abort(str("Unexpected flow state ",idx," ",name," -> ",expect));
     }
     if (idx==26 || idx==37 || idx==43) && !kgame::str_contains_ci(raw,"notes.txt") { abort("Missing Git result"); }
-    if idx==62 && !flow_value(raw,"Automation name","每日工作树检查") { abort("Incorrect status template"); }
-    if idx==64 && !flow_value(raw,"Automation name","每周变更摘要") { abort("Incorrect diff template"); }
+    if idx==62 && !flow_value(raw,"Automation name","游戏启动测试") { abort("Incorrect smoke test template"); }
+    if idx==64 && !flow_value(raw,"Automation name","玩法回归测试") { abort("Incorrect gameplay regression template"); }
+    if idx==66 && !flow_value(raw,"Automation name","复现游戏 Bug") { abort("Incorrect bug reproduction template"); }
     if idx==66 && !kgame::str_contains_ci(raw,"请勿修改文件") { abort("Missing template prompt"); }
     if idx==46 && find_control(raw,"Automation actions: 变更巡检",false).len>0 { abort("Deleted item still visible"); }
     if (idx==14 || idx==22 || idx==52) && find_control(raw,"Automation choices",false).len>0 { abort("Menu did not close"); }
@@ -523,12 +524,12 @@ fn automation_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:],restart:
         let _=run([tool,"move-window","--window-id",win,"--app","KgameReview","--x","40","--y","40"]);
         let _=run([tool,"resize-window","--window-id",win,"--app","KgameReview","--width","1806","--height","1188"]);
         sleep_ms(800);
-        flow_step(tool,win,dir,61,"","Template: Git status");
-        flow_step(tool,win,dir,62,"Template: Git status","Automation name");
-        flow_step(tool,win,dir,63,"Cancel automation","Template: Diff summary");
-        flow_step(tool,win,dir,64,"Template: Diff summary","Schedule day");
-        flow_step(tool,win,dir,65,"Cancel automation","Template: Agent task");
-        flow_step(tool,win,dir,66,"Template: Agent task","Automation prompt");
+        flow_step(tool,win,dir,61,"","Template: Game smoke test");
+        flow_step(tool,win,dir,62,"Template: Game smoke test","Automation name");
+        flow_step(tool,win,dir,63,"Cancel automation","Template: Gameplay regression");
+        flow_step(tool,win,dir,64,"Template: Gameplay regression","Schedule day");
+        flow_step(tool,win,dir,65,"Cancel automation","Template: Reproduce a bug");
+        flow_step(tool,win,dir,66,"Template: Reproduce a bug","Automation prompt");
         flow_step(tool,win,dir,67,"Cancel automation","New automation");
         flow_step(tool,win,dir,49,"Run Automation: /help","Chat Composer");
         return;
@@ -1033,7 +1034,12 @@ fn desktop_step(tool:const u8[:],win:const u8[:],dir:const u8[:],idx:i64,
         abort(str("Duplicate desktop checkpoint ",idx," in ",dir));
     }
     let opening=name=="Composer actions" || name=="Run environment";
-    if opening { sleep_ms(400); }
+    if opening {
+        // The editor can retain AX focus while the window loses key focus.
+        // Let pending focus events settle before resolving the menu trigger.
+        let _=run([tool,"focus-window","--window-id",win,"--app","KgameReview","--headed"]);
+        sleep_ms(400);
+    }
     let before=visual_ready(tool,win,if name=="" { "Project: FlowFixture" } else { name },name!="");
     if find_control(before,"Project: FlowFixture",false).len==0 { abort("Wrong fixture project"); }
     if name=="Send Message" || name=="Start tasks" {

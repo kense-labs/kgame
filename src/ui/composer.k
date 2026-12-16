@@ -3,7 +3,8 @@ import kgpui;
 import std;
 import math;
 
-let COMPOSER_FOOTER_GAP:f32=4;
+let COMPOSER_STOP:i64=73000800; // + pane
+let COMPOSER_FOOTER_GAP:f32=8;
 let COMPOSER_FOOTER_ROW:f32=28;
 let COMPOSER_FOOTER_BOTTOM:f32=8;
 
@@ -192,7 +193,14 @@ fn build_composer(ui:kgpui::Elements&,root:i64,app:AppState&,th:Theme,group:i64,
                     }
                     let typed=if recording { false } else if attached { !pending } else if focused { trim_slice(ed_composer.text).len>0 } else { si>=0 && app.sessions[si].draft.len>0 };
                     if running {
-                        let _=el_circle_btn(a,right,ICON_STOP,28,th.accent_bg,th.accent_hover,th.pill_bg,ACT_STOP_SESSION_BASE+sid,"Stop Streaming");
+                        // The primary action already supplies the circle. Keep the same
+                        // target as Send, with a slightly inset face during generation.
+                        let _=a.container(right,kgpui::div(COMPOSER_STOP+group).w(28).h(28).rounded_full().flex_shrink_0()
+                            .items_center().justify_center().centered_scale(0.96)
+                            .bg(th.accent_bg).hover(th.accent_hover).pressed(th.accent_pressed).focus_visible(c_rgb(0x71aeff))
+                            .on_click(ACT_STOP_SESSION_BASE+sid),"Stop Streaming") { b,btn =>
+                            let _=b.child(btn,kgpui::div(uid()).w(10).h(10).rounded(1.25).bg(if th.dark { c_rgb(0x313131) } else { th.pill_bg }));
+                        };
                     } else if !typed && !attached && !multi && !call {
                         let _=a.container(right,kgpui::div(COMPOSER_VOICE+group).w(28).h(28).rounded_full().items_center().justify_center()
                             .bg(th.accent_bg).hover(th.accent_hover).pressed(th.accent_pressed)

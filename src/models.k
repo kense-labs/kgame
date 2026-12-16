@@ -474,6 +474,8 @@ fn choose_model(app:AppState&,sid:i64,b:i64,value:const u8[:],now:i64,automatic:
     if !set_chat_backend(app,sid,b) { return false; }
     if !str_eq(app.txt(app.sessions[si].model),id) { app.sessions[si].model=app.put_txt(id); }
     app.sessions[si].model_mode=if automatic { 1 } else { 2 };
+    if app.context_panel.preview==sid { app.context_panel.data=context_usage(app,sid); }
+    if app.context_panel.report==sid { app.context_panel.report_data=context_usage(app,sid); }
     close_popovers(app);
     if !save_model_choice(app,si) {
         show_toast(app,tr(app.zh_locale,"模型已切换，但未能保存到会话","Model changed for this run only"),true,now);

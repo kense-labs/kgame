@@ -37,13 +37,19 @@ fn context_color(i:i64) -> kgpui::Rgba {
 }
 
 struct ContextTrack {
-    widths:f32[7]=[0;7], gap:f32=0, remaining:f32=0,
+    widths:f32[7]=[0;7], gap:f32=0, remaining:f32=0, reported:f32=0,
 }
 
 // Give every nonempty category a visible mark. At capacity, fit only the
 // excess above those minima into the space left after separators.
 fn context_track(usage:ContextUsage,width:f32) -> ContextTrack {
     var track=ContextTrack {remaining:max(0.0,width),..};
+    if usage.external && usage.limit>0 && width>0 {
+        // The CLI can report occupancy without a breakdown by category.
+        track.reported=width*((usage.total as f32)/usage.limit);
+        track.remaining=max(0.0,width-track.reported);
+        return track;
+    }
     var count:i64=0;
     for part in usage.parts { if part>0 { count++; } }
     if width<=0 || count==0 { return track; }
@@ -177,13 +183,46 @@ fn context_arc(scene:kgpui::Scene&,mask:kgpui::Rect,box:kgpui::Rect,ink:kgpui::R
     }
     scene.path(mask,box,ink.ink,arc,thick);
 }
+// At 12 pt a polygonal stroke leaves visible corners. Sample the circular
+// band at Retina resolution, keeping the centre clear for the hover fill.
+fn paint_context_ring(th:Theme,scene:kgpui::Scene&,mask:kgpui::Rect,box:kgpui::Rect,slot:PaintSlot) {
+    let track=if th.dark { c_rgb(0x3f3f3f) } else { c_rgb(0xe6e6e6) };
+    let steps=round(slot.val*1024) as i64;
+    let sweep=steps*6.2831853/1024.0;
+    var pixels:u8[2304]=[0;2304];
+    for y in 0..24 {
+        for x in 0..24 {
+            let dx=x-11.5;
+            let dy=y-11.5;
+            let coverage=clamp(2.5-abs(sqrt(dx*dx+dy*dy)-10.0),0.0,1.0);
+            if coverage<=0 { continue; }
+            var ink=track.ink;
+            if steps>0 {
+                let angle=atan2(dx,-dy)+(if dx<0 { 6.2831853 } else { 0.0 });
+                if angle<sweep { ink=th.ink_secondary.ink; }
+            }
+            let i=(24*y+x)*4;
+            pixels[i]=ink.r; pixels[i+1]=ink.g; pixels[i+2]=ink.b;
+            pixels[i+3]=round(255*coverage) as! u8;
+        }
+    }
+    let version=steps+(if th.dark { 2048 } else { 0 });
+    let _=scene.image_rgba(mask,box,slot.node_id,version,24,24,pixels);
+}
+
 fn paint_context_plot(app:AppState&,th:Theme,scene:kgpui::Scene&,mask:kgpui::Rect,box:kgpui::Rect,slot:PaintSlot) {
-    let small=slot.a!=0;
-    let width:f32=if small { 2 } else { round(box.w*0.135) };
-    let base=if th.dark { if small { c_rgb(0x505050) } else { c_rgb(0x2b2b2b) } } else { c_rgb(0xe6e6e6) };
+    if slot.a!=0 {
+        paint_context_ring(th,scene,mask,box,slot);
+        return;
+    }
+    let width=round(box.w*0.135);
+    let base=if th.dark { c_rgb(0x2b2b2b) } else { c_rgb(0xe6e6e6) };
     context_arc(scene,mask,box,base,width,0,1);
-    if small { context_arc(scene,mask,box,th.ink_muted,width,0,slot.val); return; }
     let usage=app.context_panel.report_data;
+    if usage.external && usage.limit>0 {
+        context_arc(scene,mask,box,th.ink_secondary,width,0,(usage.total as f32)/usage.limit);
+        return;
+    }
     var n=0;
     let scale=max(1,max(usage.total,usage.limit)) as f32;
     for i in 0..7 {
@@ -195,12 +234,14 @@ fn paint_context_plot(app:AppState&,th:Theme,scene:kgpui::Scene&,mask:kgpui::Rec
         n+=part;
     }
 }
-fn context_plot(ui:kgpui::Elements&,parent:i64,app:AppState&,size:f32,id:i64,small:bool) {
+fn context_plot(ui:kgpui::Elements&,parent:i64,app:AppState&,size:f32,id:i64,sid:i64= -1) {
     let _=ui.child(parent,kgpui::div(id).w(size).h(size).flex_shrink_0());
-    let usage=app.context_panel.data;
-    let used=if small && usage.limit>0 && app.context_panel.preview==app.composer_session {
-        clamp((usage.total as f32)/usage.limit,0.0,1.0)
-    } else { 0.0 };
+    let small=sid>=0;
+    var used:f32=0;
+    if small {
+        let usage=if app.context_panel.preview==sid { app.context_panel.data } else { reported_context(app,find_session_idx(app,sid)) };
+        if usage.limit>0 { used=clamp((usage.total as f32)/usage.limit,0.0,1.0); }
+    }
     let _=paint_index.insert(id,paint_slots.len);
     paint_slots.push(PaintSlot {node_id:id,kind:PAINT_CONTEXT,a:if small { 1 } else { 0 },val:used,..});
 }
@@ -212,7 +253,7 @@ fn context_button(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,group:i6
         .aria_expanded(on).on_click(CONTEXT_TOGGLE+group);
     let _=ui.container(parent,el,"Context usage") { u,btn =>
         let _=u.aria_description(btn,tr(app.zh_locale,"上下文用量","Context usage"));
-        context_plot(u,btn,app,12,CONTEXT_PLOT+10+group,true);
+        context_plot(u,btn,app,12,CONTEXT_PLOT+10+group,sid);
     };
 }
 
@@ -251,6 +292,7 @@ fn context_preview(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,pane_w:
             };
             let bar=context_track(usage,width-24.0);
             let _=v.container(box,kgpui::div(uid()).w_full().h(21).pt(4).px(11).gap(bar.gap).flex_row().flex_shrink_0()) { a,track =>
+                if bar.reported>0 { let _=a.child(track,kgpui::div(uid()).w(bar.reported).h(5).rounded_full().bg(th.ink_secondary)); }
                 for i in 0..7 {
                     if bar.widths[i]<=0 { continue; }
                     let _=a.child(track,kgpui::div(uid()).w(bar.widths[i]).h(5).rounded_full().bg(context_color(i)));
@@ -326,7 +368,10 @@ fn context_report(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f3
                         }
                     };
                 }
-                let description=if usage.external {
+                let description=if usage.external && usage.limit>0 {
+                    tr(zh,"用量来自 CLI 最近一次请求。CLI 未提供各分类的明细。",
+                        "The CLI reported usage for the latest request without a category breakdown.")
+                } else if usage.external {
                     tr(zh,"此会话由 CLI 管理。这里只统计 Kwork 能看到的当前请求内容。CLI 自行加载的历史、工具和规则无法统计。",
                         "This CLI manages its own history, tools and rules. Only the current input visible to Kwork can be estimated.")
                 } else {
@@ -337,7 +382,7 @@ fn context_report(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f3
                     .line_height(20).whitespace_normal().text_left(),description);
                 let size=min(240.0,available-4);
                 let _=a.container(col,kgpui::div(uid()).w_full().h(size+60).flex_shrink_0().items_center().justify_center()) { b,plot =>
-                    context_plot(b,plot,app,size,CONTEXT_PLOT,false);
+                    context_plot(b,plot,app,size,CONTEXT_PLOT);
                     let _=b.container(plot,kgpui::div(uid()).absolute().top(0).left(0).size_full().flex_col().items_center().justify_center().gap(6)) { c,middle =>
                         let value=if usage.limit>0 { str(usage.total*100/usage.limit,"%") } else if usage.external && usage.total==0 { str("—") } else { str("~",context_short(usage.total,zh)) };
                         let _=el_nowrap(c,middle,value,if size<200 { 17 } else { 24 },th.ink_primary,520);

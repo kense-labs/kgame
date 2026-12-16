@@ -65,6 +65,7 @@ struct SessionInfo {
     kar_chat_id: Span,
     kar_thread_id: Span,
     kar_turns: i64,
+    context_window: ContextWindow = ContextWindow { .. },
     draft: Span = Span { 0, 0 },
     cursor: kgpui::Selection = kgpui::Selection { 0, 0 },
     provider: ProviderKind = ProviderKind.Anthropic,

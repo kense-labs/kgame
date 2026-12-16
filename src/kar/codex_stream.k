@@ -126,12 +126,22 @@ fn codex_event(app:AppState&,job:LiveAiStream&,root:json::Node?,text:u8[>..]&,th
         return true;
     }
     if method=="thread/tokenUsage/updated" {
-        let usage=json::member(json::member(params,"tokenUsage"),"last");
+        let counts=json::member(params,"tokenUsage");
+        let usage=json::member(counts,"last");
         let in_tok,_=json::as_i64(json::member(usage,"inputTokens"));
         let out_tok,_=json::as_i64(json::member(usage,"outputTokens"));
         job.in_tokens=max(job.in_tokens,in_tok);
         job.out_tokens=max(job.out_tokens,out_tok);
-        return false;
+        let used,has_used=json::as_i64(json::member(usage,"totalTokens"));
+        let limit,has_limit=json::as_i64(json::member(counts,"modelContextWindow"));
+        if !has_limit || !has_used || limit<=0 || used<0 || used>limit { return false; }
+        let si=find_session_idx(app,job.session_id);
+        if si<0 || app.sessions[si].provider!=ProviderKind.CodexCli || app.txt(app.sessions[si].kar_thread_id)!=tid ||
+            app.txt(app.sessions[si].model)!=app.txt(job.model_name) { return false; }
+        app.sessions[si].context_window=ContextWindow {thread:job.thread_id,model:job.model_name,used:used,limit:limit};
+        if app.context_panel.preview==job.session_id { app.context_panel.data=reported_context(app,si); }
+        if app.context_panel.report==job.session_id { app.context_panel.report_data=reported_context(app,si); }
+        return true;
     }
     let item=json::member(params,"item");
     let kind=kar_json_field(item,"type");

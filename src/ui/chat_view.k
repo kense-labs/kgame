@@ -567,7 +567,11 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                         let _=el_icon(a,btn,ICON_CHEVRON_DOWN,11,th.ink_muted);
                     };
                     let _=z.child(bar,kgpui::div(uid()).flex_1().min_w(0));
-                    context_button(z,bar,app,th,group,session_id);
+                    // A first request has no completed context yet. Keep the footer
+                    // mounted so the controls stay put when the first reply arrives.
+                    if sidx>=0 && (app.sessions[sidx].kar_turns>0 || !session_running(app,session_id) || app.context_panel.preview==session_id) {
+                        context_button(z,bar,app,th,group,session_id);
+                    }
                 };
             };
         }

@@ -31,6 +31,10 @@ fn test_codex(store:const u8[:]) {
         "echo '{\"method\":\"item/agentMessage/delta\",\"params\":{\"threadId\":\"other\",\"delta\":\"wrong\"}}'\n",
         "for i in 1 2; do echo '{\"method\":\"item/agentMessage/delta\",\"params\":{\"threadId\":\"local-id\",\"delta\":\"哈\"}}'; sleep 0.09; done\n",
         "echo '{\"method\":\"item/completed\",\"params\":{\"threadId\":\"local-id\",\"item\":{\"type\":\"agentMessage\",\"text\":\"哈哈！\"}}}'\n",
+        "echo '{\"method\":\"thread/tokenUsage/updated\",\"params\":{\"threadId\":\"local-id\",\"tokenUsage\":{\"modelContextWindow\":10000,\"last\":{\"totalTokens\":1500},\"total\":{\"totalTokens\":7000}}}}'\n",
+        "echo '{\"method\":\"thread/tokenUsage/updated\",\"params\":{\"threadId\":\"local-id\",\"tokenUsage\":{\"modelContextWindow\":10000,\"last\":{\"totalTokens\":600}}}}'\n",
+        "echo '{\"method\":\"thread/tokenUsage/updated\",\"params\":{\"threadId\":\"other\",\"tokenUsage\":{\"modelContextWindow\":20000,\"last\":{\"totalTokens\":300}}}}'\n",
+        "echo '{\"method\":\"thread/tokenUsage/updated\",\"params\":{\"threadId\":\"local-id\",\"tokenUsage\":{\"modelContextWindow\":null,\"last\":{\"totalTokens\":200}}}}'\n",
         "touch .seen\n",
         "echo '{\"method\":\"turn/completed\",\"params\":{\"threadId\":\"local-id\",\"turn\":{\"status\":\"completed\"}}}'\n",
         "if read -r extra; then exit 6; fi\nexit 0\n");
@@ -50,6 +54,7 @@ fn test_codex(store:const u8[:]) {
             require(kwrok::choose_model(app,103,7,"gpt-BlueTeam",4010) &&
                 kwrok::model_choice_label(app,103)=="gpt-BlueTeam" && kwrok::configured_model(app,7)=="gpt-GreenTeam" &&
                 app.txt(app.sessions[0].kar_thread_id)=="local-id","chat override changed default or lost Codex resume ID");
+            require(kwrok::context_usage(app,103).limit==0,"model switch retained another model's usage");
         }
         if attempt==2 { require(write_file(str(dir,"/.blocked"),"test"),"approval marker"); }
         let mi=app.messages.len;
@@ -71,6 +76,11 @@ fn test_codex(store:const u8[:]) {
             require(app.sessions[0].status==kwrok::AgentStatus.Error && !file_exists(str(dir,"/.approved")),
                 "unsolicited tool request must not be approved");
         } else {
+            let usage=kwrok::context_usage(app,103);
+            let bar=kwrok::context_track(usage,500);
+            require(usage.external && usage.total==600 && usage.limit==10000 && bar.reported==30 && bar.remaining==470,
+                "Codex occupancy should use the latest matching window, not cumulative or foreign totals");
+            for part in usage.parts { require(part==0,"CLI categories must remain unknown"); }
             require(first && second && app.txt(app.messages[mi].body)=="哈哈！" &&
                 app.sessions[0].status==kwrok::AgentStatus.Ready && app.txt(app.sessions[0].kar_thread_id)=="local-id",
                 "Codex deltas, final reconciliation or resume failed");

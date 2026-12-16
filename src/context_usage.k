@@ -4,10 +4,13 @@ import json;
 import os;
 import std;
 
-// Snapshot only, computed on open or explicit refresh. Keep counts, never
-// prompt text or tool results, in the UI. Kar's fallback is one token per
-// four UTF-8 bytes. Neither the output cap nor a goal's cumulative budget
-// is an input context window, and no current backend reports that window.
+// Keep the latest provider measurement in memory, scoped to one model and
+// thread. Cumulative token billing and output caps are not context usage.
+struct ContextWindow {
+    thread:Span, model:Span, used:i64=0, limit:i64=0,
+}
+
+// Local estimates are computed on open or refresh, never during painting.
 struct ContextUsage {
     // System, built-in tools, rules, skills, MCP, subagent definitions, chat.
     parts:i64[7]=[0;7],
@@ -93,6 +96,18 @@ fn context_attachment_bytes(app:AppState&,sid:i64,wi:i64,turn:i64) -> i64 {
     text.len
 }
 
+fn reported_context(app:AppState&,si:i64) -> ContextUsage {
+    if si>=0 {
+        let s=app.sessions[si];
+        let w=s.context_window;
+        if w.limit>0 && s.provider==ProviderKind.CodexCli && s.kar_thread_id.len>0 &&
+           app.txt(w.thread)==app.txt(s.kar_thread_id) && app.txt(w.model)==app.txt(s.model) {
+            return ContextUsage {external:true,total:w.used,limit:w.limit,..};
+        }
+    }
+    ContextUsage {..}
+}
+
 fn context_usage(app:AppState&,sid:i64) -> ContextUsage {
     var usage=ContextUsage {..};
     let si=find_session_idx(app,sid);
@@ -102,6 +117,10 @@ fn context_usage(app:AppState&,sid:i64) -> ContextUsage {
     let li=agent_loop_idx(app,sid);
     let ji=stream_index(app,sid);
     let backend=if li>=0 { app.agent_loops[li].backend } else { chat_backend(app,sid) };
+    if backend==7 {
+        let reported=reported_context(app,si);
+        if reported.limit>0 { return reported; }
+    }
     let policy=if li>=0 { app.agent_loops[li].policy } else if ji>=0 { app.streams[ji].policy } else { turn_policy(s) };
     let instruction=turn_instructions(policy);
     var chat:i64=0;

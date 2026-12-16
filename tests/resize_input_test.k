@@ -252,6 +252,37 @@ fn sidebar_motion() {
     }
 }
 
+fn streaming_controls() {
+    var app=kwrok::AppState {..};
+    setup(app,false,1);
+    var tree=kgpui::Tree {..}; var els=kgpui::Elements {..}; var st=kgpui::State {..}; var sem=kgpui::Semantics {..};
+    app.messages.push(kwrok::ChatMsg {id:90,session_id:41,kar_turn:1,kind:kwrok::MsgKind.UserPrompt,body:app.put_txt("hello"),..});
+    app.messages.push(kwrok::ChatMsg {id:91,session_id:41,kar_turn:1,kind:kwrok::MsgKind.AssistantText,..});
+    app.streams.push(kwrok::LiveAiStream {backend:5,session_id:41,msg_id:91,kar_turn:1,started_ms:100,..});
+    mount(app,tree,els,st,sem,1360,700);
+    check(kwrok::element_rect(tree,kwrok::CONTEXT_TOGGLE).w==0,"first request displayed an empty usage ring");
+    let first=kwrok::element_rect(tree,kwrok::COMPOSER_STOP);
+    app.sessions[0].kar_turns=1;
+    app.streams[0].kar_turn=2;
+    for w in [1360,820,1080] {
+        mount(app,tree,els,st,sem,w,710);
+        let stop=kwrok::element_rect(tree,kwrok::COMPOSER_STOP);
+        let ring=kwrok::element_rect(tree,kwrok::CONTEXT_TOGGLE);
+        let plot=kwrok::element_rect(tree,kwrok::CONTEXT_PLOT+10);
+        if w==1360 { check(first.x==stop.x && first.y==stop.y,"usage ring moved Stop"); }
+        check(stop.w==28 && stop.h==28 && find(sem,"Stop Streaming").id==kwrok::COMPOSER_STOP,"stop target or label");
+        let hit=tree.hit_target(kgpui::Point {stop.x+14,stop.y+14});
+        check(els.element_action(tree,hit)==kwrok::ACT_STOP_SESSION_BASE+41,"stop did not target this session");
+        check(ring.w==20 && ring.h==20 && plot.w==12 && plot.h==12,"context target or ring size");
+        check(abs(stop.x+14-ring.x-10)<0.1 && abs(ring.y+10-stop.y-14-44)<0.1,"context and stop alignment");
+    }
+    let _=app.streams.pop();
+    mount(app,tree,els,st,sem,1080,750);
+    check(kwrok::element_rect(tree,kwrok::COMPOSER_STOP).w==0 && kwrok::element_rect(tree,kwrok::CONTEXT_TOGGLE).w==20,
+        "completed stream did not restore the composer");
+    write_stdout("PASS first and subsequent streaming controls, hit testing and context alignment\n");
+}
+
 fn context_controls() {
     var app=kwrok::AppState {..};
     setup(app,false,1);
@@ -319,6 +350,7 @@ fn main() {
     clipped_dividers_and_focus();
     sidebar_motion();
     shared_right_divider();
+    streaming_controls();
     context_controls();
     sweep(false,5);
     sweep(true,3);

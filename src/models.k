@@ -9,9 +9,9 @@ import math;
 // Rows 0..BACKEND_COUNT refer to the chat's current or configured ID.
 // Extra slots are menu-local. They must never become persisted backend IDs.
 let CODEX_MODEL_LIMIT:i64=48;
-let MODEL_GROK_46:i64=BACKEND_COUNT;
-let MODEL_GROK_45:i64=MODEL_GROK_46+1;
-let MODEL_CODEX_FIRST:i64=MODEL_GROK_45+1;
+let GROK_MODEL_LIMIT:i64=16;
+let MODEL_GROK_FIRST:i64=BACKEND_COUNT;
+let MODEL_CODEX_FIRST:i64=MODEL_GROK_FIRST+GROK_MODEL_LIMIT;
 let MODEL_SAVED_FIRST:i64=MODEL_CODEX_FIRST+CODEX_MODEL_LIMIT;
 let MODEL_SLOT_COUNT:i64=MODEL_SAVED_FIRST+BACKEND_COUNT;
 
@@ -57,6 +57,7 @@ struct ModelMenu {
     pointer_y:f32= -1,
     previous:i64=ED_NONE,
     query_revision:i64= -1,
+    grok_revision:i64= -1,
     rows:i64[MODEL_SLOT_COUNT]=[0;MODEL_SLOT_COUNT],
     defaults:Span[BACKEND_COUNT]=[Span {0,0};BACKEND_COUNT],
     catalog_revision:i64= -1,
@@ -196,6 +197,170 @@ fn refresh_codex_models(app:AppState&) -> bool {
     }
     if dir[0]!='/' || dir.len>4096 { return false; }
     codex_catalog_refresh(app,str(dir,"/models_cache.json"))
+}
+
+// Ids reported by `grok models`. The account banner never enters this buffer.
+struct GrokModel { slug:Span }
+struct GrokCatalog {
+    entries:GrokModel[GROK_MODEL_LIMIT]=[GrokModel {..};GROK_MODEL_LIMIT],
+    count:i64=0, revision:i64=0, present:bool=false, automatic:Span,
+}
+struct GrokDraft {
+    buf:u8[1024]=[0;1024],
+    len:i64=0,
+    count:i64=0,
+    off:i64[GROK_MODEL_LIMIT]=[0;GROK_MODEL_LIMIT],
+    n:i64[GROK_MODEL_LIMIT]=[0;GROK_MODEL_LIMIT],
+    preferred:u8[256]=[0;256],
+    preferred_len:i64=0,
+    marked:i64= -1,
+    line:u8[288]=[0;288],
+    line_len:i64=0,
+    overflow:bool=false,
+}
+
+fn grok_draft_add(d:GrokDraft&, id:const u8[:], marked:bool) {
+    if !model_id_ok(id) { return; }
+    for i in d.count {
+        if d.buf[d.off[i]..d.off[i]+d.n[i]]==id {
+            if marked { d.marked=i; }
+            return;
+        }
+    }
+    if d.count>=GROK_MODEL_LIMIT || d.len+id.len>d.buf.len { return; }
+    d.off[d.count]=d.len;
+    d.n[d.count]=id.len;
+    for c in id { d.buf[d.len]=c; d.len++; }
+    if marked { d.marked=d.count; }
+    d.count++;
+}
+// `grok models` prints an account line, then "Default model:" and "* id" rows.
+// Keep only ids that can be sent back to the CLI.
+fn grok_draft_line(d:GrokDraft&, raw:const u8[:]) {
+    let line=trim_slice(raw);
+    if line.len==0 { return; }
+    let prefix="Default model:";
+    if str_starts_with(line,prefix) {
+        let id=trim_slice(line[prefix.len..]);
+        if model_id_ok(id) && id.len<=d.preferred.len {
+            for i in id.len { d.preferred[i]=id[i]; }
+            d.preferred_len=id.len;
+        }
+        return;
+    }
+    if line[0]!='*' || line.len<3 || line[1]!=' ' { return; }
+    var i=2;
+    while i<line.len && line[i]==' ' { i++; }
+    var end=i;
+    while end<line.len && line[end]!=' ' { end++; }
+    let id=line[i..end];
+    let rest=trim_slice(line[end..]);
+    if rest.len==0 { grok_draft_add(d,id,false); }
+    else if rest=="(default)" { grok_draft_add(d,id,true); }
+}
+fn grok_draft_emit(d:GrokDraft&) {
+    if d.overflow || d.line_len==0 { d.line_len=0; d.overflow=false; return; }
+    var copy:u8[>..]=[];
+    for i in d.line_len { copy.push(d.line[i]); }
+    d.line_len=0;
+    grok_draft_line(d,copy);
+}
+fn grok_draft_feed(d:GrokDraft&, chunk:const u8[:]) {
+    for c in chunk {
+        if c==10 || c==13 {
+            grok_draft_emit(d);
+            d.overflow=false;
+            continue;
+        }
+        if d.overflow { continue; }
+        if d.line_len>=d.line.len { d.overflow=true; d.line_len=0; continue; }
+        d.line[d.line_len]=c;
+        d.line_len++;
+    }
+}
+fn grok_draft_flush(d:GrokDraft&) {
+    grok_draft_emit(d);
+}
+fn grok_catalog_has(app:AppState&, id:const u8[:]) -> bool {
+    for i in app.grok_models.count {
+        if app.txt(app.grok_models.entries[i].slug)==id { return true; }
+    }
+    false
+}
+// A saved Grok id the CLI no longer lists cannot be sent. Follow the CLI
+// default when the saved value was only the previous default. An explicit
+// chat selection stays put while its id is still listed; a removed id with
+// no resumable thread moves to the CLI default instead of failing the turn.
+fn grok_catalog_publish(app:AppState&, d:GrokDraft&) -> bool {
+    grok_draft_flush(d);
+    var data:u8[>..]=[];
+    var ids:Span[GROK_MODEL_LIMIT]=[Span {0,0};GROK_MODEL_LIMIT];
+    var count=0;
+    var auto= -1;
+    let prefer=d.preferred[..d.preferred_len];
+    if d.preferred_len>0 && model_id_ok(prefer) {
+        for i in d.count {
+            if d.buf[d.off[i]..d.off[i]+d.n[i]]==prefer { auto=i; break; }
+        }
+        if auto<0 {
+            ids[0]=Span {data.len,prefer.len};
+            data.append(prefer);
+            count=1;
+            auto=0;
+        }
+    }
+    for i in d.count {
+        if count>=GROK_MODEL_LIMIT { break; }
+        let id=d.buf[d.off[i]..d.off[i]+d.n[i]];
+        var seen=false;
+        for j in count { if data[ids[j].start..ids[j].start+ids[j].len]==id { seen=true; break; } }
+        if seen { continue; }
+        ids[count]=Span {data.len,id.len};
+        data.append(id);
+        if auto<0 && d.marked==i { auto=count; }
+        count++;
+    }
+    if count==0 { return false; }
+    if auto<0 { auto=0; }
+    var next=GrokCatalog {present:true,count:count,..};
+    let old=app.grok_models;
+    var changed=!old.present || old.count!=count;
+    for i in count {
+        let id=data[ids[i].start..ids[i].start+ids[i].len];
+        if i<old.count && app.txt(old.entries[i].slug)==id { next.entries[i]=old.entries[i]; }
+        else { next.entries[i]=GrokModel {app.put_txt(id)}; changed=true; }
+    }
+    next.automatic=next.entries[auto].slug;
+    let legacy=backend_default_model(GROK_BACKEND);
+    let prior=default_model_span(app,GROK_BACKEND);
+    let prior_id=app.txt(prior);
+    let old_auto=app.txt(old.automatic);
+    var listed=false;
+    for i in count { if app.txt(next.entries[i].slug)==prior_id { listed=true; break; } }
+    let tracks=prior.len==0 || prior_id==legacy || (old.automatic.len>0 && prior_id==old_auto);
+    if !listed || (tracks && prior_id!=app.txt(next.automatic)) {
+        if app.txt(prior)!=app.txt(next.automatic) { changed=true; }
+        app.provider_cfg.models[GROK_BACKEND]=next.automatic;
+        if app.provider_cfg.active_backend==GROK_BACKEND { app.provider_cfg.active_model=next.automatic; }
+    }
+    let selected=next.automatic;
+    for si in app.sessions.len {
+        let s=app.sessions[si];
+        if s.provider!=ProviderKind.GrokCli || session_running(app,s.id) || chat_has_draft(app,s) { continue; }
+        let id=app.txt(s.model);
+        var known=false;
+        for i in count { if app.txt(next.entries[i].slug)==id { known=true; break; } }
+        let follows=s.model_mode!=2 && (s.model.len==0 || id==legacy || (old.automatic.len>0 && id==old_auto));
+        if known {
+            if !follows || id==app.txt(selected) || (s.kar_turns>0 && s.kar_thread_id.len>0) { continue; }
+        } else if s.kar_thread_id.len>0 { continue; }
+        app.sessions[si].model=selected;
+        let _=save_model_choice(app,si);
+    }
+    if old.automatic.len==0 || app.txt(old.automatic)!=app.txt(next.automatic) { changed=true; }
+    next.revision=old.revision+(if changed { 1 } else { 0 });
+    app.grok_models=next;
+    changed
 }
 
 // Unlike the pending model override, these preferences survive new turns.
@@ -363,6 +528,10 @@ fn usable_model_id(app:AppState&,b:i64,id:const u8[:]) -> bool {
     // enable a provider that was only discovered by the login check.
     if provider_cli_needs_model(app,b) { return false; }
     let configured=configured_model(app,b);
+    // Grok turns use the CLI's own list. A hardcoded fallback is not sendable
+    // once that list has been read.
+    if b==GROK_BACKEND && app.grok_models.present &&
+       (!grok_catalog_has(app,id) || !grok_catalog_has(app,configured)) { return false; }
     model_id_ok(configured) && !(b==7 && app.codex_models.present && app.codex_models.count==0 &&
         (id==backend_default_model(7) || configured==backend_default_model(7)))
 }
@@ -444,11 +613,14 @@ fn model_slot_id(app:AppState&,sid:i64,slot:i64) -> const u8[:] {
         let id=menu_model(app,sid,slot);
         return if usable_model_id(app,slot,id) { id } else { configured_model(app,slot) };
     }
-    if slot==MODEL_GROK_46 { return backend_default_model(GROK_BACKEND); }
-    if slot==MODEL_GROK_45 { return "grok-4.5"; }
-    let k=slot-MODEL_CODEX_FIRST;
-    if k<0 || k>=app.codex_models.count { return ""; }
-    app.txt(app.codex_models.entries[k].slug)
+    if slot>=MODEL_CODEX_FIRST {
+        let k=slot-MODEL_CODEX_FIRST;
+        if k<0 || k>=app.codex_models.count { return ""; }
+        return app.txt(app.codex_models.entries[k].slug);
+    }
+    let k=slot-MODEL_GROK_FIRST;
+    if k<0 || k>=app.grok_models.count { return ""; }
+    app.txt(app.grok_models.entries[k].slug)
 }
 fn model_add_option(app:AppState&,sid:i64,slot:i64,q:const u8[:]) {
     let b=model_slot_backend(slot);
@@ -457,8 +629,8 @@ fn model_add_option(app:AppState&,sid:i64,slot:i64,q:const u8[:]) {
     // The chat override occupies the provider's first row. Keep its saved
     // default searchable, without duplicating a Grok or Codex catalogue row.
     if slot>=MODEL_SAVED_FIRST {
-        let first=if b==7 { MODEL_CODEX_FIRST } else { MODEL_GROK_46 };
-        let count=if b==7 { app.codex_models.count } else if b==GROK_BACKEND { 2 } else { 0 };
+        let first=if b==7 { MODEL_CODEX_FIRST } else { MODEL_GROK_FIRST };
+        let count=if b==7 { app.codex_models.count } else if b==GROK_BACKEND { app.grok_models.count } else { 0 };
         for k in count { if id==model_slot_id(app,sid,first+k) { return; } }
     }
     app.model_menu.unfiltered++;
@@ -526,10 +698,12 @@ fn rebuild_model_rows(app:AppState&) {
     let automatic=auto_model_backend(app);
     if !changed && app.model_menu.query_revision==ed_model_filter.revision && app.model_menu.configured==mask &&
        app.model_menu.auto_backend==automatic &&
-       app.model_menu.catalog_revision==app.codex_models.revision { return; }
+       app.model_menu.catalog_revision==app.codex_models.revision &&
+       app.model_menu.grok_revision==app.grok_models.revision { return; }
     app.model_menu.configured=mask;
     app.model_menu.auto_backend=automatic;
     app.model_menu.catalog_revision=app.codex_models.revision;
+    app.model_menu.grok_revision=app.grok_models.revision;
     app.model_menu.query_revision=ed_model_filter.revision;
     let sid=app.model_menu.owner;
     let b=chat_backend(app,sid);
@@ -553,8 +727,7 @@ fn rebuild_model_rows(app:AppState&) {
         model_add_option(app,sid,i,q);
         if i==b { model_add_option(app,sid,MODEL_SAVED_FIRST+i,q); }
         if i==GROK_BACKEND {
-            model_add_option(app,sid,MODEL_GROK_46,q);
-            model_add_option(app,sid,MODEL_GROK_45,q);
+            for k in app.grok_models.count { model_add_option(app,sid,MODEL_GROK_FIRST+k,q); }
         } else if i==7 {
             for k in app.codex_models.count { model_add_option(app,sid,MODEL_CODEX_FIRST+k,q); }
         }
@@ -662,7 +835,8 @@ fn model_in_view(app:AppState&,i:i64) -> bool {
 fn model_options_current(app:AppState&,b:i64) -> bool {
     model_configured(app,b) && app.model_menu.query_revision==ed_model_filter.revision &&
         app.model_menu.defaults[b]==default_model_span(app,b) &&
-        app.model_menu.catalog_revision==app.codex_models.revision
+        app.model_menu.catalog_revision==app.codex_models.revision &&
+        app.model_menu.grok_revision==app.grok_models.revision
 }
 fn model_visible(app:AppState&,slot:i64) -> bool {
     if !model_options_current(app,model_slot_backend(slot)) { return false; }

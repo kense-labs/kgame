@@ -32,8 +32,11 @@ struct CliLoginJob {
     recheck:bool=false,
     installing:bool=false,
     stage:u8[:]=cli_install_paths.items[..0],
+    grok_draft:GrokDraft=GrokDraft {..},
 }
 var cli_jobs=[CliLoginJob {..};3];
+var grok_pending=GrokDraft {..};
+var grok_pending_ok:bool=false;
 var cli_retiring:CliLoginJob[>..<]=[];
 
 fn provider_login_backend(b:i64) -> bool { b==6 || b==7 || b==GROK_BACKEND }
@@ -213,6 +216,12 @@ fn cli_auth_error(detail:const u8[:]) -> bool {
     }
     false
 }
+fn cli_model_error(detail:const u8[:]) -> bool {
+    for marker in ["unknown model","invalid model","model not found","no such model"] {
+        if str_contains_ci(detail,marker) { return true; }
+    }
+    false
+}
 // A turn failure is only a reason to inspect the same CLI. An unrelated
 // model/network failure or an inconclusive probe must not change the login.
 fn provider_login_recheck(app:AppState&,b:i64,bin:Span,now:i64) {
@@ -260,6 +269,7 @@ fn provider_cli_start(app:AppState&,i:i64,login:bool,notify:bool,now:i64,authori
         if !recheck { app.runtimes[i].cli_status=CliStatus.Failed; }
         return false;
     }
+    if b==GROK_BACKEND && !login { grok_pending_ok=false; }
     cli_jobs[b-6]=CliLoginJob {pid:pid,deadline:now+(if login { 300000 } else { CLI_CHECK_MS }),
         login:login,notify:notify,authorized:authorized,grok_check:b==GROK_BACKEND && !login,recheck:recheck,..};
     if !recheck { app.runtimes[i].cli_status=if login { CliStatus.SigningIn } else { CliStatus.Checking }; }
@@ -267,8 +277,9 @@ fn provider_cli_start(app:AppState&,i:i64,login:bool,notify:bool,now:i64,authori
 }
 
 // Match the first stdout line even when split across reads. Keep only
-// match lengths, never the reported account, tokens or model list.
+// match lengths for the account banner. Later lines contribute model ids.
 fn grok_status_bytes(job:CliLoginJob&,chunk:const u8[:]) {
+    if job.grok_check { grok_draft_feed(job.grok_draft,chunk); }
     if job.grok_done { return; }
     for c in chunk {
         if c==10 || c==13 { job.grok_done=true; break; }
@@ -313,7 +324,12 @@ fn provider_cli_poll(job:CliLoginJob&,now:i64) -> i32,bool {
             var code=proc_wait(job.pid);
             proc_close(job.pid);
             if job.installing { cli_install_cleanup(job); }
-            if job.grok_check { code=grok_status_code(job,code); }
+            if job.grok_check {
+                grok_draft_flush(job.grok_draft);
+                code=grok_status_code(job,code);
+                grok_pending_ok=code==0;
+                if code==0 { grok_pending=job.grok_draft; }
+            }
             job=CliLoginJob {..};
             return code,true;
         }
@@ -400,6 +416,12 @@ fn provider_login_tick(app:AppState&,now:i64) -> bool {
             continue;
         }
         if job.recheck {
+            if b==GROK_BACKEND && code==0 && grok_pending_ok {
+                grok_pending_ok=false;
+                if grok_catalog_publish(app,grok_pending) && app.provider_cfg.active_backend==b {
+                    let _=adopt_blank_chat_default(app,b);
+                }
+            }
             if code==1 && rt.cli_status==CliStatus.SignedIn {
                 app.runtimes[i].available=false;
                 app.runtimes[i].cli_status=CliStatus.SignedOut;
@@ -428,6 +450,10 @@ fn provider_login_tick(app:AppState&,now:i64) -> bool {
         if ready && opted_in && provider_cli_needs_model(app,b) && !(b==7 && app.codex_models.present) {
             let selected=default_model_span(app,b);
             app.provider_cfg.models[b]=if selected.len>0 { selected } else { app.put_txt(backend_default_model(b)) };
+        }
+        if b==GROK_BACKEND && ready && grok_pending_ok {
+            grok_pending_ok=false;
+            let _=grok_catalog_publish(app,grok_pending);
         }
         if ready && app.provider_cfg.active_backend==b { let _=adopt_blank_chat_default(app,b); }
         if job.notify {

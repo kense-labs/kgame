@@ -50,7 +50,7 @@ fn test_grok_login(store:const u8[:]) {
         "[ \"$#\" = 1 ] && [ \"$1\" = models ] || exit 6\n",
         "if [ -f \"$0.signed\" ]; then echo 'You are logged in with private-grok-output.'\n",
         "else echo 'You are not authenticated.'; fi\n",
-        "printf '\\nDefault model: grok-4.6\\n\\nAvailable models:\\n  * grok-4.6 (default)\\n'\n");
+        "printf '\\nDefault model: grok-4.7\\n\\nAvailable models:\\n  * grok-4.7 (default)\\n  * grok-4.5\\n'\n");
     var prior:u8[>..]=[];
     let had_home=env("HOME",prior);
     require(write_file(exe,fake) && chmod(exe,448) && setenv("HOME",home),"Grok fixture script");
@@ -80,7 +80,10 @@ fn test_grok_login(store:const u8[:]) {
     require(!kwrok::model_configured(app,b) && app.provider_cfg.models[b].len==0 &&
         delete_file(skip) && kwrok::ui_action(app,login,200),"Grok trusted login exit code alone");
     settle(app);
-    require(kwrok::model_configured(app,b) && kwrok::configured_model(app,b)=="grok-4.6" &&
+    require(kwrok::model_configured(app,b) && kwrok::configured_model(app,b)=="grok-4.7" &&
+        app.grok_models.count==2 && app.txt(app.grok_models.entries[1].slug)=="grok-4.5" &&
+        !kwrok::usable_model_id(app,b,"grok-4.6") && kwrok::cli_model_error("unknown model id") &&
+        !kwrok::cli_model_error("not logged in") && !kwrok::cli_auth_error("unknown model id") &&
         app.provider_cfg.active_backend==0 && app.github_account.signed_in &&
         !kwrok::str_contains_ci(app.arena_bytes,"private-grok-output"),"Grok model, account isolation or output privacy");
     var restored=kwrok::AppState {..};

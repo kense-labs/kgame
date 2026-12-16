@@ -790,6 +790,7 @@ fn finish_stream(app: AppState&, index: i64, now_ms: i64, stopped: bool, exit_co
     let failed = !stopped && (job.failed || exit_code != 0 || answer.len == 0 || incomplete_tools || truncated);
     let recheck=failed && job.backend>=6 && !job.cli_timeout && !truncated &&
         (job.cli_auth_failed || cli_auth_error(job.err_buf.data[..job.err_buf.len]));
+    let unknown_model=!recheck && cli_model_error(job.err_buf.data[..job.err_buf.len]);
     let issue=if job.cli_timeout {
         tr(app.zh_locale,"CLI 已连续 180 秒没有返回有效内容，请重试。","CLI timed out after 180 seconds without progress. Please retry.")
     } else if truncated {
@@ -866,6 +867,8 @@ fn finish_stream(app: AppState&, index: i64, now_ms: i64, stopped: bool, exit_co
             // CLI stderr and protocol errors can echo complete arguments.
             app.messages[i].body=app.put_txt(if recheck {
                 tr(app.zh_locale,"命令行登录已失效，请重新登录。","Check your CLI sign-in and try again.")
+            } else if unknown_model {
+                tr(app.zh_locale,"当前模型不可用，请重新选择。","This model is unavailable. Choose another.")
             } else { tr(app.zh_locale,"命令行请求失败，请检查模型和登录状态。","CLI request failed. Check your model and sign-in.") });
         } else {
             let detail = trim_slice(job.err_buf.data[..job.err_buf.len]);

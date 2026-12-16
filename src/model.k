@@ -239,6 +239,7 @@ root struct AppState {
     provider_cfg: ProviderConfig = ProviderConfig { .. },
     enabled_clis:i64=0,
     codex_models: CodexCatalog = CodexCatalog { .. },
+    grok_models: GrokCatalog = GrokCatalog { .. },
 
     // Core visual & shell preferences (pure Grok Build)
     dark_mode: bool = true,

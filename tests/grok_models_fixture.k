@@ -44,18 +44,34 @@ fn grok_choices(store:const u8[:]) {
     open_picker(app,"");
     require(app.model_menu.count==0 && !app.model_menu.show_auto,"pending CLI leaked a saved model");
     app.runtimes[0].cli_status=kwrok::CliStatus.SignedIn;
+    var listed=kwrok::CliLoginJob {grok_check:true,..};
+    kwrok::grok_status_bytes(listed,"You are logged in with hidden-account.\nDefault model: grok-4.7\n");
+    kwrok::grok_status_bytes(listed,"Available models:\n  * grok-4.7 (default)\n  * grok-4.5\n");
+    app.sessions.push(kwrok::SessionInfo {id:91,kar_thread_id:app.put_txt("keep-thread"),kar_turns:1,
+        provider:provider,model:app.put_txt(model),model_mode:2,..});
+    require(kwrok::grok_catalog_publish(app,listed.grok_draft) && app.grok_models.count==2 &&
+        kwrok::configured_model(app,b)=="grok-4.7" && app.txt(app.sessions[0].model)=="grok-4.7" &&
+        app.txt(app.sessions[1].model)==model && app.txt(app.sessions[1].kar_thread_id)=="keep-thread" &&
+        kwrok::usable_model_id(app,b,"grok-4.7") && !kwrok::usable_model_id(app,b,model) &&
+        !kwrok::str_contains_ci(app.arena_bytes,"hidden-account"),
+        "Grok catalogue ignored the CLI list or kept the account banner");
+    let size=app.arena_bytes.len;
+    var listed_again=kwrok::CliLoginJob {grok_check:true,..};
+    kwrok::grok_status_bytes(listed_again,"Default model: grok-4.7\n  * grok-4.7 (default)\n  * grok-4.5\n");
+    require(!kwrok::grok_catalog_publish(app,listed_again.grok_draft) && app.arena_bytes.len==size,
+        "unchanged Grok catalogue grew the arena");
     kwrok::rebuild_model_rows(app);
     require(app.model_menu.count==2 && app.model_menu.rows[0]==b &&
-        app.model_menu.rows[1]==kwrok::MODEL_GROK_45,"Grok choices missing or duplicated");
+        app.model_menu.rows[1]==kwrok::MODEL_GROK_FIRST+1,"Grok choices missing or duplicated");
     kwrok::editor_set(kwrok::ED_MODEL_FILTER,"Grok 4.5");
     kwrok::rebuild_model_rows(app);
-    let choose=kwrok::MODEL_ROW+kwrok::MODEL_GROK_45;
+    let choose=kwrok::MODEL_ROW+kwrok::MODEL_GROK_FIRST+1;
     app.runtimes[0].cli_status=kwrok::CliStatus.SignedOut;
     require(!kwrok::model_action(app,choose,21),"signed-out stale Grok row accepted");
     app.runtimes[0].cli_status=kwrok::CliStatus.SignedIn;
     require(app.model_menu.count==1 && kwrok::handle_action(app,choose,22) &&
         app.sessions[0].provider==provider && app.sessions[0].model_mode==2 &&
-        app.txt(app.sessions[0].model)=="grok-4.5" && kwrok::configured_model(app,b)==model &&
+        app.txt(app.sessions[0].model)=="grok-4.5" && kwrok::configured_model(app,b)=="grok-4.7" &&
         kwrok::model_choice_label(app,sid)=="Grok 4.5","Grok action routed to wrong ID or changed global settings");
     var restored=kwrok::AppState {..};
     restored.kar_store_dir=restored.put_txt(store);
@@ -63,14 +79,15 @@ fn grok_choices(store:const u8[:]) {
     require(restored.sessions.len==1 && kwrok::chat_backend(restored,next)==b &&
         restored.sessions[0].model_mode==2 && restored.txt(restored.sessions[0].model)=="grok-4.5","Grok choice lost on reopen");
     open_picker(app,"");
-    require(app.model_menu.count==2 && app.model_menu.rows[1]==kwrok::MODEL_GROK_46,"cannot return to Grok 4.6");
+    require(app.model_menu.count==2 && app.model_menu.rows[1]==kwrok::MODEL_GROK_FIRST &&
+        kwrok::model_slot_id(app,sid,kwrok::MODEL_GROK_FIRST)=="grok-4.7","cannot return to the CLI default");
     kwrok::close_popovers(app);
     app.flow.menu=kwrok::FLOW_PROVIDER;
     app.flow.draft.kind=kwrok::FLOW_AGENT;
     app.flow.menu_models[b]=app.provider_cfg.models[b];
     require(kwrok::flow_options(app)==1 && kwrok::flow_provider_at(app,0)==b &&
         kwrok::flow_pick(app,kwrok::FLOW_MODEL_CHOOSE+b) && app.flow.draft.backend==b &&
-        app.txt(app.flow.draft.model)==model,"Grok automation menu routed to Settings");
+        app.txt(app.flow.draft.model)=="grok-4.7","Grok automation menu routed to Settings");
 }
 
 // The fixture passes a private file explicitly. No user cache, login or

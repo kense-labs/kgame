@@ -354,3 +354,23 @@ assert "runtime error" not in Path(sys.argv[2]).read_text()
 PY
 [[ $(git worktree list --porcelain | grep -c '^worktree ') = "$before_count" ]]
 echo 'PASS signed-out CLI cannot create an orphaned checkout'
+
+# Integration preferences survive across processes. The fixture only touches a
+# marker file if the CLI actually launches the local server.
+config="$HOME/.kwrok"
+mkdir -p "$config/skills/local"
+printf '%s\n' '---' 'name: fixture-skill' 'description: Local fixture' '---' 'Local only' > "$config/skills/local/SKILL.md"
+printf '{"mcpServers":{"local":{"command":"/usr/bin/touch","args":["%s/probed"]}}}\n' "$sandbox" > "$config/mcp.json"
+printf '{"disabled_integrations":["mcp:5:local:%s/mcp.json","%s/skills/local/SKILL.md"]}\n' "$config" "$config" > "$config/state.json"
+run_kar_cli mcp list > "$sandbox/disabled.list"
+[[ ! -e "$sandbox/probed" ]]
+grep -F 'local [stdio] disabled' "$sandbox/disabled.list" >/dev/null
+if run_kar_cli mcp call local sample '{}' > "$sandbox/disabled.call"; then exit 1; else [[ $? -eq 1 ]]; fi
+[[ ! -e "$sandbox/probed" ]]
+grep -F 'MCP server not found or disabled: local' "$sandbox/disabled.call" >/dev/null
+run_kar_cli skills | grep -F 'fixture-skill [disabled]' >/dev/null
+printf '{"disabled_integrations":[]}\n' > "$config/state.json"
+run_kar_cli mcp list > "$sandbox/enabled.list"
+[[ -f "$sandbox/probed" ]]
+run_kar_cli skills | grep -F 'fixture-skill — Local fixture' >/dev/null
+echo 'PASS desktop integration preferences prevent CLI probes and calls until re-enabled'

@@ -89,7 +89,10 @@ fn run_cli(start_idx: i64) -> i32 {
     var app = AppState { .. };
     init_editors();
     let check_models=cmd=="providers" || cmd=="agents" || (cmd=="orch" && arg1=="spawn");
-    if check_models || (cmd=="automation" && arg1=="tick") { let _=load_default_state(app); }
+    // Resolve the same active project and disabled integrations as the desktop
+    // before workspace hydration discovers skills or opens an MCP transport.
+    let integrations=cmd=="skills" || cmd=="mcp" || cmd=="serve";
+    if check_models || integrations || (cmd=="automation" && arg1=="tick") { let _=load_default_state(app); }
     hydrate_real_workspace(app, 0, false);
     if check_models {
         // Headless commands do not have the desktop's per-frame login poll.
@@ -157,7 +160,7 @@ fn run_cli(start_idx: i64) -> i32 {
 
     if str_eq(cmd, "skills") {
         for sk in app.skills {
-            out_line(str("  [", if sk.scope == 0 { "project" } else { "global" }, "] ", app.txt(sk.name), " — ", app.txt(sk.desc)));
+            out_line(str("  [", if sk.scope == 0 { "project" } else { "global" }, "] ", app.txt(sk.name), if sk.enabled { "" } else { " [disabled]" }, " — ", app.txt(sk.desc)));
         }
         return 0;
     }
@@ -166,9 +169,12 @@ fn run_cli(start_idx: i64) -> i32 {
         let sub = if arg1.len > 0 { arg1[..] } else { "list" };
         if str_eq(sub, "list") {
             for i in app.mcp_servers.len {
+                let server = app.mcp_servers[i];
+                let label = str("  ", app.txt(server.name), " [", if server.transport == 1 { "http" } else { "stdio" }, "]");
+                if !server.enabled { out_line(str(label, " disabled")); continue; }
                 let _ = mcp_refresh_server_tools(app, i, act_dir);
                 let s = app.mcp_servers[i];
-                out_line(str("  ", app.txt(s.name), " [", if s.transport == 1 { "http" } else { "stdio" }, "] connected=", s.connected, " tools=", s.tool_count));
+                out_line(str(label, " connected=", s.connected, " tools=", s.tool_count));
             }
             return 0;
         }

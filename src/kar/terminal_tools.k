@@ -194,11 +194,10 @@ fn terminal_tool_with_clipboard<F>(app:AppState&,act:i64,now:i64) -> bool {
              else if op==TERM_COPY_ID { str(key) } else { str(term_menu.url) };
     if op!=TERM_COPY_LINK { close_terminal_menu(); }
     let ok=text.len>0 && kgpui::clipboard_text_valid(text) && F(&text);
-    show_toast(app,if text.len==0 { tr(zh,"暂无终端输出","No terminal output") }
-        else if !ok { tr(zh,"复制失败","Copy failed") }
-        else if op==TERM_COPY_LINK { tr(zh,"链接已复制","Link copied") }
-        else if op==TERM_COPY_ID { tr(zh,"终端 ID 已复制","Terminal ID copied") }
-        else { tr(zh,"终端上下文已复制","Terminal context copied") },!ok,now);
+    if !ok {
+        show_toast(app,if text.len==0 { tr(zh,"暂无终端输出","No terminal output") }
+            else { tr(zh,"复制失败","Copy failed") },true,now);
+    }
     true
 }
 fn terminal_tool_action(app:AppState&,act:i64,now:i64) -> bool {

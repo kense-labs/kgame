@@ -177,7 +177,7 @@ fn markdown_menu_dispatch(app:AppState&,act:i64,now:i64) -> i64 {
     if act!=MD_COPY_PATH && act!=MD_COPY_TEXT { return -1; }
     var bytes=if act==MD_COPY_PATH { str(app.txt(app.editor_file_path)) } else { str(ed_code.text) };
     let ok=bytes.len>0 && bytes.len<=desktop::CLIPBOARD_LIMIT && kgpui::clipboard_text_valid(bytes) && desktop::exchange_clipboard(true,bytes);
-    show_toast(app,if ok { tr(app.zh_locale,"已复制","Copied") } else { tr(app.zh_locale,"复制失败","Copy failed") },!ok,now);
+    if !ok { show_toast(app,tr(app.zh_locale,"复制失败","Copy failed"),true,now); }
     0
 }
 

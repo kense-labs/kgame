@@ -95,8 +95,8 @@ fn sidebar_chat_source(app:AppState&,s:SessionInfo) -> i64 {
 fn sidebar_matches(app:AppState&,s:SessionInfo,wi:i64) -> bool {
     let status=app.sidebar_chat_filter;
     if s.archived!=(status==3) { return false; }
-    if status==2 && !s.unread && s.status!=AgentStatus.Working && s.status!=AgentStatus.NeedsYou { return false; }
-    if (status==4 && !s.unread) || (status==5 && s.status!=AgentStatus.Working) ||
+    if status==2 && !s.unread && s.status!=AgentStatus.NeedsYou && jump_chat_badge(app,s)!=JumpBadge.Busy { return false; }
+    if (status==4 && !s.unread) || (status==5 && jump_chat_badge(app,s)!=JumpBadge.Busy) ||
        (status==6 && s.status!=AgentStatus.NeedsYou) || (status==7 && s.status!=AgentStatus.Error) { return false; }
     let env=sidebar_environment_filter(app);
     if (env==1 && s.worktree_id!=app.active_worktree_id) ||
@@ -112,7 +112,7 @@ fn sidebar_entries(app:AppState&,current:i64,rows:SidebarEntry[>..<]&) {
         if wi<0 || !sidebar_matches(app,s,wi) { continue; }
         let draft=if s.id==app.composer_session { ed_composer.text.len>0 } else { s.draft.len>0 };
         if s.id==current && s.kar_turns==0 && !s.custom_title && !s.pinned && !s.archived && !s.unread &&
-           s.status!=AgentStatus.Working && !draft && attachment_count(app,s.id)==0 && is_home_empty(app,s.id) { continue; }
+           jump_chat_badge(app,s)!=JumpBadge.Busy && !draft && attachment_count(app,s.id)==0 && is_home_empty(app,s.id) { continue; }
         let bucket=if s.pinned { 0 } else if app.sidebar_group==0 && s.worktree_id!=app.active_worktree_id { 2 } else { 1 };
         let group_id=if s.pinned { 0 } else if app.sidebar_group==1 { app.worktrees[wi].project_id }
             else if app.sidebar_group==2 { s.worktree_id } else { 0 };
@@ -180,7 +180,7 @@ fn sidebar_chat(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, s:
     let _ = ui.container(parent, sidebar_row(SIDEBAR_SESSION_NODE + s.id, th, active || menu)
         .aria_selected(active).on_click(ACT_SELECT_SESS_BASE + s.id), str("Session: ", name)) { u, row =>
         let _ = u.container(row, kgpui::div(uid()).w(20).h(20).items_center().justify_center().flex_shrink_0()) { a, slot =>
-            if s.status == AgentStatus.Working { let _ = el_spinner(a, slot, 13, th.working); }
+            if jump_chat_badge(app,s)==JumpBadge.Busy { let _ = el_spinner(a, slot, 13, th.working, true); }
             else if s.unread || s.status == AgentStatus.NeedsYou || s.status == AgentStatus.Error {
                 let _ = el_status_dot(a, slot, if s.unread { AgentStatus.Ready } else { s.status }, th);
             } else if s.pinned || draft {

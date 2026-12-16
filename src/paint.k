@@ -78,10 +78,10 @@ fn paint_reg_editor(node_id: i64, ed_id: i64, font_size: f32, line_h: f32,
     let _ = paint_index.insert(node_id, idx);
 }
 
-fn paint_reg_spinner(node_id: i64, ink: kgpui::Rgba, stroke_w: f32 = 1.6) {
+fn paint_reg_spinner(node_id: i64, ink: kgpui::Rgba, running_chat: bool) {
     let idx = paint_slots.len;
     paint_slots.push(PaintSlot {
-        node_id: node_id, kind: PAINT_SPINNER, a: 0, b: 0, val: stroke_w, val2: 0,
+        node_id: node_id, kind: PAINT_SPINNER, a: if running_chat { 1 } else { 0 }, b: 0, val: 0, val2: 0,
         color: ink, color2: rgba(0, 0, 0, 0), text_start: 0, text_len: 0,
     });
     let _ = paint_index.insert(node_id, idx);
@@ -282,23 +282,31 @@ fn paint_custom_node(app: AppState&, book: FontBook&, th: Theme, scene: kgpui::S
         let oy = box.y + (box.h - side) * 0.5;
         let scale = side / 10.5;
         let dr = max(0.85, 1.125 * scale);
-        let frames: i64[8] = [480, 456, 201, 75, 15, 39, 294, 420];
+        // Clockwise order around the fixed centre. Crossfade along the
+        // entire step so the small dots stay legible between keyframes.
+        let ring: i64[9] = [1, 2, 3, 0, -1, 4, 7, 6, 5];
+        let trail: f32[8] = [0.56, 0.74, 0.90, 1.0, 0.16, 0.16, 0.16, 0.16];
         let step_ms: i64 = 180;
-        let cycle = if app.reduced_motion { 0 } else { (app.motion.now_ms / step_ms) % 8 };
-        let next_f = (cycle + 1) % 8;
-        let sub: f32 = if app.reduced_motion { 0.0 } else { clamp(((app.motion.now_ms % step_ms) as f32) / (180.0 * 0.45), 0.0, 1.0) };
-        let m0 = frames[cycle];
-        let m1 = frames[next_f];
+        let sweep = app.window_focused && !app.reduced_motion;
+        let now = if sweep { max(0,app.motion.now_ms) } else { 0 };
+        let cycle = (now / step_ms) % 8;
+        let sub = ((now % step_ms) as f32) / step_ms;
+        // With reduced motion the four active dots stay in place. Only a
+        // running chat varies their brightness, and only while focused.
+        let pulse: f32 = if slot.a==1 && app.reduced_motion && app.window_focused {
+            pulse_wave(app.motion.now_ms,false)
+        } else { 0.0 };
         for row in 0..3 {
             for col in 0..3 {
-                let bit = 8 - (row * 3 + col);
-                let on0: f32 = if ((m0 >> bit) & 1) != 0 { 1.0 } else { 0.0 };
-                let on1: f32 = if ((m1 >> bit) & 1) != 0 { 1.0 } else { 0.0 };
-                let act = on0 + (on1 - on0) * sub;
+                let pos = ring[row * 3 + col];
+                let k = (pos + 8 - cycle) % 8;
+                let opacity: f32 = if pos < 0 { 0.16 }
+                    else if sweep { trail[k] + (trail[(k + 7) % 8] - trail[k]) * sub }
+                    else if pos < 4 { 0.96 - 0.36 * pulse } else { 0.16 };
                 let cx = ox + (1.25 + col * 4.0) * scale;
                 let cy = oy + (1.25 + row * 4.0) * scale;
                 scene.draw(node.mask, kgpui::Rect { cx - dr, cy - dr, dr * 2.0, dr * 2.0 }, slot.color.ink, kgpui::Paint.Ellipse);
-                scene.commands[scene.commands.len - 1].opacity = 0.20 + act * 0.76;
+                scene.commands[scene.commands.len - 1].opacity = opacity;
             }
         }
         return true;
@@ -405,7 +413,7 @@ fn paint_custom_node(app: AppState&, book: FontBook&, th: Theme, scene: kgpui::S
     if slot.kind == PAINT_TEXT_SHIMMER {
         // Reuse the shaped line and its exact baseline. Disjoint clips keep the
         // glyph edges antialiased once, even during the brightest part of the sweep.
-        if app.reduced_motion || !app.window_focused || scene.commands.len==0 || box.w<=0 { return true; }
+        if !app.window_focused || scene.commands.len==0 || box.w<=0 { return true; }
         let idx=scene.commands.len-1;
         let glyph=scene.commands[idx];
         match glyph.paint {
@@ -414,6 +422,13 @@ fn paint_custom_node(app: AppState&, book: FontBook&, th: Theme, scene: kgpui::S
                     !str_eq(scene.bytes[t.start..t.start+t.length],paint_strings[slot.text_start..slot.text_start+slot.text_len]) { return true; }
             },
             _ => { return true; },
+        }
+        if app.reduced_motion {
+            // Keep a single stationary glyph run during a long wait. Match
+            // the brightness cycle of the running chat in the sidebar.
+            let intensity=0.55*(1.0-pulse_wave(app.motion.now_ms,false));
+            scene.commands[idx].ink=lerp_rgba(slot.color,slot.color2,intensity).ink;
+            return true;
         }
         let phase:f32=app.motion.now_ms%1280;
         // A wash wider than a short status just pulses the entire word.

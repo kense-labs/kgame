@@ -52,7 +52,7 @@ fn web_read_address(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,page:W
 fn web_toolbar_end(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,page:WebTab,g:i64,width:f32) {
     if page.url.len>0 {
         let wide=width>=510;
-        let enabled=web_design_ready(page) || page.design.count>0;
+        let enabled=web_can_annotate(page);
         let ink=if !enabled { th.ink_faint } else if th.dark { c_rgb(0xb8b8b8) } else { th.ink_secondary };
         let w:f32=if !wide { 28 } else if app.zh_locale { 62 } else { 94 };
         let btn=kgpui::div(WEB_ANNOTATE_BTN).ml(-1).flex_row().items_center().justify_center().gap(4).w(w).h(24)

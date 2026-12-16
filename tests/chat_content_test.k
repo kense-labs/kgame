@@ -572,12 +572,28 @@ fn has_chat_sweep(label:const u8[:]) -> bool {
 }
 // Use the idle paint path without rebuilding the layout. A registered paint
 // slot alone does not prove that any pixels changed.
-fn reasoning_peak(app:kwrok::AppState&,ms:i64) -> f32 {
+fn idle_chat_frame(app:kwrok::AppState&,ms:i64) {
     app.motion.now_ms=ms;
-    let th=kwrok::active_theme(app.dark_mode);
-    check(elements.paint_elements_with(tree,state,scene,kwrok::live_font_scale) { canvas,i,node =>
-        kwrok::paint_custom_node(app,kwrok::live_book,th,canvas,node)
-    },"idle frame");
+    check(kwrok::paint_kwrok_scene(app,kwrok::live_book,tree,elements,state,scene,kwrok::live_font_scale),"idle frame");
+}
+fn stationary_status(app:kwrok::AppState&,label:const u8[:],ms:i64) -> i64 {
+    idle_chat_frame(app,ms);
+    var intensity:i64= -1;
+    for cmd in scene.commands {
+        match cmd.paint {
+            Text t => {
+                if scene.bytes[t.start..t.start+t.length]!=label { continue; }
+                check(intensity<0,"reduced motion split a status into moving highlights");
+                intensity=cmd.ink.r;
+            },
+            _ => {},
+        }
+    }
+    check(intensity>=0,str("missing status ",label));
+    intensity
+}
+fn reasoning_peak(app:kwrok::AppState&,ms:i64) -> f32 {
+    idle_chat_frame(app,ms);
     var darkest:i64=255;
     var brightest:i64=0;
     var at:f32=0;
@@ -598,14 +614,37 @@ fn reasoning_peak(app:kwrok::AppState&,ms:i64) -> f32 {
 }
 fn exercise_pending(app:kwrok::AppState&) {
     let focused=app.window_focused;
+    let original_editor=app.active_editor_id;
+    let original_dark=app.dark_mode;
+    let original_motion=app.motion;
+    app.active_editor_id=kwrok::ED_COMPOSER;
     app.window_focused=true;
     app.messages.push(kwrok::ChatMsg {id:41,session_id:11,kar_turn:1,kind:kwrok::MsgKind.AssistantText,
         timestamp:app.put_txt("streaming"),..});
     app.streams.push(kwrok::LiveAiStream {session_id:11,msg_id:41,kar_turn:1,started_ms:100,..});
+    for dark in [true,false] {
+        app.dark_mode=dark;
+        mount(app,800,640);
+        check(label_style("思考中",15,418) && !frame_contains("正在规划下一步") && action(kwrok::ChatOp.CopyMessage,41)==0,
+            "initial wait must be a non-copyable status");
+        let peak=stationary_status(app,"思考中",0);
+        check(kwrok::composer_caret_on(app),"empty follow-up field has no insertion point");
+        let base=stationary_status(app,"思考中",700);
+        check(!kwrok::composer_caret_on(app) && (if dark { peak-base } else { base-peak })>30,
+            "quiet stream froze the composer blink or progress brightness");
+        app.window_focused=false;
+        let idle=stationary_status(app,"思考中",1400);
+        check(!kwrok::composer_caret_on(app) && stationary_status(app,"思考中",2100)==idle,"background chat kept animating");
+        app.window_focused=true;
+    }
+    app.streams[0].active_tools=1;
+    app.messages.push(kwrok::ChatMsg {id:43,session_id:11,kar_turn:1,kind:kwrok::MsgKind.ToolRow,
+        title:app.put_txt("command"),timestamp:app.put_txt("running"),tool_item:app.put_txt("cmd-43"),..});
     mount(app,800,640);
-    check(label_style("思考中",15,418) && !has_chat_sweep("思考中") &&
-        !frame_contains("正在规划下一步") && action(kwrok::ChatOp.CopyMessage,41)==0,
-        "initial wait must be a static, non-copyable status with reduced motion");
+    let command=stationary_status(app,"正在运行命令",0);
+    check(stationary_status(app,"正在运行命令",700)>command+30,"running tool lost its progress highlight");
+    let _=app.messages.pop();
+    app.streams[0].active_tools=0;
     app.reduced_motion=false;
     app.zh_locale=false;
     mount(app,320,640);
@@ -631,8 +670,6 @@ fn exercise_pending(app:kwrok::AppState&) {
     mount(app,800,640);
     check(has_chat_sweep("正在规划下一步") && !frame_contains("思考中"),"plan mode lost its live planning label");
     app.streams[0].policy.planning=false;
-    let original_dark=app.dark_mode;
-    let original_time=app.motion.now_ms;
     app.dark_mode=true;
     mount(app,800,640);
     var broad=false;
@@ -646,10 +683,11 @@ fn exercise_pending(app:kwrok::AppState&) {
     let right=reasoning_peak(app,780);
     check(right>left+8,"thinking sweep did not move on idle frames");
     app.dark_mode=original_dark;
-    app.motion.now_ms=original_time;
     app.reduced_motion=true;
     mount(app,800,640);
-    check(label_style("思考中",15,418) && !has_chat_sweep("思考中"),"reduced motion still swept the reasoning label");
+    let status_start=stationary_status(app,"思考中",0);
+    check(label_style("思考中",15,418) && abs(stationary_status(app,"思考中",700)-status_start)>30,
+        "reasoning label lost its reduced motion brightness change");
     kwrok::stream_reasoning_end(app.streams[0],475);
     kwrok::stream_append(app.streams[0].answer,"收到");
     mount(app,800,640);
@@ -682,6 +720,8 @@ fn exercise_pending(app:kwrok::AppState&) {
     kwrok::stream_bytes.free_slice(app.streams[0].answer.data);
     let _=app.streams.pop();
     app.messages.clear();
+    app.motion=original_motion;
+    app.active_editor_id=original_editor;
     app.window_focused=focused;
 }
 
@@ -1054,14 +1094,20 @@ fn exercise_messages(app:kwrok::AppState&,prompt:const u8[:],answer:const u8[:],
     }
     mount(app);
     check(!frame_contains("prompt-end") && !frame_contains("reasoning-end") && !frame_contains("tool-end"),"initial collapse");
+    kwrok::show_toast(app,"Earlier warning",true,45);
+    let previous_toast=app.toast_until_ms;
+    check(!kwrok::str_contains_ci(ax.bytes,"Read aloud"),"unexpected speech action on a text reply");
     check(copy_to_memory(app,click(kwrok::ChatOp.CopyMessage,21)) && copied==prompt,"collapsed prompt copy");
     check(copy_to_memory(app,click(kwrok::ChatOp.CopyMessage,22)) && copied==answer,"message copy changed Markdown");
     let code_copy=click(kwrok::ChatOp.CopyCode,22);
-    check(copy_to_memory(app,code_copy) && copied==code && !app.toast_is_warning,"code copy lost CRLF, tabs or whitespace");
+    check(copy_to_memory(app,code_copy) && copied==code,"code copy lost CRLF, tabs or whitespace");
     mount(app);
-    check(kwrok::str_contains_ci(ax.bytes,"Copied"),"missing copy feedback");
+    check(kwrok::str_contains_ci(ax.bytes,"Copied") && app.toast_until_ms==previous_toast &&
+        app.toast_is_warning && app.txt(app.toast_text)=="Earlier warning",
+        "copy must confirm on the control without triggering a notification");
     check(copy_to_memory(app,click(kwrok::ChatOp.CopyCode,22,1)) && copied=="let last = 2;","second fence offset");
-    check(copy_to_memory(app,code_copy,false) && copied.len==0 && app.toast_is_warning,"copy failure feedback");
+    check(copy_to_memory(app,code_copy,false) && copied.len==0 && app.toast_is_warning &&
+        app.txt(app.toast_text)=="Copy failed","copy failure feedback");
     press(app,kwrok::ChatOp.ToggleCode,22);
     mount(app);
     check(!frame_contains("code-one") && frame_contains("let last") && copy_to_memory(app,click(kwrok::ChatOp.CopyCode,22)) &&
@@ -1245,10 +1291,11 @@ fn exercise_long_line(app:kwrok::AppState&) {
 
 fn exercise_rollback(app:kwrok::AppState&,chat_dir:const u8[:]) {
     mount(app);
+    let notice=app.toast_text;
     press(app,kwrok::ChatOp.AskRollback,21);
     mount(app);
     let confirm=action(kwrok::ChatOp.ConfirmRollback,21);
-    check(confirm>0 && kwrok::kar_last_turn(chat_dir)==1 && !app.toast_is_warning,"premature rollback");
+    check(confirm>0 && kwrok::kar_last_turn(chat_dir)==1 && app.toast_text==notice,"premature rollback or unexpected notification");
     press(app,kwrok::ChatOp.Dismiss,21);
     check(!kwrok::chat_content_action(app,confirm,101) && kwrok::kar_last_turn(chat_dir)==1,"cancelled rollback accepted");
     press(app,kwrok::ChatOp.AskRollback,21);

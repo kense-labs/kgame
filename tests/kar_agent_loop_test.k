@@ -32,6 +32,7 @@ fn run_mock_http_server(port_file: const u8[:], mode: const u8[:]) -> i64 {
     let _ = write_file_atomic(port_file, str(port));
 
     var served: i64 = 0;
+    var initialized=false;
     let deadline = clock_ns() + 30000000000;
     while clock_ns() < deadline && served < 24 {
         let client = net::accept(listener, 50);
@@ -77,8 +78,16 @@ fn run_mock_http_server(port_file: const u8[:], mode: const u8[:]) -> i64 {
 
         if kwrok::str_eq(mode, "mcp") {
             var body: u8[>..] = [];
-            if contains(req, "\"initialize\"") {
-                body.append("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}}}}");
+            let init=contains(req,"\"initialize\"");
+            if init {
+                initialized=false;
+                body.append("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{\"tools\":{}}}}");
+            } else if !contains(req,"Mcp-Session-Id: local-test") || !contains(req,"MCP-Protocol-Version: 2025-03-26") {
+                body.append("{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":{\"message\":\"Missing session or negotiated version\"}}");
+            } else if contains(req,"\"notifications/initialized\"") {
+                initialized=true;
+            } else if !initialized {
+                body.append("{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":{\"message\":\"Missing initialized notification\"}}");
             } else if contains(req, "\"tools/list\"") {
                 body.append("{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[{\"name\":\"http_ping\",\"description\":\"HTTP MCP ping tool\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"msg\":{\"type\":\"string\"}}}}]}}");
             } else if contains(req, "\"tools/call\"") {
@@ -86,7 +95,9 @@ fn run_mock_http_server(port_file: const u8[:], mode: const u8[:]) -> i64 {
             } else {
                 body.append("{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{}}");
             }
-            let resp = str("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ", body.len, "\r\nConnection: close\r\n\r\n", body);
+            let status=if body.len==0 { "202 Accepted" } else { "200 OK" };
+            let session=if init { "Mcp-Session-Id: local-test\r\n" } else { "" };
+            let resp = str("HTTP/1.1 ",status,"\r\n",session,"Content-Type: application/json\r\nContent-Length: ", body.len, "\r\nConnection: close\r\n\r\n", body);
             let _ = net::write_all(client, resp);
         } else {
             // Mock OpenAI-compatible SSE server driving a real 2-step Agent Loop!
@@ -219,6 +230,7 @@ fn test_mcp_stdio_and_http(app: kwrok::AppState&, self_bin: const u8[:], repo: c
     let mcp_json = str("{\"mcpServers\":{\"math\":{\"command\":\"", stdio_sh, "\"},\"web\":{\"url\":\"http://127.0.0.1:", port, "/mcp\"}}}");
     assert_true(write_file_atomic(str(cfg_dir, "/mcp.json"), mcp_json), "write .kwrok/mcp.json");
 
+    app.integration_tree=app.active_worktree_id;
     kwrok::load_mcp_configs(app, repo);
     assert_true(app.mcp_servers.len >= 2, "loaded stdio + HTTP MCP server configs");
 
@@ -227,6 +239,21 @@ fn test_mcp_stdio_and_http(app: kwrok::AppState&, self_bin: const u8[:], repo: c
         assert_true(app.mcp_servers[si].connected && app.mcp_servers[si].tool_count == 1, "MCP server connected with 1 tool");
     }
 
+    let view=app.top_view;
+    app.top_view=kwrok::TopView.Customize;
+    kwrok::customize_select_tab(app,1);
+    let web=kwrok::mcp_server_index(app,"web");
+    let now=clock_ns()/1000000;
+    let old_count=app.mcp_tools.len;
+    assert_true(web>=0 && kwrok::mcp_probe_begin(app,web,now) && kwrok::mcp_probe.pid>=0,"start desktop HTTP discovery");
+    let deadline=clock_ns()+5000000000;
+    while kwrok::mcp_probe.pid>=0 && clock_ns()<deadline {
+        let _=kwrok::poll_mcp_probe(app,clock_ns()/1000000);
+        sleep_ms(5);
+    }
+    assert_true(kwrok::mcp_probe.index<0 && app.mcp_servers[web].connected &&
+        app.mcp_servers[web].tool_count==1 && app.mcp_tools.len==old_count,"async HTTP refresh replaces one server's tools");
+    app.top_view=view;
     var stdio_res: u8[>..] = [];
     assert_true(kwrok::mcp_call_tool(app, "math", "add_numbers", "{\"a\":19,\"b\":23}", repo, stdio_res), "stdio mcp_call_tool");
     assert_true(contains(stdio_res, "stdio-sum=42"), str("unexpected stdio mcp result: ", stdio_res));

@@ -1,4 +1,4 @@
-# Kwork v0.3.2
+# Kwork v0.3.3
 
 Kwork is a macOS workbench written in [K](https://kense.ai) with [KGPUI](vendor/kgpui) and Metal. It combines Kar chat history, an interactive zsh terminal, Git worktrees, source control, a text editor and per-worktree browser tabs.
 
@@ -54,9 +54,11 @@ Use `/plan request` or Shift+Tab for a read-only plan. Review the proposal befor
 
 Choose **Update** beside the version in General to check stable GitHub releases. When an update is available the button opens its release page. You can switch off automatic checks and automatic CLI upgrades independently. Kwork only upgrades enabled CLIs it manages. Downloaded binaries must pass integrity and vendor signature checks before activation on restart. Manage external installations using their original installer.
 
-**Customize** searches the bundled marketplace catalog offline. External listings open on their source websites. Matching entries also link to skills in Kwork Market. For supported skills, preview a specific revision of `SKILL.md` from GitHub. After reviewing the document, you can install it under `~/.kwrok/skills/`. Use **Load into chat** to fill an empty draft with the skill command. You decide when to send it. Additional scripts, dependencies and connections require separate setup.
+In **Customize → Kwork Marketplace**, open a plugin to review its pinned `SKILL.md` documents. Confirm installation to save the reviewed skills under `~/.kwrok/skills/`. **Load into chat** fills an empty draft with the selected skill command. You decide when to send it. External listings are a separate directory. Scripts and other dependencies require separate setup.
 
-In **Customize → Manage**, filter by global or project scope and select a row to jump to its skill or MCP server. Choose **Edit** to enable or disable individual integrations. Kwork stores these choices locally and leaves source files intact. Disabling a global integration affects every worktree. If a server is disabled in its source file, enable it there first. After enabling a server, use **Refresh** in the MCP tab to load its tools.
+In **Customize → Manage → MCP**, choose a preset or paste a single server definition in a `mcpServers` JSON object. Confirm installation, then click **Connect** to start the command or contact the HTTP server and list its tools. Imports support `command` with `args`, or `url` with `headers`. They do not support `env` or OAuth. Enable the local MCP server in Figma before connecting to Figma Desktop.
+
+In **Customize → Manage**, filter by global or project scope and select a row to jump to its skill or MCP server. Choose **Edit** to enable or disable individual integrations. Kwork stores these choices locally and leaves source files intact. Disabling a global integration affects every worktree. If a server is disabled in its source file, enable it there first. After enabling a server, use **Connect** on its row in the MCP tab to load its tools.
 
 Choose **Add marketplace → Choose folder** and select a root containing `.grok-plugin/marketplace.json` and `.grok-plugin/plugin-index.json`. Kwork supports version 1 indexes with local plugins or GitHub plugins pinned to a commit. Filter the saved catalog by its name. Keep the original folder available to preview local documents. Removing a marketplace leaves its sources and installed skills in place.
 

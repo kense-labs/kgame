@@ -234,13 +234,12 @@ fn build_toast(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, eff
     let width=max(120.0,min(420.0,app.viewport_w-right-16));
     var toast_el = kgpui::div(uid())
         .absolute().right(right)
-        .flex_row().items_center().gap(10).max_w(width).h(39).px(14).rounded_full().opacity(p)
+        .flex_row().items_center().max_w(width).h(32).px(10).rounded(8).opacity(p)
         .bg(th.popover).border_1().border_color(if app.toast_is_warning { th.needs_you } else { th.border_strong })
-        .shadow_lg().accessible(kgpui::Role.Status);
+        .accessible(kgpui::Role.Status);
     if browser && app.apps_fullscreen { toast_el=toast_el.top(HEADER_H+6); }
     else { toast_el=toast_el.bottom(clearance+p*8.0); }
     let _ = ui.container(parent, toast_el, "Toast Notification") { u, box =>
-        let _ = el_status_dot(u, box, if app.toast_is_warning { AgentStatus.NeedsYou } else { AgentStatus.Ready }, th);
-        let _ = u.child(box, kgpui::div(uid()).max_w(width-50).min_w(0).text_color(th.ink_primary).text_size(FS_SMALL).line_height(19).font_weight(500).whitespace_nowrap().truncate(), app.txt(app.toast_text));
+        let _ = u.child(box, kgpui::div(uid()).max_w(width-22).min_w(0).text_color(th.ink_primary).text_size(FS_SMALL).line_height(19).font_weight(500).whitespace_nowrap().truncate(), app.txt(app.toast_text));
     };
 }

@@ -772,6 +772,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         if ed_customize_rules.composing { return false; }
         act=ACT_CUSTOMIZE_SAVE_RULES;
     }
+    if act>=MCP_OPEN && act<MCP_INSTALL_END { return mcp_install_action(app,act,now_ms); }
     if act>=MARKET_MANAGE && act<MARKET_END { return market_action(app,act,now_ms); }
     if (act>=ACT_FOCUS_CUSTOMIZE_RULES && act<ACT_CUSTOMIZE_END) ||
        (act>=ACT_CUSTOMIZE_TRY_EXTRA_BASE && act<ACT_CUSTOMIZE_TRY_EXTRA_BASE+16) {
@@ -798,8 +799,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         if act == ACT_COPY_WEB_COMPANION_URL && app.companion_running {
             var url = str(app.txt(app.companion_web_url));
             let ok = desktop::exchange_clipboard(true, url);
-            show_toast(app, if ok { tr(app.zh_locale, "已复制移动端伴侣链接", "Mobile companion URL copied") }
-                       else { tr(app.zh_locale, "复制失败", "Could not copy URL") }, !ok, now_ms);
+            if !ok { show_toast(app,tr(app.zh_locale,"复制失败","Could not copy URL"),true,now_ms); }
             return true;
         }
         if act == ACT_INBOX_JUMP_TOP {
@@ -818,10 +818,10 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
             let dir = str(active_worktree_dir(app));
             discover_skills(app, dir);
             load_mcp_configs(app, dir);
-            for mi in app.mcp_servers.len { let _ = mcp_refresh_server_tools(app, mi, dir); }
+            // Reload configuration only. Connect runs one reviewed server at a time.
             load_cli_adapters(app);
             load_event_rules(app);
-            show_toast(app, tr(app.zh_locale, "已刷新技能、MCP 与适配器", "Refreshed skills, MCP servers, and adapters"), false, now_ms);
+            show_toast(app, tr(app.zh_locale, "已刷新技能、MCP 配置与适配器", "Refreshed skills, MCP configuration, and adapters"), false, now_ms);
             return true;
         }
         if act >= ACT_KAR_LOAD_SKILL_BASE && act < ACT_KAR_LOAD_SKILL_BASE + 32 {
@@ -1496,7 +1496,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
     if act == ACT_COPY_STATUS_URL && app.companion_running {
         var url = str(app.txt(app.companion_url));
         let ok = desktop::exchange_clipboard(true,url);
-        show_toast(app,if ok { tr(app.zh_locale,"已复制本机地址","Local URL copied") } else { tr(app.zh_locale,"复制失败","Could not copy URL") },!ok,now_ms);
+        if !ok { show_toast(app,tr(app.zh_locale,"复制失败","Could not copy URL"),true,now_ms); }
         return true;
     }
     if act == ACT_COMPANION_TOGGLE { companion_toggle(app, now_ms); return true; }

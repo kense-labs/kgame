@@ -42,7 +42,6 @@ fn market_local_preview(item:MarketItem,idx:i64) -> bool {
     if !market_document(item,idx) { return false; }
     let name=str(market_skill(item,idx));
     let path=str(market_local_folder(item),"/skills/",name,"/SKILL.md");
-    stop_customize_market();
     market.skill=idx;
     market.preview_ready=market_read_regular(path,SKILL_MAX_BYTES,market.reply) &&
         market_valid_skill(name,market.reply);

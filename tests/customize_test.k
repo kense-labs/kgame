@@ -117,6 +117,46 @@ fn fixture_market_apply(app:kwrok::AppState&,home:const u8[:]) {
           "confirmed uninstall retires the selected package and refreshes discovery");
 }
 
+// Opt in explicitly. The default test run stays offline. fixture_switch has
+// already bound HOME and the active worktree to isolated temporary folders.
+fn live_market_package(app:kwrok::AppState&,home:const u8[:]) {
+    var live:u8[>..]=[];
+    if !env("KWORK_TEST_LIVE_MARKET",live) || live!="1" { return; }
+    check(!kwrok::market_offline(),"unset KWORK_MARKET_OFFLINE for the live market test");
+    var hits:i64[>..<]=[];
+    kwrok::market_matches(kwrok::MARKET_GROUPS,"modern-web-guidance",hits);
+    let start=clock_ns()/1000000;
+    check(hits.len==1 && kwrok::handle_action(app,kwrok::ACT_NAV_CUSTOMIZE,start) &&
+          kwrok::handle_action(app,kwrok::MARKET_DETAIL+hits[0],start) &&
+          kwrok::handle_action(app,kwrok::MARKET_PACKAGE,start) && kwrok::market.pid>=0,
+          "start pinned package download");
+    while kwrok::market.pid>=0 {
+        let now=clock_ns()/1000000;
+        check(now-start<35000,"bounded download of two documents");
+        let _=kwrok::poll_customize_market(app,now);
+        sleep_ms(4);
+    }
+    let item=kwrok::market.items[hits[0]];
+    let source=kwrok::market_source(item);
+    let now=clock_ns()/1000000;
+    check(kwrok::market.preview_ready && kwrok::market.documents.len==2 &&
+          !kwrok::market_already_installed(app,"chrome-extensions") &&
+          kwrok::handle_action(app,kwrok::MARKET_NEXT_DOC,now) &&
+          kwrok::handle_action(app,kwrok::MARKET_INSTALL,now) && kwrok::market.installed,
+          "confirm both documents only after download");
+    var cold=kwrok::AppState {..};
+    kwrok::discover_skills(cold,"");
+    for name in ["chrome-extensions","modern-web-guidance"] {
+        var body:u8[>..]=[];
+        check(kwrok::market_installed_index(cold,name,home)>=0 && kwrok::market_component(cold,name,source)>=0 &&
+              kwrok::read_skill_body(cold,name,body) && body.len>100,"live package usable after restart");
+    }
+    check(kwrok::handle_action(app,kwrok::MARKET_APPLY,now) && kwrok::ed_composer.text=="/skill modern-web-guidance" &&
+          app.messages.len==0,"load the selected verified document without sending");
+    kwrok::editor_set(kwrok::ED_COMPOSER,"");
+    write_stdout("PASS live pinned plugin download, install, rediscovery and chat load\n");
+}
+
 fn fixture_install() {
     let home=str("/tmp/kwork-market-",getpid(),"-",time_ns());
     let skill="fixture-only";
@@ -314,6 +354,7 @@ fn fixture_switch() {
           app.txt(app.skills[0].desc)=="left_only","dropping an inactive tree leaves the selected one intact");
     fixture_commands(app);
     fixture_market_apply(app,home);
+    live_market_package(app,home);
     fixture_rules(home);
     installed_management(str(home,"/manage"));
 }
@@ -433,7 +474,7 @@ fn imported_catalog() {
     let sha="1234567890abcdef1234567890abcdef12345678";
     let catalog=str("{\"name\":\"team-tools\",\"plugins\":[{\"name\":\"fixture\",\"description\":\"Team docs\",\"source\":{\"type\":\"local\",\"path\":\"./plugins/fixture\"}},",
         "{\"name\":\"other\",\"source\":{\"source\":\"url\",\"url\":\"https://github.com/fixture/other.git\",\"sha\":\"",sha,"\",\"path\":\"package\"}}]}");
-    let data=str("{\"version\":1,\"plugins\":{\"fixture\":{\"components\":{\"skills\":[{\"name\":\"sample\"}]}},",
+    let data=str("{\"version\":1,\"plugins\":{\"fixture\":{\"components\":{\"skills\":[{\"name\":\"sample\"},{\"name\":\"two\"},{\"name\":\"three\"}]}},",
         "\"other\":{\"sha\":\"",sha,"\",\"components\":{\"skills\":[{\"name\":\"first\"}]}}}}");
     check(make_dir(dir) && make_dir(meta) && make_dir(str(dir,"/plugins")) && make_dir(base) &&
         make_dir(str(base,"/skills")) && make_dir(skill) && write_file(doc,text) && write_file(file,catalog),"catalog fixture");
@@ -471,6 +512,35 @@ fn imported_catalog() {
           kwrok::market.reply==text && kwrok::market.pid<0,"preview a local document");
     check(kwrok::handle_action(app,kwrok::MARKET_INSTALL,16) && kwrok::market.installed &&
           stat_kind(str(home,"/.kwrok/skills/sample/SKILL.md"),false)==1,"explicit document install");
+    let two=str(base,"/skills/two");
+    let three=str(base,"/skills/three");
+    let second=str(home,"/.kwrok/skills/two");
+    let third=str(home,"/.kwrok/skills/three");
+    let original="---\nname: two\ndescription: second\n---\nReviewed.\n";
+    check(kwrok::handle_action(app,kwrok::MARKET_CANCEL,16) && make_dir(two) && make_dir(three) &&
+          write_file(str(two,"/SKILL.md"),original),"prepare a partial package");
+    mount(app,els,tree,state);
+    check(market_hit(els,tree,kwrok::MARKET_PACKAGE) && kwrok::handle_action(app,kwrok::MARKET_PACKAGE,16) &&
+          kwrok::market.failed && kwrok::market.documents.len==1 && !kwrok::handle_action(app,kwrok::MARKET_INSTALL,16) &&
+          stat_kind(second,false)==0 && kwrok::handle_action(app,kwrok::MARKET_CANCEL,16),"missing document blocks the package");
+    check(write_file(str(three,"/SKILL.md"),"---\nname: three\ndescription: third\n---\nDone.\n") &&
+          kwrok::handle_action(app,kwrok::MARKET_PACKAGE,16) && kwrok::market.preview_ready &&
+          kwrok::market.documents.len==2 && kwrok::market.reply==original,"skip only matching receipts");
+    mount(app,els,tree,state);
+    check(market_hit(els,tree,kwrok::MARKET_NEXT_DOC) && market_hit(els,tree,kwrok::MARKET_INSTALL) &&
+          kwrok::handle_action(app,kwrok::MARKET_NEXT_DOC,16) && kwrok::market.skill==2 &&
+          kwrok::handle_action(app,kwrok::MARKET_PREVIOUS_DOC,16) && kwrok::market.reply==original,
+          "navigate the exact documents before confirmation");
+    check(make_dir(third) && kwrok::handle_action(app,kwrok::MARKET_INSTALL,16) && !kwrok::market.installed &&
+          stat_kind(second,false)==0 && delete_dir(third),"destination conflict preserves every existing file");
+    check(write_file(str(two,"/SKILL.md"),"replaced") && kwrok::handle_action(app,kwrok::MARKET_INSTALL,16) &&
+          kwrok::market.installed && stat_kind(str(third,"/SKILL.md"),false)==1,"install both reviewed skills");
+    var cold=kwrok::AppState {..};
+    kwrok::discover_skills(cold,"");
+    var saved_doc:u8[>..]=[];
+    let total,installed,conflicts=kwrok::market_skill_counts(cold,kwrok::market.items[idx]);
+    check(total==3 && installed==3 && conflicts==0 && kwrok::market_component(cold,"two","another-source")== -2 &&
+          read_file(str(second,"/SKILL.md"),saved_doc) && saved_doc==original,"source and document identity survive restart");
     check(kwrok::handle_action(app,kwrok::MARKET_CANCEL,17) && delete_file(doc) &&
           write_file(str(home,"/elsewhere"),text) &&
           kwrok::run_cmd_sync(["/bin/ln","-s",str(home,"/elsewhere"),doc],"/",out,err)==0 &&
@@ -561,6 +631,17 @@ fn main() {
             market_hit(els,tree,kwrok::MARKET_FILTER+2),"marketplace label, accessibility name and filter action");
     }
     app.zh_locale=initial_locale;
+    mount(app,els,tree,state);
+    kwrok::market_matches(kwrok::MARKET_GROUPS,"",hits);
+    check(hits.len>=34 && market_hit(els,tree,kwrok::MARKET_DETAIL+hits[0]) && market_hit(els,tree,kwrok::MCP_OPEN) &&
+          kwrok::element_rect(tree,kwrok::MARKET_ITEM_NODE).w==0,"default market offers installable packages and MCP");
+    for i in hits {
+        let item=kwrok::market.items[i];
+        check(kwrok::market_document(item,0) || kwrok::mcp_install_available(kwrok::market_text(item.title)),
+              "every Kwork card has a supported component");
+    }
+    check(kwrok::handle_action(app,kwrok::MARKET_ADD,11) && kwrok::handle_action(app,kwrok::MARKET_FILTER+1,12),
+          "external directory is opt-in");
     mount(app,els,tree,state);
     let first=kwrok::element_rect(tree,kwrok::MARKET_ITEM_NODE);
     let second=kwrok::element_rect(tree,kwrok::MARKET_ITEM_NODE+1);

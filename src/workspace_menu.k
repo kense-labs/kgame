@@ -431,10 +431,7 @@ fn copy_prompt_item<F>(app:AppState&,act:i64,now:i64) -> bool {
     let ok=text.len>0 && text.len<=desktop::CLIPBOARD_LIMIT && kgpui::clipboard_text_valid(text) && F(&text);
     grok_pop_hide(app,now);
     let zh=app.zh_locale;
-    show_toast(app,if !ok { tr(zh,"复制失败","Copy failed") }
-        else if act==PROMPT_REQUEST { tr(zh,"请求 ID 已复制","Request ID copied") }
-        else if act==PROMPT_AGENT { tr(zh,"智能体 ID 已复制","Agent ID copied") }
-        else { tr(zh,"提示词已复制","Prompt copied") },!ok,now);
+    if !ok { show_toast(app,tr(zh,"复制失败","Copy failed"),true,now); }
     true
 }
 

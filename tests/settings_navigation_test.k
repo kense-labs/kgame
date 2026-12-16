@@ -129,8 +129,8 @@ fn toast_geometry() {
     }
     app.motion.cur_toast=1;
     let box=kgpui::Rect {0,0,app.viewport_w,app.viewport_h};
-    for text in ["提示词已复制","A very long notification that should stay clear of the window edges and truncate"] {
-        kwrok::show_toast(app,text,false,now);
+    for text in ["复制失败","A very long notification that should stay clear of the window edges and truncate"] {
+        kwrok::show_toast(app,text,text=="复制失败",now);
         kwrok::paint_clear();
         kwrok::reset_frame_uids();
         check(els.render_elements(tree,host.state,box) { u =>
@@ -138,12 +138,13 @@ fn toast_geometry() {
             kwrok::build_toast(u,root,app,kwrok::dark_theme(),kwrok::compute_effective_layout(app));
             let _=u.measure_fonts(kwrok::live_book.ui_faces,14,2);
         },"toast fixture");
-        check(els.records.len==4 && els.records[1].element.semantic_role==kgpui::Role.Status,"toast structure");
-        let pill=tree.nodes[1].bounds;
-        let dot=tree.nodes[2].bounds;
-        let label=tree.nodes[3].bounds;
-        check(pill.h==39 && pill.x>=16 && pill.x+pill.w<=box.w-18 && dot.w==10 && dot.h==10 &&
-            label.x-dot.x-dot.w==10 && label.x+label.w<=pill.x+pill.w-14,"toast spacing and narrow window clipping");
+        check(els.records.len==3 && els.records[1].element.semantic_role==kgpui::Role.Status,
+            "notification must contain only a text label, without a separate status dot");
+        let notice=tree.nodes[1].bounds;
+        let label=tree.nodes[2].bounds;
+        check(notice.h==32 && notice.x>=16 && notice.x+notice.w<=box.w-18 &&
+            label.x-notice.x>=10 && label.x+label.w<=notice.x+notice.w-10,
+            "compact status spacing and narrow window clipping");
     }
 }
 

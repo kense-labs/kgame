@@ -143,7 +143,8 @@ fn installed_change(app:AppState&,slot:i64,key:Span,now:i64) -> bool {
 
 // Revalidate the document and receipt at confirmation. Move the complete,
 // unmodified installation out of discovery without deleting user files.
-fn market_archive_document(home:const u8[:],name:const u8[:],path:const u8[:]) -> bool {
+fn market_archive_document(home:const u8[:],name:const u8[:],path:const u8[:],
+                           expected:const u8[:] = "",source:const u8[:] = "") -> bool {
     if !market_slug(name) || home.len<=1 || home[0]!='/' ||
        path!=str(home,"/.kwrok/skills/",name,"/SKILL.md") { return false; }
     var root:u8[>..]=[];
@@ -153,7 +154,9 @@ fn market_archive_document(home:const u8[:],name:const u8[:],path:const u8[:]) -
     var bytes:u8[>..]=[];
     var entries:u8[>..]=[];
     if !market_directory_ok(dir) || !market_read_regular(str(dir,"/SKILL.md"),SKILL_MAX_BYTES,bytes) ||
-       !market_receipt_matches(dir,name,bytes) || !list_dir(dir,entries) { return false; }
+       (expected.len>0 && bytes!=expected) || !list_dir(dir,entries) { return false; }
+    let origin=market_receipt_origin(dir,name,bytes);
+    if origin.len==0 || (source.len>0 && source!=origin) { return false; }
     var start=0;
     for i in 0..entries.len+1 {
         if i<entries.len && entries[i]!='\n' { continue; }

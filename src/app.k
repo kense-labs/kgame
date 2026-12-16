@@ -531,6 +531,17 @@ fn chat_follow_output(app:AppState&,tree:kgpui::Tree&,before:i64) -> i64 {
     mask
 }
 
+// Both layout and idle frames sample the same clock, even when the
+// provider is quiet. Blink and progress highlights never require layout.
+fn paint_kwrok_scene(app:AppState&,book:FontBook&,tree:kgpui::Tree&,ui_els:kgpui::Elements&,
+                     state:kgpui::State,scene:kgpui::Scene&,scale:f32) -> bool {
+    composer_blink_sync(app,app.motion.now_ms);
+    let th=active_theme(app.dark_mode);
+    ui_els.paint_elements_with(tree,state,scene,scale) { canvas, idx, node =>
+        paint_custom_node(app,book,th,canvas,node)
+    }
+}
+
 fn render_kwrok_frame(host: desktop::Host&, tree: kgpui::Tree&, ui_els: kgpui::Elements&,
                       scene: kgpui::Scene&, images: desktop::Images&, book: FontBook&,
                       app: AppState&, seconds: f64, font_scale: i64 = 1) -> bool {
@@ -630,11 +641,7 @@ fn render_kwrok_frame(host: desktop::Host&, tree: kgpui::Tree&, ui_els: kgpui::E
     }
     app.chat_off_bottom_mask=chat_scroll_mask(app,tree);
     app.hover_active = update_button_feedback(app,tree,ui_els,host.state);
-    let th = active_theme(app.dark_mode);
-    let ok_paint = ui_els.paint_elements_with(tree, host.state, scene, host.pixel_scale) { canvas, idx, node =>
-        paint_custom_node(app, book, th, canvas, node)
-    };
-    if !ok_paint { return false; }
+    if !paint_kwrok_scene(app,book,tree,ui_els,host.state,scene,host.pixel_scale) { return false; }
     if app.top_view==TopView.Customize { upload_market_logos(scene,images); }
     host.finish_frame(scene, images, seconds, fonts)
 }
@@ -1915,6 +1922,7 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
     defer provider_login_stop();
     defer update_stop();
     defer stop_customize_market();
+    defer stop_mcp_probe();
     defer cancel_git_monitor(live_app);
     defer stop_review(live_app);
     defer talk_release();
@@ -2187,6 +2195,7 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
         }
         if installed_tick(live_app,now_ms) { need_rebuild=true; }
         if poll_customize_market(live_app,now_ms) { need_rebuild=true; }
+        if poll_mcp_probe(live_app,now_ms) { need_rebuild=true; }
         if poll_git_refresh(live_app,now_ms) { need_rebuild=true; }
         if poll_review(live_app) { need_rebuild=true; }
         if poll_pictures(live_app,live_images) { need_rebuild=true; }
@@ -2196,7 +2205,10 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
         if attachment_tick(live_app,live_tree,live_host.pointer.x,live_host.pointer.y,live_host.state.focus,now_ms) { need_rebuild=true; }
         if mention_tick(live_app,now_ms) { need_rebuild=true; }
         if slash_tick(live_app,now_ms) { need_rebuild=true; }
-        if live_app.speaking_msg_id >= 0 && !voice_speaking() { live_app.speaking_msg_id = -1; need_rebuild = true; }
+        if chat_copied_until>0 && now_ms>=chat_copied_until {
+            chat_copied_until=0;
+            need_rebuild=true;
+        }
         if poll_checkouts(live_app,now_ms) { need_rebuild=true; }
         if orch_sync_workers(live_app, now_ms) { need_rebuild = true; }
         let pty_dirty = poll_terminals(live_app);
@@ -2246,8 +2258,9 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
         if settings_model_tick(live_app,now_ms) { need_rebuild=true; }
         if grok_pop_tick(live_app,now_ms) { need_rebuild=true; }
         if spring_active || was_moving { need_rebuild = true; }
-        composer_blink_sync(live_app,now_ms,prev_cap!=live_host.state.capture &&
-            live_host.state.capture==9200+ED_COMPOSER);
+        if prev_cap!=live_host.state.capture && live_host.state.capture==9200+ED_COMPOSER {
+            live_app.motion.composer_blink.active=false;
+        }
 
         let fonts = ui_fonts(live_book, live_font_scale);
         let just_rebuilt = need_rebuild;
@@ -2261,13 +2274,8 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
             if ok_frame && before_scroll!=live_app.chat_off_bottom_mask { need_rebuild=true; }
             if ok_frame { ax_dirty = true; }
         } else {
-            // Repaint time-based ink even on an idle frame. Marking the host
-            // dirty or requesting layout for a blink would relayout all panes.
-            let th = active_theme(live_app.dark_mode);
             if live_app.hover_active { live_app.hover_active = update_button_feedback(live_app,live_tree,live_ui_els,live_host.state,false); }
-            let ok_paint = live_ui_els.paint_elements_with(live_tree, live_host.state, live_scene, live_host.pixel_scale) { canvas, idx, node =>
-                paint_custom_node(live_app, live_book, th, canvas, node)
-            };
+            let ok_paint=paint_kwrok_scene(live_app,live_book,live_tree,live_ui_els,live_host.state,live_scene,live_host.pixel_scale);
             if ok_paint { ok_frame = live_host.finish_frame(live_scene, live_images, seconds, fonts); }
         }
         if !ok_frame {

@@ -1,6 +1,13 @@
 # Kwork changelog
 
-## [0.3.2] - Unreleased
+## [0.3.3] - Unreleased
+
+- Keep the composer caret blinking after send. Highlight active thinking, planning and tool labels and animate the running chat indicator during silent turns. Use stationary brightness changes with reduced motion.
+- Confirm copying on the message control itself. Remove the extra read-aloud action from text replies and retain voice chat.
+- Keep Annotate available while a page loads. Capture the settled document in the same web view and discard superseded snapshots.
+- Preview and install a plugin’s skill documents together. Add MCP servers from presets or JSON, connect explicitly, and remove installations from Customize.
+
+## [0.3.2] - Local preview
 
 - Show supported Effort, Context and Fast controls for the active model. Keep selections per model and remove the hover editor.
 - Keep Goal instructions across turns, review a read-only plan before building, and steer an active Codex turn without losing a pending draft.

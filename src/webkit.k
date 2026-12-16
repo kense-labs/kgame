@@ -426,8 +426,9 @@ fn poll_web(app:AppState&, now:i64) -> bool {
         app.web_tabs[i].loading=loading;
         app.web_tabs[i].back=back;
         app.web_tabs[i].forward=forward;
-        if page.design.request>0 && (loading || finished || app.web_tabs[i].failed || now-page.design.started>10000) {
-            web_design_failed(app,i);
+        if page.design.request>0 && (loading || finished || app.web_tabs[i].failed || now>=page.design.capture_deadline) {
+            if loading || finished { web_design_redirect(app,i,now); }
+            else { web_design_failed(app,i); }
             changed=true;
         }
         if loading || app.web_tabs[i].failed { continue; }
@@ -437,7 +438,7 @@ fn poll_web(app:AppState&, now:i64) -> bool {
         let base=str(app.txt(app.worktrees[wi].path),"/");
         let url=if str_starts_with(raw,base) { raw[base.len..] } else { raw[..] };
         if url.len>0 && (web_http(url) || web_html(url)) && !str_eq(app.txt(page.url),url) {
-            if app.web_tabs[i].design.request>0 { web_design_failed(app,i); }
+            if app.web_tabs[i].design.request>0 { web_design_redirect(app,i,now); }
             web_probe_reset(app.web_tabs[i]);
             app.web_tabs[i].url=app.put_txt(url);
             if app.web_editing!=page.tab || page.design.editing { app.web_tabs[i].draft=app.web_tabs[i].url; }
@@ -666,6 +667,8 @@ fn web_drain(app:AppState&, images:desktop::Images&) -> bool {
         if i>=0 && result.serial>0 && result.serial==app.web_tabs[i].design.request {
             if current_web(app)!=i || app.web_tabs[i].owner!=app.active_worktree_id {
                 let _=web_design_leave(app,i,app.motion.now_ms);
+            } else if !web_same_document(app,app.web_tabs[i]) {
+                web_design_redirect(app,i,app.motion.now_ms);
             } else if !web_keep_capture(app,images,i,result) { web_design_failed(app,i); }
             app.web_dirty=true;
             changed=true;

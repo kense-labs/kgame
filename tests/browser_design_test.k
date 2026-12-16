@@ -326,6 +326,45 @@ fn return_from_page(root:const u8[:]) {
             app.web_tabs[0].design.interact && app.web_tabs[0].design.request==0,"captured while navigating");
     }
 }
+fn check_annotate_loading(root:const u8[:]) {
+    let action=kwrok::web_button(0,kwrok::WEB_DESIGN);
+    let button=action_rect(action);
+    let view=app.web_tabs[0].view;
+    check(kwrok::web_navigate(app,0,"two.html",now()),"navigate from a loaded document");
+    mount();
+    let nav=app.web_tabs[0].navigation;
+    check(app.web_tabs[0].loading && action_rect(action)==button,"annotate moved or disabled while loading");
+    press(action);
+    check(app.web_tabs[0].design.interact && app.web_tabs[0].design.resume_until>0 &&
+          app.web_tabs[0].visible && app.web_tabs[0].design.request==0,"early click must keep the page live");
+    wait_recapture();
+    mount();
+    let _=image_rect();
+    let d=app.web_tabs[0].design;
+    check(app.web_tabs[0].navigation==nav && app.web_tabs[0].view==view &&
+        app.txt(d.frames[d.latest].url)=="two.html" && color_at(d.frames[d.latest],2)>130,
+        "annotation reloaded the page or used the old snapshot");
+    design(kwrok::DESIGN_EXIT);
+    wait_page("Blue");
+
+    // Navigate again before the asynchronous blue bitmap arrives.
+    press(action);
+    let old=app.web_tabs[0].design.request;
+    kwrok::web_load(app.web_tabs[0],root,"one.html");
+    app.web_check=0;
+    let _=kwrok::poll_web(app,now());
+    check(old>0 && app.web_tabs[0].design.active && app.web_tabs[0].design.interact &&
+        app.web_tabs[0].design.request==0,"new navigation must retire the in-flight request");
+    wait_recapture();
+    mount();
+    let _=image_rect();
+    let next=app.web_tabs[0].design;
+    check(next.frames[next.latest].serial>old && app.txt(next.frames[next.latest].url)=="one.html" &&
+        color_at(next.frames[next.latest],0)>130,"stale capture won the navigation race");
+    design(kwrok::DESIGN_EXIT);
+    wait_page("Red");
+    kwrok::out_line("PASS stable annotation during load and in-flight navigation");
+}
 fn check_resume_navigation(root:const u8[:]) {
     let original=app.web_tabs[0].tab;
     let first=capture(0);
@@ -884,6 +923,7 @@ fn main() {
     check_design_interaction();
     check_phone_interaction();
     check_tiny_editor();
+    check_annotate_loading(root);
     check_resume_navigation(root);
     press(kwrok::web_button(0,kwrok::WEB_DESIGN));
     let abandoned=app.web_tabs[0].design.request;

@@ -457,7 +457,6 @@ root struct AppState {
     chat_below:f32[PANE_LIMIT]=[0.0;PANE_LIMIT],
     chat_scroll_owner:i64[PANE_LIMIT]=[-1;PANE_LIMIT],
     chat_scroll_to_end_mask: i64 = 0,
-    speaking_msg_id: i64 = -1,
     tab_drag: kgpui::DragSession = kgpui::DragSession { .. },
     tab_drop: TabDrop = TabDrop { .. },
     visit_order: i64 = 0,

@@ -195,8 +195,7 @@ fn github_auth_dispatch(app: AppState&, act: i64, now: i64) -> bool {
     if app.github_login_open && app.github_job.stage == GitHubStage.Poll {
         if act == ACT_GH_COPY_CODE {
             let copied = gfx::set_clipboard(app.txt(app.github_job.user_code));
-            show_toast(app, if copied { tr(zh, "设备码已复制", "Device code copied") }
-                else { tr(zh, "无法复制，请手动输入", "Could not copy. Enter the code manually.") }, !copied, now);
+            if !copied { show_toast(app,tr(zh,"无法复制，请手动输入","Could not copy. Enter the code manually."),true,now); }
             return true;
         }
         if act == ACT_GH_OPEN_DEVICE {

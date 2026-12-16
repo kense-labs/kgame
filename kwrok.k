@@ -74,6 +74,7 @@ import src.automations;
 import src.market_catalog;
 import src.customize_market;
 import src.customize_installed;
+import src.mcp_install;
 import src.market_sources;
 import src.customize;
 import src.multitask;

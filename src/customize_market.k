@@ -16,6 +16,9 @@ let MARKET_RESCAN:i64=88500007;
 let MARKET_RELATED:i64=88500008;
 let MARKET_APPLY:i64=88500009;
 let MARKET_FILTER:i64=88500010;
+let MARKET_PACKAGE:i64=88500050;
+let MARKET_PREVIOUS_DOC:i64=88500051;
+let MARKET_NEXT_DOC:i64=88500052;
 let MARKET_MORE:i64=88500100;
 let MARKET_PREVIEW:i64=88500200;
 let MARKET_LOAD:i64=88500300;
@@ -63,6 +66,12 @@ root struct CustomizeMarket {
     stdout_done:bool=false,
     stderr_done:bool=false,
     reply:u8[>..],
+    // Only the current document is rendered. The package keeps the exact
+    // bytes of every reviewed document until confirmation or cancellation.
+    pending:i64[>..<],
+    documents:Span[>..<],
+    contents:u8[>..],
+    selected:i64=0,
     preview_ready:bool=false,
     installed:bool=false,
     failed:bool=false,
@@ -118,6 +127,18 @@ fn market_group_name(i:i64,zh:bool) -> const u8[:] {
 // Concise descriptions written for Kwork. Unannotated entries show their
 // actual directory and category, never a fabricated integration status.
 fn market_summary(item:MarketItem,zh:bool) -> const u8[:] {
+    if item.group==MARKET_GROUPS {
+        let text=market_text(item.components);
+        if item.skills.len==0 { return tr(zh,"MCP 服务器","MCP server"); }
+        if str_starts_with(text,"observability") || str_starts_with(text,"monitoring") { return market_group_name(7,zh); }
+        if str_starts_with(text,"productivity") { return market_group_name(9,zh); }
+        if str_starts_with(text,"database") { return market_group_name(6,zh); }
+        if str_starts_with(text,"deployment") { return tr(zh,"部署","Deployment"); }
+        if str_starts_with(text,"media") { return market_group_name(11,zh); }
+        if str_starts_with(text,"data") { return market_group_name(13,zh); }
+        if str_starts_with(text,"security") { return market_group_name(3,zh); }
+        return market_group_name(1,zh);
+    }
     if item.group>=MARKET_GROUPS { return market_text(item.components); }
     let title=market_text(item.title);
     if str_eq(title,"Atlassian") { return tr(zh,"通过 MCP 和技能访问 Jira 与 Confluence","Jira and Confluence tools"); }
@@ -148,6 +169,8 @@ fn market_match(item:MarketItem,q:const u8[:]) -> bool {
     // Exclude host-specific extensions from the public directory without
     // renaming third-party products or changing their source records.
     if item.group<MARKET_GROUPS && str_contains_ci(market_text(item.title),"Cursor") { return false; }
+    if item.group>=MARKET_GROUPS && item.skills.len==0 &&
+       !(item.group==MARKET_GROUPS && mcp_install_available(market_text(item.title))) { return false; }
     let path=market_text(item.path);
     let searchable=if str_starts_with(path,"cursor/") { path[7..] } else { path };
     q.len==0 || str_contains_ci(market_text(item.title),q) ||
@@ -285,16 +308,28 @@ fn stop_customize_market() {
     }
     market.skill= -1;
     market.reply.clear();
+    market.pending.clear();
+    market.documents.clear();
+    market.contents.clear();
+    market.selected=0;
     market.preview_ready=false;
     market.installed=false;
     market.failed=false;
 }
 
 fn market_begin_preview(item:MarketItem,idx:i64,now:i64) -> bool {
+    if !market_document(item,idx) { return false; }
+    stop_customize_market();
+    market_fetch_document(item,idx,now)
+}
+
+fn market_fetch_document(item:MarketItem,idx:i64,now:i64) -> bool {
+    market.reply.clear();
+    market.preview_ready=false;
+    market.failed=false;
     if market_local(item) { return market_local_preview(item,idx); }
     let url=market_raw_url(item,idx);
     if url.len==0 { return false; }
-    stop_customize_market();
     market.skill=idx;
     if market_offline() { market.failed=true; return true; }
     // Absolute executable and fixed HTTPS host. No inherited curlrc,
@@ -311,6 +346,37 @@ fn market_begin_preview(item:MarketItem,idx:i64,now:i64) -> bool {
     market.stderr_done=false;
     market.failed=market.pid<0;
     true
+}
+
+fn market_show_document(index:i64) -> bool {
+    if market.documents.len!=market.pending.len || index<0 || index>=market.documents.len { return false; }
+    let doc=market.documents[index];
+    market.selected=index;
+    market.skill=market.pending[index];
+    market.reply.clear();
+    market.reply.append(market.contents[doc.start..doc.start+doc.len]);
+    true
+}
+
+// One bounded curl at a time. A failed or cancelled package never publishes
+// its earlier documents. Local packages follow the same validation path.
+fn market_fetch_package(item:MarketItem,now:i64) {
+    while market.documents.len<market.pending.len {
+        if market.preview_ready {
+            market.documents.push(Span {market.contents.len,market.reply.len});
+            market.contents.append(market.reply);
+            if market.documents.len==market.pending.len {
+                let _=market_show_document(0);
+                return;
+            }
+        }
+        let idx=market.pending[market.documents.len];
+        if !market_fetch_document(item,idx,now) {
+            market.skill=idx;
+            market.failed=true;
+        }
+        if !market.preview_ready { return; }
+    }
 }
 fn market_valid_skill(name:const u8[:],data:const u8[:]) -> bool {
     if !market_slug(name) || data.len==0 || data.len>SKILL_MAX_BYTES || !kgpui::valid_utf8(data) ||
@@ -353,6 +419,7 @@ fn poll_customize_market(app:AppState&,now:i64) -> bool {
             market.preview_ready=code==0 && market_valid_skill(market_skill(item,market.skill),market.reply);
             market.failed=!market.preview_ready;
             if market.failed { market.reply.clear(); }
+            else if market.pending.len>0 { market_fetch_package(item,now); }
             return true;
         }
     }
@@ -377,14 +444,14 @@ fn market_receipt(name:const u8[:],data:const u8[:]) -> u8[>..] {
     // Keep the reviewed, bounded original for an exact comparison on removal.
     str("Kwork Market 1\n",name,"\n",data.len,"\n",data,"\n")
 }
-fn market_receipt_matches(dir:const u8[:],name:const u8[:],data:const u8[:]) -> bool {
+fn market_receipt_origin(dir:const u8[:],name:const u8[:],data:const u8[:]) -> u8[>..] {
     let path=str(dir,"/.kwork-market");
     var receipt:u8[>..]=[];
-    if stat_kind(path,false)!=1 || stat_size(path,false)>SKILL_MAX_BYTES+8192 || !read_file(path,receipt) { return false; }
+    if stat_kind(path,false)!=1 || stat_size(path,false)>SKILL_MAX_BYTES+8192 || !read_file(path,receipt) { return str(""); }
     let prefix=market_receipt(name,data);
-    receipt.len>prefix.len && str_starts_with(receipt,prefix)
+    if receipt.len<=prefix.len || !str_starts_with(receipt,prefix) { return str(""); }
+    str(receipt[prefix.len..])
 }
-
 fn market_install_document(home:const u8[:],name:const u8[:],data:const u8[:],source:const u8[:] = "") -> bool {
     if home.len<=1 || home[0]!='/' || !market_valid_skill(name,data) { return false; }
     var root:u8[>..]=[];
@@ -445,27 +512,104 @@ fn market_apply_installed(app:AppState&,item:MarketItem,now:i64) -> bool {
     true
 }
 
-fn market_install(app:AppState&,item:MarketItem,now:i64) -> bool {
-    if !market.preview_ready || market.pid>=0 || !market_document(item,market.skill) { return false; }
-    let name=market_skill(item,market.skill);
-    var home:u8[>..]=[];
-    if !env("HOME",home) || market_already_installed(app,name) || app.skills.len>=SKILL_MAX_COUNT ||
-       !market_install_document(home,name,market.reply,market_source(item)) {
-        show_toast(app,tr(app.zh_locale,"无法安装，请检查同名技能、数量上限和目录权限","Check for duplicate skills, the skill limit and directory permissions"),true,now);
+// A matching name alone might be a project override, a manual installation
+// or the same skill from another revision. Never claim it for this package.
+fn market_component(app:AppState&,name:const u8[:],source:const u8[:]) -> i64 {
+    for i in app.skills.len {
+        let skill=app.skills[i];
+        if app.txt(skill.name)!=name { continue; }
+        if skill.from_market && app.txt(skill.market_origin)==source { return i; }
+        return -2;
+    }
+    -1
+}
+fn market_begin_package(app:AppState&,item:MarketItem,now:i64) -> bool {
+    if market.skill>=0 || !market_document(item,0) { return false; }
+    stop_customize_market();
+    discover_skills(app,str(active_worktree_dir(app)));
+    let source=market_source(item);
+    for i in 100 {
+        let name=market_skill(item,i);
+        if name.len==0 { break; }
+        let existing=market_component(app,name,source);
+        if existing>=0 { continue; }
+        if existing== -2 {
+            stop_customize_market();
+            show_toast(app,str(tr(app.zh_locale,"已有同名技能，请单独选择其他技能 · ","Name in use. Choose individual skills instead · "),name),true,now);
+            return true;
+        }
+        market.pending.push(i);
+    }
+    if market.pending.len==0 { return false; }
+    if app.skills.len+market.pending.len>SKILL_MAX_COUNT {
+        stop_customize_market();
+        show_toast(app,tr(app.zh_locale,"技能数量超出上限，请单独选择技能","Skill limit exceeded. Select individual skills."),true,now);
         return true;
     }
-    discover_skills(app,str(active_worktree_dir(app)));
-    let found=market_installed_index(app,name,home)>=0;
-    market.preview_ready=false;
-    market.installed=found;
-    if !found { stop_customize_market(); }
+    market_fetch_package(item,now);
     app.reset_changes_scroll=true;
-    show_toast(app,if found { tr(app.zh_locale,"已安装技能文档","Skill document installed") }
-        else { tr(app.zh_locale,"已保存文档，技能尚未加载","Document saved, skill not yet loaded") },!found,now);
+    true
+}
+
+fn market_install(app:AppState&,item:MarketItem,now:i64) -> bool {
+    if !market.preview_ready || market.pid>=0 || !market_document(item,market.skill) { return false; }
+    if market.pending.len==0 {
+        market.pending.push(market.skill);
+        market.documents.push(Span {0,market.reply.len});
+        market.contents.append(market.reply);
+    }
+    if market.documents.len!=market.pending.len { return false; }
+    let source=market_source(item);
+    var home:u8[>..]=[];
+    discover_skills(app,str(active_worktree_dir(app)));
+    if !env("HOME",home) || home.len<=1 || home[0]!='/' || source.len==0 || app.skills.len+market.pending.len>SKILL_MAX_COUNT {
+        show_toast(app,tr(app.zh_locale,"无法安装，请检查技能数量上限和主目录","Check the skill limit and home directory"),true,now);
+        return true;
+    }
+    for idx in market.pending {
+        let name=market_skill(item,idx);
+        if !market_document(item,idx) || market_already_installed(app,name) || stat_kind(str(home,"/.kwrok/skills/",name),false)!=0 {
+            show_toast(app,str(tr(app.zh_locale,"目标已存在或不可用 · ","Destination in use or unavailable · "),name),true,now);
+            return true;
+        }
+    }
+    var published=0;
+    for i in market.pending.len {
+        let doc=market.documents[i];
+        let name=market_skill(item,market.pending[i]);
+        if !market_install_document(home,name,market.contents[doc.start..doc.start+doc.len],source) { break; }
+        published++;
+    }
+    discover_skills(app,str(active_worktree_dir(app)));
+    var verified=published==market.pending.len;
+    for i in published {
+        let name=market_skill(item,market.pending[i]);
+        let slot=market_installed_index(app,name,home);
+        if slot<0 || app.txt(app.skills[slot].market_origin)!=source { verified=false; break; }
+    }
+    if !verified {
+        // Archive only our own unchanged writes. Keep concurrent edits and
+        // preexisting installations, even if a later write failed.
+        var restored=true;
+        for i in published {
+            let doc=market.documents[i];
+            let name=market_skill(item,market.pending[i]);
+            let path=str(home,"/.kwrok/skills/",name,"/SKILL.md");
+            if !market_archive_document(home,name,path,market.contents[doc.start..doc.start+doc.len],source) { restored=false; }
+        }
+        discover_skills(app,str(active_worktree_dir(app)));
+        show_toast(app,if restored { tr(app.zh_locale,"未能安装，请检查目录权限和技能冲突","Install failed. Check permissions and skill conflicts.") }
+            else { tr(app.zh_locale,"部分文件已更改，未能全部撤回，请检查管理页","Some files changed during installation. Check remaining skills in Manage.") },true,now);
+        return true;
+    }
+    market.preview_ready=false;
+    market.installed=true;
+    app.reset_changes_scroll=true;
     true
 }
 
 fn market_open(app:AppState&,manage:bool) {
+    mcp_reset_install();
     stop_customize_market();
     load_market_catalog();
     if !market.sources_loaded { market_read_sources(); }
@@ -584,6 +728,12 @@ fn market_action(app:AppState&,act:i64,now:i64) -> bool {
             app.reset_changes_scroll=true;
             return market_begin_preview(item,act-MARKET_PREVIEW,now);
         }
+        if act==MARKET_PACKAGE { return market_begin_package(app,item,now); }
+        if act==MARKET_PREVIOUS_DOC || act==MARKET_NEXT_DOC {
+            if !market_show_document(market.selected+(if act==MARKET_NEXT_DOC { 1 } else { -1 })) { return false; }
+            app.reset_changes_scroll=true;
+            return true;
+        }
         if act==MARKET_INSTALL { return market_install(app,item,now); }
         if act==MARKET_APPLY { return market_apply_installed(app,item,now); }
         return false;
@@ -675,19 +825,30 @@ fn market_filters(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
             let _=el_icon(v,pill,ICON_PLUS,14,th.ink_muted);
             let _=el_nowrap(v,pill,tr(zh,"添加市场","Add marketplace"),14,th.ink_secondary);
         };
+        mcp_install_link(u,bar,app,th);
     };
 }
 
 fn market_monogram(ui:kgpui::Elements&,parent:i64,item:MarketItem) {
-    let title=market_text(item.title);
-    let icon=item.icon;
+    market_badge(ui,parent,market_text(item.title),item.icon);
+}
+fn market_badge(ui:kgpui::Elements&,parent:i64,title:const u8[:],icon:i64) {
     let colors=[0x1459c7,0x6224a5,0xdc422a,0x198354,0x483ad8,0x202020,0x3b5375,0x8e2381];
     let bg=if icon>=ICON_COUNT { market_logos[icon-ICON_COUNT].background }
         else if icon==119 { 0x003dff } else if icon==ICON_AGENT_MAIL { 0x2b2c30 }
         else if icon==120 { 0x29292f } else { 0xffffff };
     let _=ui.container(parent,kgpui::div(uid()).w(32).h(32).flex_shrink_0().rounded(6)
         .flex_row().items_center().justify_center().bg(c_rgb(bg))) { v,mark =>
-        if icon>0 {
+        if title=="Microsoft Learn" {
+            let squares=[0xf25022,0x7fba00,0x00a4ef,0xffb900];
+            let _=v.container(mark,kgpui::div(uid()).flex_col().gap(1)) { w,grid =>
+                for r in 2 {
+                    let _=w.container(grid,kgpui::div(uid()).flex_row().gap(1)) { x,line =>
+                        for c in 2 { let _=x.child(line,kgpui::div(uid()).size(10).bg(c_rgb(squares[r*2+c]))); }
+                    };
+                }
+            };
+        } else if icon>0 {
             let size=if icon>=ICON_COUNT && market_logos[icon-ICON_COUNT].png { 28 }
                 else if icon==ICON_MARKET_FIGMA || icon==ICON_AGENT_MAIL || icon==ICON_COUNT { 23 } else { 20 };
             let _=el_icon(v,mark,icon,size,
@@ -700,9 +861,46 @@ fn market_monogram(ui:kgpui::Elements&,parent:i64,item:MarketItem) {
     };
 }
 
-fn market_card(ui:kgpui::Elements&,parent:i64,th:Theme,zh:bool,i:i64) {
+fn market_skill_counts(app:AppState&,item:MarketItem) -> i64,i64,i64 {
+    let source=market_source(item);
+    let names=market_text(item.skills);
+    var start=0;
+    var total=0;
+    var installed=0;
+    var conflicts=0;
+    for i in 0..names.len+1 {
+        if i<names.len && names[i]!=',' { continue; }
+        if i>start {
+            let slot=market_component(app,names[start..i],source);
+            if slot>=0 { installed++; }
+            if slot== -2 { conflicts++; }
+            total++;
+        }
+        start=i+1;
+    }
+    return total,installed,conflicts;
+}
+fn market_card_label(zh:bool,item:MarketItem,total:i64,installed:i64,conflicts:i64) -> const u8[:] {
+    if item.group<MARKET_GROUPS {
+        if item.related>=0 { return tr(zh,"查看技能","Skills"); }
+        return tr(zh,"外部详情","External");
+    }
+    if total==0 { return tr(zh,"安装 MCP","Install MCP"); }
+    if installed==total { return tr(zh,"技能已安装","Skills installed"); }
+    if conflicts+installed==total { return tr(zh,"同名冲突","Name in use"); }
+    if installed>0 { return tr(zh,"部分安装","Partial"); }
+    tr(zh,"安装","Install")
+}
+fn market_card(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,i:i64) {
+    let zh=app.zh_locale;
     let item=market.items[i];
     let title=market_text(item.title);
+    let total,installed,conflicts=market_skill_counts(app,item);
+    var summary=str(market_summary(item,zh));
+    if item.group==MARKET_GROUPS && total>0 {
+        summary.append(str(" · ",total,if zh { " 个技能" } else if total==1 { " skill" } else { " skills" }));
+        if mcp_install_available(title) { summary.append(" · MCP"); }
+    }
     let _=ui.container(parent,kgpui::div(MARKET_ITEM_NODE+i).flex_row().flex_1().items_center().min_w(0)
         .h(53).px(8).gap(12).rounded(10).hover(th.bg_hover).pressed(th.bg_active)
         .accessible(kgpui::Role.Button).on_click(MARKET_DETAIL+i),
@@ -710,15 +908,11 @@ fn market_card(ui:kgpui::Elements&,parent:i64,th:Theme,zh:bool,i:i64) {
         market_monogram(v,row,item);
         let _=v.container(row,kgpui::div(uid()).flex_col().flex_1().min_w(0).pt(3).gap(2).overflow_hidden()) { w,col =>
             let _=el_text(w,col,title,14,th.ink_primary,450);
-            let _=el_text(w,col,market_summary(item,zh),13,if th.dark { c_rgb(0xbbbbbb) } else { th.ink_muted });
+            let _=el_text(w,col,summary,13,if th.dark { c_rgb(0xbbbbbb) } else { th.ink_muted });
         };
         let _=v.container(row,kgpui::div(uid()).flex_row().items_center().justify_center().px(10).h(24).rounded(12)
             .flex_shrink_0().bg(if th.dark { c_rgb(0x2a2a2a) } else { th.bg_active })) { w,b =>
-            let label=if item.group<MARKET_GROUPS {
-                    if item.related>=0 { tr(zh,"查看技能","Skills") } else { tr(zh,"外部详情","External") }
-                }
-                else if item.skills.len==0 { tr(zh,"来源","Source") } else { tr(zh,"安装","Install") };
-            let _=el_nowrap(w,b,label,14,th.ink_primary,450);
+            let _=el_nowrap(w,b,market_card_label(zh,item,total,installed,conflicts),14,th.ink_primary,450);
         };
     };
 }
@@ -730,12 +924,13 @@ fn build_market_entries(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,wi
     var hits:i64[>..<]=[];
     var groups:i64=0;
     for group in 0..MARKET_GROUPS+1+market.libraries.len {
-        if (market.filter==1 && group>=MARKET_GROUPS) || (market.filter==2 && group!=MARKET_GROUPS) ||
+        if (market.filter==1)!=(group<MARKET_GROUPS) || (market.filter==2 && group!=MARKET_GROUPS) ||
             (market.filter>2 && group!=MARKET_GROUPS+market.filter-2) { continue; }
         market_matches(group,query,hits);
         if hits.len==0 { continue; }
         let expanded=(market.expanded & (1 << group))!=0;
-        let visible=if expanded { hits.len } else { min(hits.len,4) };
+        let limit=if group==MARKET_GROUPS { hits.len } else { 4 };
+        let visible=if expanded { hits.len } else { min(hits.len,limit) };
         let _=ui.container(parent,kgpui::div(MARKET_SECTION_NODE+group).flex_col().w_full().min_w(0)
             .pt(if groups==0 { 0 } else { 55 }).flex_shrink_0()) { u,section =>
             let _=u.child(section,kgpui::div(uid()).w_full().h(24).pl(8).text_left().text_size(14).font_weight(500)
@@ -744,18 +939,18 @@ fn build_market_entries(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,wi
                 var start:i64=0;
                 while start<visible {
                     let _=v.container(list,kgpui::div(uid()).flex_row().w_full().min_w(0).gap(16).h(53).flex_shrink_0()) { w,row =>
-                        market_card(w,row,th,zh,hits[start]);
+                        market_card(w,row,app,th,hits[start]);
                         if cols==2 {
-                            if start+1<visible { market_card(w,row,th,zh,hits[start+1]); }
+                            if start+1<visible { market_card(w,row,app,th,hits[start+1]); }
                             else { let _=w.child(row,kgpui::div(uid()).flex_1().min_w(0)); }
                         }
                     };
                     start+=cols;
                 }
             };
-            if hits.len>4 {
+            if hits.len>limit {
                 let text=if expanded { str(tr(zh,"收起","Show less")) }
-                    else if zh { str("再显示 ",hits.len-4," 个") } else { str("Show ",hits.len-4," more") };
+                    else if zh { str("再显示 ",hits.len-limit," 个") } else { str("Show ",hits.len-limit," more") };
                 let _=u.container(section,kgpui::div(uid()).w_full().flex_row().pt(15).flex_shrink_0()) { v,footer =>
                     let _=v.container(footer,kgpui::div(uid()).px(8).h(28).rounded(7).flex_row().items_center()
                         .hover(th.bg_hover).pressed(th.bg_active).on_click(MARKET_MORE+group),
@@ -777,8 +972,21 @@ fn market_preview(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,item:Mar
         let _=el_label_grow(u,r,name,15,th.ink_primary,500);
         let _=el_pill_btn(u,r,tr(zh,"返回","Back"),ICON_CLOSE,th,MARKET_CANCEL,false,false,26,"Close skill preview");
     };
+    let count=market.pending.len;
+    if count>1 && market.documents.len==count {
+        let _=ui.container(parent,kgpui::div(uid()).flex_row().items_center().w_full().gap(10)) { u,r =>
+            let _=el_label_grow(u,r,str(tr(zh,"技能 ","Skill "),market.selected+1," / ",count),14,th.ink_secondary);
+            if market.selected>0 {
+                let _=el_pill_btn(u,r,tr(zh,"上一个","Previous"),0,th,MARKET_PREVIOUS_DOC,false,false,26,"Previous package skill");
+            }
+            if market.selected+1<count {
+                let _=el_pill_btn(u,r,tr(zh,"下一个","Next"),0,th,MARKET_NEXT_DOC,false,false,26,"Next package skill");
+            }
+        };
+    }
     if market.pid>=0 {
-        let _=el_text(ui,parent,tr(zh,"正在从 GitHub 读取技能文档…","Fetching skill document from GitHub…"),13,th.ink_muted);
+        let progress=if count>1 { str(" ",market.documents.len+1," / ",count) } else { str("") };
+        let _=el_text(ui,parent,str(tr(zh,"正在从 GitHub 读取技能文档…","Fetching skill document from GitHub…"),progress),13,th.ink_muted);
     } else if market.installed {
         let _=el_text(ui,parent,str(tr(zh,"已安装至 ","Installed in "),"~/.kwrok/skills/",name,"/SKILL.md"),14,th.ink_secondary,400,false);
         let _=el_text(ui,parent,str(tr(zh,"加载后会在当前对话中填入 ","Load will fill the current chat with "),"/skill ",name,
@@ -788,31 +996,37 @@ fn market_preview(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,item:Mar
         let _=el_text(ui,parent,tr(zh,"无法读取该版本的兼容 SKILL.md。请检查网络，或在来源仓库中查看。","Could not retrieve a compatible SKILL.md at this revision. Check your connection or inspect the source."),14,th.danger,400,false);
     } else if market.preview_ready {
         let _=el_text(ui,parent,tr(zh,"以下为第三方技能原文。安装后，名称和描述会进入模型上下文，智能体可以读取并遵循文档里的指令。请先审阅来源和全部内容。","Third-party instructions follow. The model will see the name and description and may read and follow the instructions. Review the source and full document before installing."),14,th.ink_secondary,400,false);
+        if count>1 {
+            let _=el_text(ui,parent,tr(zh,"所有选中的 SKILL.md 将安装到 ~/.kwrok/skills/。MCP、脚本和依赖需另行配置。","All selected SKILL.md files go to ~/.kwrok/skills/. Configure MCP, scripts and dependencies separately."),13,th.ink_muted,400,false);
+            let confirm=if zh { str("信任并安装 ",count," 个技能") } else { str("Trust and install ",count," skills") };
+            market_button(ui,parent,th,uid(),MARKET_INSTALL,confirm,"Trust and install package skills");
+        } else {
+            let _=el_text(ui,parent,str(tr(zh,"只安装文档至 ","Document destination "),"~/.kwrok/skills/",name,"/SKILL.md"),13,th.ink_muted,400,false);
+            market_button(ui,parent,th,uid(),MARKET_INSTALL,tr(zh,"信任并安装技能文档","Trust and install skill document"),"Trust and install skill document");
+        }
         let _=ui.container(parent,settings_card(th).px(14).py(12)) { u,card =>
             let _=el_text(u,card,market.reply,13,th.ink_secondary,400,false);
         };
-        let _=el_text(ui,parent,str(tr(zh,"只安装文档至 ","Document destination "),"~/.kwrok/skills/",name,"/SKILL.md"),13,th.ink_muted,400,false);
-        market_button(ui,parent,th,uid(),MARKET_INSTALL,tr(zh,"信任并安装技能文档","Trust and install skill document"),"Trust and install skill document");
     }
 }
 
 fn build_market_detail(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
     let zh=app.zh_locale;
     let item=market.items[market.detail];
-    let xai=item.group>=MARKET_GROUPS;
+    let package=item.group>=MARKET_GROUPS;
     let linked=market.from_listing>=0;
     let _=ui.container(parent,kgpui::div(uid()).w_full().min_w(0).flex_row().items_center().gap(10)) { u,r =>
         let _=el_pill_btn(u,r,if linked { tr(zh,"返回详情","Back to details") } else { tr(zh,"返回市场","Back") },
             ICON_ARROW_LEFT,th,MARKET_BACK,false,false,28,if linked { "Back to listing" } else { "Back to marketplace" });
         let _=u.child(r,kgpui::div(uid()).flex_1().min_w(0));
-        market_button(u,r,th,uid(),MARKET_SOURCE,if market_local(item) { tr(zh,"打开目录","Open folder") } else if xai { tr(zh,"查看源码","View source") } else { tr(zh,"官方详情","Official listing") },"Open official listing");
+        market_button(u,r,th,uid(),MARKET_SOURCE,if market_local(item) { tr(zh,"打开目录","Open folder") } else if package { tr(zh,"查看源码","View source") } else { tr(zh,"官方详情","Official listing") },"Open official listing");
     };
     let _=ui.container(parent,kgpui::div(uid()).w_full().min_w(0).flex_row().items_center().gap(12)) { u,r =>
         market_monogram(u,r,item);
         let _=el_label_grow(u,r,market_text(item.title),19,th.ink_primary,500);
     };
     let _=el_text(ui,parent,market_summary(item,zh),14,th.ink_secondary,400,false);
-    if !xai {
+    if !package {
         let _=el_text(ui,parent,tr(zh,"这是外部目录条目。官方详情在浏览器中打开，无法直接安装到 Kwork。","This external listing opens in the browser and cannot be installed directly in Kwork."),14,th.ink_secondary,400,false);
         let related=market_related(item);
         if related>=0 {
@@ -829,19 +1043,32 @@ fn build_market_detail(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
     } else {
         let _=el_text(ui,parent,market_source(item),13,th.ink_muted,400,false);
     }
-    if item.skills.len==0 {
-        let _=el_text(ui,parent,tr(zh,"此版本没有可单独预览的固定版本技能文档。","No individually pinned skill documents are available for this version."),14,th.ink_muted,400,false);
-        return;
-    }
     if market.skill>=0 { market_preview(ui,parent,app,th,item); return; }
-    if item.group>MARKET_GROUPS {
-        let src=market_group_name(item.group,zh);
-        let label=if market_local(item) { tr(zh,"预览会读取本机技能文档。","Preview reads a local skill document.") }
-            else { tr(zh,"预览会下载固定版本的技能文档。","Preview fetches a pinned skill document.") };
-        let _=el_text(ui,parent,str(src," · ",label,tr(zh," 安装仅保存 SKILL.md，不运行插件脚本。"," Installation saves only SKILL.md and does not execute plugin scripts.")),14,th.ink_secondary,400,false);
-    } else {
-    let _=el_text(ui,parent,tr(zh,"来源为 xAI 公开插件目录。预览只从 GitHub 下载指定版本的单个 SKILL.md。安装文档不会运行脚本、连接 MCP 或安装整个插件，依赖其他文件或服务的技能可能无法独立使用。","Listed in the public xAI catalog. Preview fetches one pinned SKILL.md from GitHub. Installing the document does not run scripts, connect MCP servers or install the full plugin. Some skills require additional files or services."),14,th.ink_secondary,400,false);
+    let source=market_source(item);
+    let total,installed,conflicts=market_skill_counts(app,item);
+    let available=total-installed-conflicts;
+    if total>0 {
+        let _=el_text(ui,parent,tr(zh,"安装前可预览技能包，也可单独选择技能。仅安装 SKILL.md，脚本、钩子、命令、子智能体和依赖需另行配置。","Review the package or choose individual skills. Installation includes SKILL.md files only. Scripts, hooks, commands, agents and dependencies require separate setup."),14,th.ink_secondary,400,false);
     }
+    let _=ui.container(parent,kgpui::div(uid()).flex_row().w_full().min_w(0).items_center().gap(8).flex_wrap().flex_shrink_0()) { u,row =>
+        if available>0 && conflicts==0 {
+            let label=if zh { str("安装技能包 · ",available) } else { str("Install skills · ",available) };
+            market_button(u,row,th,uid(),MARKET_PACKAGE,label,"Review and install package skills");
+        }
+        if installed>0 {
+            let _=el_pill_btn(u,row,tr(zh,"管理已安装技能","Manage installed skills"),0,th,MARKET_MANAGE,false,false,28,"Manage installed skills");
+        }
+        if item.group==MARKET_GROUPS {
+            let slug=market_text(item.title);
+            if mcp_install_available(slug) { mcp_install_button(u,row,app,th,slug); }
+            else if str_contains_ci(market_text(item.components),"mcpServers") {
+                // This package needs a user-provided definition. Only a
+                // preset can go straight to the install confirmation.
+                let _=el_pill_btn(u,row,tr(zh,"配置 MCP…","Configure MCP…"),ICON_MCP,th,MCP_OPEN,false,false,28,"Configure MCP");
+            }
+        }
+    };
+    if total==0 { return; }
     let _=ui.container(parent,settings_card(th)) { u,card =>
         for i in 100 {
             let name=market_skill(item,i);
@@ -849,7 +1076,11 @@ fn build_market_detail(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
             if i>0 { settings_divider(u,card,th); }
             let _=u.container(card,kgpui::div(uid()).flex_row().items_center().gap(8).w_full().min_w(0).h(48).px(12).flex_shrink_0()) { v,r =>
                 let _=el_label_grow(v,r,name,14,th.ink_primary);
-                if market_already_installed(app,name) {
+                let slot=market_component(app,name,source);
+                if slot>=0 {
+                    let label=if app.skills[slot].enabled { tr(zh,"已安装","Installed") } else { tr(zh,"已停用","Disabled") };
+                    let _=el_nowrap(v,r,label,13,th.ink_muted);
+                } else if slot== -2 {
                     let _=el_nowrap(v,r,tr(zh,"已有同名技能","Name in use"),13,th.ink_muted);
                 } else {
                     let _=el_pill_btn(v,r,tr(zh,"预览","Preview"),ICON_BOOK,th,MARKET_PREVIEW+i,false,false,26,str("Preview skill ",name));

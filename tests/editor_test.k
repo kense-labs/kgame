@@ -139,7 +139,20 @@ fn check_composer_blink() {
     app.window_focused=true;
     kwrok::composer_blink_sync(app,3000);
     app.motion.now_ms=3580;
-    check(kwrok::composer_caret_on(app),"reduced motion blinked");
+    check(!kwrok::composer_caret_on(app),"reduced motion froze the insertion point");
+    kwrok::editor_set(kwrok::ED_COMPOSER,"");
+    for ms in [3600,4099,4100,4599,4600] {
+        app.motion.now_ms=ms;
+        kwrok::composer_blink_sync(app,ms);
+        render_input(scene,box,kwrok::composer_caret_on(app));
+        check(scene.commands.len==(if ms>=4100 && ms<4600 { 1 } else { 2 }) && kwrok::composer_ime_rect.h==22,
+            "empty follow-up field lost its blink or IME anchor in reduced motion");
+    }
+    check(kwrok::ed_composer.compose_scalars("ni",2,0),"begin preedit");
+    kwrok::composer_blink_sync(app,4700);
+    app.motion.now_ms=5300;
+    check(kwrok::composer_caret_on(app),"caret vanished while choosing an IME candidate");
+    kwrok::ed_composer.cancel_composition();
     app.web_edit_target=true;
     check(!kwrok::composer_caret_on(app),"browser and composer both owned caret");
     kwrok::out_line("PASS 2x composer caret, 500 ms cycle edges, editor activity, focus and reduced motion");

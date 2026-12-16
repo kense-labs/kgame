@@ -126,8 +126,7 @@ fn web_poll_clipboard_shot(app:AppState&,now:i64) -> bool {
         }
     }
     let _=web_cancel_clipboard_shot();
-    show_toast(app,if copied { tr(app.zh_locale,"截图已复制到剪贴板","Screenshot copied to clipboard") }
-        else { tr(app.zh_locale,"未能复制截图，请重试","Could not copy screenshot. Try again.") },!copied,now);
+    if !copied { show_toast(app,tr(app.zh_locale,"未能复制截图，请重试","Could not copy screenshot. Try again."),true,now); }
     true
 }
 
@@ -178,7 +177,7 @@ fn web_option_action(app:AppState&,i:i64,cmd:i64,now:i64) -> bool {
         var text=web_string(macos::get(url,"absoluteString"));
         let copied=text.len>0 && text.len<=desktop::CLIPBOARD_LIMIT && kgpui::clipboard_text_valid(text) &&
             desktop::exchange_clipboard(true,text);
-        show_toast(app,if copied { tr(zh,"URL 已复制","URL copied") } else { tr(zh,"复制 URL 失败","Could not copy URL") },!copied,now);
+        if !copied { show_toast(app,tr(zh,"复制 URL 失败","Could not copy URL"),true,now); }
     }
     true
 }

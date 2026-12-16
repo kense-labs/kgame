@@ -13,7 +13,7 @@ let CHAT_CONTROL:i64=500000000;
 
 enum ChatOp { None, CopyMessage, CopyCode, ToggleCode, TogglePrompt, ToggleDetail, OpenPlan, TogglePlan, BuildPlan,
               PreviewLink, CopyLink, OpenLink, AskRollback, ConfirmRollback, Dismiss,
-              SpeakMessage, RetryTurn, ForkTurn, ReviewFile, ReviewChanges,
+              RetryTurn, ForkTurn, ReviewFile, ReviewChanges,
               Upvote, Downvote, ToggleReactions, QuoteReply, ToggleWork, ToggleReads, OpenToolFile, OpenGenerated, ToggleWrite, ChangeDiff }
 struct ChatOwner {
     group:i64, tab:i64, tree:i64, session:i64, message:i64, turn:i64,
@@ -264,22 +264,6 @@ fn chat_action_with_clipboard<F>(app:AppState&,act:i64,now:i64) -> bool {
         if cmd.nonce!=0 && (cmd.nonce!=chat_question.nonce || chat_question.command.owner!=o ||
            chat_question.command.span!=span || now>=chat_question.expires) { return false; }
         if op==ChatOp.Dismiss { chat_question.command=ChatCommand {..}; return true; }
-        if op==ChatOp.SpeakMessage {
-            if voice_speaking() && app.speaking_msg_id==o.message {
-                voice_silence();
-                app.speaking_msg_id= -1;
-                return true;
-            }
-            let speeds:f32[4]=[0.75,1.0,1.2,1.5];
-            let sp=speeds[clamp(app.chat.speed,0,3)];
-            if voice_say(text,voice_uses_zh(app),app.chat.voice,sp) {
-                app.speaking_msg_id=o.message;
-            } else {
-                app.speaking_msg_id= -1;
-                show_toast(app,tr(zh,"当前系统没有可用的本地语音","No local system voice available"),true,now);
-            }
-            return true;
-        }
         if op==ChatOp.RetryTurn {
             chat_retry_pending_send=false;
             if o.kind!=MsgKind.AssistantText || o.live || session_running(app,o.session) ||
@@ -357,10 +341,7 @@ fn chat_action_with_clipboard<F>(app:AppState&,act:i64,now:i64) -> bool {
             }
             chat_copied=if ok { cmd } else { ChatCommand {..} };
             chat_copied_until=now+2000;
-            show_toast(app,if !ok { tr(zh,"复制失败","Copy failed") }
-                else if op==ChatOp.CopyCode { tr(zh,"代码已复制","Code copied") }
-                else if op==ChatOp.CopyLink { tr(zh,"链接已复制","Link copied") }
-                else { tr(zh,"消息已复制","Message copied") },!ok,now);
+            if !ok { show_toast(app,tr(zh,"复制失败","Copy failed"),true,now); }
             return true;
         }
         if op==ChatOp.AskRollback || op==ChatOp.PreviewLink {

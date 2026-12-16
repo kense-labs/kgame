@@ -447,11 +447,11 @@ fn composer_keyboard_focus(app:AppState&) -> bool {
 
 // Measure from an actual focus, selection or edit change. Rebuilding the tree
 // for every incoming token must never prolong the lit phase.
-fn composer_blink_sync(app:AppState&,now:i64,pressed:bool=false) {
+fn composer_blink_sync(app:AppState&,now:i64) {
     if !composer_keyboard_focus(app) { app.motion.composer_blink.active=false; return; }
     let b=app.motion.composer_blink;
     let sel=ed_composer.selection;
-    if !b.active || pressed || b.session!=app.composer_session || b.group!=app.focused_group ||
+    if !b.active || b.session!=app.composer_session || b.group!=app.focused_group ||
        b.revision!=ed_composer.revision || b.cursor!=sel.cursor || b.anchor!=sel.anchor ||
        b.composing!=ed_composer.composing || b.since>now {
         app.motion.composer_blink=ComposerBlink {true,app.composer_session,app.focused_group,now,
@@ -461,7 +461,9 @@ fn composer_blink_sync(app:AppState&,now:i64,pressed:bool=false) {
 fn composer_caret_on(app:AppState&) -> bool {
     if !composer_keyboard_focus(app) { return false; }
     let b=app.motion.composer_blink;
-    !b.active || ed_composer.composing || app.reduced_motion || (max(0,app.motion.now_ms-b.since)/500)%2==0
+    // The insertion point keeps its blink even with movement reduced.
+    // Stay lit during IME composition so the candidate anchor remains clear.
+    !b.active || ed_composer.composing || (max(0,app.motion.now_ms-b.since)/500)%2==0
 }
 
 // Hover feedback is paint-only. Pointer targets keep their full bounds.

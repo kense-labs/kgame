@@ -55,11 +55,11 @@ struct DesignMotion {
 struct WebDesign {
     motion:DesignMotion=DesignMotion {..},
     active:bool, queue:bool, editing:bool, edit_index:i64= -1,
-    request:i64, started:i64, latest:i64= -1, cache_full:bool,
+    request:i64, capture_deadline:i64, latest:i64= -1, cache_full:bool,
     count:i64, counter:i64, draft:DesignNote, drag:DesignDrag,
     options:bool, interact:bool, lookup:i64, probe_at:i64, point:kgpui::Point, depth:i64,
     lookup_deadline:i64=0, adjust_steps:i64=0, save_revision:i64= -1,
-    resume_until:i64, resume_view:u64,
+    resume_until:i64, resume_view:u64, stable_after:i64,
     probe_point:kgpui::Point, probe_depth:i64, hover_pending:bool, hover_point:kgpui::Point,
     hover:kgpui::Rect, caption:Span, caption_capacity:i64,
     notes:DesignNote[DESIGN_LIMIT]=[DesignNote {..};DESIGN_LIMIT],
@@ -140,12 +140,35 @@ fn web_design_failed(app:AppState&,i:i64) {
 fn web_design_ready(p:WebTab) -> bool {
     !p.design.active && p.view!=0 && p.visible && p.url.len>0 && !p.pending && !p.loading && !p.failed
 }
+// A redirect or a temporarily covered web view affects capture readiness,
+// never the toolbar's ink, hit target or ability to accept one click.
+fn web_can_annotate(p:WebTab) -> bool {
+    !p.design.active && p.url.len>0 && (!p.failed || p.design.count>0)
+}
+fn web_design_wait(app:AppState&,i:i64,now:i64) {
+    let view=app.web_tabs[i].view;
+    app.web_tabs[i].design.active=true;
+    app.web_tabs[i].design.interact=true;
+    app.web_tabs[i].design.resume_view=view;
+    app.web_tabs[i].design.resume_until=now+10000;
+    app.web_tabs[i].design.stable_after=now+140;
+    app.web_check=0;
+}
+// WebKit can begin another navigation between requesting and delivering a
+// snapshot. Discard its serial and wait on the same view, within the original
+// deadline. A late callback must never replace the new document's image.
+fn web_design_redirect(app:AppState&,i:i64,now:i64) {
+    let deadline=app.web_tabs[i].design.capture_deadline;
+    web_design_failed(app,i);
+    web_design_wait(app,i,now);
+    app.web_tabs[i].design.resume_until=deadline;
+}
 fn web_design_start(app:AppState&,i:i64,now:i64) -> bool {
     let p=app.web_tabs[i];
-    if p.design.active || p.owner!=app.active_worktree_id { return false; }
-    if !web_design_ready(p) && p.design.count==0 { return false; }
+    if !web_can_annotate(p) || p.owner!=app.active_worktree_id { return false; }
     let frame=if web_design_ready(p) { web_capture(app,i) } else { DesignFrame {..} };
-    if frame.serial==0 && p.design.count==0 {
+    let waiting=frame.serial==0 && !p.failed && (!p.visible || !web_same_document(app,p));
+    if !waiting && frame.serial==0 && p.design.count==0 {
         show_toast(app,tr(app.zh_locale,"网页尚未就绪，请稍后再试","Page is not ready to capture"),true,now);
         return true;
     }
@@ -155,6 +178,10 @@ fn web_design_start(app:AppState&,i:i64,now:i64) -> bool {
     app.web_tabs[i].design.cache_full=false;
     app.active_editor_id=ED_NONE;
     app.pty_focused=false;
+    if waiting {
+        web_design_wait(app,i,now);
+        return true;
+    }
     // The user can still review old captures if the live page failed.
     if frame.serial==0 {
         app.web_tabs[i].design.active=true;
@@ -166,7 +193,7 @@ fn web_design_start(app:AppState&,i:i64,now:i64) -> bool {
         app.web_tabs[i].design.frames[k]=frame;
         app.web_tabs[i].design.latest=k;
         app.web_tabs[i].design.request=frame.serial;
-        app.web_tabs[i].design.started=now;
+        app.web_tabs[i].design.capture_deadline=now+10000;
         app.web_tabs[i].design.active=true;
         return true;
     }
@@ -350,6 +377,7 @@ fn web_design_leave(app:AppState&,i:i64,now:i64) -> bool {
     app.web_tabs[i].design.interact=false;
     app.web_tabs[i].design.resume_until=0;
     app.web_tabs[i].design.resume_view=0;
+    app.web_tabs[i].design.stable_after=0;
     app.web_tabs[i].design.hover=kgpui::Rect {..};
     app.web_tabs[i].design.queue=false;
     app.web_tabs[i].design.request=0;
@@ -386,7 +414,7 @@ fn web_design_poll(app:AppState&,i:i64,now:i64) -> bool {
     if d.interact {
         let resizing=design_live_resize(app);
         if !here || (!resizing && !desktop_surface_open(app)) || (d.resume_until>0 &&
-           (page.view!=d.resume_view || app.active_editor_id!=ED_NONE)) {
+           ((d.resume_view!=0 && page.view!=d.resume_view) || app.active_editor_id!=ED_NONE)) {
             return web_design_leave(app,i,now);
         }
         if d.resume_until==0 || resizing { return false; }
@@ -395,9 +423,15 @@ fn web_design_poll(app:AppState&,i:i64,now:i64) -> bool {
             show_toast(app,tr(app.zh_locale,"网页未能就绪，请重新开启批注","Page not ready. Open Annotate again."),true,now);
             return true;
         }
-        if !page.visible || !web_same_document(app,page) { return false; }
+        if d.resume_view==0 && page.view!=0 { app.web_tabs[i].design.resume_view=page.view; }
+        if !page.visible || !web_same_document(app,page) {
+            app.web_tabs[i].design.stable_after=now+140;
+            return false;
+        }
+        if now<d.stable_after { return false; }
         let _=web_design_leave(app,i,now);
         let _=web_design_start(app,i,now);
+        if app.web_tabs[i].design.request>0 { app.web_tabs[i].design.capture_deadline=d.resume_until; }
         return true;
     }
     if !here && d.request>0 { return web_design_leave(app,i,now); }

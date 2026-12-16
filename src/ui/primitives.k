@@ -51,10 +51,10 @@ fn el_icon(ui: kgpui::Elements&, parent: i64, icon_id: i64, size: f32, ink: kgpu
     idx
 }
 
-fn el_spinner(ui: kgpui::Elements&, parent: i64, size: f32, ink: kgpui::Rgba) -> i64 {
+fn el_spinner(ui: kgpui::Elements&, parent: i64, size: f32, ink: kgpui::Rgba, running_chat: bool = false) -> i64 {
     let id = uid();
     let idx = ui.child(parent, kgpui::div(id).w(size).h(size).flex_shrink_0());
-    paint_reg_spinner(id, ink, 1.6);
+    paint_reg_spinner(id, ink, running_chat);
     idx
 }
 
@@ -110,9 +110,9 @@ fn el_kbd(ui: kgpui::Elements&, parent: i64, text: const u8[:], th: Theme) -> i6
     }
 }
 
-fn el_shimmer_text(ui: kgpui::Elements&, parent: i64, label: const u8[:], size: f32, base_col: kgpui::Rgba, peak_col: kgpui::Rgba) -> i64 {
+fn el_shimmer_text(ui: kgpui::Elements&, parent: i64, label: const u8[:], size: f32, base_col: kgpui::Rgba, peak_col: kgpui::Rgba, weight: i64 = 500) -> i64 {
     let id = uid();
-    let idx = ui.child(parent, kgpui::div(id).flex_shrink_0().text_color(base_col).text_size(size).font_weight(500).whitespace_nowrap(), label);
+    let idx = ui.child(parent, kgpui::div(id).flex_shrink_0().text_color(base_col).text_size(size).font_weight(weight).text_left().whitespace_nowrap(), label);
     paint_reg_text_shimmer(id, label, size, base_col, peak_col);
     idx
 }

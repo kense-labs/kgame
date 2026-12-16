@@ -64,7 +64,7 @@ fn design_toolbar(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,p:WebTab
             .rounded(6).hover(th.bg_hover).pressed(th.bg_active).on_click(design_button(g,DESIGN_EXIT)),"Exit Design Mode") { v,x =>
             let _=el_icon(v,x,ICON_CLOSE,14,blue);
         };
-        let help=if d.resume_until>0 && p.loading { tr(zh,"正在等待网页加载…","Waiting for the page…") }
+        let help=if d.resume_until>0 { tr(zh,"正在等待网页加载…","Waiting for the page…") }
             else if d.interact { tr(zh,"松开空格键继续批注","Release Space to annotate") }
             else if d.queue { tr(zh,"勾选要加入的批注","Choose notes") }
             else if width<425 { tr(zh,"点击或拖动以选择","Click or drag to select") }

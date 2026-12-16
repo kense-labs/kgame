@@ -150,6 +150,7 @@ fn customize_prepare_skill(app:AppState&,skill:SkillEntry,now:i64) -> bool {
 }
 
 fn customize_select_tab(app:AppState&,tab:i64) {
+    mcp_reset_install();
     market.managing=true;
     market.panel.editing=false;
     market.panel.removing=arena_empty();
@@ -434,16 +435,17 @@ fn build_customize_plugins(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme
 
 fn build_customize_mcps(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme) {
     let zh = app.zh_locale;
-    // External stdio / HTTP MCP Servers discovered from .kwrok/mcp.json & ~/.kwrok/mcp.json
+    market.panel.tree=app.active_worktree_id;
+    mcp_build_installer(ui,parent,app,th);
+    if mcp_review.name.len>0 && mcp_review.tree==app.active_worktree_id { return; }
     let _ = ui.container(parent, kgpui::div(uid()).flex_row().items_center().justify_between().w_full().px(2).pt(6)) { u, hdr =>
-        let _ = el_label_grow(u, hdr, tr(zh, "已配置外部 MCP 服务器 (.kwrok/mcp.json)", "Configured External MCP Servers (.kwrok/mcp.json)"), 13, th.ink_secondary, 500);
-        let _ = el_pill_btn(u, hdr, tr(zh, "刷新探测", "Refresh"), ICON_REFRESH, th, ACT_KAR_REFRESH, false, false, 24, "Refresh MCP servers");
+        let _ = el_label_grow(u, hdr, tr(zh,"已配置的服务器","Configured servers"),14,th.ink_primary,500);
+        let _ = el_pill_btn(u,hdr,tr(zh,"重新扫描","Rescan"),ICON_REFRESH,th,ACT_KAR_REFRESH,false,false,26,"Refresh MCP servers");
     };
     let _ = ui.container(parent, settings_card(th)) { u, card =>
         if app.mcp_servers.len == 0 {
             let _ = u.container(card, kgpui::div(uid()).flex_col().w_full().px(14).py(12).gap(2)) { v, empty =>
-                let _ = el_text(v, empty, tr(zh, "未发现外部 MCP 配置。在 .kwrok/mcp.json 或 ~/.kwrok/mcp.json 中添加 stdio/HTTP 服务器后点击刷新。",
-                    "No external MCP servers configured. Add stdio/HTTP servers in .kwrok/mcp.json or ~/.kwrok/mcp.json and click Refresh."), 12, th.ink_muted, 400, false);
+                let _ = el_text(v, empty, tr(zh,"安装后点击连接，加载可用工具。","After installation, connect to load the available tools."), 13, th.ink_muted, 400, false);
             };
         } else {
             var count:i64=0;
@@ -452,20 +454,36 @@ fn build_customize_mcps(ui: kgpui::Elements&, parent: i64, app: AppState&, th: T
                 if count>0 { settings_divider(u, card, th); }
                 count++;
                 let srv = app.mcp_servers[si];
-                let _ = u.container(card, kgpui::div(INSTALLED_DETAIL+SKILL_MAX_COUNT+si).flex_row().items_center().w_full().min_w(0).px(14).py(11).gap(12)) { v, row =>
-                    let _ = v.container(row, kgpui::div(uid()).flex_col().flex_1().min_w(0).gap(2)) { w, col =>
-                        let _ = w.container(col, kgpui::div(uid()).flex_row().items_center().gap(6)) { x, r1 =>
-                            let _ = el_text(x, r1, app.txt(srv.name), 13, th.ink_primary, 500);
-                            if !srv.enabled { let _=el_badge(x,r1,tr(zh,"已停用","Disabled"),th.pill_bg,th.ink_muted); }
-                            let _ = el_badge(x, r1, if srv.transport == 1 { "HTTP" } else { "stdio" }, th.pill_bg, th.ink_muted);
-                            if srv.connected {
-                                let _ = el_badge(x, r1, str(srv.tool_count, tr(zh, " 工具", " tools")), th.ready_bg, th.ready);
-                            }
-                        };
-                        let target_s = if srv.transport == 1 { app.txt(srv.url) } else { app.txt(srv.command) };
-                        let _ = el_text(w, col, if srv.last_error.len > 0 { app.txt(srv.last_error) } else { target_s }, 12,
-                            if srv.last_error.len > 0 { th.danger } else { th.ink_muted }, 400, false);
+                let probing=mcp_probe.index==si && mcp_probe.tree==app.active_worktree_id && mcp_probe.server.preference==srv.preference;
+                market.panel.keys[SKILL_MAX_COUNT+si]=srv.preference;
+                let _ = u.container(card, kgpui::div(INSTALLED_DETAIL+SKILL_MAX_COUNT+si).flex_row().items_center().w_full().min_w(0).px(14).py(11).gap(8)) { v, row =>
+                    for preset in mcp_presets {
+                        if preset.slug==app.txt(srv.name) && preset.url==app.txt(srv.url) {
+                            market_badge(v,row,preset.title,market_brand_icon(preset.slug));
+                        }
+                    }
+                    let _ = v.container(row, kgpui::div(uid()).flex_col().flex_1().min_w(0).gap(3)) { w, col =>
+                        let _=el_text(w,col,app.txt(srv.name),14,th.ink_primary,500,false);
+                        let state=if probing { str(tr(zh,"连接中…","Connecting…")) }
+                            else if !srv.enabled { str(tr(zh,"已停用","Disabled")) }
+                            else if srv.connected { str(srv.tool_count,tr(zh," 个工具"," tools")) }
+                            else if srv.last_error.len>0 { str(tr(zh,"连接失败","Connection failed")) }
+                            else { str(tr(zh,"未连接","Not connected")) };
+                        let scope=if srv.scope==1 { tr(zh,"全局","Global") } else { tr(zh,"项目","Project") };
+                        let _=el_text(w,col,str(scope," · ",if srv.transport==1 { "HTTP" } else { "stdio" }," · ",state),12,
+                            if probing { th.ink_muted } else if srv.last_error.len>0 { th.danger } else if srv.connected { th.ready } else { th.ink_muted },400,false);
+                        let target=if srv.transport==1 { web_saved(app.txt(srv.url)) } else { app.txt(srv.command) };
+                        let _=el_text(w,col,target,12,th.ink_muted,400,false);
                     };
+                    if !probing && srv.managed.len>0 {
+                        let _=el_pill_btn(v,row,tr(zh,"卸载","Uninstall"),0,th,MCP_REMOVE+si,false,false,26,str("Uninstall MCP ",app.txt(srv.name)));
+                    }
+                    if probing {
+                        let _=el_pill_btn(v,row,tr(zh,"取消","Cancel"),0,th,MCP_ABORT,false,false,26,"Cancel MCP connection");
+                    } else if srv.enabled && mcp_probe.index<0 {
+                        let label=if srv.connected { tr(zh,"刷新","Refresh") } else { tr(zh,"连接","Connect") };
+                        let _=el_pill_btn(v,row,label,0,th,MCP_CONNECT+si,false,false,26,str("Connect MCP ",app.txt(srv.name)));
+                    }
                 };
             }
             if count==0 { installed_empty(u,card,th,zh); }

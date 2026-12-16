@@ -21,6 +21,7 @@ struct SkillEntry {
     scope: i64 = 0, // 0=project, 1=global
     enabled: bool = true,
     from_market:bool=false,
+    market_origin:Span=Span {0,0},
 }
 
 struct McpServerCfg {
@@ -36,6 +37,7 @@ struct McpServerCfg {
     configured: bool = true,
     scope: i64 = 0,
     preference: Span = Span {0,0},
+    managed: Span = Span {0,0},
     connected: bool = false,
     tool_count: i64 = 0,
     last_error: Span,
@@ -226,14 +228,13 @@ fn scan_skills_root(app: AppState&, root_dir: const u8[:], scope: i64,previous:c
                 if str_eq(app.txt(existing.name), name) { dup = true; break; }
             }
             if dup { continue; }
-            let managed=scope==1 && str_eq(entry,name) && market_receipt_matches(sub,name,raw);
+            let origin=if scope==1 && str_eq(entry,name) { market_receipt_origin(sub,name,raw) } else { str("") };
             // Revisit unchanged packages without growing the app's text arena.
             var reused=false;
             for old in previous {
-                if old.scope==scope && app.txt(old.path)==skill_file && app.txt(old.name)==name && app.txt(old.desc)==desc {
-                    var unchanged=old;
-                    unchanged.from_market=managed;
-                    app.skills.push(unchanged);
+                if old.scope==scope && app.txt(old.path)==skill_file && app.txt(old.name)==name && app.txt(old.desc)==desc &&
+                   app.txt(old.market_origin)==origin {
+                    app.skills.push(old);
                     reused=true;
                     break;
                 }
@@ -245,7 +246,8 @@ fn scan_skills_root(app: AppState&, root_dir: const u8[:], scope: i64,previous:c
                 path: app.put_txt(skill_file),
                 scope: scope,
                 enabled: integration_disabled(app,skill_file)<0,
-                from_market:managed,
+                from_market:origin.len>0,
+                market_origin:app.put_txt(origin),
             });
         }
     }
@@ -353,7 +355,7 @@ recursive fn json_serialize_node(n: json::Node?, out: u8[>..]&) {
 }
 
 fn read_mcp_file(path:const u8[:],raw:u8[>..]&) {
-    if stat_kind(path, false) != 1 || stat_size(path, false) > 262144 { return; }
+    if stat_kind(path, false) != 1 || stat_size(path, false) > MCP_CONFIG_LIMIT { return; }
     if !read_file(path,raw) || !kgpui::valid_utf8(raw) { raw.clear(); }
 }
 
@@ -400,6 +402,7 @@ fn parse_mcp_file(app:AppState&,raw:const u8[:],source:const u8[:],scope:i64) {
                     configured: enabled,
                     scope: scope,
                     preference: app.put_txt(key),
+                    managed: if scope==1 { mcp_managed_entry(app,c) } else { arena_empty() },
                     ..
                 };
                 if idx >= 0 { app.mcp_servers[idx] = entry; }
@@ -410,24 +413,25 @@ fn parse_mcp_file(app:AppState&,raw:const u8[:],source:const u8[:],scope:i64) {
     }
 }
 
+fn mcp_config_stamp(cwd_path:const u8[:],global_bytes:u8[>..]&,project:u8[>..]&) -> u64 {
+    read_mcp_file(str(config_dir_path(),"/mcp.json"),global_bytes);
+    if cwd_path.len>0 && is_dir(cwd_path) { read_mcp_file(str(cwd_path,"/.kwrok/mcp.json"),project); }
+    hash_mix(hash(global_bytes)) ^ hash(project)
+}
+
 fn load_mcp_configs(app: AppState&, cwd_path: const u8[:],reuse:bool=false) {
     var global_bytes:u8[>..]=[];
     var project:u8[>..]=[];
-    let user_path=str(config_dir_path(),"/mcp.json");
-    let project_path=str(cwd_path,"/.kwrok/mcp.json");
-    read_mcp_file(user_path,global_bytes);
-    if cwd_path.len > 0 && is_dir(cwd_path) {
-        read_mcp_file(project_path,project);
-    }
+    let stamp=mcp_config_stamp(cwd_path,global_bytes,project);
     let wi=find_worktree_idx(app,app.integration_tree);
     if wi>=0 {
-        let stamp=hash_mix(hash(global_bytes)) ^ hash(project);
         if reuse && stamp==app.worktrees[wi].mcp_stamp { return; }
         app.worktrees[wi].mcp_stamp=stamp;
     }
     app.mcp_servers.clear();
     app.mcp_tools.clear();
-    parse_mcp_file(app,global_bytes,user_path,1);
+    let project_path=str(cwd_path,"/.kwrok/mcp.json");
+    parse_mcp_file(app,global_bytes,str(config_dir_path(),"/mcp.json"),1);
     parse_mcp_file(app,project,project_path,0);
 }
 
@@ -463,12 +467,9 @@ fn mcp_parse_jsonrpc_line(raw: const u8[:], target_id: i64, out_result: u8[>..]&
     false
 }
 
-fn mcp_stdio_rpc(cmd: const u8[:], args_json: const u8[:], cwd_path: const u8[:],
-                 method: const u8[:], params_json: const u8[:],
-                 out_result: u8[>..]&, out_err: u8[>..]&, timeout_ms: i64 = 8000) -> bool {
-    out_result.clear();
-    out_err.clear();
-    if cmd.len == 0 { out_err.append("empty MCP command"); return false; }
+fn mcp_stdio_start(cmd:const u8[:],args_json:const u8[:],cwd_path:const u8[:],
+                   method:const u8[:],params_json:const u8[:]) -> i64 {
+    if cmd.len==0 { return -1; }
     var resolved = str(cmd);
     if cmd[0] != '/' {
         var found: u8[>..] = [];
@@ -492,7 +493,7 @@ fn mcp_stdio_rpc(cmd: const u8[:], args_json: const u8[:], cwd_path: const u8[:]
     argv_finish(argv);
 
     var stdin_buf: u8[>..] = [];
-    stdin_buf.append("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"kwork-kar\",\"version\":\"0.3.2\"}}}\n");
+    stdin_buf.append("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"kwork-kar\",\"version\":\"0.3.3\"}}}\n");
     stdin_buf.append("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n");
     stdin_buf.append("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":");
     json::format_string(stdin_buf, method);
@@ -500,7 +501,16 @@ fn mcp_stdio_rpc(cmd: const u8[:], args_json: const u8[:], cwd_path: const u8[:]
     stdin_buf.append(if params_json.len > 0 { params_json } else { "{}" });
     stdin_buf.append("}\n");
 
-    let pid = proc_spawn_ex(argv, cwd_path, "", true, stdin_buf, true, true);
+    proc_spawn_ex(argv, cwd_path, "", true, stdin_buf, true, true)
+}
+
+fn mcp_stdio_rpc(cmd: const u8[:], args_json: const u8[:], cwd_path: const u8[:],
+                 method: const u8[:], params_json: const u8[:],
+                 out_result: u8[>..]&, out_err: u8[>..]&, timeout_ms: i64 = 8000) -> bool {
+    out_result.clear();
+    out_err.clear();
+    if cmd.len == 0 { out_err.append("empty MCP command"); return false; }
+    let pid=mcp_stdio_start(cmd,args_json,cwd_path,method,params_json);
     if pid < 0 { out_err.append("failed to spawn MCP stdio process"); return false; }
 
     var out: u8[>..] = [];
@@ -540,72 +550,115 @@ fn mcp_stdio_rpc(cmd: const u8[:], args_json: const u8[:], cwd_path: const u8[:]
     out_err.len == 0
 }
 
+// Each call is a short Streamable HTTP session. Keep the URL, session and
+// headers on curl's stdin, including for the initialized notification.
+let MCP_HTTP_CURL=["/usr/bin/curl","-q","--globoff","--proto","=http,https","-sS","--include",
+    "--suppress-connect-headers","--max-filesize","4194304","--max-time","12","-K","-"];
+let MCP_HTTP_INIT="{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"kwork-kar\",\"version\":\"0.3.3\"}}}";
+let MCP_HTTP_READY="{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}";
+
+fn mcp_http_payload(config:u8[>..]&,body:const u8[:]) {
+    config.append("data-binary = ");
+    json::format_string(config,body);
+    config.push('\n');
+}
+
+fn mcp_http_post(config:u8[>..]&,body:const u8[:],deadline:i64,out:u8[>..]&,err:u8[>..]&) -> bool {
+    let left=(deadline-clock_ns())/1000000;
+    if left<=0 { err.append("MCP HTTP timeout"); return false; }
+    let prefix=config.len;
+    mcp_http_payload(config,body);
+    var log:u8[>..]=[];
+    let code=run_cmd_sync(MCP_HTTP_CURL,"",out,log,left,config);
+    config.resize(prefix,0);
+    mcp_http_status(code,out,err)
+}
+
+fn mcp_http_status(code:i32,out:const u8[:],err:u8[>..]&) -> bool {
+    if code!=0 || !str_starts_with(out,"HTTP/") { err.append("MCP HTTP request failed"); return false; }
+    var i=0;
+    while i<out.len && out[i]!=' ' { i++; }
+    if i+4>out.len { err.append("Invalid HTTP status"); return false; }
+    let status=parse_i64_prefix(out[i+1..i+4]);
+    if status<200 || status>=300 { err.append(str("MCP HTTP ",status)); return false; }
+    true
+}
+
+fn mcp_http_config(url:const u8[:],headers_json:const u8[:],cfg:u8[>..]&,out_err:u8[>..]&) -> bool {
+    if !web_http(url) || web_target("",url)!=url { out_err.append("invalid MCP HTTP URL"); return false; }
+    cfg.append("header = \"Expect:\"\nurl = ");
+    json::format_string(cfg,url);
+    cfg.append("\nheader = \"content-type: application/json\"\nheader = \"accept: application/json, text/event-stream\"\n");
+    if headers_json.len>2 {
+        var nodes:json::Node[>..]=[];
+        var decoded:u8[>..]=[];
+        let root,err=json::parse(headers_json,nodes,decoded);
+        if err.len>0 { out_err.append("Invalid MCP headers"); return false; }
+        guard root else { out_err.append("Invalid MCP headers"); return false; }
+        var c=root.first;
+        while c {
+            let v,ok=json::as_string(c);
+            if !ok || !mcp_header_ok(c.key,v) { out_err.append("Invalid MCP header"); return false; }
+            cfg.append("header = ");
+            json::format_string(cfg,str(c.key,": ",v));
+            cfg.push('\n');
+            c .= c.next;
+        }
+    }
+    true
+}
+
+fn mcp_http_initialized(cfg:u8[>..]&,out:const u8[:],out_err:u8[>..]&) -> bool {
+    var handshake:u8[>..]=[];
+    if !mcp_parse_jsonrpc_line(out,1,handshake,out_err) || out_err.len>0 {
+        if out_err.len==0 { out_err.append("Missing MCP initialize response"); }
+        return false;
+    }
+    var nodes:json::Node[>..]=[];
+    var decoded:u8[>..]=[];
+    let root,err=json::parse(handshake,nodes,decoded);
+    let version=kar_json_field(root,"protocolVersion");
+    if err.len>0 || (version!="2025-11-25" && version!="2025-06-18" && version!="2025-03-26" && version!="2024-11-05") {
+        out_err.append("Unsupported MCP protocol version");
+        return false;
+    }
+    cfg.append(str("header = \"MCP-Protocol-Version: ",version,"\"\n"));
+    var start=0;
+    for i in out.len {
+        if out[i]!='\n' { continue; }
+        let line=trim_slice(out[start..i]);
+        start=i+1;
+        if line.len==0 { break; }
+        if line.len>15 && str_contains_ci(line[..15],"mcp-session-id:") {
+            let id=trim_slice(line[15..]);
+            if !mcp_header_ok("Mcp-Session-Id",id) { out_err.append("Invalid MCP session header"); return false; }
+            cfg.append("header = ");
+            json::format_string(cfg,str("Mcp-Session-Id: ",id));
+            cfg.push('\n');
+        }
+    }
+    true
+}
+
 fn mcp_http_rpc(url: const u8[:], headers_json: const u8[:], method: const u8[:],
                 params_json: const u8[:], out_result: u8[>..]&, out_err: u8[>..]&) -> bool {
     out_result.clear();
     out_err.clear();
-    if !web_http(url) { out_err.append("invalid MCP HTTP URL"); return false; }
-    var tmp: u8[>..] = [];
-    if !temp_dir(tmp) || tmp.len == 0 { tmp.append("/tmp"); }
-    let stamp = time_ns();
-    let req_path = str(tmp, "/kwork-mcp-req-", getpid(), "-", stamp, ".json");
-    let cfg_path = str(tmp, "/kwork-mcp-cfg-", getpid(), "-", stamp, ".curl");
-    defer {
-        let _ = delete_file(req_path);
-        let _ = delete_file(cfg_path);
-    }
-
-    var body: u8[>..] = [];
-    body.append("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":");
-    json::format_string(body, method);
-    body.append(",\"params\":");
-    body.append(if params_json.len > 0 { params_json } else { "{}" });
-    body.push('}');
-    if !write_file_atomic(req_path, body) || !chmod(req_path, 384) {
-        out_err.append("failed to write MCP request body");
-        return false;
-    }
-
-    var cfg: u8[>..] = [];
-    cfg.append("header = \"Expect:\"\n");
-    cfg.append("url = "); json::format_string(cfg, url); cfg.push('\n');
-    cfg.append("header = \"content-type: application/json\"\n");
-    cfg.append("header = \"accept: application/json, text/event-stream\"\n");
-    if headers_json.len > 2 {
-        var nodes: json::Node[>..] = [];
-        var decoded: u8[>..] = [];
-        let root, err = json::parse(headers_json, nodes, decoded);
-        if err.len == 0 && root {
-            var c = root.first;
-            while c {
-                let v, ok = json::as_string(c);
-                if ok && c.key.len > 0 {
-                    cfg.append("header = ");
-                    json::format_string(cfg, str(c.key, ": ", v));
-                    cfg.push('\n');
-                }
-                c .= c.next;
-            }
-        }
-    }
-    cfg.append("data-binary = "); json::format_string(cfg, str("@", req_path)); cfg.push('\n');
-    if !write_file_atomic(cfg_path, cfg) || !chmod(cfg_path, 384) {
-        out_err.append("failed to write MCP curl config");
-        return false;
-    }
-
-    var out: u8[>..] = [];
-    var err_buf: u8[>..] = [];
-    let code = run_cmd_sync(["/usr/bin/curl", "-sS", "-q", "--max-time", "12", "-K", cfg_path], "", out, err_buf, 14000);
-    if code != 0 {
-        out_err.append(if err_buf.len > 0 { trim_slice(err_buf) } else { "MCP HTTP request failed" });
-        return false;
-    }
-    if !mcp_parse_jsonrpc_line(out, 2, out_result, out_err) {
+    var cfg:u8[>..]=[];
+    defer github_wipe(cfg);
+    if !mcp_http_config(url,headers_json,cfg,out_err) { return false; }
+    let deadline=clock_ns()+12000000000;
+    var out:u8[>..]=[];
+    if !mcp_http_post(cfg,MCP_HTTP_INIT,deadline,out,out_err) || !mcp_http_initialized(cfg,out,out_err) ||
+        !mcp_http_post(cfg,MCP_HTTP_READY,deadline,out,out_err) { return false; }
+    let body=str("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":",kar_json_quote(method),",\"params\":",
+        if params_json.len>0 { params_json } else { "{}" },"}");
+    if !mcp_http_post(cfg,body,deadline,out,out_err) { return false; }
+    if !mcp_parse_jsonrpc_line(out,2,out_result,out_err) {
         out_err.append("MCP HTTP response missing JSON-RPC result");
         return false;
     }
-    out_err.len == 0
+    out_err.len==0
 }
 
 fn mcp_refresh_server_tools(app: AppState&, server_idx: i64, cwd_path: const u8[:]) -> bool {
@@ -619,6 +672,11 @@ fn mcp_refresh_server_tools(app: AppState&, server_idx: i64, cwd_path: const u8[
     } else {
         mcp_stdio_rpc(app.txt(srv.command), app.txt(srv.args_json), cwd_path, "tools/list", "{}", res, err)
     };
+    mcp_register_tools(app,server_idx,ok,res,err)
+}
+
+fn mcp_register_tools(app:AppState&,server_idx:i64,ok:bool,res:const u8[:],err:const u8[:]) -> bool {
+    let srv=app.mcp_servers[server_idx];
     // Remove old tools for this server
     var keep: McpToolInfo[>..<] = [];
     for t in app.mcp_tools {
@@ -637,12 +695,15 @@ fn mcp_refresh_server_tools(app: AppState&, server_idx: i64, cwd_path: const u8[
     var nodes: json::Node[>..] = [];
     var decoded: u8[>..] = [];
     let root, jerr = json::parse(res, nodes, decoded);
-    if jerr.len > 0 {
+    let tools = json::member(root, "tools");
+    var valid=false;
+    if tools { match tools.val { Arr => { valid=true; }, _ => {}, } }
+    if jerr.len > 0 || !valid {
         app.mcp_servers[server_idx].connected = false;
+        app.mcp_servers[server_idx].tool_count = 0;
         app.mcp_servers[server_idx].last_error = app.put_txt("invalid tools/list JSON");
         return false;
     }
-    let tools = json::member(root, "tools");
     var added: i64 = 0;
     if tools {
         var c = tools.first;

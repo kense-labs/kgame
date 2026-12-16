@@ -13,6 +13,19 @@ fn check(ok: bool, msg: const u8[:]) {
     if !ok { abort(msg); }
 }
 
+fn sample_loader(app:kwrok::AppState&,book:kwrok::FontBook&,node:kgpui::Node,dots:kgpui::Scene&,now:i64) -> i64 {
+    let _=kwrok::step_motion(app.motion,kwrok::build_motion_targets(app,now),now);
+    dots.reset();
+    check(kwrok::paint_custom_node(app,book,kwrok::dark_theme(),dots,node) && dots.commands.len==9,"spinner should contain nine dots");
+    var mask=0;
+    for i in dots.commands.len {
+        let dot=dots.commands[i];
+        match dot.paint { Ellipse=>{}, _=>abort("loader contains a non-circular mark"), }
+        if dot.opacity>0.5 { mask|=1<<(8-i); }
+    }
+    mask
+}
+
 fn check_loader(app:kwrok::AppState&,tree:kgpui::Tree&,book:kwrok::FontBook&) {
     var loader=0;
     for slot in kwrok::paint_slots {
@@ -23,22 +36,31 @@ fn check_loader(app:kwrok::AppState&,tree:kgpui::Tree&,book:kwrok::FontBook&) {
     let node=tree.nodes[idx];
     let row=kwrok::element_rect(tree,kwrok::SIDEBAR_SESSION_NODE+20);
     check(kgpui::inside(row,node.bounds.x,node.bounds.y),"spinner not attached to working chat");
+    // Keep the same laid-out row through an entire quiet provider wait.
+    let saved=app.motion;
     var dots=kgpui::Scene {..};
-    for j in 0..4 {
-        app.reduced_motion=j>=2;
-        app.motion.now_ms=j*180;
-        dots.reset();
-        check(kwrok::paint_custom_node(app,book,kwrok::dark_theme(),dots,node) && dots.commands.len==9,"spinner should contain nine dots");
-        var mask=0;
-        for i in dots.commands.len {
-            let dot=dots.commands[i];
-            match dot.paint { Ellipse=>{}, _=>abort("loader contains a non-circular mark"), }
-            if dot.opacity>0.5 { mask|=1<<(8-i); }
-        }
-        check(mask==(if j==1 { 456 } else { 480 }),"spinner cadence or reduced motion");
+    let masks=[480,456,201,75,15,39,294,420,480];
+    for j in masks.len {
+        check(sample_loader(app,book,node,dots,j*180)==masks[j],"spinner did not sweep clockwise");
     }
-    app.reduced_motion=false;
-    app.motion.now_ms=0;
+    let _=sample_loader(app,book,node,dots,1540);
+    let rising=dots.commands[5].opacity;
+    let _=sample_loader(app,book,node,dots,1600);
+    check(dots.commands[5].opacity>rising+0.2,"spinner froze during the second half of a step");
+
+    app.reduced_motion=true;
+    check(sample_loader(app,book,node,dots,2800)==480,"reduced motion moved dots");
+    let bright=dots.commands[0];
+    check(sample_loader(app,book,node,dots,3500)==480 && dots.commands[0].rect==bright.rect &&
+        dots.commands[0].opacity<bright.opacity-0.25,"running chat lost stationary brightness feedback");
+    app.window_focused=false;
+    for reduced in [true,false] {
+        app.reduced_motion=reduced;
+        check(sample_loader(app,book,node,dots,4200)==480 && sample_loader(app,book,node,dots,4900)==480 &&
+            dots.commands[0].opacity==bright.opacity,"background spinner should rest");
+    }
+    app.window_focused=true;
+    app.motion=saved;
 }
 
 fn mount(app: kwrok::AppState&, tree: kgpui::Tree&, els: kgpui::Elements&, state: kgpui::State&, scene: kgpui::Scene&, book: kwrok::FontBook&) {
@@ -276,6 +298,14 @@ fn check_sidebar_facets() {
     app.sessions.push(kwrok::SessionInfo {id:3,worktree_id:2,last_activity_s:200,task_group:77,..});
     app.flow_runs.push(kwrok::FlowRun {id:4,chat:chat,..});
     var rows:kwrok::SidebarEntry[>..<]=[];
+    app.sidebar_chat_filter=5;
+    app.streams.push(kwrok::LiveAiStream {session_id:1,..});
+    kwrok::sidebar_entries(app,1,rows);
+    check(rows.len==1 && rows[0].index==0,"running chat vanished before its first output");
+    app.streams.clear();
+    kwrok::sidebar_entries(app,1,rows);
+    check(rows.len==0,"completed chat retained its working badge");
+    app.sidebar_chat_filter=0;
     app.sidebar_group=1;
     kwrok::sidebar_entries(app,-1,rows);
     check(rows.len==3 && rows[0].index==1 && kwrok::sidebar_section(app,rows[0],0,0,0,true)=="Project",

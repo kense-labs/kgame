@@ -5,28 +5,108 @@ on:
   pull_request:
 permissions:
   contents: read
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 jobs:
   workbench:
-    runs-on: macos-15
-    env:
-      CARGO_INCREMENTAL: "0"
-      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+    runs-on: macos-26
     steps:
-      - uses: actions/checkout@v4
-      - name: Build the native workbench
-        run: cargo build --locked -p kar_desktop
-      - name: Test the Rust dictation engine
-        run: cargo test --locked -p kwrok_dictation
-      - name: Run tests independent of a signed-in coding agent
-        run: >
-          cargo test --locked -p kar_desktop --
-          --skip real_codex_send_second_client_mid_tool_disconnect_reconnect_and_history_parity
-          --skip workbench_guest_link_stays_bound_to_its_chat_and_revokes
-      - name: Package the app
-        run: scripts/macos-kwrok-app.sh target/debug/kar-desktop target
-      - name: Verify packaged dictation and runtime helpers
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - &install-k
+        name: Install the verified K compiler
+        working-directory: ${{ runner.temp }}
         run: |
-          target/Kwork.app/Contents/Helpers/kwrok-dictation --list-devices | grep 'type=cpu'
-          test -x target/Kwork.app/Contents/Helpers/aster-acp
-          test -s target/Kwork.app/Contents/Resources/Dictation/whisper-base-Q8_0.gguf
-          codesign --verify --deep --strict target/Kwork.app
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          archive=klang-v0.4.1-macos-arm64.tar.gz
+          curl -fsSL --retry 3 "https://github.com/kense-labs/klang/releases/download/v0.4.1/$archive" -o "$archive"
+          echo "73347f45d68f94128086a131202ab7458e398951f24501f67d6320fe0edb0797  $archive" | shasum -a 256 -c -
+          tar -xzf "$archive"
+          echo "$PWD/${archive%.tar.gz}" >> "$GITHUB_PATH"
+      - name: Check and package Kgame
+        run: |
+          set -euo pipefail
+          k --version
+          tools="$(mktemp -d "$RUNNER_TEMP/kgame-tools.XXXXXXXX")"
+          bash scripts/ci/bootstrap-game.sh "$tools"
+          K="$(command -v k)"
+          export K
+          export KGAME_KRUN_DIST="$tools/krun-v2.2.0-darwin-arm64"
+          export ZIG="$tools/zig-aarch64-macos-0.16.0/zig"
+          unset KGAME_PREBUILT
+          make -j1 check app
+          plutil -lint target/Kgame.app/Contents/Info.plist
+          codesign --verify --deep --strict target/Kgame.app
+          bash tests/adapter_install.sh
+          bash tests/updates.sh
+      - name: Play the five templates with the bundled KRun
+        run: |
+          set -euo pipefail
+          contents="$PWD/target/Kgame.app/Contents"
+          KRUN="$contents/Helpers/krun" KRUN_KNIX_BIN="$contents/Helpers/knix" \
+            /usr/bin/python3 -IB tests/game_templates.py --prebuilt "$contents/Resources/prebuilt"
+          /usr/bin/python3 -IB tests/game_catalog.py target/Kgame.app
+      - name: Test the packaged Kar CLI
+        run: bash tests/kar_cli_e2e.sh target/Kgame.app/Contents/MacOS/Kgame
+      - name: Package the five starter projects from this build
+        run: |
+          set -euo pipefail
+          mkdir target/starters
+          for mode in tide orbit sprout duel frontier; do
+            target/Kgame.app/Contents/MacOS/Kgame --cli game new "$mode" target/starters
+            test -s "target/starters/$mode/prebuilt/manifest.json"
+          done
+          (cd target/starters && /usr/bin/zip -q -r ../starters.zip tide orbit sprout duel frontier)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kgame-starters
+          path: target/starters.zip
+          if-no-files-found: error
+          retention-days: 3
+
+  portable-games:
+    name: KX games on ${{ matrix.host }}
+    needs: workbench
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            host: linux-x86_64
+          - runner: ubuntu-24.04-arm
+            host: linux-aarch64
+          - runner: windows-2022
+            host: windows-x86_64
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kgame-starters
+          path: target
+      - name: Play through all five games with KRun and knix
+        run: python -IBu scripts/ci/portable-games.py ${{ matrix.host }} target/starters.zip
+
+  kar-suites:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - *install-k
+      - name: Run the isolated Kar and provider suites
+        run: |
+          set -euo pipefail
+          suites=()
+          for file in tests/kar_*_test.k; do
+            suites+=("$(basename "$file" .k)")
+          done
+          make -j1 "${suites[@]}" providers_git_test

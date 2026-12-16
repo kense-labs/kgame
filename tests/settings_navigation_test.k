@@ -273,6 +273,20 @@ fn settings_search(app:kwrok::AppState&) {
         !app.palette_open && !app.pty_focused && app.active_editor_id==kwrok::ED_NONE,"global agents link");
     click(app,"Search Settings");
     check(app.picker==kwrok::Picker.Settings,"scoped search");
+    app.viewport_h=760;
+    mount(app);
+    key(app,"Up");
+    let last=app.pick_rows.len-1;
+    check(app.palette_selected==last,"Up did not wrap to the last settings result");
+    app.viewport_h=440;
+    mount(app);
+    let results=kwrok::element_rect(tree,9329);
+    let bottom=kwrok::element_rect(tree,9330+kwrok::picker_capacity(app)-1);
+    check(app.palette_selected==last && app.pick_scroll==(last+1-kwrok::picker_capacity(app))*36.0 &&
+        bottom.h==34 && abs(bottom.y+bottom.h-results.y-results.h)<=0.5,
+        "resize hid the settings result targeted by Return");
+    key(app,"Down");
+    check(app.palette_selected==0 && app.pick_scroll==0,"Down failed to reveal first result after resize");
     let row=kwrok::element_rect(tree,9332);
     check(row.h==34 && row.w>120,"missing settings row");
     let hover=gfx::Event {kind:gfx::EVENT_MOUSE_MOTION,x:row.x+20,y:row.y+16,..};

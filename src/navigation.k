@@ -438,10 +438,16 @@ fn picker_pan(app:AppState&,delta:f32) -> bool {
     if pos==app.pick_scroll { return false; }
     app.pick_scroll=pos;
     app.pick_moved=true;
-    let first=picker_start(app);
+    // A pan moves the selection into the new viewport, not vice versa.
+    let first=if app.picker==Picker.Jump { jump_start(app) } else { (pos/36.0) as! i64 };
     let inset=if pos>first*36.0 { 1 } else { 0 };
     app.palette_selected=clamp(app.palette_selected,first+inset,first+picker_capacity(app)-1);
     true
+}
+
+fn picker_reveal_selection(app:AppState&) {
+    let top:f32=app.palette_selected*36.0;
+    app.pick_scroll=clamp(app.pick_scroll,max(0.0,top-(picker_capacity(app)-1)*36.0),min(top,picker_limit(app)));
 }
 
 fn picker_move(app: AppState&, delta: i64) {
@@ -449,10 +455,7 @@ fn picker_move(app: AppState&, delta: i64) {
     if count > 0 {
         app.pick_moved = true;
         app.palette_selected = (app.palette_selected + count + delta) % count;
-        if app.picker!=Picker.Jump {
-            let top:f32=app.palette_selected*36.0;
-            app.pick_scroll=clamp(app.pick_scroll,max(0.0,top-(picker_capacity(app)-1)*36.0),min(top,picker_limit(app)));
-        }
+        if app.picker!=Picker.Jump { picker_reveal_selection(app); }
     }
 }
 
@@ -496,7 +499,17 @@ fn picker_capacity(app: AppState&) -> i64 {
 }
 fn picker_start(app: AppState&) -> i64 {
     if app.picker==Picker.Jump { return jump_start(app); }
-    (clamp(app.pick_scroll,0.0,picker_limit(app))/36.0) as! i64
+    var pos=clamp(app.pick_scroll,0.0,picker_limit(app));
+    if app.palette_selected>=0 && app.palette_selected<app.pick_rows.len {
+        // Shrinking the window can hide the Return target. Leave partially
+        // visible hover rows alone so fractional scrolling stays continuous.
+        let y:f32=app.palette_selected*36.0-pos;
+        if y+34.0<=0 || y>=picker_capacity(app)*36.0-2.0 {
+            picker_reveal_selection(app);
+            pos=app.pick_scroll;
+        }
+    }
+    (pos/36.0) as! i64
 }
 fn utf8_limit(text: const u8[:], limit: i64) -> i64 {
     var end = min(limit, text.len);

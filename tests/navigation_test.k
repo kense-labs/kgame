@@ -23,6 +23,29 @@ fn choose(app: kwrok::AppState&) {
     check(kwrok::handle_action(app, kwrok::ACT_PICK_ROW + app.palette_selected - kwrok::picker_start(app), 100), "pick failed");
     check(!app.palette_open, "palette did not close");
 }
+fn attach_after_resize(app:kwrok::AppState&,root:const u8[:]) {
+    let h=app.viewport_h;
+    for i in 0..15 { check(write_file(str(root,"/attach-",i,".txt"),"fixture"),"attachment fixture"); }
+    app.viewport_h=760;
+    check(kwrok::handle_action(app,kwrok::ACT_FILE_ADD,106) && app.file_picker && app.palette_open,"open project attachment search");
+    while kwrok::index_step(app) {}
+    kwrok::editor_set(kwrok::ED_SEARCH,"attach-");
+    kwrok::picker_refresh(app);
+    check(app.pick_rows.len==15,"project attachment results");
+    kwrok::picker_move(app,-1);
+    let selected=app.pick_rows[app.palette_selected];
+    let name=str(kwrok::picker_text(app,selected.label));
+    app.viewport_h=440;
+    check(kwrok::picker_start(app)+kwrok::picker_capacity(app)==app.pick_rows.len,"attachment hidden after resize");
+    choose(app);
+    check(app.attachments.len==1 && app.attachments[0].sid==5801 && app.txt(app.attachments[0].source)==str(root,"/",name) &&
+        kwrok::ed_composer.text=="草稿 Draft A" && app.active_editor_id==kwrok::ED_COMPOSER,"wrong attachment or lost draft");
+    kwrok::release_attachments(app);
+    app.viewport_h=h;
+    for i in 0..15 { let _=delete_file(str(root,"/attach-",i,".txt")); }
+    kwrok::out_line("PASS project attachment selection and draft after palette resize");
+}
+
 fn restart_layout(root: const u8[:]) {
     var original = kwrok::AppState { .. };
     original.active_worktree_id = 320;
@@ -139,6 +162,7 @@ fn main() {
     check(kwrok::str_eq(kwrok::ed_composer.text,"Draft B") && app.messages.len == 0,"draft lost during busy stream");
     let _ = kwrok::handle_action(app,kwrok::ACT_SELECT_SESS_BASE+5801,106);
     check(kwrok::str_eq(kwrok::ed_composer.text,"草稿 Draft A") && kwrok::ed_composer.selection.cursor == 2,"restore chat draft");
+    attach_after_resize(app,root);
     pick(app,kwrok::Picker.All,"");
     kwrok::picker_move(app,-1);
     check(app.palette_selected == app.pick_rows.len-1 && kwrok::picker_start(app)>0, "reverse wrap");

@@ -342,9 +342,17 @@ fn settings_nav_row(ui:kgpui::Elements&,parent:i64,th:Theme,icon:i64,label:const
         if id==SET_GUIDE {
             let _=u.container(row,kgpui::div(uid()).flex_row().items_center().gap(1).min_w(0)) { v,link =>
                 let _=el_nowrap(v,link,label,14,fg,418,NAV_LETTER_SPACING);
-                let _=el_icon(v,link,ICON_IDE_ARROW,10,if th.dark { c_rgb(0x545454) } else { th.ink_faint });
+                let _=v.container(link,kgpui::div(uid()).mt(2).flex_shrink_0()) { w,arrow =>
+                    let _=el_icon(w,arrow,ICON_IDE_ARROW,10,if th.dark { c_rgb(0x505050) } else { th.ink_faint });
+                };
             };
-        } else { let _=el_label_grow(u,row,label,14,fg,if selected { 500 } else { 418 },NAV_LETTER_SPACING); }
+        } else {
+            // Align the Latin cap height with the surrounding CJK labels.
+            let latin=id==SET_BETA;
+            let _=u.child(row,kgpui::div(uid()).flex_1().min_w(0).mb(if latin { 0.5 } else { 0 })
+                .text_size(14).font_weight(if selected { 500 } else { 418 }).text_color(fg)
+                .letter_spacing(if latin { -0.30 } else { NAV_LETTER_SPACING }).text_left().truncate(),label);
+        }
     };
 }
 

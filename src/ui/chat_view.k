@@ -138,7 +138,7 @@ fn chat_change_count(ui:kgpui::Elements&,parent:i64,value:const u8[:],color:kgpu
         return;
     }
     let _=ui.container(parent,kgpui::div(uid()).flex_row().items_center().flex_shrink_0()
-        .mb(1).accessible(kgpui::Role.Label),value) { u,total =>
+        .mb(0.5).accessible(kgpui::Role.Label),value) { u,total =>
         for j in value.len {
             let width:f32=if value[j]=='-' { 7.5 } else { 8.5 };
             let _=u.child(total,kgpui::div(uid()).w(width).flex_shrink_0().text_center()
@@ -227,7 +227,7 @@ fn build_chat_surface(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,eff:
                         let pi=find_project_idx(app,wt.project_id);
                         let location_name=if wt.is_primary && pi>=0 && app.projects[pi].name.len>0 { app.projects[pi].name } else { wt.name };
                         let title=str(tr(zh,"工作位置：","Working in: "),app.txt(location_name));
-                        let _=b.child(head,kgpui::div(uid()).flex_1().min_w(0).pl(8).mt(1).text_size(13).line_height(18)
+                        let _=b.child(head,kgpui::div(uid()).flex_1().min_w(0).pl(8).mt(0.75).text_size(13).line_height(18)
                             .text_color(if th.dark { c_rgb(0x9f9f9f) } else { th.ink_muted }).font_weight(418).text_left().truncate(),title);
                     }
                     let _=b.container(head,kgpui::div(CHAT_SHORTCUT_TOGGLE).w(24).h(24).flex_shrink_0().items_center().justify_center()

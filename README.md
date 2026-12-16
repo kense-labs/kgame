@@ -3,7 +3,7 @@
   <h1>Kgame</h1>
   <p><strong>A native macOS workspace for making and playtesting games with AI agents.</strong></p>
   <p>
-    <a href="https://github.com/kense-labs/Kgame/releases/tag/v0.4.1"><img src="https://img.shields.io/badge/release-v0.4.1-4f46e5" alt="Kgame v0.4.1" /></a>
+    <a href="https://github.com/kense-labs/Kgame/releases/tag/v0.4.2"><img src="https://img.shields.io/badge/release-v0.4.2-4f46e5" alt="Kgame v0.4.2" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2da44e" alt="MIT license" /></a>
     <img src="https://img.shields.io/badge/macOS-Apple%20Silicon-111827" alt="macOS Apple Silicon" />
     <img src="https://img.shields.io/badge/built%20with-K%20%2B%20KGPUI-ea580c" alt="Built with K and KGPUI" />
@@ -29,7 +29,7 @@ Start with a playable game, change a rule, then try another round. Each template
 
 ## Quick start
 
-1. On **macOS 13 or later with Apple silicon**, download [Kgame-Installer-0.4.1-darwin-arm64.dmg](https://github.com/kense-labs/Kgame/releases/download/v0.4.1/Kgame-Installer-0.4.1-darwin-arm64.dmg). Open the disk image and drag **Kgame** into **Applications**.
+1. On **macOS 13 or later with Apple silicon**, download [Kgame-Installer-0.4.2-darwin-arm64.dmg](https://github.com/kense-labs/Kgame/releases/download/v0.4.2/Kgame-Installer-0.4.2-darwin-arm64.dmg). Open the disk image and drag **Kgame** into **Applications**.
 2. Press **⌘O** to open a folder. Go to **Customize → Game development** and choose **Create** on a template. Kgame opens a new subfolder and leaves existing projects intact.
 3. Click **Play**. In the browser, press **Enter** to start, move with **WASD** or the arrow keys and press **P** to pause. You can also use the on-screen controls.
 4. Try a longer round. Stop the server with **Control+C** in the game terminal, change `seconds` in `game.json` from `75` to `90` in Tide Courier, then click **Play** again.
@@ -98,7 +98,7 @@ project=$("$kgame" --cli game new tide .)
 "$kgame" --cli game regression "$project"
 ```
 
-To play without the desktop app, extract [Kgame-0.4.1-starters.zip](https://github.com/kense-labs/Kgame/releases/download/v0.4.1/Kgame-0.4.1-starters.zip) and open a game folder. Install Python 3 and [KRun with knix](https://github.com/kense-labs/krun/releases). Run these commands from the folder containing `game.json`.
+To play without the desktop app, extract [Kgame-0.4.2-starters.zip](https://github.com/kense-labs/Kgame/releases/download/v0.4.2/Kgame-0.4.2-starters.zip) and open a game folder. Install Python 3 and [KRun with knix](https://github.com/kense-labs/krun/releases). Run these commands from the folder containing `game.json`.
 
 ```sh
 python3 run.py --check

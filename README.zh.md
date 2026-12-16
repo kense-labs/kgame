@@ -3,7 +3,7 @@
   <h1>Kgame</h1>
   <p><strong>原生 macOS 游戏创作工作台，和 AI 智能体一起设计、制作与试玩游戏。</strong></p>
   <p>
-    <a href="https://github.com/kense-labs/Kgame/releases/tag/v0.4.1"><img src="https://img.shields.io/badge/release-v0.4.1-4f46e5" alt="Kgame v0.4.1" /></a>
+    <a href="https://github.com/kense-labs/Kgame/releases/tag/v0.4.2"><img src="https://img.shields.io/badge/release-v0.4.2-4f46e5" alt="Kgame v0.4.2" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2da44e" alt="MIT 许可证" /></a>
     <img src="https://img.shields.io/badge/macOS-Apple%20Silicon-111827" alt="macOS Apple Silicon" />
     <img src="https://img.shields.io/badge/built%20with-K%20%2B%20KGPUI-ea580c" alt="基于 K 与 KGPUI 构建" />
@@ -29,7 +29,7 @@
 
 ## 快速开始
 
-1. 在运行 **macOS 13 或更高版本的 Apple 芯片 Mac** 上下载 [Kgame-Installer-0.4.1-darwin-arm64.dmg](https://github.com/kense-labs/Kgame/releases/download/v0.4.1/Kgame-Installer-0.4.1-darwin-arm64.dmg)。打开磁盘映像，将 **Kgame** 拖入「应用程序」。
+1. 在运行 **macOS 13 或更高版本的 Apple 芯片 Mac** 上下载 [Kgame-Installer-0.4.2-darwin-arm64.dmg](https://github.com/kense-labs/Kgame/releases/download/v0.4.2/Kgame-Installer-0.4.2-darwin-arm64.dmg)。打开磁盘映像，将 **Kgame** 拖入「应用程序」。
 2. 按 **⌘O** 打开一个文件夹。在「自定义 → 游戏制作」中选一款模板，点击「创建」。Kgame 会新建并打开一个子文件夹，保留已有项目。
 3. 点击「运行游戏」。在浏览器中按 **Enter** 开始，用 **WASD** 或方向键移动，按 **P** 暂停。也可以直接使用屏幕上的触控按钮。
 4. 试着延长一局的时间。在游戏终端按 **Control+C** 停止服务，把《潮汐邮差》`game.json` 中的 `seconds` 从 `75` 改为 `90`，再点「运行游戏」。
@@ -98,7 +98,7 @@ project=$("$kgame" --cli game new tide .)
 "$kgame" --cli game regression "$project"
 ```
 
-如需独立运行，请解压 [Kgame-0.4.1-starters.zip](https://github.com/kense-labs/Kgame/releases/download/v0.4.1/Kgame-0.4.1-starters.zip)，打开其中任一游戏文件夹。安装 Python 3 和[带 knix 的 KRun](https://github.com/kense-labs/krun/releases)，在包含 `game.json` 的目录里运行以下命令。
+如需独立运行，请解压 [Kgame-0.4.2-starters.zip](https://github.com/kense-labs/Kgame/releases/download/v0.4.2/Kgame-0.4.2-starters.zip)，打开其中任一游戏文件夹。安装 Python 3 和[带 knix 的 KRun](https://github.com/kense-labs/krun/releases)，在包含 `game.json` 的目录里运行以下命令。
 
 ```sh
 python3 run.py --check

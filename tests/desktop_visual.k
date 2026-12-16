@@ -137,7 +137,15 @@ fn observed(raw:const u8[:],name:const u8[:],step:i64) -> bool {
     }
     if (step==4 || (step>=49 && step<=53) || (step>=57 && step<=60) || (step>=62 && step<=64)) && !model_controls(raw,step) { return false; }
     if step==56 { return (find_control(raw,"local-fixture",false).len>0 || kwrok::str_contains_ci(raw,"local-fixture")) && find_control(raw,"Model Menu",false).len==0; }
-    if step==5 { return flow_value(raw,"Settings: AI Providers","1") && find_control(raw,"Provider configuration",false).len>0; }
+    // The catalog and defaults occupy the initial viewport. The provider
+    // configuration form below them is mounted on scroll.
+    if step==5 {
+        return flow_value(raw,"Settings: AI Providers","1") &&
+            find_control(raw,"Default models",false).len>0 &&
+            find_control(raw,"Available model catalog",false).len>0 &&
+            flow_value(raw,"Toggle model: Codex CLI GPT-5.2 Codex","1") &&
+            find_control(raw,"Save Config",true).len>0;
+    }
     if step==63 || step==64 { return find_control(raw,"More models",true).len>0 && find_control(raw,"Fewer models",false).len==0; }
     if step==66 { return find_control(raw,"Apply model",true).len==0 && find_control(raw,"Apply model",false).len>0; }
     if step==67 { return find_control(raw,"Apply model",true).len>0; }
@@ -1165,7 +1173,8 @@ fn main() {
         let step=steps[i];
         if step.len>0 {
             if i==2 {
-                let _=run([tool,"click",find_control(raw,"Remove plan mode",true)]);
+                let plan=visual_ready(tool,win,"Remove plan mode",true);
+                let _=run([tool,"click",find_control(plan,"Remove plan mode",true)]);
                 let editor=visual_ready(tool,win,"规划新想法",true);
                 raw.clear(); raw.append(editor);
                 permission_entry(tool,win,raw);
@@ -1239,6 +1248,9 @@ fn main() {
                         abort("Unexpected model trigger");
                     }
                     let _=run([tool,"click",ref]);
+                    // During the opening transition the first AX reference
+                    // may point at the previous frame's submenu.
+                    sleep_ms(200);
                     let primary=visual_ready(tool,win,"Choose model",true);
                     let submenu=find_control(primary,"Choose model",true);
                     if find_control(primary,"Model Menu",false).len==0 || find_control(primary,"Project: Studio",false).len==0 ||

@@ -109,7 +109,10 @@ fn position_area(input: Input&, viewport: kgpui::Rect, caret: kgpui::Rect) -> bo
     for i in values.len {
         let v = values[i];
         if !is_finite(v) || v < -2147483648 || v >= 2147483648 { return false; }
-        ffi::store_i32(rect + (i * 4) as u64, if i < 2 { v as i32 } else { max(1, v as i32) });
+        // Retina caret origins and widths can be half points. SDL accepts
+        // integer window coordinates, even with checked numeric conversions.
+        let point=floor(v) as i32;
+        ffi::store_i32(rect + (i * 4) as u64, if i < 2 { point } else { max(1, point) });
     }
     set_area(input.area, input.window, rect, 0) != 0
 }

@@ -35,6 +35,7 @@ let SET_REINDEX:i64    = 95000924;
 let SET_UPDATE:i64     = 95000925;
 let SET_CHECK_UPDATES:i64 = 95000926;
 let SET_CLI_UPDATES:i64 = 95000927;
+let SET_CHECK_NOW:i64 = 95000928;
 let SET_PROJECT:i64    = 95001000; // + stable project ID
 let SET_LIMIT:i64      = 96000000;
 
@@ -300,7 +301,10 @@ fn settings_action(app:AppState&, act:i64, now:i64) -> bool {
             if !app.auto_cli_updates && updates.backend>=0 { update_stop(); }
         } else {
             updates.next_app=now;
-            if !app.check_updates && updates.backend<0 && !updates.manual { update_stop(); }
+            if !app.check_updates && updates.backend==UPDATE_CHECK && update_running() && !updates.manual {
+                update_stop();
+                updates.stage=if updates.available.len>0 { UpdateStage.Available } else { UpdateStage.Idle };
+            }
         }
         return true;
     }
@@ -334,7 +338,7 @@ fn settings_action(app:AppState&, act:i64, now:i64) -> bool {
         app.chat.picker=false;
         return true;
     }
-    var target=act;
+    var target=if act==SET_CHECK_NOW { SET_GENERAL } else { act };
     if act==SET_DISCARD {
         if !here || app.settings_section!=SettingsSection.Providers { return false; }
         settings_location.draft_backend= -1;
@@ -366,6 +370,7 @@ fn settings_action(app:AppState&, act:i64, now:i64) -> bool {
     app.chat.picker=false;
     app.active_editor_id=ED_NONE;
     app.text_drag.id=ED_NONE;
+    if act==SET_CHECK_NOW { update_action(app,now,true); }
     return true;
 }
 

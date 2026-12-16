@@ -1,5 +1,11 @@
 # Kwork changelog
 
+## [0.3.3] - 2026-12-16
+
+- Download updates inside Kwork, verify the signed app and restart on request. Keep the previous app if installation or the launch request fails.
+- Align the terminal tab, zsh heading, session list and cursor with the desktop shell. Fix malformed prompts and cursor movement in Chinese directories.
+- Anchor macOS input method candidates to the active field, including the browser address bar during horizontal scrolling and resizing.
+
 ## [0.3.2] - 2026-12-16
 
 - Use the MIT license for Kwork and remove discontinued office resources from the app and repository.

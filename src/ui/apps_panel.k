@@ -15,6 +15,7 @@ let ACT_APPS_SELECT_BASE: i64 = 4810;        // + AppsTab slot
 let ACT_APPS_CLOSE_BASE: i64 = 4820;         // + 1..6
 let ACT_APPS_TOGGLE_FILES_TREE: i64 = 4830;
 let ACT_APPS_TOGGLE_CHANGES_LIST: i64 = 4831;
+let ACT_APPS_TOGGLE_TERMINALS: i64 = 4832;
 let ACT_HEADER_CHAT_MENU: i64 = 4835;
 let ACT_FORK_CHAT: i64 = 4836;
 let ACT_PALETTE_TAB_BASE: i64 = 4837;        // + 0=All, 1=Chats, 2=Files
@@ -55,22 +56,23 @@ fn apps_find_tab_of_kind(app: AppState&, kind: PaneKind) -> i64 {
     for i in app.tabs.len {
         let t = app.tabs[i];
         if t.worktree_id != app.active_worktree_id || t.kind != kind { continue; }
-        if kind != PaneKind.Browser { return i; }
+        if kind != PaneKind.Browser && kind != PaneKind.Terminal { return i; }
         if best < 0 || t.visited > app.tabs[best].visited { best = i; }
     }
     best
 }
 
-fn apps_ensure_terminal(app: AppState&) -> i64 {
+fn apps_ensure_terminal(app: AppState&, create: bool = false) -> i64 {
     let existing = apps_find_tab_of_kind(app, PaneKind.Terminal);
-    if existing >= 0 { return existing; }
+    if existing >= 0 && !create { return existing; }
     if find_worktree_idx(app, app.active_worktree_id) < 0 { return -1; }
     let sid = active_session_id(app);
     let dir = str(active_worktree_dir(app));
     let tid = alloc_id(app);
+    app.visit_order++;
     app.tabs.push(TabItem {
         id: tid, group: 0, worktree_id: app.active_worktree_id, kind: PaneKind.Terminal,
-        provider: ProviderKind.Shell, status: AgentStatus.Ready,
+        provider: ProviderKind.Shell, status: AgentStatus.Ready, visited: app.visit_order,
         title: app.put_txt(str("zsh · ", path_basename(dir))),
         session_id: sid, file_idx: -1, pinned: false,
     });
@@ -238,6 +240,11 @@ fn apps_compact_list_visible(app: AppState&) -> bool {
 }
 
 fn apps_panel_dispatch(app: AppState&, act: i64, now: i64) -> bool {
+    if act == ACT_APPS_TOGGLE_TERMINALS {
+        if !app.apps_panel_open || app.apps_tab != AppsTab.Terminal { return false; }
+        app.apps_terminal_list_open = !app.apps_terminal_list_open;
+        return true;
+    }
     if act == ACT_APPS_TOGGLE {
         if app.apps_panel_open && app.top_view == TopView.Workspace {
             apps_leave_input(app);
@@ -267,6 +274,12 @@ fn apps_panel_dispatch(app: AppState&, act: i64, now: i64) -> bool {
     }
     if act >= ACT_APPS_CLOSE_BASE + 1 && act <= ACT_APPS_CLOSE_BASE + APPS_LAST_SLOT {
         let slot = act - ACT_APPS_CLOSE_BASE;
+        // Only the visible Terminal tab identifies a shell to close. An
+        // inactive tab's X still removes the pill without ending any job.
+        if slot == apps_tab_slot(AppsTab.Terminal) && app.apps_panel_open &&
+           app.apps_tab == AppsTab.Terminal && apps_find_tab_of_kind(app,PaneKind.Terminal)>=0 {
+            return shell_command(app,ACT_TERM_CLOSE,now);
+        }
         if slot == apps_tab_slot(AppsTab.Browser) {
             let ti = apps_find_tab_of_kind(app, PaneKind.Browser);
             if ti >= 0 {
@@ -318,7 +331,7 @@ fn apps_tab_title(app: AppState&, slot: i64) -> u8[>..] {
         }
         return str(tr(zh, "文件", "Files"));
     }
-    if slot == 3 { return str(tr(zh, "终端", "Terminal")); }
+    if slot == 3 { return str("zsh"); }
     if slot == 5 { return str(tr(zh,"上下文用量","Context usage")); }
     if slot == 6 {
         if app.canvas.owner==app.active_worktree_id {
@@ -630,6 +643,7 @@ fn build_apps_panel(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme
                         .focus_visible(th.focus_ring).accessible(kgpui::Role.Tab).aria_selected(on).on_click(ACT_APPS_SELECT_BASE + slot);
                     let _ = u3.container(strip, tab_el, str("App Tab: ", title)) { a, pill =>
                         let _ = el_icon(a,pill,if slot==2 && md { ICON_MARKDOWN }
+                            else if slot==3 { ICON_RAIL_TERMINAL }
                             else if slot==6 && canvas_plan_index(app)>=0 { ICON_PLAN_DRAFT } else { apps_tab_icon(slot) },
                             16,if slot==2 && md { th.ink_muted } else { ink });
                         if !icon_only {

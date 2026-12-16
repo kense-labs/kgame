@@ -54,11 +54,16 @@ fn shell_tab(app: AppState&, key: i64) -> i64 {
 }
 
 fn focus_shell(app: AppState&, tid: i64, leaf: i64, now: i64) -> bool {
+    let ti=find_tab_idx(app,tid);
+    if ti<0 || app.tabs[ti].kind!=PaneKind.Terminal { return false; }
     let i=terminal_layout_index(app,tid);
     if leaf<0 || leaf>(if i<0 { 0 } else { app.terminal_layouts[i].tree.count }) { return false; }
     if i>=0 { app.terminal_layouts[i].focus=leaf; }
-    if app.apps_panel_open && app.apps_tab==AppsTab.Terminal && tid!=active_tab_id_for_group(app,app.focused_group) {
+    if app.apps_panel_open && app.apps_tab==AppsTab.Terminal && app.tabs[ti].worktree_id==app.active_worktree_id &&
+       tid!=active_tab_id_for_group(app,app.focused_group) {
         let key=selected_shell(app,tid);
+        app.visit_order++;
+        app.tabs[ti].visited=app.visit_order;
         bind_terminal_input(app,key);
         app.pty_focused=true;
         app.active_editor_id=ED_NONE;
@@ -69,7 +74,8 @@ fn focus_shell(app: AppState&, tid: i64, leaf: i64, now: i64) -> bool {
 }
 
 fn select_shell(app: AppState&, key: i64, now: i64) -> bool {
-    if key<=0 || terminal_index(app,key)<0 { return false; }
+    // A restored tab can be selected from the list before it has a PTY.
+    if key<=0 { return false; }
     let tid=shell_tab(app,key);
     let layout=terminal_layout(app,tid);
     for i in 0..layout.tree.count+1 {
@@ -85,8 +91,8 @@ fn plan_shells(app: AppState&, g: i64, layout: TerminalLayout, plan: PanePlan&) 
         let eff = compute_effective_layout(app);
         let rw = if app.apps_fullscreen { max(320.0, app.viewport_w - eff.left_w - (if eff.left_w >= 4.0 { 1.0 } else { 0.0 })) } else { eff.right_w };
         if rw >= 4.0 {
-            w = rw;
-            h = max(1.0, app.viewport_h - apps_header_height(rw,apps_tab_count(app)));
+            w = max(1.0, rw-terminal_list_width(app,rw));
+            h = max(1.0, app.viewport_h-apps_header_height(rw,apps_tab_count(app))-TERMINAL_HEADER_HEIGHT);
         }
     }
     var tree=layout.tree;

@@ -248,7 +248,7 @@ fn build_root_ui(ui: kgpui::Elements&, app: AppState&) {
 
         // Absolute Floating Overlays (Zero Orca Status Bar!)
         if settings { build_settings_shell(u,root,app,th,eff); }
-        else { build_composer_hint(u,root,app,th); }
+        if !settings || composer_hint.action==SET_UPDATE { build_composer_hint(u,root,app,th); }
         build_popovers(u, root, app, th);
         build_grok_popovers(u, root, app, th);
         web_options_menu(u,root,app,th,eff);

@@ -403,6 +403,19 @@ fn cluster_advance(faces: const kgpui::TrueTypeFace[:], cluster: const u8[:], fo
 // Keep the full candidate-panel anchor independent from the narrower
 // paint rectangle, including while the caret is off or during IME preedit.
 var composer_ime_rect=kgpui::Rect { .. };
+// Each frame publishes only the caret of the focused text control. Use
+// the provisional IME layout and its actual scroll offset, even mid-blink.
+var field_ime_rect=kgpui::Rect { .. };
+var field_ime_id:i64=0;
+fn remember_ime_anchor(field:i64,mask:kgpui::Rect,rect:kgpui::Rect) {
+    let visible=kgpui::intersection(mask,rect);
+    if field==ED_COMPOSER { composer_ime_rect=visible; }
+    if field>0 { field_ime_id=field; field_ime_rect=visible; }
+}
+fn editor_ime_anchor(id:i64) -> kgpui::Rect {
+    if id>0 && id==field_ime_id { return field_ime_rect; }
+    kgpui::Rect { .. }
+}
 fn editor_caret_box(caret:kgpui::Rect,box:kgpui::Rect,x:f32,y:f32) -> kgpui::Rect {
     kgpui::Rect {min(x+caret.x,box.x+box.w-2.0),y+caret.y+1.0,1.5,max(12.0,caret.h-2.0)}
 }
@@ -455,7 +468,7 @@ fn paint_editor_display(ed:kgpui::Editor&,tl:kgpui::TextLayout&,faces:const kgpu
         }
         if focused {
             let rect=editor_caret_box(kgpui::Rect {0,0,1,line_h},box,box.x,box.y);
-            if field==ED_COMPOSER { composer_ime_rect=kgpui::intersection(mask,rect); }
+            remember_ime_anchor(field,mask,rect);
             if caret_on { scene.draw(mask,editor_caret_ink(field,rect,false),ink,kgpui::Paint.Fill { 0 }); }
         }
         return;
@@ -536,7 +549,7 @@ fn paint_editor_display(ed:kgpui::Editor&,tl:kgpui::TextLayout&,faces:const kgpu
         }
         if focused {
             let rect=editor_caret_box(caret_rect,box,origin_x,origin_y);
-            if field==ED_COMPOSER { composer_ime_rect=kgpui::intersection(mask,rect); }
+            remember_ime_anchor(field,mask,rect);
             if caret_on && left==right && (field!=ED_COMPOSER || inline_focus<0) {
                 scene.draw(mask,editor_caret_ink(field,rect,!marked.absent()),ink,kgpui::Paint.Fill { 0 });
             }
@@ -569,8 +582,8 @@ fn paint_editor_by_id(app: AppState&, id: i64, faces: const kgpui::TrueTypeFace[
     }
     else if id == ED_TERMINAL { paint_one_editor(ed_terminal, tl_terminal, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on, id); }
     else if id == ED_SEARCH { paint_one_editor(ed_search, tl_search, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on, id); }
-    else if id == ED_CREATE_PROMPT { paint_one_editor(ed_create_prompt, tl_create_prompt, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on); }
-    else if id == ED_NOTE { paint_one_editor(ed_note, tl_note, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on); }
+    else if id == ED_CREATE_PROMPT { paint_one_editor(ed_create_prompt, tl_create_prompt, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on, id); }
+    else if id == ED_NOTE { paint_one_editor(ed_note, tl_note, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on, id); }
     else if id == ED_COMMIT { paint_one_editor(ed_commit, tl_commit, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on, id); }
     else if id == ED_GIT_BRANCH { paint_one_editor(ed_git_branch, tl_git_branch, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on, id); }
     else if id == ED_API_KEY { paint_one_editor(ed_api_key, tl_api_key, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on, id, true); }

@@ -65,7 +65,77 @@ fn prompt_input(app:kwrok::AppState&,key:i64) {
     kwrok::out_line("PASS keyboard, paste, and IME confirmation in an ordinary terminal tab");
 }
 
+fn unicode_terminal() {
+    var t=kwrok::LivePty {rows:4,cols:32,..};
+    defer kwrok::pty_release(t);
+    let prompt="leon@LeondeMac-Mini 闲聊 % ";
+    let redraw=str("%                               \r \r\r\x1b[0m\x1b[J",prompt,"\x1b[K\x1b[?2004h");
+    for i in redraw.len {
+        kwrok::pty_feed_bytes(t,redraw[i..i+1]);
+        check(kgpui::valid_utf8(t.cur_line[..t.used]),"read exposed an incomplete UTF-8 prompt");
+    }
+    check(t.cur_line[..t.used]==prompt && t.cur_col==27 && t.bracketed_paste,"zsh prompt cells");
+    var scene=kgpui::Scene {..};
+    let rect=kgpui::Rect {5,8,224,56};
+    t.running=true;
+    kwrok::paint_terminal(t,scene,rect,rect,kwrok::dark_theme(),true,true);
+    check(scene.bytes==prompt && kwrok::terminal_ime_rect==(kgpui::Rect {194,8,7,14}),"Chinese prompt and caret grid");
+    check(scene.commands[0].ink==kwrok::dark_theme().ink_primary.ink,"dim prompt");
+    t.running=false;
+    kwrok::pty_feed_bytes(t,"中文\x08\x08  \x08\x08\x1b[K");
+    check(t.cur_col==29 && t.cur_line[..t.used]==str(prompt,"中"),"zsh wide backspace");
+    kwrok::pty_feed_bytes(t,"\r\x1b[2K甲乙z\x1b[2GQ");
+    check(t.cur_line[..t.used]==" Q乙z","partial wide overwrite");
+    kwrok::pty_feed_bytes(t,"\x1b[2P");
+    check(t.cur_line[..t.used]==" Qz","delete wide character");
+    kwrok::pty_feed_bytes(t,"\r\x1b[K");
+    let mixed="é👩‍💻闲聊";
+    for i in mixed.len { kwrok::pty_feed_bytes(t,mixed[i..i+1]); }
+    check(t.cur_line[..t.used]==mixed && t.cur_col==7,"split combining and joined emoji");
+    kwrok::pty_feed_bytes(t,"\x1b[4D\x1b[2X");
+    check(t.cur_line[..t.used]=="é👩‍💻  聊","erase after joined glyph");
+    kwrok::pty_feed_bytes(t,"\r\x1b[Kleft\xf0\x9f\x1b[0mright");
+    check(t.cur_line[..t.used]=="left�right" && t.cur_col==10,"invalid bytes hid neighboring text or ANSI");
+    t.cols=8;
+    kwrok::pty_feed_bytes(t,"\x1b[?1049h1234567闲聊\x1b[2;3H中");
+    check(kwrok::pty_row(t,0).text=="1234567" && kwrok::pty_row(t,1).text=="闲中" &&
+        t.cur_row==1 && t.cur_col==4,"alternate screen wide wrap or edit");
+    kwrok::pty_feed_bytes(t,"\x1b[2D\x1b[K\x1b[4;1H中文测试");
+    check(kwrok::pty_row(t,1).text=="闲" && t.cur_line[..t.used]=="中文测试","last column scrolled too soon");
+    kwrok::pty_feed_bytes(t,"\x1b[?1049l!");
+    check(t.cur_line[..t.used]=="left�right!" && t.cur_col==11,"restore main display column");
+    kwrok::pty_clear(t);
+    var large:u8[>..]=[];
+    large.resize(kwrok::PTY_LINE_BYTES-1,'x');
+    large.append("中文");
+    kwrok::pty_feed_bytes(t,large);
+    check(t.count==1 && kwrok::pty_row(t,0).text.len==kwrok::PTY_LINE_BYTES-1 &&
+        t.cur_line[..t.used]=="中文" && t.cur_col==4,"byte cap split a glyph");
+    kwrok::out_line("PASS streamed Unicode prompts, display-cell editing, cursor, alternate screen and bounded rows");
+}
+
+fn finder_terminal() {
+    var dir:u8[>..]=[];
+    check(temp_dir(dir),"temporary test directory");
+    let cwd=str(dir,"/kwork-pty-",getpid(),"-闲聊");
+    check(make_dir(cwd),"create Chinese working directory");
+    defer { let _=delete_dir(cwd); }
+    for name in ["LANG","LC_ALL","LC_CTYPE"] { let _=unsetenv(name); }
+    var t=kwrok::LivePty {..};
+    defer kwrok::pty_release(t);
+    check(kwrok::pty_spawn_zsh(t,cwd),"launch zsh without inherited locale");
+    for _ in 0..250 {
+        let _=kwrok::pty_poll_read(t);
+        if t.bracketed_paste { break; }
+        sleep_ms(12);
+    }
+    check(kwrok::str_contains_ci(t.cur_line[..t.used],"闲聊") && kgpui::valid_utf8(t.cur_line[..t.used]),"zsh escaped the Chinese path");
+    kwrok::out_line("PASS interactive zsh in a Chinese directory with Finder's empty locale");
+}
+
 fn main() {
+    unicode_terminal();
+    finder_terminal();
     var wrap = kwrok::LivePty { cols: 8, .. };
     kwrok::pty_feed_bytes(wrap,"1234567中文👩‍💻éabc\n123456789");
     check(kwrok::terminal_reflow(wrap)==5,"wrap at grapheme boundaries");

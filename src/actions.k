@@ -906,6 +906,9 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         }
         if act == ACT_CLOSE_CURRENT_TAB && app.apps_panel_open && app.apps_tab != AppsTab.Empty &&
            (app.apps_fullscreen || app.active_editor_id != ED_COMPOSER) {
+            if app.apps_tab == AppsTab.Terminal {
+                return apps_panel_dispatch(app,ACT_APPS_CLOSE_BASE+apps_tab_slot(app.apps_tab),now_ms);
+            }
             apps_close_tab(app, apps_tab_slot(app.apps_tab), now_ms);
             return true;
         }
@@ -926,13 +929,12 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         } else {
             var tid = active_tab_id_for_group(app, g);
             var ti = find_tab_idx(app, tid);
-            if ti < 0 || app.tabs[ti].kind != PaneKind.Terminal || app.tabs[ti].worktree_id != app.active_worktree_id {
-                if app.apps_panel_open && app.apps_tab == AppsTab.Terminal {
-                    ti = apps_find_tab_of_kind(app, PaneKind.Terminal);
-                    tid = if ti >= 0 { app.tabs[ti].id } else { -1 };
-                } else { return false; }
+            if app.apps_panel_open && app.apps_tab == AppsTab.Terminal {
+                ti = apps_find_tab_of_kind(app, PaneKind.Terminal);
+                tid = if ti >= 0 { app.tabs[ti].id } else { -1 };
             }
-            if ti < 0 || tid <= 0 { return false; }
+            if ti < 0 || tid <= 0 || app.tabs[ti].kind != PaneKind.Terminal ||
+               app.tabs[ti].worktree_id != app.active_worktree_id { return false; }
             let layout=terminal_layout(app,tid);
             if leaf>layout.tree.count { return false; }
             if app.floating_terminal_open || app.focused_group != g || app.terminal_editor_key!=layout.keys[leaf] || leaf!=layout.focus {
@@ -947,6 +949,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
     if act == ACT_NEW_TERMINAL {
         if app.create_modal_open { return false; }
         app.top_view = TopView.Workspace;
+        let _ = apps_ensure_terminal(app,true);
         apps_open_tab(app, AppsTab.Terminal, now_ms);
         return true;
     }
@@ -1856,7 +1859,7 @@ fn close_tab(app: AppState&, tid: i64, now_ms: i64) -> bool {
            ((tab.kind == PaneKind.Browser && app.apps_tab == AppsTab.Browser) ||
             (tab.kind == PaneKind.Terminal && app.apps_tab == AppsTab.Terminal)) {
             if apps_find_tab_of_kind(app, tab.kind) < 0 { apps_close_tab(app, apps_tab_slot(app.apps_tab), now_ms); }
-            else if tab.kind == PaneKind.Browser { apps_open_tab(app, AppsTab.Browser, now_ms); }
+            else { apps_open_tab(app, app.apps_tab, now_ms); }
         }
         if active_tab_id_for_group(app, g) == tid {
             var repl=chat_replacement;

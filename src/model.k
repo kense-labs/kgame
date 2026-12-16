@@ -280,6 +280,7 @@ root struct AppState {
     apps_tab_order: i64[6] = [0; 6], // Open order, independent of the currently selected app.
     apps_files_tree_open: bool = true,
     apps_changes_list_open: bool = true,
+    apps_terminal_list_open: bool = false,
     chat_git:ChatGitForm=ChatGitForm {..},
     apps_compact_list: bool = false, // Temporary list-only view in a narrow Apps panel.
     palette_tab: i64 = 0, // 0=All, 1=Chats, 2=Files

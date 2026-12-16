@@ -12,7 +12,7 @@ fi
 OUTPUT="${ROOT_DIR}/target/${APP_NAME}.app"
 BIN_SRC="${ROOT_DIR}/target/kwrok"
 ICON_SRC="${ROOT_DIR}/assets/icons/Kwork.icns"
-VERSION="0.3.2"
+VERSION="0.3.3"
 
 if [ ! -x "${BIN_SRC}" ]; then
   echo "error: ${BIN_SRC} not found. Run 'make build' first." >&2
@@ -73,7 +73,7 @@ cp "${ROOT_DIR}/GITHUB_LOGIN.zh.md" "${APP_DIR}/Contents/Resources/GITHUB_LOGIN.
 
 # Package installers only. Selecting a CLI is a per-user setup action.
 if [[ "$APP_NAME" == Kwork ]]; then
-  for script in kwork-update.sh kwork-cli-install.sh kwork-adapter-install.sh; do
+  for script in kwork-update.sh kwork-app-update.sh kwork-cli-install.sh kwork-adapter-install.sh; do
     /usr/bin/install -m 755 "$ROOT_DIR/scripts/$script" "$APP_DIR/Contents/Resources/$script"
   done
 fi

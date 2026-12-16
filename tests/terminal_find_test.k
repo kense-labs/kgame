@@ -77,6 +77,55 @@ fn query(q:const u8[:]) {
     kwrok::editor_set(kwrok::ED_TERM_FIND,q);
     mount();
 }
+fn terminal_list(first:i64) {
+    mount();
+    let h=kgpui::scroll_handle(kwrok::terminal_scroll_id(first));
+    let before=h.bounds(tree);
+    let title=kwrok::element_rect(tree,kwrok::TERMINAL_HEADER);
+    let button=kwrok::element_rect(tree,kwrok::TERMINAL_TOGGLE);
+    check(kwrok::apps_tab_title(app,3)=="zsh" && title.h==45 && button.w==28 &&
+        button.x+button.w==title.x+title.w-12 && before.y==title.y+title.h+8,"zsh header layout");
+    action(click(kwrok::ACT_APPS_TOGGLE_TERMINALS)); mount();
+    let list=kwrok::element_rect(tree,kwrok::TERMINAL_LIST);
+    let row=kwrok::element_rect(tree,kwrok::ACT_SELECT_SHELL+first);
+    check(list.w==220 && list.y==title.y+title.h && row.h==28 && h.bounds(tree).w==before.w-220,
+        "terminal list did not resize the live grid");
+    kwrok::live_host.state.hover=kwrok::TERMINAL_COUNT;
+    mount();
+    action(click(kwrok::ACT_NEW_TERMINAL));
+    kwrok::live_host.state.hover=0;
+    mount();
+    let second=kwrok::active_terminal_key(app);
+    check(second!=first && app.terminal_editor_key==second && h.scroll_node(tree)<0,"created shell did not take input");
+    action(kwrok::ACT_TERM_INPUT);
+    kwrok::editor_set(kwrok::ED_TERMINAL,"draft in second shell");
+    action(click(kwrok::ACT_SELECT_SHELL+first)); mount();
+    check(kwrok::active_terminal_key(app)==first && kwrok::ed_terminal.text.len==0 &&
+        kwrok::terminal_tool_group(app,second)<0,"hidden shell still owns input or actions");
+    action(click(kwrok::ACT_SELECT_SHELL+second)); mount();
+    check(kwrok::ed_terminal.text=="draft in second shell","terminal list lost a draft");
+    let close=kwrok::ACT_APPS_CLOSE_BASE+3;
+    action(kwrok::ACT_APPS_LAUNCHER);
+    action(close);
+    check(kwrok::terminal_index(app,first)>=0 && kwrok::terminal_index(app,second)>=0 &&
+        app.apps_tab==kwrok::AppsTab.Empty,"inactive tab close ended a background shell");
+    action(kwrok::ACT_APPS_SELECT_BASE+3);
+    check(kwrok::active_terminal_key(app)==second,"reopening terminal selected a different shell");
+    app.apps_fullscreen=true;
+    action(kwrok::ACT_TERM_DOWN);
+    let lower=kwrok::active_terminal_key(app);
+    check(lower!=second,"terminal close split fixture");
+    action(close); mount();
+    check(kwrok::terminal_index(app,lower)<0 && kwrok::active_terminal_key(app)==second &&
+        kwrok::ed_terminal.text=="draft in second shell","tab X closed a sibling or lost its draft");
+    app.apps_fullscreen=false;
+    action(kwrok::ACT_CLOSE_CURRENT_TAB); mount();
+    check(kwrok::active_terminal_key(app)==first && !kwrok::handle_action(app,kwrok::ACT_SELECT_SHELL+second,101),
+        "Cmd-W left the closed terminal selectable");
+    action(click(kwrok::ACT_APPS_TOGGLE_TERMINALS)); mount();
+    check(h.bounds(tree)==before && kwrok::terminal_keyboard_focus(app),"closing list lost prompt or original dimensions");
+    kwrok::out_line("PASS zsh header, terminal drawer, grid reflow, creation, switching, drafts and close");
+}
 fn keyboard(ti:i64,fi:i64) {
     let b=kwrok::term_finds[fi].base;
     let h=kgpui::scroll_handle(kwrok::terminal_scroll_id(app.terminals[ti].key));
@@ -142,7 +191,7 @@ fn keyboard(ti:i64,fi:i64) {
     check(!kwrok::term_finds[fi].open && app.pty_focused && app.active_editor_id==kwrok::ED_NONE,"Escape PTY focus");
     check(kwrok::ed_find.text=="file search" && kwrok::ed_web_find.text=="web search","stole another find editor");
     action(kwrok::ACT_TERM_INPUT);
-    kwrok::editor_set(kwrok::ED_TERMINAL,"draft left");
+    kwrok::editor_set(kwrok::ED_TERMINAL,"draft left"); mount();
     action(click(b+kwrok::TERM_FIND)); mount();
     input([text('q'),key("Escape")]);
     check(app.active_editor_id==kwrok::ED_TERMINAL && !app.pty_focused && kwrok::ed_terminal.text=="draft left","Escape contaminated command draft");
@@ -159,8 +208,14 @@ fn unicode_and_ring(ti:i64,fi:i64) {
     let r=kgpui::Rect {0,0,60,114};
     scene.reset();
     kwrok::paint_terminal(app.terminals[ti],scene,r,r,kwrok::light_theme(),false);
-    check(scene.commands[0].rect==(kgpui::Rect {45,0,15,19}) && scene.commands[2].rect==(kgpui::Rect {0,19,15,19}),
-        "CJK hit must span both wrapped rows");
+    var first=false;
+    var second=false;
+    for cmd in scene.commands {
+        if cmd.opacity!=0.50 { continue; }
+        if cmd.rect==(kgpui::Rect {42,0,14,14}) { first=true; }
+        if cmd.rect==(kgpui::Rect {0,14,14,14}) { second=true; }
+    }
+    check(first && second,"CJK hit must span both wrapped rows");
     query("👩‍💻");
     app.terminals[ti].cols=8;
     check(kwrok::terminal_hit_row(app.terminals[ti],kwrok::term_finds[fi].matches[0])==1,"reflow visual location");
@@ -233,6 +288,10 @@ fn splits(left:i64,ti:i64,fi:i64) {
     check(kwrok::term_find_key== -app.active_worktree_id && !copy(lb+kwrok::TERM_COPY),"drawer isolation");
     input([key("Escape")]);
     check(app.floating_terminal_open && app.pty_focused,"Escape closed drawer instead of search");
+    action(kwrok::ACT_APPS_SELECT_BASE+3);
+    action(kwrok::ACT_APPS_CLOSE_BASE+3);
+    check(app.apps_tab==kwrok::AppsTab.Empty && kwrok::terminal_index(app,left)<0 &&
+        kwrok::terminal_index(app,-app.active_worktree_id)>=0,"closing the last tab left a stale shell or ended the drawer");
     kwrok::out_line("PASS split, drawer, stale actions, context copy and explicit link menu");
 }
 fn main() {
@@ -251,6 +310,7 @@ fn main() {
     app.sessions.push(kwrok::SessionInfo {id:9,worktree_id:7,..});
     action(kwrok::ACT_NEW_TERMINAL);
     let left=kwrok::active_terminal_key(app);
+    terminal_list(left);
     let ti=kwrok::terminal_index(app,left);
     let fi=kwrok::terminal_find_index(left);
     keyboard(ti,fi);

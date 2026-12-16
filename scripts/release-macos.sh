@@ -87,6 +87,8 @@ verify_bundle() {
      -n "$(field "$info" NSMicrophoneUsageDescription)" &&
      -n "$(field "$info" NSSpeechRecognitionUsageDescription)" ]] || fail 'invalid Kwork Info.plist'
   [[ -x "$c/MacOS/Kwrok" && -x "$c/Resources/kwork-update.sh" ]] || fail 'missing Kwork executable or updater'
+  [[ -x "$c/Resources/kwork-app-update.sh" ]] || fail "missing Kwork installer"
+  cmp scripts/kwork-app-update.sh "$c/Resources/kwork-app-update.sh"
   cmp scripts/kwork-update.sh "$c/Resources/kwork-update.sh"
   for document in LICENSE NOTICE README.md README.zh.md GITHUB_LOGIN.zh.md; do
     cmp "$document" "$c/Resources/$document"
@@ -116,7 +118,7 @@ for directory, allowed in (
     (c / 'MacOS', ['Kwrok']),
     (c / 'Helpers', ['KStudio.app']),
     (c / 'Resources', ['KStudio-build.txt', 'Kwork.icns',
-                       'kwork-cli-install.sh', 'kwork-adapter-install.sh', 'kwork-update.sh', 'GITHUB_LOGIN.zh.md',
+                       'kwork-cli-install.sh', 'kwork-adapter-install.sh', 'kwork-update.sh', 'kwork-app-update.sh', 'GITHUB_LOGIN.zh.md',
                        'PRIVACY.md', 'README.md', 'README.zh.md',
                        'LICENSE', 'NOTICE']),
 ):

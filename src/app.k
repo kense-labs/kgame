@@ -535,6 +535,7 @@ fn chat_follow_output(app:AppState&,tree:kgpui::Tree&,before:i64) -> i64 {
 // provider is quiet. Blink and progress highlights never require layout.
 fn paint_kwrok_scene(app:AppState&,book:FontBook&,tree:kgpui::Tree&,ui_els:kgpui::Elements&,
                      state:kgpui::State,scene:kgpui::Scene&,scale:f32) -> bool {
+    field_ime_id=0;
     composer_blink_sync(app,app.motion.now_ms);
     let th=active_theme(app.dark_mode);
     ui_els.paint_elements_with(tree,state,scene,scale) { canvas, idx, node =>
@@ -1972,6 +1973,7 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
     var last_h: f32 = live_app.viewport_h;
     var sidebar_minute=time_ns()/60000000000;
     var last_msg_count: i64 = live_app.messages.len;
+    var last_ime_anchor=kgpui::Rect { .. };
     var need_rebuild = true;
     var menu_acts: i64[>..<] = [];
 
@@ -2199,6 +2201,7 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
         let prior_clis=live_app.enabled_clis;
         if provider_login_tick(live_app,now_ms) { need_rebuild=true; }
         if update_tick(live_app,now_ms) { need_rebuild=true; }
+        if updates.restart { break; }
         if prior_clis!=live_app.enabled_clis && init_preset.len==0 && !save_default_state(live_app) {
             show_toast(live_app,tr(live_app.zh_locale,"CLI 仅在本次运行中启用","CLI enabled for this session only"),true,now_ms);
         }
@@ -2292,11 +2295,16 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
         }
 
         live_resize_drawing=false;
-        if ime_ok && just_rebuilt && live_app.active_editor_id==ED_COMPOSER && composer_ime_rect.h>0 &&
-           element_rect(live_tree,9200+ED_COMPOSER).h>0 {
-            let _=ime.position_area(live_host.viewport,composer_ime_rect);
-        } else if ime_ok && just_rebuilt && terminal_keyboard_focus(live_app) && terminal_ime_rect.h>0 {
-            let _=ime.position_area(live_host.viewport,terminal_ime_rect);
+        if ime_ok && ok_frame {
+            var anchor=kgpui::Rect { .. };
+            if live_app.window_focused && !live_app.web_edit_target {
+                anchor=editor_ime_anchor(live_app.active_editor_id);
+                if terminal_keyboard_focus(live_app) { anchor=terminal_ime_rect; }
+            }
+            if anchor.w<=0 || anchor.h<=0 { last_ime_anchor=kgpui::Rect { .. }; }
+            else if (resized || anchor!=last_ime_anchor) && ime.position_area(live_host.viewport,anchor) {
+                last_ime_anchor=anchor;
+            }
         }
         // Publish crisp macOS Accessibility snapshot once layout settles (or immediately on non-animated changes)!
         if ax_dirty && ((!web_divider_drag(live_app) && !spring_active && (!live_app.file_view.open || live_app.file_view.motion.value>=0.99) &&
@@ -2334,7 +2342,7 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
     while live_app.streams.len > 0 { stop_live_ai_stream(live_app,live_app.streams[0].session_id,(clock_ns()-live_t0)/1000000); }
     cancel_pending_agent_loops(live_app,(clock_ns()-live_t0)/1000000);
     stop_automations(live_app);
-    if init_preset.len == 0 { let _ = save_default_state(live_app); }
+    if init_preset.len == 0 && !updates.restart { let _ = save_default_state(live_app); }
     if live_app.companion_running { companion_toggle(live_app, 0); }
     0
 }

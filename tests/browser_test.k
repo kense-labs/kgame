@@ -51,6 +51,15 @@ fn main() {
     var images=desktop::Images { .. };
     check(host.open("Kwork browser test",1180,720,false,true),"hidden native host");
     defer host.close(images);
+    // Use the native SDL bridge, including a half-point origin and an
+    // insertion caret narrower than one pixel after viewport scaling.
+    var ime=macos_ime::Input { .. };
+    check(ime.open(host),"native input method");
+    check(ime.position_area(kgpui::Rect {0,0,1180,720},kgpui::Rect {400.5,21.5,1.5,17.5}) &&
+        ime.position_area(kgpui::Rect {0,0,2360,1440},kgpui::Rect {801,43,1.5,35}),
+        "fractional input method caret");
+    ime.close();
+    kwrok::out_line("PASS native input method anchor at half points and Retina viewport scale");
     let dpr=max(1.0,gfx::pixel_density());
     let _=ui::set_scale(host.ctx,dpr);
     let scale=max(1,round(dpr) as! i64);

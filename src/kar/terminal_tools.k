@@ -22,8 +22,16 @@ let TERM_SYSTEM_LINK:i64=12;
 let TERM_MENU_FIND:i64=13;
 let TERM_MENU_COPY:i64=14;
 let TERM_MENU_COMMAND:i64=15;
-let TERM_TOOL_STRIDE:i64=16;
+let TERM_MENU_TOOLS:i64=16;
+let TERM_MENU_COUNT:i64=7;
+let TERM_TOOL_STRIDE:i64=24;
 var next_term_tool:i64=0;
+
+fn terminal_menu_command(index:i64) -> i64 {
+    let actions=[ACT_TERM_END,ACT_SWITCH_TERM_CHAT,ACT_CLEAR_TERM,ACT_RESTART_PTY,
+        ACT_TERM_RIGHT,ACT_TERM_DOWN,ACT_TERM_CLOSE];
+    actions[index]
+}
 
 // A late click after a split merge must never copy a different shell's
 // transcript. Use a live binding, not the current leaf number or a PID.
@@ -55,6 +63,7 @@ fn terminal_tool_group(app:AppState&,key:i64) -> i64 {
     if ti<0 || app.tabs[ti].kind!=PaneKind.Terminal || app.tabs[ti].worktree_id!=app.active_worktree_id { return -1; }
     let g=app.tabs[ti].group;
     let in_apps=app.apps_panel_open && app.apps_tab==AppsTab.Terminal;
+    if in_apps && apps_find_tab_of_kind(app,PaneKind.Terminal)!=ti { return -1; }
     if !in_apps && (active_tab_id_for_group(app,g)!=tid || !group_visible(compute_effective_layout(app),g)) { return -1; }
     let layout=terminal_layout(app,tid);
     var plan=PanePlan {..};
@@ -176,16 +185,21 @@ fn terminal_tool_with_clipboard<F>(app:AppState&,act:i64,now:i64) -> bool {
         op=if act==ACT_FIND { TERM_FIND } else if act==ACT_FIND_CASE { TERM_CASE }
            else if act==ACT_FIND_PREV { TERM_PREV } else if act==ACT_FIND_NEXT { TERM_NEXT } else { TERM_DISMISS };
     }
-    if i<0 || op>TERM_MENU_COMMAND || term_finds[i].owner!=app.active_worktree_id { return false; }
+    if i<0 || op>=TERM_MENU_TOOLS+TERM_MENU_COUNT || term_finds[i].owner!=app.active_worktree_id { return false; }
     let key=term_finds[i].key;
     let ti=terminal_index(app,key);
     let g=terminal_tool_group(app,key);
     if ti<0 || g<0 || app.terminals[ti].worktree_id!=app.active_worktree_id { return false; }
     if op>=TERM_COPY_ID && term_menu.key!=key { return false; }
-    if op==TERM_MENU_COMMAND {
+    if op>=TERM_MENU_COMMAND {
         if !term_menu.context || key<=0 { return false; }
         close_terminal_menu();
         if !select_shell(app,key,now) { return false; }
+        if op>=TERM_MENU_TOOLS {
+            let command=terminal_menu_command(op-TERM_MENU_TOOLS);
+            if command>=ACT_TERM_RIGHT && command<=ACT_TERM_ZOOM { return shell_command(app,command,now); }
+            return terminal_control(app,command,now);
+        }
         bind_terminal_input(app,key);
         app.active_editor_id=ED_TERMINAL;
         app.pty_focused=false;

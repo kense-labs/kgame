@@ -30,12 +30,11 @@ Kwork brings your conversation, files, terminal and browser into one workspace. 
 - **Inspect the result.** Follow file reads, open linked Markdown documents, compare changes side by side and add review notes to individual lines.
 - **Work in context.** Run commands in an interactive zsh terminal, annotate a web page, draft a Markdown canvas or schedule a recurring task while Kwork is open.
 
-### New in v0.3.2
+### New in v0.3.3
 
-- Adjust **Effort**, **Context** and **Fast** where the selected model supports them. Kwork remembers your choices per model.
-- Keep a goal across turns, steer a running Codex request and follow streamed replies around tool calls.
-- Preview and install skill documents together from Kwork Marketplace. Add MCP servers from presets or JSON and connect when ready.
-- Type directly at the terminal prompt. Empty conversations stay visible when selected, Markdown tables display emoji alongside Chinese text and active replies remain visible during quiet periods.
+- Download and verify releases in **Settings → General**. Choose **Restart to Update** when ready. Kwork checks for drafts and running terminals before restarting.
+- Switch zsh sessions in the terminal list. Prompts, backspace and the caret now handle Chinese directory names.
+- The input method candidate window follows the caret in the browser address bar.
 
 See the [changelog](CHANGELOG.md) for details.
 
@@ -47,7 +46,7 @@ See the [changelog](CHANGELOG.md) for details.
 2. Open the disk image and drag **Kwork** into **Applications**.
 3. Launch Kwork and press **⌘O** to open a local folder.
 
-In **Settings → General**, choose **Update** beside the version to check for a new release. When an update is available, Kwork opens its release page. App update checks and automatic updates for managed CLIs have separate switches.
+Use the installer above to upgrade from 0.3.2 or earlier. From 0.3.3 onward, use **Kwork → Check for Updates…** to check manually. When an update is available, choose **Update** in **Settings → General** and then **Restart to Update**. Your chats and settings stay in place. Automatic checks and managed CLI updates have separate switches.
 
 ### Development Quick Start
 

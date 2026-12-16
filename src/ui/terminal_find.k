@@ -66,7 +66,16 @@ fn build_terminal_menu(ui:kgpui::Elements&,parent:i64,th:Theme,f:TerminalFind) {
             tab_menu_row(u,panel,th,tr(zh,"复制上下文","Copy context"),ICON_COPY,b+TERM_MENU_COPY);
             tab_menu_row(u,panel,th,tr(zh,"复制终端 ID","Copy terminal ID"),ICON_TERMINAL,b+TERM_COPY_ID);
             tab_menu_row(u,panel,th,tr(zh,"在终端中查找","Find in terminal"),ICON_SEARCH,b+TERM_MENU_FIND,"⌘F");
-            if f.key>0 { tab_menu_row(u,panel,th,tr(zh,"编辑命令","Edit command"),ICON_TERMINAL,b+TERM_MENU_COMMAND); }
+            if f.key>0 {
+                tab_menu_row(u,panel,th,tr(zh,"编辑命令","Edit command"),ICON_TERMINAL,b+TERM_MENU_COMMAND);
+                let icons=[ICON_CHEVRON_DOWN,ICON_MSG_SQUARE,ICON_TRASH,ICON_REFRESH,ICON_SPLIT_H,ICON_SPLIT_V,ICON_CLOSE];
+                let _=u.container(panel,kgpui::div(uid()).flex_row().items_center().justify_between().w_full().h(28)) { v,bar =>
+                    for i in TERM_MENU_COUNT {
+                        let _=el_icon_btn(v,bar,icons[i],th,b+TERM_MENU_TOOLS+i,false,25,14,
+                            shell_hint_label(zh,terminal_menu_command(i),false));
+                    }
+                };
+            }
         } else {
             let _=u.container(panel,kgpui::div(uid()).flex_row().items_center().h(21).px(8).w_full()) { v,row =>
                 let _=el_label_grow(v,row,term_menu.url,FS_XS,th.ink_muted);

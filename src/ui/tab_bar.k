@@ -122,13 +122,14 @@ struct ComposerHint {
 var composer_hint = ComposerHint { .. };
 
 fn composer_hint_action(action: i64) -> i64 {
+    if action==SET_UPDATE && updates.stage==UpdateStage.Current { return SET_UPDATE; }
     if action>=ACT_HEADER_PANE && action<ACT_COMPOSER_PANE_END { return ACT_HEADER_CHAT_MENU; }
     if action >= ACT_PANE_MODELS && action < ACT_PANE_MENTION { return ACT_TOGGLE_MODEL_MENU; }
     if action >= ACT_STOP_SESSION_BASE && action < ACT_STOP_SESSION_BASE + 1000000 { return ACT_STOP_CHAT; }
     if action == ACT_COMPOSER_MENU || action == ACT_TOGGLE_MODEL_MENU || action == ACT_SEND_CHAT || action == ACT_STOP_CHAT ||
        action == ACT_MULTITASK || action == ACT_PLAN_MODE || action == ACT_TASK_REVIEW || action == ACT_TASK_EXIT ||
        action == ACT_TOGGLE_SIDEBAR || action == ACT_OPEN_PALETTE || action == ACT_WT_BACK || action == ACT_WT_FORWARD ||
-       (action >= ACT_APPS_TOGGLE && action <= ACT_APPS_TOGGLE_CHANGES_LIST) || action == ACT_HEADER_CHAT_MENU || action == ACT_OPEN_FOLDER ||
+       (action >= ACT_APPS_TOGGLE && action <= ACT_APPS_TOGGLE_TERMINALS) || action == ACT_HEADER_CHAT_MENU || action == ACT_OPEN_FOLDER ||
        action == ACT_GROK_PROJECT || action == ACT_GROK_ENV || action == ACT_GROK_SIDEBAR ||
        (action >= DICTATE && action <= VOICE_TRANSCRIPT) || action == VOICE_REPLAY || action == VOICE_CANCEL_REPLY { return action; }
     0
@@ -136,6 +137,7 @@ fn composer_hint_action(action: i64) -> i64 {
 
 fn composer_hint_label(app: AppState&, action: i64) -> const u8[:] {
     let zh = app.zh_locale;
+    if action==SET_UPDATE { return tr(zh,"没有可用的更新","No updates available"); }
     if action == ACT_COMPOSER_MENU { return tr(zh, "模式、技能、MCP 与附件", "Modes, skills, MCPs and more"); }
     if action == ACT_TOGGLE_MODEL_MENU { return tr(zh, "选择模型", "Select model"); }
     if action == ACT_SEND_CHAT { return tr(zh, "发送", "Send"); }
@@ -152,6 +154,9 @@ fn composer_hint_label(app: AppState&, action: i64) -> const u8[:] {
     if action == ACT_APPS_FULLSCREEN { return if app.apps_fullscreen { tr(zh,"退出全屏","Exit Full Screen") } else { tr(zh,"全屏显示","Enter Full Screen") }; }
     if action == ACT_APPS_LAUNCHER { return tr(zh,"打开应用","Open App"); }
     if action == ACT_APPS_TOGGLE_FILES_TREE { return tr(zh,"切换文件树","Toggle File Tree"); }
+    if action==ACT_APPS_TOGGLE_TERMINALS {
+        return if app.apps_terminal_list_open { tr(zh,"隐藏终端列表","Hide terminal list") } else { tr(zh,"显示终端列表","Show terminal list") };
+    }
     if action == ACT_APPS_TOGGLE_CHANGES_LIST { return tr(zh,"切换变更列表","Toggle Changes List"); }
     if action > ACT_APPS_CLOSE_BASE && action <= ACT_APPS_CLOSE_BASE + 5 { return tr(zh,"关闭标签页","Close Tab"); }
     if action == ACT_APPS_SELECT_BASE + 1 { return tr(zh,"变更","Changes"); }
@@ -277,6 +282,17 @@ fn build_composer_hint(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Th
     if h.action == 0 || h.opacity <= 0.001 || h.anchor.w <= 0 { return; }
     let label = composer_hint_label(app, h.action);
     if label.len == 0 { return; }
+    if h.action==SET_UPDATE {
+        if updates.stage!=UpdateStage.Current || app.top_view!=TopView.Settings { return; }
+        let w:f32=if app.zh_locale { 117 } else { 165 };
+        let left=clamp(h.anchor.x+(h.anchor.w-w)/2,8.0,max(8.0,app.viewport_w-w-8));
+        let top=if h.anchor.y>=40 { h.anchor.y-40 } else { h.anchor.y+h.anchor.h+8 };
+        var hint=kgpui::div(TAB_HINT_NODE).absolute().left(left).top(top).h(32).w(w).rounded(8)
+            .flex_row().items_center().justify_center().bg(th.popover).border_1().border_color(th.border).opacity(h.opacity).shadow_md();
+        hint.paint_only=true;
+        let _=ui.container(parent,hint) { u,tip => let _=el_nowrap(u,tip,label,14,th.ink_primary,450); };
+        return;
+    }
     let keys = composer_hint_keys(app, h.action);
     var width: f32 = 22 + label.len * 6.5;
     if keys.len > 0 { width += 10 + keys.len * 6.0; }

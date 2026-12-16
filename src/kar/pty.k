@@ -44,6 +44,8 @@ struct LivePty {
     wrap_revision: i64 = -1,
     cwd_bytes: u8[:] = terminal_bytes.items[..0],
     esc_state: i64 = 0,
+    utf8: u8[4] = [0;4],
+    utf8_len: i64 = 0,
     csi: u8[48] = [0;48],
     csi_len: i64 = 0,
     osc: u8[256] = [0;256],
@@ -68,8 +70,10 @@ struct LivePty {
     first: i64 = 0,
     count: i64 = 0,
     cur_line: u8[:] = terminal_bytes.items[..0],
+    // The row is UTF-8. VT cursor motion, including save/restore, uses cells.
     used: i64 = 0,
     cur_col: i64 = 0,
+    line_cells: i64 = 0,
     pending: u8[:] = terminal_bytes.items[..0],
     written: i64 = 0,
     draft: u8[:] = terminal_bytes.items[..0],
@@ -138,6 +142,7 @@ fn pty_row(pty: LivePty&, index: i64) -> PtyRow {
 }
 
 fn pty_clear(pty: LivePty&) {
+    if pty.alt_screen { pty_alt_leave(pty); }
     for i in pty.count {
         let idx = (pty.first+i)%PTY_ROWS;
         terminal_bytes.free_slice(pty.history[idx].text);
@@ -147,6 +152,8 @@ fn pty_clear(pty: LivePty&) {
     pty.first = 0;
     pty.used = 0;
     pty.cur_col = 0;
+    pty.line_cells = 0;
+    pty.utf8_len = 0;
     pty.row_tone = 0;
     pty.follow = true;
     pty.revision++;
@@ -217,6 +224,18 @@ fn pty_release(pty: LivePty&) {
     pty.attempted = false;
 }
 
+// Finder may launch without a locale. In the C locale zsh escapes individual
+// bytes of a Chinese directory name in the prompt. Set only the child locale.
+fn pty_locale() -> u8[>..] {
+    for key in ["LC_ALL","LC_CTYPE","LANG"] {
+        var value:u8[>..]=[];
+        if !env(key,value) || value.len==0 { continue; }
+        if str_contains_ci(value,"utf-8") || str_contains_ci(value,"utf8") { return str(key,"=",value,"\0"); }
+        return str(key,"=en_US.UTF-8\0");
+    }
+    str("LANG=en_US.UTF-8\0")
+}
+
 fn pty_spawn_zsh(pty: LivePty&, dir: const u8[:], rows: i32 = 28, cols: i32 = 100, program:const u8[:] = "") -> bool {
     let folder = str(if dir.len > 0 { dir } else { "." });
     pty_close_live(pty);
@@ -243,8 +262,9 @@ fn pty_spawn_zsh(pty: LivePty&, dir: const u8[:], rows: i32 = 28, cols: i32 = 10
     // the controlling terminal, which is required for job control and ^C.
     let shell_c = str("/usr/bin/env\0");
     let dir_c = str(folder,"\0");
-    let argv = ["env\0","TERM=xterm-256color\0","COLORTERM=truecolor\0","PROMPT=%~ %# \0","/bin/zsh\0","-i\0"];
-    var storage: u8[56] = [0;56];
+    let locale = pty_locale();
+    let argv = ["env\0","TERM=xterm-256color\0","COLORTERM=truecolor\0",locale[..],"PROMPT=%n@%m %1~ %# \0","/bin/zsh\0","-i\0"];
+    var storage: u8[64] = [0;64];
     let args_ptr = ffi::slice_ptr(storage);
     for i in argv.len { ffi::store_u64(args_ptr+(i as u64)*8,ffi::slice_ptr(argv[i])); }
     // A CLI terminal gets its own process. No shell input is sent to an
@@ -253,9 +273,9 @@ fn pty_spawn_zsh(pty: LivePty&, dir: const u8[:], rows: i32 = 28, cols: i32 = 10
     let path_c=str("PATH=",expanded_macos_path(),"\0");
     if program.len>0 {
         if !provider_cli_executable(program) { return false; }
-        ffi::store_u64(args_ptr+24,ffi::slice_ptr(path_c));
-        ffi::store_u64(args_ptr+32,ffi::slice_ptr(program_c));
-        ffi::store_u64(args_ptr+40,0);
+        ffi::store_u64(args_ptr+32,ffi::slice_ptr(path_c));
+        ffi::store_u64(args_ptr+40,ffi::slice_ptr(program_c));
+        ffi::store_u64(args_ptr+48,0);
     }
     let cwd_ptr = ffi::slice_ptr(dir_c);
     let shell_ptr = ffi::slice_ptr(shell_c);
@@ -315,6 +335,7 @@ fn pty_commit_line(pty: LivePty&) {
     let tone = if pty.row_tone != 0 { pty.row_tone } else { classify_term_tone(line) };
     pty.history[i] = PtyRow { text: terminal_bytes.alloc_copy(line),tone: tone, .. };
     pty.used = 0;
+    pty.line_cells = 0;
     pty.cur_col = 0;
     pty.row_tone = 0;
 }
@@ -394,6 +415,8 @@ fn pty_alt_leave(pty: LivePty&) {
     pty.cur_line = pty.saved_main_line;
     pty.used = pty.saved_main_used;
     pty.cur_col = pty.saved_main_col;
+    let end,cells=terminal_segment(pty.cur_line[..pty.used],0,PTY_LINE_BYTES);
+    pty.line_cells=cells;
     pty.saved_main_history = terminal_rows.items[..0];
     pty.saved_main_line = terminal_bytes.items[..0];
     pty.saved_main_first = 0;
@@ -458,25 +481,126 @@ fn pty_alt_scroll_down(pty: LivePty&, top: i64, bot: i64, lines: i64) {
     pty_alt_sync_last(pty);
 }
 
-fn pty_alt_put_byte(pty: LivePty&, b: u8) {
-    let max_r = max(0, (pty.rows as i64) - 1);
-    let r = clamp(pty.cur_row, 0, max_r);
-    let slot = pty_alt_row_slot(pty, r);
-    let col = clamp(pty.cur_col, 0, min(PTY_LINE_BYTES - 1, max(1, pty.cols as i64) * 4));
-    var line: u8[>..] = [];
-    line.append(pty.history[slot].text);
-    while line.len <= col { line.push(' '); }
-    line[col] = b;
-    terminal_bytes.free_slice(pty.history[slot].text);
-    let tone = if pty.cur_tone != 0 { pty.cur_tone } else { pty.history[slot].tone };
-    pty.history[slot] = PtyRow { text: terminal_bytes.alloc_copy(line), tone: tone, .. };
-    pty.cur_col = col + 1;
-    if pty.cur_col >= pty.cols {
-        pty.cur_col = 0;
-        if pty.cur_row >= pty.scroll_bot { pty_alt_scroll_up(pty, pty.scroll_top, pty.scroll_bot, 1); }
-        else { pty.cur_row = min(max_r, pty.cur_row + 1); }
+fn pty_active_line(pty:LivePty&) -> u8[:] {
+    if pty.alt_screen { return pty.history[pty_alt_row_slot(pty,pty.cur_row)].text; }
+    pty.cur_line[..pty.used]
+}
+
+// Replace [from,to) in display cells. Overwriting either half of a wide
+// character blanks the other half. Slices always end at grapheme boundaries.
+fn pty_replace_cells(pty:LivePty&,from:i64,to:i64,text:const u8[:],spaces:i64=0) {
+    let line=pty_active_line(pty);
+    let left,col=terminal_fit(line,0,from,PTY_LINE_BYTES);
+    var right=left;
+    var end_col=col;
+    while end_col<to && right<line.len {
+        let next,width=terminal_cluster(line,right);
+        right=next;
+        end_col+=width;
     }
-    if r == max_r { pty_alt_sync_last(pty); }
+    var out:u8[>..]=[];
+    out.append(line[..left]);
+    out.resize(out.len+from-col,' ');
+    out.append(text);
+    out.resize(out.len+spaces+max(0,end_col-to),' ');
+    out.append(line[right..]);
+    let end,cells=terminal_fit(out,0,if pty.alt_screen { pty.cols as i64 } else { PTY_LINE_BYTES },PTY_LINE_BYTES);
+    if pty.alt_screen {
+        let slot=pty_alt_row_slot(pty,pty.cur_row);
+        let tone=if text.len>0 && pty.cur_tone!=0 { pty.cur_tone } else { pty.history[slot].tone };
+        terminal_bytes.free_slice(pty.history[slot].text);
+        pty.history[slot]=PtyRow {text:terminal_bytes.alloc_copy(out[..end]),tone:tone,..};
+        if pty.cur_row==pty.rows-1 { pty_alt_sync_last(pty); }
+    } else {
+        if pty.cur_line.len==0 { pty.cur_line=terminal_bytes.alloc_slice(PTY_LINE_BYTES); }
+        pty.cur_line[..end].move_from(out[..end]);
+        pty.used=end;
+        pty.line_cells=cells;
+    }
+}
+
+fn pty_edit_cells(pty:LivePty&,ch:u8,n:i64) {
+    let line=pty_active_line(pty);
+    let end,cells=terminal_segment(line,0,PTY_LINE_BYTES);
+    let at=min(pty.cur_col,cells);
+    let count=min(max(1,n),cells-at);
+    if ch=='K' {
+        if n==2 { pty_replace_cells(pty,0,cells,""); }
+        else if n==1 {
+            let stop=min(cells,at+1);
+            pty_replace_cells(pty,0,stop,"",stop);
+        } else if n==0 && at<cells { pty_replace_cells(pty,at,cells,""); }
+    } else if at<cells {
+        if ch=='@' { pty_replace_cells(pty,at,at,"",min(max(1,n),PTY_LINE_BYTES)); }
+        else { pty_replace_cells(pty,at,at+count,"",if ch=='X' { count } else { 0 }); }
+    }
+}
+
+fn pty_alt_next_row(pty:LivePty&) {
+    if pty.cur_row>=pty.scroll_bot { pty_alt_scroll_up(pty,pty.scroll_top,pty.scroll_bot,1); }
+    else { pty.cur_row=min((pty.rows as i64)-1,pty.cur_row+1); }
+}
+
+// Batch adjacent printable text so a full-screen redraw does not allocate
+// and copy an entire row for every byte. Wrap before the next whole glyph.
+fn pty_write_run(pty:LivePty&,text:const u8[:]) {
+    var start=0;
+    while start<text.len {
+        let append=!pty.alt_screen && pty.cur_col==pty.line_cells;
+        var prefix=pty.used;
+        if !append {
+            let bytes,cells=terminal_fit(pty_active_line(pty),0,pty.cur_col,PTY_LINE_BYTES);
+            prefix=bytes+pty.cur_col-cells;
+        }
+        let cols=if pty.alt_screen { pty.cols-pty.cur_col } else { PTY_LINE_BYTES };
+        let end,width=terminal_fit(text,start,cols,PTY_LINE_BYTES-prefix);
+        if end==start {
+            if pty.cur_col==0 {
+                // One oversized cluster cannot fit even an empty row.
+                start=kgpui::next_grapheme(text,start);
+                pty_replace_cells(pty,0,1,"�");
+                pty.cur_col=1;
+            } else if pty.alt_screen {
+                pty.cur_col=0;
+                pty_alt_next_row(pty);
+            } else { pty_commit_line(pty); }
+            continue;
+        }
+        if pty.cur_col==0 || pty.cur_tone!=0 { pty.row_tone=pty.cur_tone; }
+        if append {
+            if pty.cur_line.len==0 { pty.cur_line=terminal_bytes.alloc_slice(PTY_LINE_BYTES); }
+            pty.cur_line[pty.used..pty.used+end-start].move_from(text[start..end]);
+            pty.used+=end-start;
+            pty.line_cells+=width;
+        } else { pty_replace_cells(pty,pty.cur_col,pty.cur_col+width,text[start..end]); }
+        pty.cur_col+=width;
+        start=end;
+    }
+}
+
+// A read can end between a base and a combining mark, emoji joiner or flag
+// pair. Reconsider the preceding cluster before counting a new display cell.
+fn pty_write_text(pty:LivePty&,text:const u8[:]) {
+    if text.len==0 { return; }
+    if text[0]>=128 && pty.cur_col>0 {
+        let line=pty_active_line(pty);
+        var i=0;
+        var col=0;
+        while i<line.len && col<pty.cur_col {
+            let next,width=terminal_cluster(line,i);
+            if col+width==pty.cur_col {
+                let joined=str(line[i..next],text);
+                if kgpui::next_grapheme(joined,0)>next-i {
+                    pty.cur_col=col;
+                    pty_write_run(pty,joined);
+                    return;
+                }
+            }
+            col+=width;
+            i=next;
+        }
+    }
+    pty_write_run(pty,text);
 }
 
 fn pty_apply_osc(pty: LivePty&) {
@@ -560,6 +684,10 @@ fn pty_apply_csi(pty: LivePty&, ch: u8) {
     if ch == 's' { pty.saved_row = pty.cur_row; pty.saved_col = pty.cur_col; return; }
     if ch == 'u' { pty.cur_row = clamp(pty.saved_row, 0, max(0, pty.rows - 1)); pty.cur_col = max(0, pty.saved_col); return; }
 
+    if ch=='K' || ch=='P' || ch=='X' || ch=='@' {
+        pty_edit_cells(pty,ch,n);
+        return;
+    }
     if pty.alt_screen {
         if ch == 'H' || ch == 'f' {
             let row = max(1, pty_csi_param(seq, 0, 1)) - 1;
@@ -585,106 +713,67 @@ fn pty_apply_csi(pty: LivePty&, ch: u8) {
         else if ch == 'L' { pty_alt_scroll_down(pty, pty.cur_row, pty.scroll_bot, max(1, n)); }
         else if ch == 'M' { pty_alt_scroll_up(pty, pty.cur_row, pty.scroll_bot, max(1, n)); }
         else if ch == 'J' {
-            if n == 2 || n == 3 {
-                for r in 0..pty.rows { pty_alt_clear_row(pty, r); }
-            } else if n == 1 {
-                for r in 0..pty.cur_row + 1 { pty_alt_clear_row(pty, r); }
+            if n==2 || n==3 {
+                for r in 0..pty.rows { pty_alt_clear_row(pty,r); }
+            } else if n==1 {
+                for r in 0..pty.cur_row { pty_alt_clear_row(pty,r); }
+                pty_edit_cells(pty,'K',1);
             } else {
-                for r in pty.cur_row..pty.rows { pty_alt_clear_row(pty, r); }
-            }
-        } else if ch == 'K' {
-            let slot = pty_alt_row_slot(pty, pty.cur_row);
-            if n == 2 { pty_alt_clear_row(pty, pty.cur_row); }
-            else if n == 1 {
-                var line: u8[>..] = [];
-                line.append(pty.history[slot].text);
-                for i in 0..min(line.len, pty.cur_col + 1) { line[i] = ' '; }
-                terminal_bytes.free_slice(pty.history[slot].text);
-                pty.history[slot].text = terminal_bytes.alloc_copy(line);
-                if pty.cur_row == pty.rows - 1 { pty_alt_sync_last(pty); }
-            } else {
-                let cur = pty.history[slot].text;
-                let keep = min(cur.len, pty.cur_col);
-                var line: u8[>..] = [];
-                line.append(cur[..keep]);
-                terminal_bytes.free_slice(pty.history[slot].text);
-                pty.history[slot].text = terminal_bytes.alloc_copy(line);
-                if pty.cur_row == pty.rows - 1 { pty_alt_sync_last(pty); }
-            }
-        } else if ch == 'P' || ch == 'X' {
-            let cnt = max(1, n);
-            let slot = pty_alt_row_slot(pty, pty.cur_row);
-            var line: u8[>..] = [];
-            line.append(pty.history[slot].text);
-            if pty.cur_col < line.len {
-                if ch == 'X' {
-                    for i in pty.cur_col..min(line.len, pty.cur_col + cnt) { line[i] = ' '; }
-                } else {
-                    let tail = min(line.len, pty.cur_col + cnt);
-                    var next: u8[>..] = [];
-                    next.append(line[..pty.cur_col]);
-                    next.append(line[tail..]);
-                    line.clear();
-                    line.append(next);
-                }
-                terminal_bytes.free_slice(pty.history[slot].text);
-                pty.history[slot].text = terminal_bytes.alloc_copy(line);
-                if pty.cur_row == pty.rows - 1 { pty_alt_sync_last(pty); }
+                pty_edit_cells(pty,'K',0);
+                for r in pty.cur_row+1..pty.rows { pty_alt_clear_row(pty,r); }
             }
         }
         return;
     }
 
-    // Normal scrollback screen CSI handling
+    // Normal scrollback retains logical lines for reflow on resize.
     if ch == 'J' && (n == 2 || n == 3) { pty_clear(pty); }
-    else if ch == 'K' {
-        if n == 2 { pty.used = 0; pty.cur_col = 0; }
-        else if n == 1 { for i in min(pty.used,pty.cur_col+1) { pty.cur_line[i] = ' '; } }
-        else { pty.used = min(pty.used,pty.cur_col); }
-    } else if ch == 'G' { pty.cur_col = clamp(max(1, n) - 1, 0, PTY_LINE_BYTES - 1); }
+    else if ch=='J' { pty_edit_cells(pty,'K',n); }
+    else if ch == 'G' { pty.cur_col = clamp(max(1, n) - 1, 0, PTY_LINE_BYTES - 1); }
     else if ch == 'C' { pty.cur_col = min(PTY_LINE_BYTES - 1, pty.cur_col + max(1, n)); }
     else if ch == 'D' { pty.cur_col = max(0, pty.cur_col - max(1, n)); }
-    else if ch == 'P' && pty.cur_col < pty.used {
-        let cnt = min(max(1, n), pty.used - pty.cur_col);
-        for i in pty.cur_col..(pty.used - cnt) { pty.cur_line[i] = pty.cur_line[i + cnt]; }
-        pty.used -= cnt;
-    } else if ch == 'X' && pty.cur_col < pty.used {
-        let cnt = max(1, n);
-        for i in pty.cur_col..min(pty.used, pty.cur_col + cnt) { pty.cur_line[i] = ' '; }
-    } else if ch == 'H' || ch == 'f' {
+    else if ch == 'H' || ch == 'f' {
         let col = max(1, pty_csi_param(seq, 1, 1)) - 1;
         pty.cur_col = clamp(col, 0, PTY_LINE_BYTES - 1);
     }
 }
 
-fn pty_put(pty: LivePty&, b: u8) {
-    if pty.alt_screen { pty_alt_put_byte(pty, b); return; }
-    if pty.cur_line.len == 0 { pty.cur_line = terminal_bytes.alloc_slice(PTY_LINE_BYTES); }
-    if pty.cur_col >= PTY_LINE_BYTES { pty_commit_line(pty); }
-    while pty.used < pty.cur_col { pty.cur_line[pty.used] = ' '; pty.used++; }
-    if pty.cur_col == 0 || pty.cur_tone != 0 { pty.row_tone = pty.cur_tone; }
-    pty.cur_line[pty.cur_col] = b;
-    pty.cur_col++;
-    pty.used = max(pty.used,pty.cur_col);
-}
-
 fn pty_feed_bytes(pty: LivePty&, data: const u8[:]) {
+    var run:u8[>..<]=[];
     for b in data {
         if pty.esc_state == 0 {
+            // Wait for a complete scalar across PTY reads. Preserve the rest
+            // of the line and any following control when a sequence is bad.
+            if pty.utf8_len>0 {
+                if (b & 0xc0)==0x80 {
+                    pty.utf8[pty.utf8_len]=b;
+                    pty.utf8_len++;
+                    let need=if pty.utf8[0]<0xe0 { 2 } else if pty.utf8[0]<0xf0 { 3 } else { 4 };
+                    if pty.utf8_len==need {
+                        if kgpui::valid_utf8(pty.utf8[..need]) { run.append(pty.utf8[..need]); }
+                        else { run.append("�"); }
+                        pty.utf8_len=0;
+                    }
+                    continue;
+                }
+                run.append("�");
+                pty.utf8_len=0;
+            }
+            if b>=32 && b!=127 {
+                if b<128 { run.push(b); }
+                else if b>=0xc2 && b<=0xf4 { pty.utf8[0]=b; pty.utf8_len=1; }
+                else { run.append("�"); }
+                continue;
+            }
+            pty_write_text(pty,run);
+            run.clear();
             if b == 27 { pty.esc_state = 1; }
             else if b == '\n' {
-                if pty.alt_screen {
-                    if pty.cur_row >= pty.scroll_bot { pty_alt_scroll_up(pty, pty.scroll_top, pty.scroll_bot, 1); }
-                    else { pty.cur_row = min((pty.rows as i64) - 1, pty.cur_row + 1); }
-                } else { pty_commit_line(pty); }
+                if pty.alt_screen { pty_alt_next_row(pty); }
+                else { pty_commit_line(pty); }
             } else if b == '\r' { pty.cur_col = 0; }
-            else if b == 8 || b == 127 {
-                pty.cur_col = max(0, pty.cur_col - 1);
-                if !pty.alt_screen {
-                    while pty.cur_col > 0 && pty.cur_col < pty.used && (pty.cur_line[pty.cur_col] & 192) == 128 { pty.cur_col--; }
-                }
-            } else if b == '\t' { for _ in 0..(8 - pty.cur_col % 8) { pty_put(pty, ' '); } }
-            else if b >= 32 { pty_put(pty, b); }
+            else if b == 8 || b == 127 { pty.cur_col=max(0,pty.cur_col-1); }
+            else if b == '\t' { pty_write_text(pty,"        "[..8-pty.cur_col%8]); }
         } else if pty.esc_state == 1 {
             if b == '[' { pty.esc_state = 2; pty.csi_len = 0; }
             else if b == ']' { pty.esc_state = 3; pty.osc_len = 0; }
@@ -709,6 +798,7 @@ fn pty_feed_bytes(pty: LivePty&, data: const u8[:]) {
             if pty.osc_len < pty.osc.len { pty.osc[pty.osc_len] = b; pty.osc_len++; }
         }
     }
+    pty_write_text(pty,run);
     pty.revision++;
 }
 

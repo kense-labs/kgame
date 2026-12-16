@@ -2,9 +2,15 @@ namespace kwrok;
 import os;
 import std;
 
-let KWORK_VERSION="0.3.2";
+let KWORK_VERSION="0.3.3";
 let UPDATE_DAY:i64=86400000;
+let UPDATE_CHECK:i64= -1;
+let UPDATE_PREPARE:i64= -2;
+let UPDATE_INSTALL:i64= -3;
+enum UpdateStage { Idle, Checking, Current, Available, Downloading, Verifying, Ready, Installing }
+enum UpdateError { None, Network, ReadOnly, Invalid, Busy, Work, Terminal, Draft, Save, Failed }
 root struct Updates {
+    stage:UpdateStage=UpdateStage.Idle, error:UpdateError=UpdateError.None, restart:bool=false,
     pid:i64= -1, deadline:i64=0, backend:i64= -1,
     stdout_done:bool=false, stderr_done:bool=false, manual:bool=false,
     next_app:i64=5000, next_cli:i64=15000, pending:i64=0,
@@ -45,51 +51,109 @@ fn updated_cli(home:const u8[:],b:i64) -> u8[>..] {
     if b==7 && !provider_cli_executable(str(dir,"/codex-code-mode-host")) { return str(""); }
     bin
 }
+fn update_running() -> bool {
+    updates.pid>=0 && updates.backend<0
+}
 fn update_stop() {
-    if updates.pid>=0 {
-        let _=proc_kill(updates.pid,15);
-        let _=proc_wait(updates.pid);
-        proc_close(updates.pid);
-        updates.pid= -1;
-    }
+    if updates.pid<0 { return; }
+    let _=proc_kill(updates.pid,15);
+    let _=proc_wait(updates.pid);
+    proc_close(updates.pid);
+    updates.pid= -1;
 }
 fn update_start(b:i64,manual:bool,now:i64) -> bool {
     if updates.pid>=0 || market_offline() { return false; }
+    let deploy=b==UPDATE_PREPARE || b==UPDATE_INSTALL;
+    if deploy && release_number(updates.available)<=release_number(KWORK_VERSION) { return false; }
     let bundle=provider_cli_bundle();
-    let path=str(bundle,"/Resources/kwork-update.sh");
+    let path=str(bundle,if deploy { "/Resources/kwork-app-update.sh" } else { "/Resources/kwork-update.sh" });
     let home=project_store_home();
     if bundle.len==0 || !kstudio_absolute(home) || !provider_cli_executable(path) || stat_kind(path,false)!=1 { return false; }
     var args:u8[>..]=[];
     argv_push(args,"/bin/bash"); argv_push(args,path);
-    argv_push(args,if b<0 { "app" } else { provider_cli_name(b) });
+    if deploy {
+        argv_push(args,if b==UPDATE_INSTALL { "install" } else { "prepare" });
+        argv_push(args,updates.available);
+    } else { argv_push(args,if b<0 { "app" } else { provider_cli_name(b) }); }
     argv_finish(args);
     var vars:u8[>..]=[];
     argv_push(vars,"PATH=/usr/bin:/bin:/usr/sbin:/sbin");
-    argv_push(vars,str("HOME=",home)); argv_push(vars,"LANG=en_US.UTF-8"); argv_finish(vars);
+    argv_push(vars,str("HOME=",home)); argv_push(vars,"LANG=en_US.UTF-8");
+    var custom:u8[>..]=[];
+    if b==UPDATE_INSTALL && env("KAR_CHAT_DIR",custom) && custom.len>0 {
+        if !kstudio_absolute(custom) { return false; }
+        argv_push(vars,str("KAR_CHAT_DIR=",custom));
+    }
+    argv_finish(vars);
     let pid=proc_spawn_ex(args,"/",vars,false,"",true,true);
     if pid<0 { return false; }
     updates.pid=pid;
-    updates.deadline=now+(if b<0 { 60000 } else { 480000 });
+    updates.deadline=now+(if b==UPDATE_CHECK { 60000 } else if b==UPDATE_INSTALL { 90000 } else { 480000 });
     updates.manual=manual;
     updates.backend=b;
     updates.stdout_done=false;
     updates.stderr_done=false;
     updates.reply.clear();
+    if b<0 {
+        updates.error=UpdateError.None;
+        updates.stage=if b==UPDATE_CHECK { UpdateStage.Checking } else if b==UPDATE_PREPARE { UpdateStage.Downloading } else { UpdateStage.Installing };
+    }
     true
 }
-fn update_action(app:AppState&,now:i64) {
-    if updates.available.len>0 {
-        if !github_open_external_url(str("https://github.com/kense-labs/kwork/releases/tag/v",updates.available)) {
-            show_toast(app,tr(app.zh_locale,"无法打开下载页","Could not open the release page"),true,now);
-        }
-        return;
+
+// A download may finish while an agent is writing or a new draft is being
+// composed. Check once on click and again at the final handoff.
+fn update_blocker(app:AppState&) -> UpdateError {
+    if app.streams.len>0 || app.agent_loops.len>0 || provider_login_busy() || talk_listening() || talk.call {
+        return UpdateError.Work;
     }
+    for job in app.checkouts { if checkout_pending(job) { return UpdateError.Work; } }
+    for run in app.flow_runs { if run.pending { return UpdateError.Work; } }
+    if live_terminal_count(app)>0 { return UpdateError.Terminal; }
+    for t in app.terminals {
+        if t.key==app.terminal_editor_key {
+            if ed_terminal.text.len>0 || ed_terminal.composing { return UpdateError.Draft; }
+        } else if t.draft.len>0 { return UpdateError.Draft; }
+    }
+    if app.editor_file_dirty || ed_code.composing || review_draft_pending(app) ||
+        (settings_location.editing_backend>=0 && app.top_view==TopView.Settings && settings_dirty(app)) { return UpdateError.Draft; }
+    for doc in app.documents { if doc.dirty { return UpdateError.Draft; } }
+    for s in app.sessions {
+        let dirty=if app.composer_session==s.id { ed_composer.composing || ed_composer.text.len>0 } else { s.draft.len>0 };
+        if dirty || attachment_count(app,s.id)>0 { return UpdateError.Draft; }
+    }
+    for i in app.worktrees.len {
+        let w=app.worktrees[i];
+        if rules_pending(app,i) { return UpdateError.Draft; }
+        if w.id==app.active_worktree_id {
+            if ed_commit.composing || trim_slice(ed_commit.text).len>0 { return UpdateError.Draft; }
+        } else if trim_slice(app.txt(w.commit_draft)).len>0 { return UpdateError.Draft; }
+    }
+    UpdateError.None
+}
+
+fn update_action(app:AppState&,now:i64,check_only:bool=false) {
+    if update_running() || updates.restart { return; }
     if updates.pid>=0 {
-        if updates.backend>=0 { show_toast(app,tr(app.zh_locale,"正在更新 CLI，请稍后重试","CLI update in progress. Try again shortly."),false,now); }
+        updates.error=UpdateError.Busy;
         return;
     }
-    if update_start(-1,true,now) { updates.next_app=now+UPDATE_DAY; }
-    else { show_toast(app,tr(app.zh_locale,"暂时无法检查更新","Unable to check for updates"),true,now); }
+    let ready=updates.stage==UpdateStage.Ready;
+    if check_only && ready { return; }
+    let b=if ready { UPDATE_INSTALL } else if check_only || updates.available.len==0 { UPDATE_CHECK } else { UPDATE_PREPARE };
+    if ready {
+        updates.error=update_blocker(app);
+        if updates.error!=UpdateError.None { return; }
+    }
+    if !update_start(b,true,now) { updates.error=UpdateError.Failed; return; }
+    if b==UPDATE_CHECK { updates.next_app=now+UPDATE_DAY; }
+}
+fn update_problem(msg:const u8[:]) -> UpdateError {
+    if msg=="network" { return UpdateError.Network; }
+    if msg=="readonly" { return UpdateError.ReadOnly; }
+    if msg=="invalid" { return UpdateError.Invalid; }
+    if msg=="busy" { return UpdateError.Busy; }
+    UpdateError.Failed
 }
 fn update_finish(app:AppState&,success:bool,now:i64) {
     let version=trim_slice(updates.reply);
@@ -101,18 +165,55 @@ fn update_finish(app:AppState&,success:bool,now:i64) {
         }
         return;
     }
+    updates.error=UpdateError.None;
+    if updates.backend==UPDATE_PREPARE || updates.backend==UPDATE_INSTALL {
+        if updates.backend==UPDATE_PREPARE && success && version=="ready" {
+            updates.stage=UpdateStage.Ready;
+        } else {
+            updates.error=update_problem(version);
+            updates.stage=UpdateStage.Available;
+        }
+        return;
+    }
     if !success || n<0 {
         updates.next_app=now+3600000;
-        if updates.manual { show_toast(app,tr(zh,"检查更新失败，请稍后重试","Update check failed. Try again later."),true,now); }
+        updates.stage=if updates.available.len==0 { UpdateStage.Idle } else { UpdateStage.Available };
+        if updates.manual { updates.error=UpdateError.Network; }
         return;
     }
     updates.available.clear();
     if n>release_number(KWORK_VERSION) {
         updates.available.append(version);
-        show_toast(app,str(tr(zh,"发现 Kwork ","Kwork "),version,tr(zh,"，请在设置中更新"," available in Settings")),false,now);
-    } else if updates.manual {
-        show_toast(app,tr(zh,"已是最新版本","Kwork is up to date"),false,now);
+        updates.stage=UpdateStage.Available;
+        if app.top_view!=TopView.Settings {
+            show_toast(app,str(tr(zh,"发现 Kwork ","Kwork "),version,tr(zh,"，请在设置中更新"," available in Settings")),false,now);
+        }
+    } else {
+        updates.stage=UpdateStage.Current;
     }
+}
+
+// Pipes can split a line between polls. An armed installer must outlive the
+// parent; proc_close would synchronously wait for that very same parent.
+fn update_output(app:AppState&) -> bool {
+    if updates.backend==UPDATE_PREPARE && str_starts_with(updates.reply,"verifying\n") {
+        let rest=str(updates.reply[10..]);
+        updates.reply.clear();
+        updates.reply.append(rest);
+        updates.stage=UpdateStage.Verifying;
+        return true;
+    }
+    if updates.backend!=UPDATE_INSTALL || updates.reply!="armed\n" { return false; }
+    updates.error=update_blocker(app);
+    if updates.error==UpdateError.None && !save_default_state(app) { updates.error=UpdateError.Save; }
+    if updates.error!=UpdateError.None {
+        update_stop();
+        updates.stage=UpdateStage.Ready;
+        return true;
+    }
+    updates.pid= -1;
+    updates.restart=true;
+    true
 }
 fn update_managed(app:AppState&,b:i64) -> bool {
     if !provider_login_backend(b) || (app.enabled_clis & (1<<(b-6)))==0 { return false; }
@@ -130,11 +231,11 @@ fn update_managed(app:AppState&,b:i64) -> bool {
 fn update_tick(app:AppState&,now:i64) -> bool {
     if updates.pid<0 {
         if app.streams.len!=0 { return false; }
-        if app.check_updates && now>=updates.next_app {
+        if app.check_updates && updates.stage!=UpdateStage.Ready && now>=updates.next_app {
             updates.next_app=now+UPDATE_DAY;
-            return update_start(-1,false,now);
+            return update_start(UPDATE_CHECK,false,now);
         }
-        if !app.auto_cli_updates { return false; }
+        if !app.auto_cli_updates || (updates.stage==UpdateStage.Ready && app.top_view==TopView.Settings) { return false; }
         if now>=updates.next_cli {
             updates.next_cli=now+UPDATE_DAY;
             updates.pending=app.enabled_clis;
@@ -157,7 +258,10 @@ fn update_tick(app:AppState&,now:i64) -> bool {
             return true;
         }
         if flags==0 { return false; }
-        if !updates.stdout_done && (flags&1)!=0 && proc_read_out(pid,updates.reply,128)<=0 { updates.stdout_done=true; }
+        if !updates.stdout_done && (flags&1)!=0 {
+            if proc_read_out(pid,updates.reply,128)<=0 { updates.stdout_done=true; }
+            else if (updates.backend!=UPDATE_INSTALL || (flags&4)==0) && update_output(app) { return true; }
+        }
         if !updates.stderr_done && (flags&2)!=0 {
             var discard:u8[>..]=[];
             if proc_read_err(pid,discard,4096)<=0 { updates.stderr_done=true; }

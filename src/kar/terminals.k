@@ -15,8 +15,8 @@ let ACT_TERM_END: i64 = 422;
 // 32 groups × 33 slots × 16 operations cannot share the small static
 // action space: e.g. leaf 2 previously aliased the workspace menu.
 let ACT_TERM_PANE: i64 = 30000000;
-let TERM_ROW_H: f32 = 19.0;
-let TERM_COL_W: f32 = 7.5;
+let TERM_ROW_H: f32 = 14.0;
+let TERM_COL_W: f32 = 7.0;
 
 // The drawer uses the reserved group after the last workbench pane.
 fn shell_action_code(slot: i64) -> i64 {
@@ -44,17 +44,15 @@ fn terminal_index(app: AppState&, key: i64) -> i64 {
 
 fn active_terminal_key(app: AppState&) -> i64 {
     if app.floating_terminal_open { return -app.active_worktree_id; }
+    if app.apps_panel_open && app.apps_tab == AppsTab.Terminal {
+        let ti = apps_find_tab_of_kind(app,PaneKind.Terminal);
+        if ti >= 0 { return selected_shell(app,app.tabs[ti].id); }
+        return 0;
+    }
     let tid = active_tab_id_for_group(app,app.focused_group);
     let i = find_tab_idx(app,tid);
     if i >= 0 && app.tabs[i].kind == PaneKind.Terminal && app.tabs[i].worktree_id == app.active_worktree_id {
         return selected_shell(app,tid);
-    }
-    if app.apps_panel_open && app.apps_tab == AppsTab.Terminal {
-        for t in app.tabs {
-            if t.worktree_id == app.active_worktree_id && t.kind == PaneKind.Terminal {
-                return selected_shell(app, t.id);
-            }
-        }
     }
     0
 }
@@ -287,8 +285,9 @@ fn layout_terminals(app: AppState&, tree: kgpui::Tree&) -> bool {
         let h = kgpui::scroll_handle(terminal_scroll_id(app.terminals[i].key));
         if h.scroll_node(tree) < 0 { app.terminals[i].was_visible = false; continue; }
         let rect = h.bounds(tree);
-        let cols = clamp(((rect.w-24.0)/TERM_COL_W) as! i32,8,1024);
-        let rows = clamp(((rect.h-16.0)/TERM_ROW_H) as! i32,2,512);
+        // ScrollHandle.bounds is already the padded content box.
+        let cols = clamp((rect.w/TERM_COL_W) as! i32,8,1024);
+        let rows = clamp((rect.h/TERM_ROW_H) as! i32,2,512);
         let resized=rows!=app.terminals[i].rows || cols!=app.terminals[i].cols;
         if resized {
             if !app.terminals[i].running || pty_set_winsize(app.terminals[i].master_fd,rows,cols) {

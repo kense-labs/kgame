@@ -283,6 +283,7 @@ fn layout_sweep(app:kwrok::AppState&) {
     check(kwrok::release_number("0.10.0")>kwrok::release_number("0.9.21") &&
         kwrok::release_number("01.2.3")<0 && kwrok::release_number("0.3.2-beta")<0 &&
         kwrok::release_number("0.0.1/..")<0 && kwrok::release_number("1.0")<0,"stable update version order");
+    check_update_states(app);
     check(app.check_updates && app.auto_cli_updates,"updates initially enabled");
     click(app,"Search Settings");
     search(app,"自动检查更新",kwrok::SET_GENERAL+8);
@@ -659,6 +660,68 @@ fn navigation_spacing(book:kwrok::FontBook&) {
         }
     }
     kwrok::out_line("PASS navigation tracking at 1x/2x, caret stops, ellipsis, combining marks and scene transport");
+}
+
+fn check_update_states(app:kwrok::AppState&) {
+    let saved_locale=app.zh_locale;
+    app.zh_locale=true;
+    let saved_profile=kwrok::serialize_state_json(app);
+    kwrok::updates.backend=kwrok::UPDATE_CHECK;
+    kwrok::updates.manual=true;
+    kwrok::updates.reply.clear();
+    kwrok::updates.reply.append(kwrok::KWORK_VERSION);
+    kwrok::update_finish(app,true,now);
+    mount(app);
+    let current=target(app,"Check for Updates");
+    check(kwrok::updates.stage==kwrok::UpdateStage.Current && kwrok::updates.available.len==0 &&
+        current.bounds.h==28 && current.bounds.w==49.5 &&
+        kwrok::composer_hint_action(kwrok::SET_UPDATE)==kwrok::SET_UPDATE &&
+        kwrok::composer_hint_label(app,kwrok::SET_UPDATE)=="没有可用的更新","current version and hint");
+    kwrok::updates.reply.clear();
+    kwrok::updates.reply.append("8.1.2\n");
+    kwrok::update_finish(app,true,now);
+    mount(app);
+    let download=target(app,"Download Update");
+    check(download.bounds==current.bounds && kwrok::updates.stage==kwrok::UpdateStage.Available &&
+        kwrok::updates.available=="8.1.2" && kwrok::composer_hint_action(kwrok::SET_UPDATE)==0,"available release replaces disabled hint");
+    // The isolated suite is offline. A click must not leave the app or lose
+    // the selected version, even if no executable updater is packaged.
+    click(app,"Download Update");
+    check(kwrok::updates.error==kwrok::UpdateError.Failed && kwrok::updates.available=="8.1.2","missing installer must be retryable");
+    kwrok::updates.backend=kwrok::UPDATE_PREPARE;
+    kwrok::updates.stage=kwrok::UpdateStage.Downloading;
+    kwrok::updates.reply.clear();
+    kwrok::updates.reply.append("veri");
+    check(!kwrok::update_output(app),"partial line not a complete signal");
+    kwrok::updates.reply.append("fying\nready\n");
+    check(kwrok::update_output(app) && kwrok::updates.stage==kwrok::UpdateStage.Verifying &&
+        kwrok::updates.reply=="ready\n","consume coalesced verification progress exactly once");
+    kwrok::update_finish(app,true,now);
+    mount(app);
+    check(kwrok::updates.stage==kwrok::UpdateStage.Ready && target(app,"Restart to Update").bounds.h==28,"verified update waits for restart");
+    let dirty=app.editor_file_dirty;
+    app.editor_file_dirty=true;
+    click(app,"Restart to Update");
+    check(!kwrok::updates.restart && kwrok::updates.error==kwrok::UpdateError.Draft &&
+        kwrok::updates.stage==kwrok::UpdateStage.Ready,"unsaved document prevents restart");
+    app.editor_file_dirty=dirty;
+    kwrok::updates.backend=kwrok::UPDATE_INSTALL;
+    kwrok::updates.reply.clear();
+    kwrok::updates.reply.append("invalid\n");
+    kwrok::update_finish(app,false,now);
+    check(kwrok::updates.error==kwrok::UpdateError.Invalid && !kwrok::updates.restart &&
+        kwrok::updates.stage==kwrok::UpdateStage.Available,"stale signature prevents restart");
+    kwrok::updates.reply.clear();
+    kwrok::updates.available.clear();
+    kwrok::updates.manual=false;
+    kwrok::updates.backend=kwrok::UPDATE_CHECK;
+    kwrok::updates.stage=kwrok::UpdateStage.Idle;
+    kwrok::updates.error=kwrok::UpdateError.None;
+    mount(app);
+    check(kwrok::serialize_state_json(app)==saved_profile,"updater modified preferences");
+    app.zh_locale=saved_locale;
+    mount(app);
+    kwrok::out_line("PASS update check, hover hint, retry, split progress, signature failure and restart guards");
 }
 
 fn main() {

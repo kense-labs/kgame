@@ -203,17 +203,11 @@ fn settings_general(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:
             settings_caption(a,section,tr(zh,"应用","App"),th);
             settings_card_rows(a,section,th) { v,card =>
                 let _=v.container(card,setting_row(uid(),th).gap(8)) { w,row =>
-                    let ready=updates.available.len>0;
-                    let checking=updates.pid>=0 && updates.backend<0;
-                    let version=str(tr(zh,"版本 ","Version "),KWORK_VERSION);
-                    setting_text(w,row,version,if ready { updates.available } else { "" },th);
-                    let btn=kgpui::div(uid()).flex_row().items_center().flex_shrink_0().h(28).px(11).rounded(8)
-                        .bg(if ready { th.ink_primary } else if th.dark { c_rgb(0x2c2c2c) } else { th.bg_hover })
-                        .hover(th.bg_active).pressed(th.bg_hover).accessible(kgpui::Role.Button).on_click(SET_UPDATE);
-                    let _=w.container(row,btn,"Check for Updates") { x,button =>
-                        let _=el_nowrap(x,button,if checking { tr(zh,"检查中…","Checking…") } else { tr(zh,"更新","Update") },14,
-                            if ready { th.popover } else if th.dark { c_rgb(0x818181) } else { th.ink_muted },448);
-                    };
+                    let version=if updates.available.len>0 && updates.error==UpdateError.None {
+                        str(tr(zh,"版本 ","Version "),KWORK_VERSION," → ",updates.available)
+                    } else { str(tr(zh,"版本 ","Version "),KWORK_VERSION) };
+                    setting_text(w,row,version,update_description(zh),th);
+                    settings_update_button(w,row,th,zh);
                 };
                 settings_divider(v,card,th);
                 let _=v.container(card,setting_row(uid(),th).pb(11).gap(8)) { w,row =>
@@ -840,4 +834,59 @@ fn build_settings_shell(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,ef
         }
     };
     if page.id==SET_MODELS { settings_model_popup(ui,parent,app,th); }
+}
+
+fn update_label(zh:bool) -> const u8[:] {
+    match updates.stage {
+        Checking => tr(zh,"检查中…","Checking…"),
+        Downloading => tr(zh,"下载中…","Downloading…"),
+        Verifying => tr(zh,"验证中…","Verifying…"),
+        Ready => tr(zh,"重启以更新","Restart to Update"),
+        Installing => tr(zh,"正在重启…","Restarting…"),
+        Idle => if updates.error==UpdateError.None { tr(zh,"检查更新","Check for Updates") } else { tr(zh,"重试","Retry") },
+        Available => if updates.error==UpdateError.None { tr(zh,"更新","Update") } else { tr(zh,"重试","Retry") },
+        Current => tr(zh,"更新","Update"),
+    }
+}
+fn update_description(zh:bool) -> u8[>..] {
+    match updates.error {
+        None => {},
+        Network => { return str(tr(zh,"无法连接更新服务，请检查网络后重试","Could not reach the update service. Check your connection and retry.")); },
+        ReadOnly => { return str(tr(zh,"请将 Kwork 移至可写的应用程序文件夹后重试","Move Kwork to a writable Applications folder and retry.")); },
+        Invalid => { return str(tr(zh,"更新未通过验证，原版本已保留","Update verification failed. Your current version is unchanged.")); },
+        Busy => { return str(tr(zh,"另一项更新正在进行，请稍后重试","Another update is in progress. Try again shortly.")); },
+        Work => { return str(tr(zh,"请先结束正在进行的任务或语音会话","Finish active tasks or voice sessions before restarting.")); },
+        Terminal => { return str(tr(zh,"请先关闭运行中的终端","Close running terminal sessions before restarting.")); },
+        Draft => { return str(tr(zh,"请先处理草稿并保存更改","Save changes and finish drafts before restarting.")); },
+        Save => { return str(tr(zh,"设置保存失败，已取消重启","Restart cancelled because settings could not be saved.")); },
+        Failed => { return str(tr(zh,"无法完成更新，请重试","Could not finish updating. Try again.")); },
+    }
+    str("")
+}
+fn settings_update_button(w:kgpui::Elements&,row:i64,th:Theme,zh:bool) {
+    let current=updates.stage==UpdateStage.Current;
+    let busy=update_running();
+    let label=update_label(zh);
+    let ax=if current || updates.stage==UpdateStage.Idle { "Check for Updates" }
+        else if updates.stage==UpdateStage.Ready { "Restart to Update" }
+        else if busy { update_label(false) } else { "Download Update" };
+    let muted=current || busy;
+    let bg=if muted { if th.dark { c_rgb(0x2c2c2c) } else { th.bg_hover } } else { th.ink_primary };
+    let ink=if current { if th.dark { c_rgb(0x757575) } else { th.ink_muted } }
+        else if busy { th.ink_secondary } else { th.popover };
+    var btn=kgpui::div(SET_UPDATE).flex_row().items_center().justify_center().gap(6).flex_shrink_0()
+        .h(28).px(11).rounded(8).bg(bg).accessible(kgpui::Role.Button);
+    if zh && (current || updates.stage==UpdateStage.Available) { btn=btn.px(0).w(49.5); }
+    if busy { btn.busy=true; btn.disabled=true; }
+    else {
+        btn=btn.on_click(SET_UPDATE);
+        if !current {
+            btn=btn.hover(if th.dark { c_rgb(0xe2e2e2) } else { c_rgb(0x333333) })
+                .pressed(if th.dark { c_rgb(0xcecece) } else { c_rgb(0x444444) });
+        }
+    }
+    let _=w.container(row,btn,ax) { x,button =>
+        if busy { let _=el_spinner(x,button,11,ink); }
+        let _=el_nowrap(x,button,label,14,ink,448);
+    };
 }

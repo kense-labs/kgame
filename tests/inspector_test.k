@@ -367,10 +367,13 @@ fn compact_terminal() {
     let eff=kwrok::compute_effective_layout(app);
     check(eff.right_w==232 && eff.left_w==0,"compact terminal fixture dimensions");
     kwrok::plan_shells(app,0,layout,plan);
-    check(plan.count==0 && plan.frames[0].w==232 && plan.frames[0].h==472,"terminal clipped behind stacked header");
+    check(plan.count==0 && plan.frames[0].w==232 && plan.frames[0].h==472-kwrok::TERMINAL_HEADER_HEIGHT,"terminal clipped behind stacked header");
     app.apps_open_mask=(1<<3);
     kwrok::plan_shells(app,0,layout,plan);
-    check(plan.frames[0].h==app.viewport_h-kwrok::HEADER_H,"terminal did not reclaim single-row header space");
+    check(plan.frames[0].h==app.viewport_h-kwrok::HEADER_H-kwrok::TERMINAL_HEADER_HEIGHT,"terminal did not reclaim single-row header space");
+    app.apps_terminal_list_open=true;
+    kwrok::plan_shells(app,0,layout,plan);
+    check(plan.frames[0].w>=110 && plan.frames[0].w<=122,"narrow terminal drawer obscures shell");
 }
 
 fn main() {

@@ -201,6 +201,27 @@ fn check_composer_ime() {
     kwrok::out_line("PASS IME preview, UTF-16 marks, scroll, candidate placement, cancellation and undo");
 }
 
+fn check_address_ime() {
+    var scene=kgpui::Scene { .. };
+    let ink=kwrok::c_rgb(0xffffff).ink;
+    kwrok::editor_set(kwrok::ED_ADDRESS,"");
+    let first=kgpui::Rect {640,48,150,22};
+    kwrok::paint_one_editor(kwrok::ed_address,kwrok::tl_address,[],scene,first,first,14,20,ink,ink,ink,"",true,false,kwrok::ED_ADDRESS);
+    check(kwrok::editor_ime_anchor(kwrok::ED_ADDRESS).x==640 && kwrok::editor_ime_anchor(kwrok::ED_COMPOSER).h==0,"address cannot reuse composer candidate area");
+    check(kwrok::ed_address.compose_scalars("zhe y",5,0),"mark address preedit");
+    for width in [150,35,130] {
+        let box=kgpui::Rect {840-width,48,width,22};
+        kwrok::paint_one_editor(kwrok::ed_address,kwrok::tl_address,[],scene,box,box,14,20,ink,ink,ink,"",true,false,kwrok::ED_ADDRESS);
+        let caret=kwrok::editor_ime_anchor(kwrok::ED_ADDRESS);
+        check(caret.h==18 && caret.y==49 && caret.x>box.x && caret.x+caret.w<=840 &&
+            (kwrok::field_offsets[kwrok::ED_ADDRESS]>0)==(width==35),"address IME follows marked caret through scroll and resize");
+        check(kwrok::ed_address.text.len==0,"address preedit committed prematurely");
+    }
+    kwrok::ed_address.cancel_composition();
+    kwrok::field_ime_id=0;
+    check(kwrok::editor_ime_anchor(kwrok::ED_ADDRESS).h==0,"hidden address retained candidate position");
+    kwrok::out_line("PASS address bar IME focus, marked text, blink, horizontal scroll and resize");
+}
 fn main() {
     check_syntax();
     var app = kwrok::AppState { .. };
@@ -208,6 +229,7 @@ fn main() {
     kwrok::init_editors();
     check_composer_blink();
     check_composer_ime();
+    check_address_ime();
     kwrok::align_review(app,"a\nb\nc\nd\n","a\ninsert\nb\nc\nd\n");
     check(app.review_rows.len==5 && app.review_rows[1].disk<0 && !app.review_rows[2].changed && app.review_rows[2].local==2,"insertion alignment");
     kwrok::align_review(app,"a\nb\nc\nd\n","a\nc\nchanged\n");

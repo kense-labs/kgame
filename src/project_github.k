@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import os;
 import json;
 import std;
@@ -125,7 +125,7 @@ fn project_github_list_args(args:u8[>..]&,cfg:u8[>..]&,page:i64,token:const u8[:
         "--max-filesize","1048576","--write-out","%{http_code}","-K","-"] { argv_push(args,arg); }
     argv_push(args,str("https://api.github.com/user/repos?sort=updated&direction=desc&per_page=",PROJECT_GITHUB_PAGE,
         "&page=",page));
-    cfg.append("header = \"User-Agent: Kwork-Kar/0.3.3\"\nheader = \"Accept: application/vnd.github+json\"\n");
+    cfg.append("header = \"User-Agent: Kgame-Kar/0.4.0\"\nheader = \"Accept: application/vnd.github+json\"\n");
     cfg.append("header = \"Authorization: Bearer ");
     cfg.append(token);
     cfg.append("\"\n");
@@ -182,7 +182,7 @@ fn project_github_directory(slug:const u8[:]) -> u8[>..] {
 // so preserve the input on fd 3 for a single GitHub credential lookup. The
 // shell program is fixed. Neither the URL nor the destination is shell code.
 fn project_github_clone_args(args:u8[>..]&,input:u8[>..]&,slug:const u8[:],path:const u8[:],token:const u8[:]) {
-    for arg in ["/bin/sh","-c","exec /usr/bin/git \"$@\" 3<&0 </dev/null","kwork-github",
+    for arg in ["/bin/sh","-c","exec /usr/bin/git \"$@\" 3<&0 </dev/null","kgame-github",
         "-c","credential.helper=","-c","credential.https://github.com.helper=!f() { if [ \"$1\" = get ]; then /bin/cat <&3; fi; }; f",
         "-c","core.hooksPath=/dev/null","-c","core.attributesFile=/dev/null","-c","core.fsmonitor=false",
         "-c","http.followRedirects=false","-c","submodule.recurse=false","-c","pack.threads=1",

@@ -5,17 +5,17 @@ set -euo pipefail
 umask 022
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-APP_NAME=Kwork
-APP_ID=ai.kense.kwork
+APP_NAME=Kgame
+APP_ID=ai.kense.kgame
 if [[ "${1:-}" == --review ]]; then
-  # The AX driver never attaches to the user's Kwork process.
-  APP_NAME=KworkReview
-  APP_ID=ai.kense.kwork.review
+  # The AX driver never attaches to the user's Kgame process.
+  APP_NAME=KgameReview
+  APP_ID=ai.kense.kgame.review
 fi
 OUTPUT="${ROOT_DIR}/target/${APP_NAME}.app"
-BIN_SRC="${ROOT_DIR}/target/kwrok"
-ICON_SRC="${ROOT_DIR}/assets/icons/Kwork.icns"
-VERSION="0.3.3"
+BIN_SRC="${ROOT_DIR}/target/kgame"
+ICON_SRC="${ROOT_DIR}/assets/icons/Kgame.icns"
+VERSION="0.4.0"
 
 if [ ! -x "${BIN_SRC}" ]; then
   echo "error: ${BIN_SRC} not found. Run 'make build' first." >&2
@@ -60,22 +60,34 @@ trap 'rm -rf "$STAGE"' EXIT
 APP_DIR="$STAGE/${APP_NAME}.app"
 mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
 
-/usr/bin/install -m 755 "${BIN_SRC}" "${APP_DIR}/Contents/MacOS/Kwrok"
+/usr/bin/install -m 755 "${BIN_SRC}" "${APP_DIR}/Contents/MacOS/Kgame"
+
+# SpeechAnalyzer is Swift-only. Keep older SDKs and pre-26 systems on
+# the existing runtime-resolved Speech.framework path.
+SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
+if (( ${SDK_VERSION%%.*} >= 26 )); then
+  SPEECH_LIB="$APP_DIR/Contents/Frameworks/KgameSpeech.dylib"
+  mkdir -p "$APP_DIR/Contents/Frameworks"
+  xcrun --sdk macosx swiftc -j 1 -target arm64-apple-macosx26.0 -Osize -parse-as-library \
+    -emit-library -module-name KgameSpeech -Xlinker -install_name -Xlinker @rpath/KgameSpeech.dylib \
+    "$ROOT_DIR/src/macos/KgameSpeech.swift" -o "$SPEECH_LIB"
+  codesign --force --sign - "$SPEECH_LIB"
+fi
 
 if [ -f "${ICON_SRC}" ]; then
-  cp "${ICON_SRC}" "${APP_DIR}/Contents/Resources/Kwork.icns"
+  cp "${ICON_SRC}" "${APP_DIR}/Contents/Resources/Kgame.icns"
 fi
 for f in LICENSE NOTICE README.md README.zh.md; do
   if [ -f "${ROOT_DIR}/${f}" ]; then
     cp "${ROOT_DIR}/${f}" "${APP_DIR}/Contents/Resources/${f}"
   fi
 done
-cp "${ROOT_DIR}/KWORK_DATA.md" "${APP_DIR}/Contents/Resources/PRIVACY.md"
+cp "${ROOT_DIR}/KGAME_DATA.md" "${APP_DIR}/Contents/Resources/PRIVACY.md"
 cp "${ROOT_DIR}/GITHUB_LOGIN.zh.md" "${APP_DIR}/Contents/Resources/GITHUB_LOGIN.zh.md"
 
 # Package installers only. Selecting a CLI is a per-user setup action.
-if [[ "$APP_NAME" == Kwork ]]; then
-  for script in kwork-update.sh kwork-app-update.sh kwork-cli-install.sh kwork-adapter-install.sh; do
+if [[ "$APP_NAME" == Kgame ]]; then
+  for script in kgame-update.sh kgame-app-update.sh kgame-cli-install.sh kgame-adapter-install.sh; do
     /usr/bin/install -m 755 "$ROOT_DIR/scripts/$script" "$APP_DIR/Contents/Resources/$script"
   done
 fi
@@ -85,6 +97,12 @@ if [[ -n "$RECEIPT" ]]; then
   mkdir -p "$APP_DIR/Contents/Helpers"
   /usr/bin/ditto "$KSTUDIO_SRC" "$HELPER"
   printf '%s\n' "$RECEIPT" > "$APP_DIR/Contents/Resources/KStudio-build.txt"
+fi
+
+# Source builds may use the tools on PATH. Release builds require the
+# verified runtime and both matching game guests.
+if [[ -n "${KGAME_KRUN_DIST:-}" || -d "$ROOT_DIR/target/krun-v2.2.0-darwin-arm64" ]]; then
+  /usr/bin/python3 -IB "$ROOT_DIR/scripts/package-games.py" "$APP_DIR/Contents"
 fi
 
 cat > "${APP_DIR}/Contents/Info.plist" <<EOF
@@ -97,9 +115,9 @@ cat > "${APP_DIR}/Contents/Info.plist" <<EOF
   <key>CFBundleDisplayName</key>
   <string>${APP_NAME}</string>
   <key>CFBundleExecutable</key>
-  <string>Kwrok</string>
+  <string>Kgame</string>
   <key>CFBundleIconFile</key>
-  <string>Kwork</string>
+  <string>Kgame</string>
   <key>CFBundleIdentifier</key>
   <string>${APP_ID}</string>
   <key>CFBundleInfoDictionaryVersion</key>
@@ -115,9 +133,9 @@ cat > "${APP_DIR}/Contents/Info.plist" <<EOF
   <key>LSMinimumSystemVersion</key>
   <string>13.0</string>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Kwork uses the microphone for dictation and voice chat when you start them. Audio is processed on this Mac.</string>
+  <string>Kgame uses the microphone for dictation and voice chat when you start them. Audio is processed on this Mac.</string>
   <key>NSSpeechRecognitionUsageDescription</key>
-  <string>Kwork uses on-device speech recognition to turn your speech into text. Voice chat sends the transcript to your selected model.</string>
+  <string>Kgame uses on-device speech recognition to turn your speech into text. Voice chat sends the transcript to your selected model.</string>
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>NSSupportsAutomaticGraphicsSwitching</key>
@@ -136,4 +154,4 @@ if [[ -n "$RECEIPT" ]]; then
 fi
 rm -rf "$OUTPUT"
 mv "$APP_DIR" "$OUTPUT"
-echo "Built and signed Kwork Apple Silicon bundle: ${OUTPUT} (v${VERSION})"
+echo "Built and signed Kgame Apple Silicon bundle: ${OUTPUT} (v${VERSION})"

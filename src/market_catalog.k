@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 
 // Public plugin names and relative detail paths listed on
 // https://cursor.com/marketplace, 2026-12-15.
@@ -48,7 +48,7 @@ fn cursor_group_data(group:i64) -> const u8[:] {
     ""
 }
 
-// Kwork's display order and localized summaries, keyed by the immutable
+// Kgame's display order and localized summaries, keyed by the immutable
 // catalog's slug. This table cannot add installable components or sources.
 struct MarketDescription {
     category:i64,

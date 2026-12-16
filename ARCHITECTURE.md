@@ -1,4 +1,18 @@
-# Kwork v0.3.0 Pure-K Architecture
+# Kgame architecture
+
+## Creating and playing a game
+
+The desktop card and the CLI both use `src/game.k` to stage a new project in a sibling directory before moving it into place. Existing projects and personal skills take precedence over the bundled templates. Eight skill documents can be installed independently in Customize.
+
+The five games use the same KX simulation with a mode selected by `game.json`. Input and visuals live in `index.html`. A loopback server in `run.py` passes a bounded number of fixed ticks, button state and the previous snapshot to the guest through KRun. Each simulation step returns a new scene. The browser interpolates visuals between snapshots. It cannot advance gameplay independently.
+
+`scripts/package-games.py` verifies the runtime, source fingerprint and the architecture and digest of both Linux guests. Editing K sources invalidates the prebuilt games. The launcher then uses K and Zig to rebuild for the local architecture. A missing KRun or failed guest stops the simulation. See [the project guide](assets/game/README.md) for dependencies and commands.
+
+## Task board
+
+The sidebar and the command palette both open the KUI-inspired task board. `src/crew.k` builds a project-scoped index of sessions, live streams, approvals, worktree checkouts and orchestration runs. It borrows visible metadata instead of copying a transcript per frame. It binds a restored worker by its persisted chat identity and disables navigation for detached workers. Status lanes and team groups both use that same snapshot. A batch keeps its original outcome when an individual worker receives a follow-up.
+
+The board opens chats through the existing session action. Delegation opens an editable multitask draft. The existing review and launch checks still apply.
 
 ## Module layout
 
@@ -12,7 +26,7 @@
 | Kar and workspace engine | `src/kar/store.k`, `src/kar/providers.k`, `src/kar/pty.k`, `src/kar/terminals.k`, `src/kar/git_workspace.k`, `src/kar/git_monitor.k` | Kar turn storage, provider/SSE and CLI streaming, real POSIX PTY, Git worktrees/diffs/commits, file search, ports, and Companion HTTP server |
 | KGPUI shell | `src/paint.k`, `src/actions.k`, `src/ui/*.k` | Left worktree sidebar, tabbed chat/terminal/diff/editor/browser panes, right Files/Search/Source Control/Ports sidebar, Tasks, Automations, Worktrees, Mobile, Settings, overlays and status bar |
 | Browser | `src/browser.k`, `src/webkit.k`, `src/ui/browser_view.k` | Per-worktree browsing, native WebKit lifecycle, KGPUI controls, history and URL restoration |
-| Native host | `src/app.k`, `src/macos_native.k`, `src/png.k`, `kwrok.k`, `main.k` | Native Metal host, macOS titlebar/menu/OpenPanel integration, keyboard shortcuts, live resize, PNG screenshots and CLI entry points |
+| Native host | `src/app.k`, `src/macos_native.k`, `src/png.k`, `kgame.k`, `main.k` | Native Metal host, macOS titlebar/menu/OpenPanel integration, keyboard shortcuts, live resize, PNG screenshots and CLI entry points |
 | Verification | `tests/browser_test.k`, `tests/navigation_test.k`, `tests/editor_test.k`, `tests/kar_store_test.k`, `tests/pty_test.k`, `tests/providers_git_test.k`, `tests/motion_ui_gpu_test.k` | Persistence, PTY, provider/Git/Companion, spring, responsive layout and headless Metal rendering checks |
 
 ## Workspace state
@@ -34,7 +48,7 @@
 - Settings stores defaults and per-provider models and endpoints in `~/.kwrok/providers.json`. An older single endpoint is assigned only to the selected compatible provider. Each Kar chat restores the last recorded provider and model. A pending selection in `model.json` applies only at the recorded turn number. Switching providers clears the previous CLI thread. The separate `preferences.json` preserves local command permissions and the empty chat title independently of the turn count.
 
 - Each browser tab owns a WKWebView. KGPUI positions the native view from the clipped pane bounds in logical points and renders a cached snapshot while overlays take input. Only the visible tabs of the current worktree have native surfaces on screen. Browser views use a nonpersistent website data store per worktree. Closing a tab detaches the view, cancels outstanding navigation and retires the corresponding GPU asset.
-- The native browser integration test uses a hidden SDL window and an ephemeral loopback HTTP listener. It exercises native navigation, page search, two independent website data stores and HTML file access. Set `KWORK_WEB_TEST_PNG` to an output path to save the Metal composition with a WebKit snapshot.
+- The native browser integration test uses a hidden SDL window and an ephemeral loopback HTTP listener. It exercises native navigation, page search, two independent website data stores and HTML file access. Set `KGAME_WEB_TEST_PNG` to an output path to save the Metal composition with a WebKit snapshot.
 
 ## Review state
 

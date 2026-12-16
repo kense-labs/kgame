@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import kgpui;
 import json;
 import os;
@@ -22,7 +22,7 @@ struct ContextUsage {
 // Match build_system_context without spawning git or touching the index.
 // The branch and change count are from the last workspace refresh.
 fn context_system_bytes(app:AppState&,wi:i64,dir:const u8[:]) -> i64 {
-    var sys=str("You are Kwrok (powered by the pure-K Kar engine), a concise senior software engineering assistant working in local repository `",
+    var sys=str("You are Kgame (powered by the pure-K Kar engine), a concise senior software engineering assistant working in local repository `",
         path_basename(dir),"` at `",dir,"`");
     var dirty:i64=0;
     if wi>=0 {
@@ -129,7 +129,7 @@ fn context_usage(app:AppState&,sid:i64) -> ContextUsage {
     }
     if backend>=6 {
         // turn_cli_argv delegates history and built-in context to the CLI.
-        // Only a live request's local arguments are known to Kwork.
+        // Only a live request's local arguments are known to Kgame.
         usage.external=true;
         if ji>=0 {
             usage.parts[0]=estimate_tokens(instruction.len+(if backend==7 && policy.planning { 2 } else { 0 }));

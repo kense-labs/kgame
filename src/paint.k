@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import kgpui;
 import kgpui.desktop;
 import dictionary;
@@ -154,7 +154,7 @@ fn paint_reg_hero_emblem(node_id: i64, accent: kgpui::Rgba, surface: kgpui::Rgba
     let _ = paint_index.insert(node_id, idx);
 }
 
-// Grok Build 1000ms sweeping luminous TextShimmer for live "Thinking..." & active tool calls
+// Grok 1000ms sweeping luminous TextShimmer for live "Thinking..." & active tool calls
 fn paint_reg_chat_edge(node_id: i64, base: kgpui::Rgba, edge: kgpui::Rgba) {
     let idx = paint_slots.len;
     paint_slots.push(PaintSlot {
@@ -278,7 +278,7 @@ fn paint_custom_node(app: AppState&, book: FontBook&, th: Theme, scene: kgpui::S
     }
 
     if slot.kind == PAINT_SPINNER {
-        // Grok Build signature 3x3 DotGridLoader (`braille_3x3`: viewBox 10.5, cx/cy = 1.25 + idx*4, r = 1.125)
+        // Grok signature 3x3 DotGridLoader (`braille_3x3`: viewBox 10.5, cx/cy = 1.25 + idx*4, r = 1.125)
         let side = min(box.w, box.h);
         let ox = box.x + (box.w - side) * 0.5;
         let oy = box.y + (box.h - side) * 0.5;

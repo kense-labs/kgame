@@ -2,9 +2,9 @@
 # Regenerate the checked-in Dock icon from the vector master with macOS tools.
 set -euo pipefail
 cd "$(dirname "$0")/../assets/icons"
-stage=$(mktemp -d "${TMPDIR:-/tmp}/kwork-icon.XXXXXX")
+stage=$(mktemp -d "${TMPDIR:-/tmp}/kgame-icon.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
-icons="$stage/Kwork.iconset"
+icons="$stage/Kgame.iconset"
 mkdir "$icons"
 for points in 16 32 128 256 512; do
   for scale in 1 2; do
@@ -28,10 +28,10 @@ for points in 16 32 128 256 512; do
         sub(/<path /, sprintf("<path transform=\"translate(256 256) scale(%.8f %.8f) translate(-256 -256)\" ", sx, sy))
       }
       {print}
-    ' Kwork.svg > "$stage/master.svg"
+    ' Kgame.svg > "$stage/master.svg"
     sips -s format png -z "$pixels" "$pixels" "$stage/master.svg" \
       --out "$icons/icon_${points}x${points}${suffix}.png" >/dev/null
   done
 done
-iconutil -c icns "$icons" -o "$stage/Kwork.icns"
-mv "$stage/Kwork.icns" Kwork.icns
+iconutil -c icns "$icons" -o "$stage/Kgame.icns"
+mv "$stage/Kgame.icns" Kgame.icns

@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import kgpui;
 import kgpui.macos;
 import kgpui.desktop;
@@ -196,10 +196,10 @@ extern ptr fn kw_insert_below(fp:u64, parent:u64, sel:u64, view:u64, order:i64, 
 
 // AppKit can deliver hits to the background behind an SDL Metal view.
 // Leave pointer, wheel and drag input with SDL and the native browser.
-export raw "kwork_material_hit" fn material_hit(view:u64, sel:u64, point:macos::NativePoint) -> u64 { 0 }
+export raw "kgame_material_hit" fn material_hit(view:u64, sel:u64, point:macos::NativePoint) -> u64 { 0 }
 
 fn sidebar_material_class() -> u64 {
-    let registered=macos::cls("KworkSidebarMaterial");
+    let registered=macos::cls("KgameSidebarMaterial");
     if registered!=0 { return registered; }
     let base=macos::cls("NSVisualEffectView");
     let lib=ffi::dlopen("/usr/lib/libobjc.A.dylib");
@@ -210,7 +210,7 @@ fn sidebar_material_class() -> u64 {
     let add=ffi::dlsym(lib,"class_addMethod");
     let dispose=ffi::dlsym(lib,"objc_disposeClassPair");
     if base==0 || alloc==0 || register==0 || add==0 || dispose==0 { return 0; }
-    let t=macos::allocate_class(alloc,base,ffi::slice_ptr("KworkSidebarMaterial\0"),0);
+    let t=macos::allocate_class(alloc,base,ffi::slice_ptr("KgameSidebarMaterial\0"),0);
     if t==0 { return 0; }
     if macos::add_method(add,t,macos::selector("hitTest:"),c_fn_ptr(material_hit),ffi::slice_ptr("@@:{CGPoint=dd}\0"))==0 {
         macos::class_operation(dispose,t);
@@ -440,8 +440,8 @@ fn macos_install_app_menus(menu_host: macos::MenuHost&, zh: bool) -> bool {
     let cmd_shift = kgpui::MenuOptions { modifiers: kgpui::MENU_COMMAND | kgpui::MENU_SHIFT, .. };
     let cmd_alt = kgpui::MenuOptions { modifiers: kgpui::MENU_COMMAND | kgpui::MENU_ALT, .. };
 
-    // App Menu (Kwork)
-    let m_app = bar.add_menu(-1, "Kwork");
+    // App Menu (Kgame)
+    let m_app = bar.add_menu(-1, "Kgame");
     let _ = bar.add_menu_action(m_app, tr(zh, "偏好设置与 Provider...", "Settings & Providers..."), ACT_NAV_SETTINGS, ",", cmd);
     let _ = bar.add_menu_action(m_app,tr(zh,"检查更新…","Check for Updates…"),SET_CHECK_NOW,"",kgpui::MenuOptions { .. });
     let _ = bar.add_separator(m_app);

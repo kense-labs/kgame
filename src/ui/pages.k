@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import kgpui;
 import std;
 
@@ -204,8 +204,8 @@ fn settings_general(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:
             settings_card_rows(a,section,th) { v,card =>
                 let _=v.container(card,setting_row(uid(),th).gap(8)) { w,row =>
                     let version=if updates.available.len>0 && updates.error==UpdateError.None {
-                        str(tr(zh,"版本 ","Version "),KWORK_VERSION," → ",updates.available)
-                    } else { str(tr(zh,"版本 ","Version "),KWORK_VERSION) };
+                        str(tr(zh,"版本 ","Version "),KGAME_VERSION," → ",updates.available)
+                    } else { str(tr(zh,"版本 ","Version "),KGAME_VERSION) };
                     setting_text(w,row,version,update_description(zh),th);
                     settings_update_button(w,row,th,zh);
                 };
@@ -850,7 +850,7 @@ fn update_description(zh:bool) -> u8[>..] {
     match updates.error {
         None => {},
         Network => { return str(tr(zh,"无法连接更新服务，请检查网络后重试","Could not reach the update service. Check your connection and retry.")); },
-        ReadOnly => { return str(tr(zh,"请将 Kwork 移至可写的应用程序文件夹后重试","Move Kwork to a writable Applications folder and retry.")); },
+        ReadOnly => { return str(tr(zh,"请将 Kgame 移至可写的应用程序文件夹后重试","Move Kgame to a writable Applications folder and retry.")); },
         Invalid => { return str(tr(zh,"更新未通过验证，原版本已保留","Update verification failed. Your current version is unchanged.")); },
         Busy => { return str(tr(zh,"另一项更新正在进行，请稍后重试","Another update is in progress. Try again shortly.")); },
         Work => { return str(tr(zh,"请先结束正在进行的任务或语音会话","Finish active tasks or voice sessions before restarting.")); },

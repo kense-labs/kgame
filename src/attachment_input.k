@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import kgpui;
 import kgpui.macos;
 import std;
@@ -81,7 +81,7 @@ struct FileSheet {
 var file_sheet=FileSheet {..};
 var file_sheet_serial:i64=0;
 extern ptr fn file_begin_sheet(fp:u64,panel:u64,sel:u64,parent:u64,completion:u64);
-export raw "kwork_attachment_panel_done" fn file_sheet_done(handler:u64,response:i64) {
+export raw "kgame_attachment_panel_done" fn file_sheet_done(handler:u64,response:i64) {
     if file_sheet.panel==0 || file_sheet.done || ffi::load_u64(handler+32)!=(file_sheet.sid as u64) ||
        ffi::load_u64(handler+40)!=(file_sheet.serial as u64) { return; }
     file_sheet.accepted=response==1;

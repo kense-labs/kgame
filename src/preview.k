@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import kgpui;
 import kgpui.macos;
 import ffi;
@@ -33,7 +33,7 @@ fn preview_local_document<F>(app:AppState&,rel:const u8[:],now:i64) -> bool {
 }
 
 // QLPreviewView accepts a local NSURL and renders it asynchronously inside
-// Kwork. No conversion, temporary copy or external application is involved.
+// Kgame. No conversion, temporary copy or external application is involved.
 extern ptr fn preview_panel_init(fp:u64,obj:u64,sel:u64,rect:macos::AXRect,style:u64,backing:u64,delay:i8) -> u64;
 extern ptr fn preview_view_init(fp:u64,obj:u64,sel:u64,rect:macos::AXRect,style:u64) -> u64;
 var preview_framework:u64=0;

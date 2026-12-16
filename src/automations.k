@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import std;
 import os;
 import json;
@@ -56,6 +56,7 @@ fn flow_unlock(fd:i32) {
 struct Automation {
     id:i64, name:Span, dir:Span, kind:i64, prompt:Span, backend:i64, model:Span,
     cadence:i64=1, hm:i64=900, weekday:i64=1, enabled:bool=false, last:i64=0,
+    memory:Span=Span {0,0}, memory_on:bool=true,
 }
 struct FlowRun {
     id:i64, stamp:i64, name:Span, dir:Span, chat:Span, detail:Span,
@@ -79,6 +80,8 @@ struct FlowState {
     live_agent:bool=false, invalid:i64=0, editing:bool=false, deleting:i64= -1, detail:i64= -1,
     delete_focus:i64=0, history:bool=false, schedule_open:bool=true,
     draft:Automation=Automation {..},
+    testing_id:i64=0, editing_memory:bool=false,
+    tool_names:Span[64]=[Span {0,0};64], tool_count:i64=0,
 }
 fn flow_due(a:Automation,c:FlowClock) -> bool {
     if !a.enabled || c.stamp<=a.last || c.stamp%100!=a.hm%100 { return false; }
@@ -110,7 +113,9 @@ fn flow_valid(app:AppState&,a:Automation) -> bool {
     if a.id<=0 || !flow_identity_valid(app.txt(a.name),app.txt(a.dir)) || a.hm<0 || a.hm>2359 || a.hm%100>=60 ||
        a.weekday<0 || a.weekday>6 || a.cadence<0 || a.cadence>3 || a.kind<0 || a.kind>2 ||
        (a.last!=0 && !flow_stamp_valid(a.last)) || a.backend<0 || a.backend>=BACKEND_COUNT || a.model.len>256 { return false; }
-    if a.kind!=FLOW_AGENT { return a.prompt.len==0; }
+    if a.memory.len>4096 || !kgpui::valid_utf8(app.txt(a.memory)) { return false; }
+    for b in app.txt(a.memory) { if b==0 { return false; } }
+    if a.kind!=FLOW_AGENT { return a.prompt.len==0 && a.memory.len==0; }
     let p=trim_slice(app.txt(a.prompt));
     for b in p { if b==0 { return false; } }
     p.len>0 && a.prompt.len<=8192 && p[0]!='/' && kgpui::valid_utf8(p) && model_id_ok(app.txt(a.model))
@@ -167,6 +172,7 @@ fn load_automations(app:AppState&,path:const u8[:]) -> bool {
                 kind:flow_number(n,"kind"), prompt:app.put_txt(kar_json_field(n,"prompt")), backend:flow_number(n,"backend"),
                 model:app.put_txt(kar_json_field(n,"model")), cadence:flow_number(n,"cadence"), hm:flow_number(n,"hm"),
                 weekday:flow_number(n,"weekday"),enabled:enabled==1,last:flow_number(n,"last"),
+                memory:app.put_txt(kar_json_field(n,"memory")),memory_on:flow_number(n,"memory_on")!=0,
             };
             if !flow_valid(app,a) || app.flows.len>=FLOW_LIMIT { return false; }
             for old in app.flows { if old.id==a.id { return false; } }
@@ -226,6 +232,7 @@ fn save_automations(app:AppState&) -> bool {
         let a=app.flows[i];
         format(out,"{\"id\":",a.id,",\"name\":",kar_json_quote(app.txt(a.name)),",\"dir\":",kar_json_quote(app.txt(a.dir)),
             ",\"kind\":",a.kind,",\"prompt\":",kar_json_quote(app.txt(a.prompt)),",\"backend\":",a.backend,",\"model\":",kar_json_quote(app.txt(a.model)),
+            ",\"memory\":",kar_json_quote(app.txt(a.memory)),",\"memory_on\":",if a.memory_on { 1 } else { 0 },
             ",\"cadence\":",a.cadence,",\"hm\":",a.hm,",\"weekday\":",a.weekday,",\"enabled\":",if a.enabled { 1 } else { 0 },",\"last\":",a.last,"}");
     }
     out.append("],\"runs\":[");
@@ -441,7 +448,7 @@ fn flow_claim(app:AppState&,index:i64,a:Automation,c:FlowClock,manual:bool,now:i
         app.flow.detail=if app.flow.detail==evict { -1 } else { app.flow.detail-1 };
     }
     if wait { app.flow.live_agent=true; return true; }
-    if index<0 && a.kind!=FLOW_AGENT {
+    if index<0 && !manual && a.kind!=FLOW_AGENT {
         // Existing event callers expect the local report immediately.
         let dir=str(app.txt(a.dir));
         let git=str(dir,"/.git");
@@ -452,6 +459,13 @@ fn flow_claim(app:AppState&,index:i64,a:Automation,c:FlowClock,manual:bool,now:i
         return true;
     }
     flow_launch(app,a,ri,now)
+}
+// Only notes the user explicitly entered for this automation travel with
+// its prompt. Never borrow another task's history, files or hidden state.
+fn flow_message(app:AppState&,a:Automation) -> Span {
+    if !a.memory_on || a.memory.len==0 || a.kind!=FLOW_AGENT { return a.prompt; }
+    let message=str(app.txt(a.prompt),"\n\n",tr(app.zh_locale,"自动化记忆","Automation memory"),"\n",app.txt(a.memory));
+    app.put_txt(message)
 }
 fn flow_launch(app:AppState&,a:Automation,ri:i64,now:i64) -> bool {
     let wi=flow_workspace(app,a);
@@ -500,9 +514,10 @@ fn flow_launch(app:AppState&,a:Automation,ri:i64,now:i64) -> bool {
             flow_finish(app,a.id,false,tr(zh,"未能保存会话，任务未发送","Could not save the chat. No task sent."),now);
             return true;
         }
+        let message=flow_message(app,a);
         app.messages.push(ChatMsg {id:alloc_id(app),session_id:sid,kind:MsgKind.UserPrompt,provider:prov,
-            title:app.put_txt("You"),body:a.prompt,timestamp:app.put_txt("now"),expanded:true,..});
-        if !run_assistant_turn(app,sid,str(app.txt(a.prompt)),dir,now) {
+            title:app.put_txt("You"),body:message,timestamp:app.put_txt("now"),expanded:true,..});
+        if !run_assistant_turn(app,sid,str(app.txt(message)),dir,now) {
             flow_finish(app,a.id,false,tr(zh,"未能发送任务","Could not start the task"),now);
         } else { app.flow.live_agent=true; }
     }
@@ -674,6 +689,10 @@ let FLOW_KIND:i64=2510;
 let FLOW_TRIGGER:i64=2513;
 let FLOW_SETTINGS:i64=2514;
 let FLOW_HISTORY:i64=2515;
+let FLOW_TEST:i64=2516;
+let FLOW_TOOLS:i64=2517;
+let FLOW_MEMORY:i64=2518;
+let FLOW_FORGET:i64=2519;
 let FLOW_CADENCE:i64=2520;
 let FLOW_FOCUS:i64=2530;
 let FLOW_FILTER:i64=2560;
@@ -728,6 +747,9 @@ fn flow_reset(app:AppState&) {
     app.flow.editing=false;
     app.flow.history=false;
     app.flow.schedule_open=true;
+    app.flow.testing_id=0;
+    app.flow.editing_memory=false;
+    app.flow.tool_count=0;
     app.flow.deleting= -1;
     app.flow.delete_focus=ED_NONE;
     app.flow.detail= -1;
@@ -754,9 +776,60 @@ fn flow_edit(app:AppState&,index:i64) {
     editor_set(ED_FLOW_TIME,flow_time(a.hm));
     app.active_editor_id=ED_FLOW_NAME;
 }
-fn flow_commit(app:AppState&,now:i64) -> bool {
+fn flow_memory_edit(app:AppState&,accept:bool) -> bool {
+    if app.flow.editing_memory {
+        if accept {
+            let text=trim_slice(ed_flow_prompt.text);
+            if text.len>4096 { app.flow.invalid=FLOW_MEMORY; return true; }
+            app.flow.draft.memory=app.put_txt(text);
+            app.flow.draft.memory_on=true;
+        }
+        editor_set(ED_FLOW_PROMPT,app.txt(app.flow.draft.prompt));
+    } else {
+        app.flow.draft.prompt=app.put_txt(ed_flow_prompt.text);
+        editor_set(ED_FLOW_PROMPT,app.txt(app.flow.draft.memory));
+    }
+    app.flow.editing_memory=!app.flow.editing_memory;
+    app.flow.invalid=ED_NONE;
+    app.active_editor_id=ED_FLOW_PROMPT;
+    app.text_drag.id=ED_NONE;
+    app.flow_reveal=9200+ED_FLOW_PROMPT;
+    return true;
+}
+
+// Tool choices insert explicit references into the editable instructions.
+// CLI clients maintain their own tool registries, separate from Kar's.
+let flow_builtin_tools=["read_file","list_files","grep_search","git_status","git_diff","load_skill","browser_inspect"];
+fn flow_tool_names(app:AppState&,names:Span[64]&,populate:bool) -> i64 {
+    let a=app.flow.draft;
+    if !flow_model_ready(app,a) || a.backend>=6 || !app.agent_tools_enabled { return 0; }
+    var count=flow_builtin_tools.len;
+    if app.txt(a.dir)==active_worktree_dir(app) {
+        for t in app.mcp_tools {
+            if count>=names.len { break; }
+            if t.server_idx<0 || t.server_idx>=app.mcp_servers.len { continue; }
+            let server=app.mcp_servers[t.server_idx];
+            if !server.enabled || !server.connected || app.txt(server.name)!=app.txt(t.server_name) ||
+               !kar_valid_id(app.txt(t.name)) || !kar_valid_id(app.txt(t.server_name)) { continue; }
+            let name=str("mcp__",app.txt(t.server_name),"__",app.txt(t.name));
+            if populate { names[count]=app.put_txt(name); }
+            else if app.txt(names[count])!=name { return -1; }
+            count++;
+        }
+    }
+    count
+}
+fn flow_tool_label(app:AppState&,index:i64) -> const u8[:] {
+    if index<0 || index>=app.flow.tool_count { return ""; }
+    if index<flow_builtin_tools.len { return flow_builtin_tools[index]; }
+    app.txt(app.flow.tool_names[index])
+}
+
+fn flow_commit(app:AppState&,now:i64,test:bool=false) -> bool {
+    if app.flow.editing_memory { return flow_memory_edit(app,true); }
     // A validation error must reveal the field even when Done was pressed
     // from the history tab. The editors retain their text across tabs.
+    if test && flow_busy(app,max(app.flow.draft.id,app.flow.testing_id)) { return false; }
     app.flow.history=false;
     var a=app.flow.draft;
     let zh=app.zh_locale;
@@ -794,11 +867,25 @@ fn flow_commit(app:AppState&,now:i64) -> bool {
         return true;
     }
     a.name=app.put_txt(name);
+    if a.kind!=FLOW_AGENT || !a.memory_on { a.memory=arena_empty(); }
     a.prompt=if a.kind==FLOW_AGENT { app.put_txt(prompt) } else { arena_empty() };
     a.last=flow_now().stamp;
     let add=a.id==0;
     var index=app.flows.len;
-    if add { a.id=time_ns(); }
+    if add { a.id=if app.flow.testing_id>0 { app.flow.testing_id } else { time_ns() }; }
+    if test {
+        // A test owns a history row, but cannot publish edits, enable a
+        // schedule or consume its next scheduled minute.
+        if flow_busy(app,a.id) { return false; }
+        if !flow_claim(app,-1,a,flow_now(),true,now) { return false; }
+        app.flow.testing_id=a.id;
+        app.flow.history=true;
+        app.flow.detail=app.flow_runs.len-1;
+        app.flow_reveal=70803000+app.flow.detail;
+        app.active_editor_id=ED_NONE;
+        app.text_drag.id=ED_NONE;
+        return true;
+    }
     else { for i in app.flows.len { if app.flows[i].id==a.id { index=i; break; } } }
     if !flow_valid(app,a) || index>=FLOW_LIMIT || (!add && index==app.flows.len) { flow_error(app,now); return true; }
     let old=if add { a } else { app.flows[index] };
@@ -819,9 +906,14 @@ fn flow_action(app:AppState&,act:i64,now:i64) -> bool {
 }
 fn flow_run_visible(app:AppState&,r:FlowRun) -> bool {
     if !app.flow.editing { return !app.flow.explore; }
-    app.flow.history && app.flow.draft.id>0 && app.flow.draft.id==r.id
+    app.flow.history && r.id>0 && (app.flow.draft.id==r.id || app.flow.testing_id==r.id)
 }
 fn flow_dispatch(app:AppState&,act:i64,now:i64) -> bool {
+    if app.flow.editing_memory {
+        if act==FLOW_BACK || act==FLOW_CANCEL { return flow_memory_edit(app,false); }
+        if act==FLOW_MEMORY || act==FLOW_SAVE { return flow_memory_edit(app,true); }
+        return false;
+    }
     if act==FLOW_BACK { flow_reset(app); return true; }
     if (app.flow.readonly || app.flow.observing) && act<FLOW_DETAIL && act!=FLOW_FOCUS+3 &&
        (act<FLOW_FILTER || act>FLOW_CLEAR_QUERY) { return false; }
@@ -872,7 +964,15 @@ fn flow_dispatch(app:AppState&,act:i64,now:i64) -> bool {
             app.reset_changes_scroll=true;
             return true;
         }
+        if act==FLOW_TEST { return flow_commit(app,now,true); }
         if app.flow.history && act!=FLOW_SAVE && act!=FLOW_DELETE && act!=FLOW_FOCUS && act!=FLOW_ENABLE && act!=FLOW_TARGET { return false; }
+        if act==FLOW_MEMORY || act==FLOW_FORGET {
+            if app.flow.draft.kind!=FLOW_AGENT || !app.flow.draft.memory_on { return false; }
+            if act==FLOW_MEMORY { return flow_memory_edit(app,false); }
+            app.flow.draft.memory_on=false;
+            app.flow.draft.memory=arena_empty();
+            return true;
+        }
         if act>=FLOW_FOCUS && act<=FLOW_FOCUS+2 {
             let id=ED_FLOW_NAME+act-FLOW_FOCUS;
             if !tree_field_visible(app,id) || (id==ED_FLOW_TIME && !app.flow.schedule_open) { return false; }
@@ -899,7 +999,13 @@ fn flow_dispatch(app:AppState&,act:i64,now:i64) -> bool {
             if app.flow.invalid==ED_FLOW_PROMPT || app.flow.invalid==FLOW_PROVIDER { app.flow.invalid=ED_NONE; }
             if app.active_editor_id==ED_FLOW_PROMPT && app.flow.draft.kind!=FLOW_AGENT { app.active_editor_id=ED_FLOW_NAME; }
         } else if act>=FLOW_CADENCE && act<FLOW_CADENCE+4 { app.flow.draft.cadence=act-FLOW_CADENCE; }
-        else if (act>=FLOW_TARGET && act<=FLOW_DAY) || act==FLOW_TRIGGER {
+        else if (act>=FLOW_TARGET && act<=FLOW_DAY) || act==FLOW_TRIGGER || act==FLOW_TOOLS {
+            if act==FLOW_TOOLS {
+                if app.flow.draft.kind!=FLOW_AGENT { return false; }
+                var names:Span[64]=[Span {0,0};64];
+                app.flow.tool_count=flow_tool_names(app,names,true);
+                app.flow.tool_names=names;
+            }
             if act==FLOW_TRIGGER && app.flow.schedule_open { return false; }
             if act==FLOW_PROVIDER {
                 if app.flow.draft.kind!=FLOW_AGENT { return false; }
@@ -1081,10 +1187,12 @@ let FLOW_MODEL_CHOOSE:i64=2580; // + backend, independent of sorting or paginati
 let FLOW_MODEL_SETUP:i64=FLOW_MODEL_CHOOSE+BACKEND_COUNT;
 fn flow_option_id(kind:i64,slot:i64) -> i64 {
     if kind>=FLOW_MORE { return 70806000+(kind-FLOW_MORE)*3+slot; }
+    if kind==FLOW_TOOLS { return 70807100+slot; }
     if kind==FLOW_TRIGGER { return 70807000+slot; }
     71000000+(kind-FLOW_TARGET)*1000000+slot
 }
 fn flow_anchor_id(kind:i64) -> i64 {
+    if kind==FLOW_TOOLS { return 9561; }
     if kind==FLOW_TRIGGER { return 9540; }
     if kind>=FLOW_MORE { 70801000+kind-FLOW_MORE } else { 9510+kind-FLOW_TARGET }
 }
@@ -1132,12 +1240,14 @@ fn flow_menu_kind(app:AppState&) -> i64 {
 }
 fn flow_options(app:AppState&) -> i64 {
     if flow_menu_kind(app)>=FLOW_MORE { return 3; }
+    if flow_menu_kind(app)==FLOW_TOOLS { return 1+app.flow.tool_count; }
     if flow_menu_kind(app)==FLOW_TRIGGER { return 4; }
     if flow_menu_kind(app)==FLOW_DAY { return 7; }
     if flow_menu_kind(app)==FLOW_PROVIDER { return flow_provider_index(app,BACKEND_COUNT); }
     app.worktrees.len
 }
 fn flow_selected(app:AppState&) -> i64 {
+    if flow_menu_kind(app)==FLOW_TOOLS { return -1; }
     if flow_menu_kind(app)>=FLOW_MORE || flow_menu_kind(app)==FLOW_TRIGGER { return -1; }
     let a=app.flow.draft;
     if flow_menu_kind(app)==FLOW_DAY { return a.weekday; }
@@ -1193,6 +1303,19 @@ fn flow_pick(app:AppState&,act:i64) -> bool {
         let actions=[FLOW_EDIT,FLOW_RUN,FLOW_TOGGLE];
         return flow_dispatch(app,actions[i]+row,app.motion.now_ms);
     }
+    if app.flow.menu==FLOW_TOOLS {
+        app.flow.menu=0;
+        if i==0 {
+            return flow_memory_edit(app,false);
+        }
+        var names=app.flow.tool_names;
+        if flow_tool_names(app,names,false)!=app.flow.tool_count { return true; }
+        let text=str(trim_slice(ed_flow_prompt.text),if ed_flow_prompt.text.len>0 { " " } else { "" },"@",flow_tool_label(app,i-1)," ");
+        editor_set(ED_FLOW_PROMPT,text);
+        app.active_editor_id=ED_FLOW_PROMPT;
+        app.flow_reveal=9200+ED_FLOW_PROMPT;
+        return true;
+    }
     if app.flow.menu==FLOW_TRIGGER {
         app.flow.draft.cadence=i;
         app.flow.schedule_open=true;
@@ -1205,7 +1328,7 @@ fn flow_pick(app:AppState&,act:i64) -> bool {
 }
 
 fn flow_option_height(app:AppState&) -> f32 {
-    if flow_menu_kind(app)==FLOW_DAY || flow_menu_kind(app)==FLOW_TRIGGER || flow_menu_kind(app)>=FLOW_MORE { 32.0 } else { 52.0 }
+    if flow_menu_kind(app)==FLOW_TOOLS || flow_menu_kind(app)==FLOW_DAY || flow_menu_kind(app)==FLOW_TRIGGER || flow_menu_kind(app)>=FLOW_MORE { 32.0 } else { 52.0 }
 }
 fn flow_clear_filter(app:AppState&) {
     editor_set(ED_FLOW_FILTER,"");

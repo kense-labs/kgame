@@ -1,9 +1,9 @@
-namespace kwrok;
+namespace kgame;
 import kgpui;
 import std;
 import math;
 
-// Pure Grok Build (Molten / Glass) 44px Center Top Header Bar + Composer Tooltips.
+// Pure Grok (Molten / Glass) 44px Center Top Header Bar + Composer Tooltips.
 // - On Home / New Chat: empty left + draggable titlebar + ONLY `...` (Chat actions) & `[|]` (Show Apps, ⌘⌥B)
 // - On Active Conversation: inline title + worktree/branch badge + optional `Changes +N -M` pill + `...` & `[|]`
 // - ZERO Orca tab strip, ZERO `TripleOrca` button, ZERO Orca TabHint preview cards!
@@ -77,6 +77,9 @@ fn build_tab_bar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, e
 
         // Right: optional `Changes +N -M` pill (active chat only) + `...` (Chat actions) + `[|]` (Show Apps)
         let _ = u.container(b, kgpui::div(uid()).flex_row().items_center().gap(4).flex_shrink_0()) { u2, ctrls =>
+            if show_global_controls && app.game_project && app.run_shells {
+                let _=el_pill_btn(u2,ctrls,tr(zh,"运行游戏","Play"),ICON_PLAY,th,ACT_GAME_PLAY,true,false,26,"Play game with KRun",ACT_GAME_PLAY);
+            }
             if !home && show_global_controls && pane_w >= 420.0 {
                 var add_n = 0;
                 var del_n = 0;

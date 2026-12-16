@@ -1,10 +1,10 @@
-name: Release Kwork for macOS
+name: Release Kgame for macOS
 on:
   workflow_dispatch:
 permissions:
   contents: write
 concurrency:
-  group: kwork-macos-release
+  group: kgame-macos-release
   cancel-in-progress: false
 jobs:
   release:
@@ -39,15 +39,25 @@ jobs:
           codesign --verify --deep --strict -R='anchor apple generic and identifier "com.kense.kstudio" and certificate leaf[subject.OU] = "5L9P7TS6DM"' "$studio"
           xcrun stapler validate "$studio"
           printf 'KSTUDIO_APP=%s\nTAG=%s\nINPUT_NAME=%s\n' "$studio" "$tag" "$input" >> "$GITHUB_ENV"
-      - name: Rebuild Kwork and test its public bundle
+      - name: Rebuild Kgame and test its public bundle
         run: |
           set -euo pipefail
           archive=klang-v0.4.1-macos-arm64.tar.gz
           curl -fsSL --retry 3 "https://github.com/kense-labs/klang/releases/download/v0.4.1/$archive" -o "$RUNNER_TEMP/$archive"
           (cd "$RUNNER_TEMP" && echo "73347f45d68f94128086a131202ab7458e398951f24501f67d6320fe0edb0797  $archive" | shasum -a 256 -c - && tar -xzf "$archive")
           export PATH="$RUNNER_TEMP/${archive%.tar.gz}:$PATH"
+          export K="$RUNNER_TEMP/${archive%.tar.gz}/k"
+          tools="$(mktemp -d "$RUNNER_TEMP/kgame-tools.XXXXXXXX")"
+          bash scripts/ci/bootstrap-game.sh "$tools"
+          export KGAME_KRUN_DIST="$tools/krun-v2.2.0-darwin-arm64"
+          export ZIG="$tools/zig-aarch64-macos-0.16.0/zig"
+          unset KGAME_PREBUILT
           make -j1 check app smoke
-          bash tests/kar_cli_e2e.sh target/Kwork.app/Contents/MacOS/Kwrok
+          contents="$PWD/target/Kgame.app/Contents"
+          KRUN="$contents/Helpers/krun" KRUN_KNIX_BIN="$contents/Helpers/knix" \
+            /usr/bin/python3 -IB tests/game_templates.py --prebuilt "$contents/Resources/prebuilt"
+          /usr/bin/python3 -IB tests/game_catalog.py target/Kgame.app
+          bash tests/kar_cli_e2e.sh target/Kgame.app/Contents/MacOS/Kgame
           bash tests/updates.sh
           bash tests/adapter_install.sh
           make -j1 plan_payload_test model_menu_test providers_git_test settings_navigation_test voice_test browser_design_test editor_test chat_content_test grok_alignment_e2e_test
@@ -65,7 +75,7 @@ jobs:
           for name in APPLE_CERTIFICATE_P12 APPLE_CERTIFICATE_PASSWORD APPLE_API_PRIVATE_KEY APPLE_API_KEY_ID APPLE_API_ISSUER_ID APPLE_SIGNING_IDENTITY; do
             [[ -n "${!name:-}" ]] || { echo "::error::Missing $name"; exit 1; }
           done
-          tmp="$(mktemp -d "$RUNNER_TEMP/kwork.XXXXXXXX")"
+          tmp="$(mktemp -d "$RUNNER_TEMP/kgame.XXXXXXXX")"
           export APPLE_SIGNING_KEYCHAIN="$tmp/build.keychain-db"
           export APPLE_API_KEY_PATH="$tmp/AuthKey.p8"
           trap 'security delete-keychain "$APPLE_SIGNING_KEYCHAIN" || true; rm -rf "$tmp"' EXIT
@@ -86,25 +96,32 @@ jobs:
         run: |
           set -euo pipefail
           cd "target/release-$TAG/assets"
-          shasum -a 256 -c SHA256SUMS-darwin-arm64.txt
+          version="${TAG#v}"
+          zip="Kgame-$version-darwin-arm64.zip"
+          artifacts=(
+            "$zip" "$zip.cdx.json" "Kgame-Installer-$version-darwin-arm64.dmg"
+            "Kgame-$version-starters.zip" darwin-arm64.json darwin-arm64-prerelease.json
+          )
+          shasum -a 256 "${artifacts[@]}" | cmp - SHA256SUMS-darwin-arm64.txt
+          artifacts+=(SHA256SUMS-darwin-arm64.txt)
           test "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$GITHUB_SHA"
           test "$(gh release view "$TAG" --json isDraft,targetCommitish --jq 'select(.isDraft)|.targetCommitish')" = "$GITHUB_SHA"
           # A retry may encounter artifacts left by an interrupted upload.
           # Only replace this job's own filenames in this exact draft.
           files="$RUNNER_TEMP/assets.json"
           gh release view "$TAG" --json assets > "$files"
-          jq -e --arg input "$INPUT_NAME" '.assets | any(.name == $input)' "$files"
-          while IFS= read -r name; do
-            [[ "$name" == "$INPUT_NAME" || ( "$name" != */* && -f "./$name" ) ]] || exit 1
-          done < <(jq -r '.assets[].name' "$files")
-          gh release upload "$TAG" ./* --clobber
+          jq -e --arg input "$INPUT_NAME" --args '
+            [.assets[].name] as $names |
+            ($names | index($input)) != null and ($names - ($ARGS.positional + [$input])) == []
+          ' "${artifacts[@]}" < "$files"
+          gh release upload "$TAG" "${artifacts[@]}" --clobber
           gh release view "$TAG" --json assets > "$files"
-          test "$(jq '.assets | length' "$files")" = 7
-          for file in *; do
+          test "$(jq '.assets | length' "$files")" = 8
+          for file in "${artifacts[@]}"; do
             hash="$(shasum -a 256 "$file" | awk '{print $1}')"
             jq -e --arg name "$file" --arg hash "sha256:$hash" '.assets | any(.name==$name and .digest==$hash)' "$files"
           done
           gh release delete-asset "$TAG" "$INPUT_NAME" --yes
-          test "$(gh release view "$TAG" --json assets --jq '.assets | length')" = 6
-          gh release edit "$TAG" --draft=false --latest --title "Kwork $TAG" \
-            --notes "Kwork $TAG (macOS arm64, Developer ID signed & Apple notarized)."
+          test "$(gh release view "$TAG" --json assets --jq '.assets | length')" = 7
+          gh release edit "$TAG" --draft=false --latest --title "Kgame $TAG" \
+            --notes "Kgame $TAG (macOS arm64, Developer ID signed & Apple notarized). The starters ZIP contains the five playable KX game projects."

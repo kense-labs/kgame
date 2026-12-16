@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import std;
 
 let ACT_VOICE_LANG:i64=1852;       // +0 follow interface, +1 Chinese, +2 English

@@ -8,13 +8,13 @@ import gfx;
 import ui from "../vendor/ui";
 import std;
 import math;
-import kwrok from "..";
+import kgame from "..";
 
-var app=kwrok::AppState {..};
+var app=kgame::AppState {..};
 var tree=kgpui::Tree {..};
 var elements=kgpui::Elements {..};
 var state=kgpui::State {..};
-var book=kwrok::FontBook {..};
+var book=kgame::FontBook {..};
 var tick:i64=1000;
 var samples:i64=0;
 
@@ -33,7 +33,7 @@ fn near(a:f32,b:f32,message:const u8[:]) {
 fn edge(r:kgpui::Rect) -> f32 { r.x+r.w }
 fn mid(r:kgpui::Rect) -> f32 { r.x+r.w*0.5 }
 fn rect(id:i64) -> kgpui::Rect {
-    let r=kwrok::element_rect(tree,id);
+    let r=kgame::element_rect(tree,id);
     if r.w<=0 || r.h<=0 { check(false,str("missing or hidden node ",id)); }
     r
 }
@@ -47,18 +47,18 @@ fn parent_rect(id:i64) -> kgpui::Rect {
 fn mount() {
     let viewport=kgpui::Rect {0,0,app.viewport_w,app.viewport_h};
     check(elements.render_elements(tree,state,viewport) { u =>
-        kwrok::build_root_ui(u,app);
+        kgame::build_root_ui(u,app);
         let _=u.measure_fonts(book.ui_faces,14,2);
     },"layout failed");
 }
 fn popup(action:i64,box:kgpui::Rect) -> kgpui::Rect {
     if action==0 { return kgpui::Rect {..}; }
-    let model=action==kwrok::ACT_TOGGLE_MODEL_MENU;
-    let actions=action==kwrok::ACT_COMPOSER_MENU;
-    let anchor=if actions { box } else if model { rect(kwrok::MODEL_BUTTON) } else { rect(kwrok::COMPOSER_PLUS) };
-    let saved=if actions { kwrok::composer_menu.anchor } else if model { app.model_anchor } else { app.permission_anchor };
+    let model=action==kgame::ACT_TOGGLE_MODEL_MENU;
+    let actions=action==kgame::ACT_COMPOSER_MENU;
+    let anchor=if actions { box } else if model { rect(kgame::MODEL_BUTTON) } else { rect(kgame::COMPOSER_PLUS) };
+    let saved=if actions { kgame::composer_menu.anchor } else if model { app.model_anchor } else { app.permission_anchor };
     check(saved==anchor,"popup used a stale anchor");
-    let r=rect(if actions { kwrok::COMPOSER_MENU } else if model { kwrok::MODEL_POPOVER } else { kwrok::PERMISSION_POPOVER });
+    let r=rect(if actions { kgame::COMPOSER_MENU } else if model { kgame::MODEL_POPOVER } else { kgame::PERMISSION_POPOVER });
     check(r.x>=7.9 && r.y>=7.9 && edge(r)<=app.viewport_w-7.9 && r.y+r.h<=app.viewport_h-7.9,"popup clipped");
     if model { near(edge(r),edge(anchor),"model right edge"); }
     else { near(r.x,anchor.x,"popup left edge"); }
@@ -72,20 +72,20 @@ fn layout(w:f32,h:f32,action:i64=0) -> Frame {
     app.viewport_h=h;
     samples++;
     tick+=16;
-    kwrok::settle_viewport(app,tick);
-    let _=kwrok::composer_menu_tick(app,tick);
+    kgame::settle_viewport(app,tick);
+    let _=kgame::composer_menu_tick(app,tick);
     mount();
-    // Mirror render_kwrok_frame's correction before any paint is submitted.
-    if kwrok::sync_composer_anchors(app,tree) { mount(); }
-    check(!kwrok::sync_composer_anchors(app,tree),"anchors did not settle in one correction");
-    let left=rect(kwrok::SIDEBAR_ROOT);
-    let dl=rect(kwrok::ID_DIV_LEFT);
-    let center=parent_rect(kwrok::PANE_NODE);
-    let pane=rect(kwrok::PANE_NODE);
-    let dr=rect(kwrok::ID_DIV_RIGHT);
-    let right=rect(kwrok::APPS_PANEL_NODE);
-    let box=rect(kwrok::COMPOSER_BOX);
-    let field=rect(9200+kwrok::ED_COMPOSER);
+    // Mirror render_kgame_frame's correction before any paint is submitted.
+    if kgame::sync_composer_anchors(app,tree) { mount(); }
+    check(!kgame::sync_composer_anchors(app,tree),"anchors did not settle in one correction");
+    let left=rect(kgame::SIDEBAR_ROOT);
+    let dl=rect(kgame::ID_DIV_LEFT);
+    let center=parent_rect(kgame::PANE_NODE);
+    let pane=rect(kgame::PANE_NODE);
+    let dr=rect(kgame::ID_DIV_RIGHT);
+    let right=rect(kgame::APPS_PANEL_NODE);
+    let box=rect(kgame::COMPOSER_BOX);
+    let field=rect(9200+kgame::ED_COMPOSER);
     near(left.x,0,"left edge");
     near(edge(left),dl.x,"left sidebar gap");
     near(edge(dl),center.x,"left divider gap");
@@ -102,7 +102,7 @@ fn layout(w:f32,h:f32,action:i64=0) -> Frame {
     check(box.x>pane.x && edge(box)<edge(pane) && field.x>box.x && edge(field)<edge(box),"composer clipped");
     near(mid(box),mid(pane),"composer off center");
     near(mid(field),mid(box),"input off center");
-    return Frame {pane,left,right,box,field,popup(action,box),rect(kwrok::COMPOSER_PLUS).x,edge(rect(kwrok::MODEL_BUTTON))};
+    return Frame {pane,left,right,box,field,popup(action,box),rect(kgame::COMPOSER_PLUS).x,edge(rect(kgame::MODEL_BUTTON))};
 }
 fn advancing(before:f32,after:f32,message:const u8[:],rounding:f32=0) {
     if after<before-rounding-0.01 || after>before+0.51+rounding {
@@ -155,87 +155,87 @@ fn check_home(w:f32,h:f32,sidebar:f32) {
     app.viewport_h=h;
     app.sidebar_width=sidebar;
     app.apps_panel_open=false;
-    kwrok::init_motion(app.motion,true,sidebar,false,app.apps_panel_width);
+    kgame::init_motion(app.motion,true,sidebar,false,app.apps_panel_width);
     tick+=250;
     samples++;
-    kwrok::settle_viewport(app,tick);
+    kgame::settle_viewport(app,tick);
     mount();
-    let box=rect(kwrok::COMPOSER_BOX);
+    let box=rect(kgame::COMPOSER_BOX);
     near(mid(box),(w+sidebar+1)*0.5,"home composer horizontal center");
     near(box.y,h*0.5-89,"home composer vertical offset");
     near(box.w,608,"home composer width");
     near(box.h,108,"home composer height");
-    near(rect(kwrok::COMPOSER_PLUS).x,box.x+8,"home attach button inset");
-    near(edge(rect(kwrok::COMPOSER_MIC)),edge(box)-44,"home microphone inset");
+    near(rect(kgame::COMPOSER_PLUS).x,box.x+8,"home attach button inset");
+    near(edge(rect(kgame::COMPOSER_MIC)),edge(box)-44,"home microphone inset");
     let multi=rect(9620);
     near(multi.y,box.y+box.h+12,"mode row spacing");
     near(multi.h,28,"mode button height");
     let hit=tree.hit_target(kgpui::Point { box.x+20,multi.y+14 });
-    check(elements.element_action(tree,hit)==kwrok::ACT_PLAN_MODE,"missing plan button");
+    check(elements.element_action(tree,hit)==kgame::ACT_PLAN_MODE,"missing plan button");
     let plan=rect(hit);
     near(plan.x,box.x,"plan button left edge");
     near(multi.x,edge(plan)+8,"gap between mode buttons");
     // Allow half a physical pixel for fractional system font advances.
     check(abs(plan.w-133.5)<=0.25 && abs(multi.w-63.5)<=0.25,
         str("mode button widths ",plan.w," and ",multi.w));
-    check(kwrok::handle_action(app,kwrok::ACT_PLAN_MODE,tick),"activate plan draft");
+    check(kgame::handle_action(app,kgame::ACT_PLAN_MODE,tick),"activate plan draft");
     mount();
     let draft=rect(9621);
     near(draft.w,85.5,"plan draft width");
-    near(draft.x,edge(rect(kwrok::COMPOSER_PLUS))+4,"plan draft gap");
+    near(draft.x,edge(rect(kgame::COMPOSER_PLUS))+4,"plan draft gap");
     near(edge(draft)-edge(rect(9622)),5.5,"dismiss inset");
-    check(kwrok::handle_action(app,kwrok::ACT_PLAN_MODE,tick),"dismiss plan draft");
+    check(kgame::handle_action(app,kgame::ACT_PLAN_MODE,tick),"dismiss plan draft");
     mount();
 }
 fn check_attachment_dock() {
     // Four file tiles need two rows. At 480pt the draft is already docked.
     for i in 0..4 {
-        app.attachments.push(kwrok::Attachment {token:500+i,sid:91,worktree:71,
+        app.attachments.push(kgame::Attachment {token:500+i,sid:91,worktree:71,
             label:app.put_txt("notes.txt"),ready:true,..});
     }
     mount();
-    near(rect(kwrok::ATTACHMENT_GRID).h,143,"two attachment rows");
-    check(kwrok::element_rect(tree,9620).w==0,"mode buttons should be hidden");
-    kwrok::dock_composer(app,91,tick);
+    near(rect(kgame::ATTACHMENT_GRID).h,143,"two attachment rows");
+    check(kgame::element_rect(tree,9620).w==0,"mode buttons should be hidden");
+    kgame::dock_composer(app,91,tick);
     check(app.motion.dock_session<0,"already docked draft replayed the entrance");
 
     // In a taller pane the first animation frame must preserve the field's y.
     app.viewport_h=720;
     tick+=250;
-    kwrok::settle_viewport(app,tick);
+    kgame::settle_viewport(app,tick);
     mount();
     let _=rect(9620);
-    let start=rect(9200+kwrok::ED_COMPOSER);
-    kwrok::dock_composer(app,91,tick);
+    let start=rect(9200+kgame::ED_COMPOSER);
+    kgame::dock_composer(app,91,tick);
     check(app.motion.dock_session==91,"welcome draft did not animate");
-    app.messages.push(kwrok::ChatMsg {id:100,session_id:91,kind:kwrok::MsgKind.UserPrompt,body:app.put_txt("Review"),..});
-    kwrok::attachment_sent(app,91,100);
+    app.messages.push(kgame::ChatMsg {id:100,session_id:91,kind:kgame::MsgKind.UserPrompt,body:app.put_txt("Review"),..});
+    kgame::attachment_sent(app,91,100);
     mount();
-    near(rect(9200+kwrok::ED_COMPOSER).y,start.y,"first send moved the field when attachments left the draft");
+    near(rect(9200+kgame::ED_COMPOSER).y,start.y,"first send moved the field when attachments left the draft");
 }
 fn main() {
-    kwrok::load_system_fonts(book);
-    kwrok::init_editors();
+    kgame::load_system_fonts(book);
+    kgame::init_editors();
     app.native_titlebar_active=true;
     app.zh_locale=true;
     app.sidebar_open=true;
     app.apps_panel_open=true;
     app.reduced_motion=false;
     app.active_worktree_id=71;
-    app.worktrees.push(kwrok::WorktreeInfo {id:71,name:app.put_txt("Resize"),..});
-    app.sessions.push(kwrok::SessionInfo {id:91,worktree_id:71,permission:kwrok::PermissionMode.PlanOnly,..});
-    let _=kwrok::ensure_pane_tab(app,0,kwrok::PaneKind.Chat,"Chat",kwrok::ProviderKind.OpenAI,91,-1);
-    app.active_editor_id=kwrok::ED_COMPOSER;
-    kwrok::init_motion(app.motion,true,app.sidebar_width,true,app.apps_panel_width);
+    app.worktrees.push(kgame::WorktreeInfo {id:71,name:app.put_txt("Resize"),..});
+    app.sessions.push(kgame::SessionInfo {id:91,worktree_id:71,permission:kgame::PermissionMode.PlanOnly,..});
+    let _=kgame::ensure_pane_tab(app,0,kgame::PaneKind.Chat,"Chat",kgame::ProviderKind.OpenAI,91,-1);
+    app.active_editor_id=kgame::ED_COMPOSER;
+    kgame::init_motion(app.motion,true,app.sidebar_width,true,app.apps_panel_width);
     sweep(false);
     sweep(true);
-    kwrok::out_line("PASS widths 820–1200 and heights 540–900 at 2x in both directions");
-    for request in [kwrok::ACT_TOGGLE_MODEL_MENU,kwrok::ACT_TOGGLE_PERM_MENU,kwrok::ACT_PLAN_MODE,kwrok::ACT_COMPOSER_MENU] {
-        let draft=request==kwrok::ACT_PLAN_MODE;
-        if draft { check(kwrok::handle_action(app,request,tick),"enter plan draft"); }
-        let action=if draft { kwrok::ACT_TOGGLE_PERM_MENU } else { request };
-        check(kwrok::handle_action(app,action,tick),"open menu");
-        kwrok::settle_viewport(app,tick);
+    kgame::out_line("PASS widths 820–1200 and heights 540–900 at 2x in both directions");
+    for request in [kgame::ACT_TOGGLE_MODEL_MENU,kgame::ACT_TOGGLE_PERM_MENU,kgame::ACT_PLAN_MODE,kgame::ACT_COMPOSER_MENU] {
+        let draft=request==kgame::ACT_PLAN_MODE;
+        if draft { check(kgame::handle_action(app,request,tick),"enter plan draft"); }
+        let action=if draft { kgame::ACT_TOGGLE_PERM_MENU } else { request };
+        check(kgame::handle_action(app,action,tick),"open menu");
+        kgame::settle_viewport(app,tick);
         tick+=250;
         let initial=layout(960,720,action);
         for i in 0..12 { check(layout(960,720,action)==initial,"fixed viewport drift"); }
@@ -243,11 +243,11 @@ fn main() {
             let _=layout(size,540+size-820,action);
         }
         check(layout(960,720,action)==initial,"popup drift after resizing");
-        kwrok::close_popovers(app);
+        kgame::close_popovers(app);
         if draft {
             check(rect(9621).h==28 && rect(9622).w==16,"plan chip clipped after resizing");
-            check(kwrok::handle_action(app,request,tick) && !kwrok::active_plan(app.sessions[0]) &&
-                kwrok::local_permission(app.sessions[0])==kwrok::PermissionMode.PlanOnly,"lost plan-only policy on resize");
+            check(kgame::handle_action(app,request,tick) && !kgame::active_plan(app.sessions[0]) &&
+                kgame::local_permission(app.sessions[0])==kgame::PermissionMode.PlanOnly,"lost plan-only policy on resize");
         }
         tick+=250;
         let _=layout(960,720);
@@ -259,5 +259,5 @@ fn main() {
     check_home(1100,540,248);
     check_home(1100,480,248);
     check_attachment_dock();
-    kwrok::out_line(str("PASS ",samples," KGPUI layouts including Retina home, repeated sizes, model, permissions, plan and composer menu anchors"));
+    kgame::out_line(str("PASS ",samples," KGPUI layouts including Retina home, repeated sizes, model, permissions, plan and composer menu anchors"));
 }

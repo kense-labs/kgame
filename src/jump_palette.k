@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import std;
 import kgpui;
 import dictionary;
@@ -308,7 +308,7 @@ fn jump_tree_score(app:AppState&,tree:JumpTree,q:const u8[:]) -> i64 {
 }
 
 fn jump_typed_results(app:AppState&,q:const u8[:]) -> i64 {
-    if str_starts_with(q,"kworkTabId:") {
+    if str_starts_with(q,"kgameTabId:") {
         let ref=trim_slice(q[11..]);
         for hit in jump.tabs {
             if hit.reference.len>0 && app.txt(hit.reference)==ref && jump_in_scope(jump.trees[hit.wi].project) {

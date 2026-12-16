@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import src.ui.terminal_find;
 import kgpui;
 import math;

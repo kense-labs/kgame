@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import ffi;
 import os;
 import std;

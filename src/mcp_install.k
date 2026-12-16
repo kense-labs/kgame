@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import kgpui;
 import kgpui.desktop;
 import json;
@@ -223,7 +223,7 @@ fn mcp_store_review() -> bool {
     var data:u8[>..]=[];
     let draft=mcp_review.config[..];
     let entry=if mcp_review.removing { str(draft) }
-        else { str(draft[..draft.len-1],",\"_kwork\":\"",hash(draft),"\"}") };
+        else { str(draft[..draft.len-1],",\"_kgame\":\"",hash(draft),"\"}") };
     if !mcp_edit_config(raw,mcp_review.name,entry,mcp_review.removing,data) { return false; }
     let tmp=str(base,"/.mcp-",getpid(),"-",random_seed());
     if stat_kind(tmp,false)!=0 { return false; }
@@ -237,11 +237,11 @@ fn mcp_store_review() -> bool {
 // Only offer removal for unchanged entries created here. Confirming removal
 // compares the full serialized record with the current file under the lock.
 fn mcp_managed_entry(app:AppState&,entry:json::Node?) -> Span {
-    let receipt=kar_json_field(entry,"_kwork");
+    let receipt=kar_json_field(entry,"_kgame");
     if receipt.len==0 || receipt.len>20 { return arena_empty(); }
     var body:u8[>..]=[];
     json_serialize_node(entry,body);
-    let suffix=str(",\"_kwork\":\"",receipt,"\"}");
+    let suffix=str(",\"_kgame\":\"",receipt,"\"}");
     let end=body.len-suffix.len;
     if end<2 || body[end..]!=suffix || str(hash(str(body[..end],"}")))!=receipt { return arena_empty(); }
     app.put_txt(body)

@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import kgpui;
 import math;
 
@@ -55,7 +55,7 @@ fn toggle_step(s:ToggleMotion&,on:bool,now:i64,snap:bool) -> bool {
     now-s.since<200
 }
 
-// Grok Build floating menus use --cursor-duration-fast (.1s) with --ease-sharp.
+// Grok floating menus use --cursor-duration-fast (.1s) with --ease-sharp.
 struct MenuMotion {
     opened:bool=false, at:i64= -101, start:f32=0, value:f32=0,
 }
@@ -78,7 +78,7 @@ struct MotionState {
     split_ratio: kgpui::AnimatedValue = kgpui::AnimatedValue { .. },
     right_split_ratio: kgpui::AnimatedValue = kgpui::AnimatedValue { .. },
 
-    // Grok Build micro-interaction springs
+    // Grok micro-interaction springs
     dock_extra:f32=0,
     dock_session: i64 = -1,
     dock: kgpui::AnimatedValue = kgpui::AnimatedValue { .. },
@@ -540,7 +540,7 @@ fn update_button_feedback(app: AppState&, tree: kgpui::Tree&, ui: kgpui::Element
         }
     }
     var active = false;
-    // Grok Build tactile --ui-press-scale: 0.98 over 50ms --ease-sharp on active pointer capture
+    // Grok tactile --ui-press-scale: 0.98 over 50ms --ease-sharp on active pointer capture
     var captured_id: i64 = 0;
     var captured_action:i64=0;
     if state.capture > 0 && tree.contains_target(state.capture, state.hover) {

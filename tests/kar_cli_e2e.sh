@@ -4,15 +4,15 @@
 set -euo pipefail
 umask 077
 root="$(cd "$(dirname "$0")/.." && pwd -P)"
-bin="${1:-$root/target/kwrok}"
-[[ -x "$bin" ]] || { echo "Build Kwork before running the CLI tests" >&2; exit 1; }
+bin="${1:-$root/target/kgame}"
+[[ -x "$bin" ]] || { echo "Build Kgame before running the CLI tests" >&2; exit 1; }
 bin="$(cd "$(dirname "$bin")" && pwd -P)/$(basename "$bin")"
 # A test launched from a Git hook can inherit an index, object store or
 # template path pointing outside the fixture. Do not pass these to Git.
 for key in "${!GIT_@}"; do unset "$key"; done
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 ulimit -c 0
-sandbox=$(mktemp -d /private/tmp/kwork-cli.XXXXXXXX)
+sandbox=$(mktemp -d /private/tmp/kgame-cli.XXXXXXXX)
 trap 'rm -rf -- "$sandbox"' EXIT
 export HOME="$sandbox/home" KAR_CHAT_DIR="$sandbox/Kar" TMPDIR="$sandbox/tmp"
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0
@@ -31,7 +31,7 @@ printf '{"active_backend":1,"active_model":"fixture","ollama_url":"file://%s/no-
     "$sandbox" > "$HOME/.kwrok/providers.json"
 cd "$project"
 git init -q -b main
-git config --local user.email e2e@kwork.invalid
+git config --local user.email e2e@kgame.invalid
 git config --local user.name Fixture
 git config --local core.hooksPath /dev/null
 printf 'zero\n' > notes.txt
@@ -59,7 +59,7 @@ import sys
 
 with open(sys.argv[1], encoding="utf-8") as f:
     state = json.load(f)
-assert state["app"] == "Kwork" and state["approvals"] == []
+assert state["app"] == "Kgame" and state["approvals"] == []
 assert state["inbox_count"] == len(state["inbox"])
 active = state["active_worktree"]
 assert any(w["id"] == active and w["branch"] == "main" for w in state["worktrees"])
@@ -331,12 +331,78 @@ result=json.loads((root/'result.json').read_text())['runs'][0]
 worker=result['workers'][0]
 assert result['completed'] and worker['phase']=='completed',worker['phase']
 assert worker['summary']=='KW_ORCH_DONE' and worker['role']=='writer'
+assert (worker['backend'],worker['provider'],worker['model'])==(7,'Codex CLI','fixture')
 assert any(p['id']==7 and p['available'] for p in providers)
 turn=json.loads((root/'Kar/k-v1'/worker['kar_chat_id']/'1').read_text())
 assert turn['thread']=='test-worker' and turn['status']=='completed' and turn['answer']==worker['summary']
 PY
 run_kar_cli orch collect "$rid" | grep -F KW_ORCH_DONE >/dev/null
 echo 'PASS configured CLI worker completes and reports to a fresh process'
+
+# A second installed CLI is not enabled until explicitly configured. Its
+# read-only worker can then use a different listed model on the same run.
+cat > "$HOME/.local/bin/grok" <<'STUB'
+#!/bin/sh
+set -eu
+if [ "$1" = models ]; then
+    printf '%s\n' 'You are logged in with fixture.' 'Default model: first' '  * first (default)' '  * second'
+    exit 0
+fi
+test "$1" = --model && test "$2" = second || exit 22
+case "$*" in *"--permission-mode plan"*) ;; *) exit 23;; esac
+while [ "$1" != --prompt-file ]; do shift; done
+grep -F KW_REVIEW_ONLY "$2" >/dev/null
+echo '{"type":"assistant","session_id":"test-reviewer","message":{"content":[{"type":"text","text":"KW_VERIFIED"}]}}'
+echo '{"type":"result","result":"KW_VERIFIED","is_error":false}'
+STUB
+chmod 700 "$HOME/.local/bin/grok"
+before_count=$(git worktree list --porcelain | grep -c '^worktree ')
+reject_worker() {
+    if run_kar_cli orch spawn "$rid" explore KW_REVIEW_ONLY "$@" > "$sandbox/rejected.json"; then
+        echo "Unexpected success with worker options $*" >&2
+        exit 1
+    else
+        [[ $? -eq 1 ]]
+    fi
+    grep -F '"worker_id":-1' "$sandbox/rejected.json" >/dev/null
+    [[ $(git worktree list --porcelain | grep -c '^worktree ') = "$before_count" ]]
+}
+reject_worker --backend grok --model second
+printf '{"active_backend":7,"active_model":"fixture","model_8":"first","ollama_url":"file://%s/no-model"}\n' \
+    "$sandbox" > "$HOME/.kwrok/providers.json"
+reject_worker --backend 7x
+reject_worker --backend codex --model second
+reject_worker --backend grok --model missing
+reject_worker --backend grok --backend codex
+reject_worker --model
+reject_worker --unknown value
+printf '%s\n' '{"model_preferences":{"choices":[{"kind":"hidden","backend":8,"id":"second"}]}}' > "$HOME/.kwrok/state.json"
+reject_worker --backend 8 --model second
+printf '{}\n' > "$HOME/.kwrok/state.json"
+cp "$HOME/.kwrok/providers.json" "$sandbox/providers-before.json"
+run_kar_cli orch spawn "$rid" explore KW_REVIEW_ONLY --model second --backend grok > "$sandbox/reviewer.json"
+cmp "$sandbox/providers-before.json" "$HOME/.kwrok/providers.json"
+run_kar_cli orch status "$rid" > "$sandbox/result.json"
+run_kar_cli orch collect "$rid" > "$sandbox/report.txt"
+fixture_exec python3 -I - "$sandbox" <<'PY'
+import json, sys
+from pathlib import Path
+root=Path(sys.argv[1])
+run,=json.loads((root/'result.json').read_text())['runs']
+writer,reviewer=run['workers']
+assert run['completed'] and reviewer['phase']=='completed'
+assert writer['backend']==7 and writer['model']=='fixture' and writer['summary']=='KW_ORCH_DONE'
+assert (reviewer['backend'],reviewer['provider'],reviewer['model'])==(8,'Grok CLI','second')
+assert writer['worktree_path']!=reviewer['worktree_path']
+turn=json.loads((root/'Kar/k-v1'/reviewer['kar_chat_id']/'1').read_text())
+assert turn['runtime']==reviewer['provider'] and turn['model']=='second' and turn['answer']=='KW_VERIFIED'
+assert turn['thread']=='test-reviewer' and turn['answer']==reviewer['summary']
+report=(root/'report.txt').read_text()
+for worker in run['workers']:
+    assert all(worker[key] in report for key in ('provider','model','summary'))
+PY
+echo 'PASS separate worker providers and models, unchanged defaults, disabled and invalid selections refused'
+
 touch "$HOME/.signed-out"
 before_count=$(git worktree list --porcelain | grep -c '^worktree ')
 if run_kar_cli orch spawn "$rid" writer KW_ORCH_ONLY > "$sandbox/rejected.json" 2> "$sandbox/rejected.err"; then

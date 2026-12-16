@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import kgpui;
 import kgpui.desktop;
 import kgpui.macos;
@@ -32,14 +32,14 @@ struct WebDividerCapture {
 }
 var web_divider=WebDividerCapture {..};
 
-export raw "kwork_web_hit_test" fn web_hit_test(view:u64, sel:u64, point:macos::NativePoint) -> u64 {
+export raw "kgame_web_hit_test" fn web_hit_test(view:u64, sel:u64, point:macos::NativePoint) -> u64 {
     if view==web_divider.view && (web_divider.dragging || web_divider.capturing || web_divider.frozen ||
        (point.x>=web_divider.left && point.x<web_divider.right) ||
        (point.x>=web_divider.console_left && point.x<web_divider.console_right)) { return 0; }
     web_hit_native(web_hit_parent,view,sel,point)
 }
 
-// Only Kwork's own browser views override hitTest:. Ordinary clicks and
+// Only Kgame's own browser views override hitTest:. Ordinary clicks and
 // scrolling go straight to WKWebView, including in full-screen mode.
 fn web_view_class(lib:u64, alloc:u64, register:u64, add:u64) -> u64 {
     let base=macos::cls("WKWebView");
@@ -49,7 +49,7 @@ fn web_view_class(lib:u64, alloc:u64, register:u64, add:u64) -> u64 {
     let hit=macos::selector("hitTest:");
     web_hit_parent=macos::send0(imp,base,hit);
     if web_hit_parent==0 { return base; }
-    let t=macos::allocate_class(alloc,base,ffi::slice_ptr("KworkBrowserViewV1\0"),0);
+    let t=macos::allocate_class(alloc,base,ffi::slice_ptr("KgameBrowserViewV1\0"),0);
     if t==0 { return base; }
     if macos::add_method(add,t,hit,c_fn_ptr(web_hit_test),ffi::slice_ptr("@@:{CGPoint=dd}\0"))==0 {
         macos::class_operation(dispose,t);
@@ -80,12 +80,12 @@ var web_events:WebEvent[>..<]=[];
 struct WebOpen { view:u64, url:u64 }
 var web_opens:WebOpen[>..<]=[];
 
-export raw "kwork_web_failure" fn web_failure(sender:u64, selector:u64, view:u64, nav:u64, error:u64) {
+export raw "kgame_web_failure" fn web_failure(sender:u64, selector:u64, view:u64, nav:u64, error:u64) {
     let code=macos::get(error,"code") as! i64;
     if code != -999 { web_events.push(WebEvent {view,nav,code}); }
 }
 
-export raw "kwork_web_finish" fn web_finish(sender:u64, selector:u64, view:u64, nav:u64) {
+export raw "kgame_web_finish" fn web_finish(sender:u64, selector:u64, view:u64, nav:u64) {
     web_events.push(WebEvent {view,nav,0});
 }
 
@@ -96,9 +96,9 @@ fn web_string(ns:u64) -> u8[>..] {
     bytes
 }
 
-// Only normal web pages and file previews explicitly loaded by Kwork may
+// Only normal web pages and file previews explicitly loaded by Kgame may
 // navigate. Opening a link never invokes an external protocol handler.
-export raw "kwork_web_policy" fn web_policy(sender:u64, selector:u64, view:u64, action:u64, handler:u64) {
+export raw "kgame_web_policy" fn web_policy(sender:u64, selector:u64, view:u64, action:u64, handler:u64) {
     let request=macos::get(action,"request");
     let url=macos::get(request,"URL");
     let scheme=web_string(macos::get(url,"scheme"));
@@ -131,7 +131,7 @@ fn web_prepare() -> bool {
     let register=ffi::dlsym(lib,"objc_registerClassPair");
     let add=ffi::dlsym(lib,"class_addMethod");
     if alloc==0 || register==0 || add==0 { return false; }
-    let t=macos::allocate_class(alloc,macos::cls("NSObject"),ffi::slice_ptr("KworkNavigationV1\0"),0);
+    let t=macos::allocate_class(alloc,macos::cls("NSObject"),ffi::slice_ptr("KgameNavigationV1\0"),0);
     if t==0 { return false; }
     for name in ["webView:didFailNavigation:withError:","webView:didFailProvisionalNavigation:withError:"] {
         if macos::add_method(add,t,macos::selector(name),c_fn_ptr(web_failure),ffi::slice_ptr("v@:@@@\0"))==0 { return false; }
@@ -505,15 +505,15 @@ fn web_handler(storage:u8[:], invoke:u64, id:i64, serial:i64) -> u64 {
     p
 }
 
-export raw "kwork_web_found" fn web_found(callback:u64, result:u64) {
+export raw "kgame_web_found" fn web_found(callback:u64, result:u64) {
     web_results.push(WebResponse { ffi::load_u64(callback+32) as! i64,ffi::load_u64(callback+40) as! i64,web_flag(result,"matchFound"),0,0 });
 }
 
-export raw "kwork_web_bitmap" fn web_bitmap(callback:u64, image:u64, error:u64) {
+export raw "kgame_web_bitmap" fn web_bitmap(callback:u64, image:u64, error:u64) {
     web_results.push(WebResponse { ffi::load_u64(callback+32) as! i64,ffi::load_u64(callback+40) as! i64,false,macos::get(image,"retain"),0 });
 }
 
-export raw "kwork_web_js_done" fn web_js_done(callback:u64, result:u64, error:u64) {
+export raw "kgame_web_js_done" fn web_js_done(callback:u64, result:u64, error:u64) {
     var retained: u64 = 0;
     if error == 0 && result != 0 && macos::flag1(macos::system.msg, result, macos::selector("isKindOfClass:"), macos::cls("NSString")) != 0 {
         retained = macos::get(result, "retain");

@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import kgpui;
 import std;
 import math;
@@ -61,7 +61,7 @@ fn attachment_tile(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,f:Attac
             };
         }
         if draft && active {
-            // Keep the remove target keyboard- and AX-reachable AND subtly visible at rest like Grok Build.
+            // Keep the remove target keyboard- and AX-reachable AND subtly visible at rest like Grok.
             let pill_bg_col = if th.dark { c_rgb(0x3d3d3d) } else { c_rgb(0x4a4a4a) };
             let badge=kgpui::div(ATTACHMENT_BADGE+f.token).absolute().right(-5).top(-5).w(20).h(20)
                 .flex_row().items_center().justify_center().rounded_full().opacity(if hover { 1.0 } else { 0.78 })

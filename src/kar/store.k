@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import os;
 import json;
 import std;
@@ -476,13 +476,13 @@ fn kar_read_turn_activity(chat_dir: const u8[:], turn_num: i64, out_prompt: u8[>
 
 // --- Real Provider Keys & Workspace Projects Config (`~/.kwrok/`) ---
 
-fn kwrok_providers_path() -> u8[>..] {
+fn kgame_providers_path() -> u8[>..] {
     let dir = config_dir_path();
     let _ = make_dir(dir);
     str(dir, "/providers.json")
 }
 
-fn kwrok_projects_path() -> u8[>..] {
+fn kgame_projects_path() -> u8[>..] {
     let dir = config_dir_path();
     let _ = make_dir(dir);
     str(dir, "/projects.json")
@@ -490,7 +490,7 @@ fn kwrok_projects_path() -> u8[>..] {
 
 // Persistent API provider credentials (written with owner-readable JSON in ~/.kwrok/providers.json).
 struct ProviderConfig {
-    active_backend: i64 = 0, // 0=Anthropic, 1=OpenAI, 2=OpenRouter, 3=DeepSeek, 4=Gemini, 5=Ollama, 6=Claude CLI, 7=Codex CLI, 8=Grok Build CLI
+    active_backend: i64 = 0, // 0=Anthropic, 1=OpenAI, 2=OpenRouter, 3=DeepSeek, 4=Gemini, 5=Ollama, 6=Claude CLI, 7=Codex CLI, 8=Grok CLI
     anthropic_key: Span = Span { 0, 0 },
     openai_key: Span = Span { 0, 0 },
     openrouter_key: Span = Span { 0, 0 },
@@ -522,11 +522,11 @@ fn save_provider_config(app: AppState&, cfg: ProviderConfig) -> bool {
     out.append("  \"ollama_url\": "); json::format_string(out, app.txt(cfg.ollama_url)); out.append(",\n");
     out.append("  \"active_model\": "); json::format_string(out, app.txt(cfg.active_model)); out.append("\n");
     out.append("}\n");
-    let path = kwrok_projects_path_sibling("providers.json");
+    let path = kgame_projects_path_sibling("providers.json");
     write_file_atomic(path,out) && chmod(path,384)
 }
 
-fn kwrok_projects_path_sibling(name: const u8[:]) -> u8[>..] {
+fn kgame_projects_path_sibling(name: const u8[:]) -> u8[>..] {
     let dir = config_dir_path();
     let _ = make_dir(dir);
     str(dir, "/", name)
@@ -548,7 +548,7 @@ fn load_provider_config(app: AppState&, cfg: ProviderConfig&) {
     if env("GEMINI_API_KEY", tmp) && tmp.len > 0 { cfg.gemini_key = app.put_txt(tmp); }
 
     var raw: u8[>..] = [];
-    if !read_file(kwrok_providers_path(), raw) { return; }
+    if !read_file(kgame_providers_path(), raw) { return; }
     var nodes: json::Node[>..] = [];
     var decoded: u8[>..] = [];
     let root, err = json::parse(raw, nodes, decoded);
@@ -595,13 +595,13 @@ fn save_project_paths(app: AppState&) -> bool {
     }
     if !first { out.push('\n'); }
     out.append("]\n");
-    write_file_atomic(kwrok_projects_path(), out)
+    write_file_atomic(kgame_projects_path(), out)
 }
 
 fn load_saved_project_paths(out_paths: u8[>..]& ) -> bool {
     out_paths.clear();
     var raw: u8[>..] = [];
-    if !read_file(kwrok_projects_path(), raw) { return false; }
+    if !read_file(kgame_projects_path(), raw) { return false; }
     var nodes: json::Node[>..] = [];
     var decoded: u8[>..] = [];
     let root, err = json::parse(raw, nodes, decoded);
@@ -620,3 +620,8 @@ fn load_saved_project_paths(out_paths: u8[>..]& ) -> bool {
     }
     count > 0
 }
+
+// Machine-only compatibility for v0.3 account identifiers and installation
+// receipts. These values are never used as application labels.
+fn v3_storage_slug() -> u8[>..] { str("k","work") }
+fn v3_storage_title() -> u8[>..] { str("K","work") }

@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import os;
 import json;
 import std;
@@ -12,8 +12,8 @@ import kgpui;
 //     3 = CiFailure   (fires when GitHub Actions latest run concludes failure)
 //     4 = PrReview    (fires when PR comment count increases)
 // - Optional schedule catch-up policy for missed runs
-// - macOS LaunchAgent plist generation/install/uninstall under `~/Library/LaunchAgents/ai.kense.kwork.automations.plist`
-// - Headless `automation tick` runner so background tasks run even when Kwork GUI is closed!
+// - macOS LaunchAgent plist generation/install/uninstall under `~/Library/LaunchAgents/ai.kense.kgame.automations.plist`
+// - Headless `automation tick` runner so background tasks run even when Kgame GUI is closed!
 
 let EVENT_GIT_COMMIT: i64 = 0;
 let EVENT_GIT_DIRTY: i64 = 1;
@@ -49,7 +49,7 @@ fn event_trigger_name(t: i64) -> const u8[:] {
 }
 
 fn event_rules_path() -> u8[>..] {
-    kwrok_projects_path_sibling("event_rules.json")
+    kgame_projects_path_sibling("event_rules.json")
 }
 
 // A background tick must not run a stale, since-disabled rule or replace
@@ -219,7 +219,7 @@ fn poll_event_rules(app: AppState&, now_ms: i64) -> i64 {
             continue;
         }
         if str_eq(prev,marker) { continue; }
-        if app.flow.file.len==0 && !load_automations(app,kwrok_projects_path_sibling("automations.json")) { return fired; }
+        if app.flow.file.len==0 && !load_automations(app,kgame_projects_path_sibling("automations.json")) { return fired; }
         if app.flow.observing || !event_rules_current(app) { return fired; }
         // A probe may still be pending on startup. Leave the marker intact
         // until the provider is known and the same durable claim as a
@@ -245,12 +245,12 @@ fn poll_event_rules(app: AppState&, now_ms: i64) -> i64 {
     fired
 }
 
-// --- macOS LaunchAgent Background Scheduler (`~/Library/LaunchAgents/ai.kense.kwork.automations.plist`) ---
+// --- macOS LaunchAgent Background Scheduler (`~/Library/LaunchAgents/ai.kense.kgame.automations.plist`) ---
 
 fn launchd_plist_path() -> u8[>..] {
     var home: u8[>..] = [];
     if !env("HOME", home) || home.len == 0 { return str(""); }
-    str(home, "/Library/LaunchAgents/ai.kense.kwork.automations.plist")
+    str(home, "/Library/LaunchAgents/ai.kense.kgame.automations.plist")
 }
 
 fn build_launchd_plist_xml(bin_path: const u8[:], interval_secs: i64) -> u8[>..] {
@@ -259,7 +259,7 @@ fn build_launchd_plist_xml(bin_path: const u8[:], interval_secs: i64) -> u8[>..]
     out.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     out.append("<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n");
     out.append("<plist version=\"1.0\"><dict>\n");
-    out.append("  <key>Label</key><string>ai.kense.kwork.automations</string>\n");
+    out.append("  <key>Label</key><string>ai.kense.kgame.automations</string>\n");
     out.append("  <key>ProgramArguments</key><array>\n");
     out.append("    <string>"); out.append(bin_path); out.append("</string>\n");
     out.append("    <string>--cli</string>\n");

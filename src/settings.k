@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import kgpui;
 import std;
 
@@ -114,9 +114,9 @@ let settings_rows = [
         "", "", "github pull requests GitHub PR 拉取请求 浏览器" },
     SettingRow { SET_GENERAL+7, SET_RESTORE_LAYOUT, "Restore worktree layout on startup", "启动时恢复工作区布局", "Restore worktree layout on startup",
         "", "", "restore tabs layout 工作树 启动 恢复 标签页 窗口" },
-    SettingRow { SET_GENERAL+8, SET_CHECK_UPDATES, "Check for Kwork updates automatically", "自动检查更新", "Automatically Check for Updates",
+    SettingRow { SET_GENERAL+8, SET_CHECK_UPDATES, "Check for Kgame updates automatically", "自动检查更新", "Automatically Check for Updates",
         "", "", "GitHub release new version 更新 新版本" },
-    SettingRow { SET_GENERAL+9, SET_CLI_UPDATES, "Automatically update managed CLIs", "自动更新 Kwork 管理的 CLI", "Automatically Update Kwork-managed CLIs",
+    SettingRow { SET_GENERAL+9, SET_CLI_UPDATES, "Automatically update managed CLIs", "自动更新 Kgame 管理的 CLI", "Automatically Update Kgame-managed CLIs",
         "", "", "Codex Claude Grok CLI update 自动更新" },
     SettingRow { SET_APPEARANCE+4, SET_FULL_WIDTH_CHAT, "Full Width Chat", "全宽聊天", "Full Width Chat",
         "", "", "wide chat layout 聊天宽度 宽屏" },

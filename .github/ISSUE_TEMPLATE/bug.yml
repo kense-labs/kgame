@@ -1,10 +1,10 @@
-name: Kwork bug
-description: Report an issue with Kwork on macOS
+name: Kgame bug
+description: Report an issue with Kgame on macOS
 body:
   - type: input
     id: build
     attributes:
-      label: Kwork and macOS versions
+      label: Kgame and macOS versions
     validations:
       required: true
   - type: textarea

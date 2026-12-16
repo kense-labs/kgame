@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import kgpui;
 import gfx;
 import std;
@@ -42,14 +42,10 @@ fn installed_matches(scope:i64) -> bool {
 fn installed_package(app:AppState&,s:SkillEntry) -> i64 {
     if !s.from_market || s.market_origin.len==0 { return -1; }
     let name=app.txt(s.name);
-    for i in market.packages {
+    for i in market.items.len {
         let item=market.items[i];
-        if !str_contains_ci(market_text(item.skills),name) || market_source(item)!=app.txt(s.market_origin) { continue; }
-        for j in 100 {
-            let component=market_skill(item,j);
-            if component.len==0 { break; }
-            if component==name { return i; }
-        }
+        if item.group<=MARKET_GROUPS && market_has_skill(item,name) &&
+           market_install_source(item)==app.txt(s.market_origin) { return i; }
     }
     -1
 }
@@ -185,13 +181,14 @@ fn market_archive_document(home:const u8[:],name:const u8[:],path:const u8[:],
     var entries:u8[>..]=[];
     if !market_directory_ok(dir) || !market_read_regular(str(dir,"/SKILL.md"),SKILL_MAX_BYTES,bytes) ||
        (expected.len>0 && bytes!=expected) || !list_dir(dir,entries) { return false; }
+    let receipt=if stat_kind(str(dir,"/.kgame-market"),false)==0 { str(".",v3_storage_slug(),"-market") } else { str(".kgame-market") };
     let origin=market_receipt_origin(dir,name,bytes);
     if origin.len==0 || (source.len>0 && source!=origin) { return false; }
     var start=0;
     for i in 0..entries.len+1 {
         if i<entries.len && entries[i]!='\n' { continue; }
         let entry=entries[start..i];
-        if entry.len>0 && entry!="SKILL.md" && entry!=".kwork-market" { return false; }
+        if entry.len>0 && entry!="SKILL.md" && entry!=receipt { return false; }
         start=i+1;
     }
     market_move(dir,str(base,"/.removed-",name,"-",time_ns()))

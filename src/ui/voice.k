@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import kgpui;
 import math;
 import std;
@@ -81,7 +81,9 @@ fn voice_recording(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
     let now=app.motion.now_ms;
     let _=ui.container(parent,kgpui::div(uid()).flex_row().items_center().self_stretch().mx(-1).min_w(0).gap(8).h(28)) { u,row =>
         if talk.phase==SPEECH_PENDING {
-            let _=el_label_grow(u,row,tr(app.zh_locale,"请在系统对话框中确认","Check the system dialog"),13,th.ink_muted);
+            let label=if speech_session.awaiting!=0 { tr(app.zh_locale,"请在系统对话框中确认","Check the system dialog") }
+                else { tr(app.zh_locale,"正在准备语音识别","Preparing speech recognition") };
+            let _=el_label_grow(u,row,label,13,th.ink_muted);
             if now-talk.pending>=300 { let _=el_spinner(u,row,16,th.ink_muted); }
             else { let _=el_icon(u,row,ICON_MIC,16,th.ink_muted); }
             voice_round(u,row,th,9830,DICTATE_DISCARD,ICON_CLOSE,"Cancel dictation",false,false,28);
@@ -125,7 +127,8 @@ fn voice_notice(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,max_width:
         if talk.error==SPEECH_DENIED || talk.error==SPEECH_MIC_DENIED {
             let _=el_pill_btn(u,row,tr(zh,"打开设置","Open Settings"),0,th,VOICE_PRIVACY,false,false,24,"Open privacy settings");
         }
-        if talk.joined && (talk.error==SPEECH_FAILED || talk.error==SPEECH_AUDIO_ERROR || talk.error==SPEECH_TIMEOUT) {
+        if talk.joined && (talk.error==SPEECH_FAILED || talk.error==SPEECH_AUDIO_ERROR || talk.error==SPEECH_TIMEOUT ||
+            talk.error==SPEECH_SERVICE_ERROR || talk.error==SPEECH_DICTATION_DISABLED) {
             let _=el_pill_btn(u,row,tr(zh,"重试","Retry"),0,th,VOICE_RESUME,false,false,24,"Retry voice chat");
         }
         let _=el_icon_btn(u,row,ICON_CLOSE,th,VOICE_DISMISS,false,24,13,"Dismiss voice error");
@@ -151,10 +154,33 @@ fn voice_transcript(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
             };
             count++;
         }
+        for i in talk_queue.len {
+            let pending=i==0 && talk.steer.len>0;
+            let _=u.container(list,kgpui::div(uid()).flex_col().w_full().min_w(0).flex_shrink_0().gap(2)) { v,item =>
+                let label=if pending { tr(zh,"等待确认","Awaiting confirmation") } else { tr(zh,"待发送","Queued") };
+                let _=el_text(v,item,label,12,th.ink_muted);
+                let _=el_text(v,item,app.txt(talk_queue[i]),14,th.ink_primary,400,false);
+            };
+            count++;
+        }
         if count==0 {
             let _=el_text(u,list,tr(zh,"通话开始后，发送的内容和回复会显示在这里。","Sent messages and replies will appear here."),13,th.ink_muted,400,false);
         }
     };
+}
+fn voice_status(app:AppState&) -> u8[>..] {
+    let zh=app.zh_locale;
+    if talk.reading { return str(tr(zh,"正在朗读","Speaking")); }
+    if talk_needs_approval(app) { return str(tr(zh,"等待手动确认","Approval needed")); }
+    if talk.phase==SPEECH_PENDING { return str(tr(zh,"正在连接","Connecting")); }
+    if talk.muted { return str(tr(zh,"已静音","Muted")); }
+    if talk.phase==SPEECH_FINISHING { return str(tr(zh,"正在转写","Transcribing")); }
+    if talk.steer.len>0 { return str(tr(zh,"等待确认 · ","Awaiting confirmation · "),talk_queue.len); }
+    if talk_queue.len>0 { return str(tr(zh,"执行中 · 待发送 ","Working · Queued "),talk_queue.len); }
+    if talk.waiting>=0 && talk_listening() { return str(tr(zh,"执行中 · 正在听","Working · Listening")); }
+    if talk.waiting>=0 { return str(tr(zh,"执行中","Working")); }
+    if talk_listening() { return str(tr(zh,"正在听","Listening")); }
+    str("")
 }
 fn talk_panel(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,max_width:f32,welcome:bool) {
     let zh=app.zh_locale;
@@ -198,16 +224,14 @@ fn talk_panel_body(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
             let _=v.child(title,label,name);
             if talk.joined {
                 let _=el_nowrap(v,title,talk_clock(now,talk.started),14,th.ink_muted,418);
-                let status=if talk.reading { tr(zh,"正在朗读","Speaking") } else if talk.waiting>=0 { tr(zh,"正在回复","Responding") }
-                    else if talk.phase==SPEECH_PENDING { tr(zh,"正在连接","Connecting") }
-                    else if talk.muted { tr(zh,"已静音","Muted") } else { "" };
+                let status=voice_status(app);
                 if status.len>0 { let _=el_label_grow(v,title,status,13,th.ink_muted); }
             } else if talk.voice_model.len>0 {
                 let _=el_label_grow(v,title,model_label(app,talk.voice_backend,app.txt(talk.voice_model)),13,th.ink_muted);
             }
         };
         if !talk.joined {
-            let _=el_text(u,card,tr(zh,"本机识别。开始通话后，停顿会自动发送文字给当前模型，朗读回复后继续收听。","On-device recognition. Starting a call sends text on pauses and resumes listening after each spoken reply."),13,th.ink_muted,400,false);
+            let _=el_text(u,card,tr(zh,"本机识别，停顿后自动发送给当前模型。执行时可继续说，指令会实时追加或排队。说“停止当前任务”可中断执行。","On-device recognition. Pauses send text to this model. Keep talking to steer or queue instructions. Say “stop the current task” to interrupt."),13,th.ink_muted,400,false);
         }
         if talk.transcript { voice_transcript(u,card,app,th); }
         let _=u.container(card,kgpui::div(uid()).flex_row().w_full().min_w(0).items_center().gap(8).h(32)) { v,row =>
@@ -220,7 +244,7 @@ fn talk_panel_body(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
                 else if !talk_listening() && talk.last_reply>=0 {
                     voice_round(v,row,th,9837,VOICE_REPLAY,if talk.reading { ICON_STOP } else { ICON_PLAY },if talk.reading { "Stop speaking" } else { "Replay response" });
                 }
-                voice_round(v,row,th,9836,if talk.waiting<0 && talk.phase!=SPEECH_FINISHING { VOICE_MUTE } else { 0 },
+                voice_round(v,row,th,9836,if talk.phase==SPEECH_FINISHING && talk.muted { 0 } else { VOICE_MUTE },
                     if talk.muted { ICON_MIC_OFF } else { ICON_MIC },if talk.muted { "Unmute" } else { "Mute" },false,talk.muted);
             }
             voice_round(v,row,th,VOICE_SETTINGS_BUTTON,VOICE_SETTINGS,ICON_SETTINGS,"Voice Settings",false,talk.settings);

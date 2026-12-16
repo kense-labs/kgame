@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import kgpui;
 import std;
 import math;
@@ -112,6 +112,8 @@ fn build_composer(ui:kgpui::Elements&,root:i64,app:AppState&,th:Theme,group:i64,
     let mode_color=composer_mode_color(th,if ask { 8 } else if debug { 7 } else { 0 });
     let mix=task_mix(app,sid,multi,app.motion.now_ms);
     let attached=attachment_count(app,sid)>0;
+    let busy_call=running && !call && !attached && !multi && !goal_draft && si>=0 &&
+        !app.sessions[si].canvas_pending && (if focused { ed_composer.text.len==0 } else { app.sessions[si].draft.len==0 });
     let pending=attached && !attachment_can_send(app,sid);
     // A recording replaces the whole footer, including an inline editor.
     let card=entry || recording || attached || available<500 || (si>=0 && app.sessions[si].composer_card);
@@ -119,7 +121,8 @@ fn build_composer(ui:kgpui::Elements&,root:i64,app:AppState&,th:Theme,group:i64,
     let reveal=if card { 1.0 } else { clamp(phase*1.45,0.0,1.0) };
     let focus=if focused { app.motion.cur_composer_focus } else { 0.0 };
     let edge=if th.dark { lerp_rgba(c_rgb(0x393939),c_rgb(0x3a3a3a),focus) } else { lerp_rgba(th.border,th.border_strong,0.62*focus) };
-    let ph=if recording && talk.phase==SPEECH_PENDING { tr(zh,"等待授权…","Waiting for permission…") }
+    let ph=if recording && talk.phase==SPEECH_PENDING && speech_session.awaiting!=0 { tr(zh,"等待授权…","Waiting for permission…") }
+        else if call_ready && running { tr(zh,"可以继续说，或说“停止当前任务”","Keep talking, or say “stop the current task”") }
         else if recording && !call_ready { tr(zh,"正在听…","Listening…") } else if multi { tr(zh,"协调任务","Coordinate tasks") }
         else if running && codex_steer_ready(app,sid) { tr(zh,"引导，但不打断","Steer without interrupting") }
         else if running { tr(zh,"发送后续消息","Send a follow-up") }
@@ -197,7 +200,8 @@ fn build_composer(ui:kgpui::Elements&,root:i64,app:AppState&,th:Theme,group:i64,
                 }
                 let _=r.container(foot,kgpui::div(uid()).flex_row().items_center().gap(8).flex_shrink_0()) { a,right =>
                     let extra:f32=if !tag { 0 } else if narrow_tag { 50 } else { 122 };
-                    let chip_max=min(280.0,max(42.0,available-138.0-extra-(if inline { 104.0 } else { 0.0 })));
+                    let chip_max=min(280.0,max(42.0,available-138.0-extra-(if inline { 104.0 } else { 0.0 })-
+                        (if busy_call { 36.0 } else { 0.0 })));
                     let label=model_choice_label(app,sid);
                     let backend=chat_backend(app,sid);
                     let badge=model_badge(app,sid,backend,menu_model(app,sid,backend));
@@ -218,6 +222,13 @@ fn build_composer(ui:kgpui::Elements&,root:i64,app:AppState&,th:Theme,group:i64,
                         let _=a.container(right,kgpui::div(COMPOSER_MIC+group).w(28).h(28).rounded_full().items_center().justify_center()
                             .hover(th.bg_hover).pressed(th.bg_active).on_click(if focused { DICTATE } else { ACT_MIC_PANE+group }),"Dictate") { b,mic =>
                             let _=el_icon(b,mic,ICON_MIC,14,th.ink_secondary);
+                        };
+                    }
+                    if busy_call {
+                        let _=a.container(right,kgpui::div(COMPOSER_VOICE+group).w(28).h(28).rounded_full().items_center().justify_center()
+                            .hover(th.bg_hover).pressed(th.bg_active).on_click(if focused { VOICE_OPEN } else { ACT_VOICE_PANE+group }),
+                            "Voice Chat") { b,btn =>
+                            let _=el_icon(b,btn,ICON_WAVE,16,th.ink_secondary);
                         };
                     }
                     let typed=if recording { false } else if attached { !pending } else if focused { trim_slice(ed_composer.text).len>0 } else { si>=0 && app.sessions[si].draft.len>0 };

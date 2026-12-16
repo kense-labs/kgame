@@ -1,9 +1,9 @@
-namespace kwrok;
+namespace kgame;
 import kgpui;
 import math;
 import std;
 
-// Pure Grok Build (Molten / Glass) Right Apps Panel (`section[data-apps-panel]`):
+// Pure Grok (Molten / Glass) Right Apps Panel (`section[data-apps-panel]`):
 // Hosts Changes (Git Diff + Stage/Commit + Review Notes), Files (Tree + Code Editor),
 // Terminal (Interactive POSIX PTY zsh), Browser, Context usage and Canvas.
 // Zero Orca chrome — toggled via `⌘⌥B` or the top-right Show Apps icon.

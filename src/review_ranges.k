@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import gfx;
 import kgpui;
 import math;

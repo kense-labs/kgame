@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import kgpui;
 import kgpui.macos;
 import std;
@@ -134,7 +134,7 @@ fn web_responsive_xray(page:WebTab) {
     let pool=macos::pool_push(macos::system.push);
     defer macos::pool_pop(macos::system.pop,pool);
     let enabled=page.responsive.active && page.responsive.xray;
-    let js=str("(()=>{const k=Symbol.for('kwork.viewport.outline');",
+    let js=str("(()=>{const k=Symbol.for('kgame.viewport.outline');",
         "const old=document[k];if(old){if(old instanceof CSSStyleSheet)document.adoptedStyleSheets=document.adoptedStyleSheets.filter(s=>s!==old);else old.remove();delete document[k];}",
         if enabled { "const css='body,body *{outline:1px solid rgba(38,145,255,.78)!important;outline-offset:-1px!important}';try{const s=new CSSStyleSheet();s.replaceSync(css);document.adoptedStyleSheets=[...document.adoptedStyleSheets,s];document[k]=s;}catch(e){const s=document.createElement('style');s.textContent=css;(document.head||document.documentElement).append(s);document[k]=s;}" } else { "" },
         "})()");

@@ -1,20 +1,20 @@
 namespace desktop_suite;
-import kwrok;
+import kgame;
 import os;
 import json;
 import net;
 import std;
 
 // Set up a new HOME per scenario, including an explicit Kar directory. A
-// saved user profile and a running Kwork window are never test fixtures.
+// saved user profile and a running Kgame window are never test fixtures.
 fn require(ok:bool,why:const u8[:]) { if !ok { abort(why); } }
 fn cmd(argv:const u8[:][:],dir:const u8[:],tool:bool=false) -> u8[>..] {
     var out:u8[>..]=[]; var err:u8[>..]=[];
     for _ in 0..3 {
         out.clear(); err.clear();
-        let code=kwrok::run_cmd_sync(argv,dir,out,err,45000);
-        if code==0 && (!tool || kwrok::str_contains_ci(out,"\"ok\":true")) { return out; }
-        if !tool || (!kwrok::str_contains_ci(out,"POLICY_DENIED") && !kwrok::str_contains_ci(out,"global_window_inventory_unstable")) { break; }
+        let code=kgame::run_cmd_sync(argv,dir,out,err,45000);
+        if code==0 && (!tool || kgame::str_contains_ci(out,"\"ok\":true")) { return out; }
+        if !tool || (!kgame::str_contains_ci(out,"POLICY_DENIED") && !kgame::str_contains_ci(out,"global_window_inventory_unstable")) { break; }
         sleep_ms(200);
     }
     write_stdout(str(out[..min(800,out.len)],err,"\n"));
@@ -30,7 +30,7 @@ fn picture(path:const u8[:],changed:bool) {
             } else { rgba.append("\xed\xf0\xf5\xff"); }
         }
     }
-    require(kwrok::write_rgba_png(path,1220,795,rgba),"fixture PNG");
+    require(kgame::write_rgba_png(path,1220,795,rgba),"fixture PNG");
 }
 
 fn prepare(dir:const u8[:],scene:const u8[:],port:i64) {
@@ -71,14 +71,14 @@ fn prepare(dir:const u8[:],scene:const u8[:],port:i64) {
         require(write_file(str(project,"/app.k"),"fn main() {\n    let value=2;\n}\n"),"studio edit");
         picture(str(project,"/dashboard.png"),true);
     } else { require(write_file(str(project,"/notes.txt"),"first\nsecond\n"),"flow edit"); }
-    var paths=str("[",kwrok::kar_json_quote(project));
-    if tree { paths.append(str(",",kwrok::kar_json_quote(side))); }
+    var paths=str("[",kgame::kar_json_quote(project));
+    if tree { paths.append(str(",",kgame::kar_json_quote(side))); }
     paths.append("]\n");
     require(write_file(str(config,"/projects.json"),paths),"isolated projects");
     // The only network-backed scenario uses a fresh loopback listener.
     // All others are limited to UI operations and built-in, local commands.
     let providers=if port>0 {
-        str("{\"active_backend\":1,\"active_model\":\"kwork-offline-e2e\",\"openai_key\":\"fixture-only\",",
+        str("{\"active_backend\":1,\"active_model\":\"kgame-offline-e2e\",\"openai_key\":\"fixture-only\",",
             "\"endpoint_1\":\"http://127.0.0.1:",port,"/offline\",\"ollama_url\":\"http://127.0.0.1:1\"}")
     } else if tree || scene=="automations" {
         // Isolated menus expose exactly two configured providers. No real model requests.
@@ -98,11 +98,11 @@ fn find_review_window(raw:const u8[:]) -> u8[>..] {
     guard data else { return str(""); }
     var item=data.first;
     while item {
-        let win=kwrok::kar_json_field(item,"id");
-        let app_name=kwrok::kar_json_field(item,"app_name");
+        let win=kgame::kar_json_field(item,"id");
+        let app_name=kgame::kar_json_field(item,"app_name");
         let acc,acc_ok=json::as_bool(json::member(item,"accessible"));
         let pid,pid_ok=json::as_i64(json::member(item,"pid"));
-        if acc_ok && acc && pid_ok && pid>0 && app_name=="KworkReview" && kwrok::str_starts_with(win,"w-") {
+        if acc_ok && acc && pid_ok && pid>0 && app_name=="KgameReview" && kgame::str_starts_with(win,"w-") {
             return str(win);
         }
         item .= item.next;
@@ -113,26 +113,26 @@ fn find_review_window(raw:const u8[:]) -> u8[>..] {
 fn probe_review_window(tool:const u8[:],dir:const u8[:],out:u8[>..]&) -> u8[>..] {
     out.clear();
     var err:u8[>..]=[];
-    let code=kwrok::run_cmd_sync([tool,"list-windows","--app","KworkReview"],dir,out,err,15000);
-    if code!=0 || !kwrok::str_contains_ci(out,"\"ok\":true") { return str(""); }
+    let code=kgame::run_cmd_sync([tool,"list-windows","--app","KgameReview"],dir,out,err,15000);
+    if code!=0 || !kgame::str_contains_ci(out,"\"ok\":true") { return str(""); }
     find_review_window(out)
 }
 
 fn launch(tool:const u8[:],target:const u8[:],dir:const u8[:],studio:bool,w:i64,h:i64) -> u8[>..],i64 {
     let home=str(dir,"/home");
     var before:u8[>..]=[];
-    require(probe_review_window(tool,dir,before).len==0,"Refusing to attach to an already-running KworkReview window");
-    let bin=str(target,"/KworkReview.app/Contents/MacOS/Kwrok");
+    require(probe_review_window(tool,dir,before).len==0,"Refusing to attach to an already-running KgameReview window");
+    let bin=str(target,"/KgameReview.app/Contents/MacOS/Kgame");
     var argv:u8[>..]=[];
     for a in ["/usr/bin/env",str("HOME=",home),str("KAR_CHAT_DIR=",home,"/.kar-k"),str("ZDOTDIR=",home),
-        str("CODEX_HOME=",home,"/.codex"),str("CLAUDE_CONFIG_DIR=",home,"/.claude"),"KWORK_MARKET_OFFLINE=1",
-        "SDL_MAC_BACKGROUND_APP=1","GITHUB_TOKEN=","GH_TOKEN=","KWORK_GITHUB_CLIENT_ID=",
+        str("CODEX_HOME=",home,"/.codex"),str("CLAUDE_CONFIG_DIR=",home,"/.claude"),"KGAME_MARKET_OFFLINE=1",
+        "SDL_MAC_BACKGROUND_APP=1","GITHUB_TOKEN=","GH_TOKEN=","KGAME_GITHUB_CLIENT_ID=",
         "ANTHROPIC_API_KEY=","OPENAI_API_KEY=","OPENROUTER_API_KEY=","DEEPSEEK_API_KEY=","GEMINI_API_KEY=",
-        "NO_PROXY=127.0.0.1,localhost",bin,"--size",str(w),str(h)] { kwrok::argv_push(argv,a); }
-    if studio { kwrok::argv_push(argv,"--preset"); kwrok::argv_push(argv,"build_dark"); }
-    kwrok::argv_finish(argv);
+        "NO_PROXY=127.0.0.1,localhost",bin,"--size",str(w),str(h)] { kgame::argv_push(argv,a); }
+    if studio { kgame::argv_push(argv,"--preset"); kgame::argv_push(argv,"build_dark"); }
+    kgame::argv_finish(argv);
     let app_pid=proc_spawn_ex(argv,dir,"",true,"",true,true);
-    require(app_pid>=0,"Failed to spawn KworkReview");
+    require(app_pid>=0,"Failed to spawn KgameReview");
     var win=str("");
     var listed:u8[>..]=[];
     let deadline=clock_ns()+45000000000;
@@ -148,11 +148,11 @@ fn launch(tool:const u8[:],target:const u8[:],dir:const u8[:],studio:bool,w:i64,
         let _=proc_kill(app_pid,9);
         let _=proc_wait(app_pid);
         proc_close(app_pid);
-        abort("Timed out waiting for KworkReview AX window");
+        abort("Timed out waiting for KgameReview AX window");
     }
     require(write_file(str(dir,"/launch-",win,".json"),listed),"save launch metadata");
-    let _=cmd([tool,"move-window","--window-id",win,"--app","KworkReview","--x","40","--y","40"],dir,true);
-    let _=cmd([tool,"resize-window","--window-id",win,"--app","KworkReview","--width",str(w),"--height",str(h)],dir,true);
+    let _=cmd([tool,"move-window","--window-id",win,"--app","KgameReview","--x","40","--y","40"],dir,true);
+    let _=cmd([tool,"resize-window","--window-id",win,"--app","KgameReview","--width",str(w),"--height",str(h)],dir,true);
     return win,app_pid
 }
 
@@ -167,22 +167,22 @@ fn respond(listener:i64,seen:i64&) -> bool {
         if net::read(client,request,16384)<=0 { break; }
         if request.len>0 && request[request.len-1]=='}' { complete=true; break; }
     }
-    if !complete || !kwrok::str_starts_with(request,"POST /offline HTTP/") ||
-       !kwrok::str_contains_ci(request,"kwork-offline-e2e") { return false; }
-    let plan=kwrok::str_contains_ci(request,kwrok::plan_instructions());
-    let first=kwrok::str_contains_ci(request,"fixture-plan");
-    let follow=kwrok::str_contains_ci(request,"fixture-follow-up");
-    let alpha=kwrok::str_contains_ci(request,"fixture-alpha");
-    let beta=kwrok::str_contains_ci(request,"fixture-beta");
+    if !complete || !kgame::str_starts_with(request,"POST /offline HTTP/") ||
+       !kgame::str_contains_ci(request,"kgame-offline-e2e") { return false; }
+    let plan=kgame::str_contains_ci(request,kgame::plan_instructions());
+    let first=kgame::str_contains_ci(request,"fixture-plan");
+    let follow=kgame::str_contains_ci(request,"fixture-follow-up");
+    let alpha=kgame::str_contains_ci(request,"fixture-alpha");
+    let beta=kgame::str_contains_ci(request,"fixture-beta");
     let bit=if plan && first && !follow && !alpha && !beta { 1 }
         else if !plan && first && follow && !alpha && !beta { 2 }
         else if !plan && !first && !follow && alpha!=beta { if alpha { 4 } else { 8 } } else { 0 };
     if bit==0 || (seen & bit)!=0 { return false; }
-    if bit>=4 && !kwrok::str_contains_ci(request,".kwrok-worktrees/") { return false; }
+    if bit>=4 && !kgame::str_contains_ci(request,".kwrok-worktrees/") { return false; }
     let text=if bit==1 { "## Offline plan\n\n- Inspect **context**\n- Check `notes.txt`\n\n```k\nlet ready = true;\n```" }
         else if bit==2 { "Offline follow-up complete\n\n```k\nlet ready = true;\n```" }
         else if bit==4 { "Alpha result" } else { "Beta result" };
-    let body=str("data: {\"choices\":[{\"delta\":{\"content\":",kwrok::kar_json_quote(text),"}}]}\n\ndata: [DONE]\n\n");
+    let body=str("data: {\"choices\":[{\"delta\":{\"content\":",kgame::kar_json_quote(text),"}}]}\n\ndata: [DONE]\n\n");
     let response=str("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: ",body.len,"\r\nConnection: close\r\n\r\n",body);
     if !net::write_all(client,response) { return false; }
     seen|=bit;
@@ -196,9 +196,9 @@ fn scenario(exe:const u8[:],tool:const u8[:],target:const u8[:],dir:const u8[:],
     let output=str(dir,"/out-",mode);
     require(make_dir(output),"artifact directory");
     var argv:u8[>..]=[];
-    for a in [exe,tool,win,if mode=="check-restart" { "--check-restart" } else { output[..] }] { kwrok::argv_push(argv,a); }
-    if mode!="studio" && mode!="check-restart" { kwrok::argv_push(argv,str("--",mode)); }
-    kwrok::argv_finish(argv);
+    for a in [exe,tool,win,if mode=="check-restart" { "--check-restart" } else { output[..] }] { kgame::argv_push(argv,a); }
+    if mode!="studio" && mode!="check-restart" { kgame::argv_push(argv,str("--",mode)); }
+    kgame::argv_finish(argv);
     let pid=proc_spawn_ex(argv,dir,"",true,"",true,true);
     var seen=0;
     var success=pid>=0;
@@ -246,7 +246,7 @@ fn scenario(exe:const u8[:],tool:const u8[:],target:const u8[:],dir:const u8[:],
 fn run(tool:const u8[:],target:const u8[:],which:const u8[:]) {
     let args0=args();
     var exe:u8[>..]=[];
-    require(realpath(args0[0],exe) && file_exists(tool) && is_dir(str(target,"/KworkReview.app")),"need desktop driver and KworkReview.app");
+    require(realpath(args0[0],exe) && file_exists(tool) && is_dir(str(target,"/KgameReview.app")),"need desktop driver and KgameReview.app");
     let root=str(target,"/desktop-e2e-",time_ns());
     require(make_dir(root) && chmod(root,448),"fixture root");
     write_stdout(str("Desktop artifacts: ",root,"\n"));

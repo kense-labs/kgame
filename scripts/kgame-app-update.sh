@@ -1,5 +1,5 @@
 #!/bin/bash
-# Kwork invokes this helper directly, once to prepare and once to install.
+# Kgame invokes this helper directly, once to prepare and once to install.
 # Keep the download next to the running .app so installation is a single
 # filesystem exchange. No preferences, chats or CLI installations are moved.
 set -euo pipefail
@@ -39,16 +39,16 @@ fetch() {
     --output "$2" "$1" || fail network
 }
 
-# Both the installed and incoming app must satisfy Kwork's Developer ID
+# Both the installed and incoming app must satisfy Kgame's Developer ID
 # requirement. file(1) works on Macs without Xcode command line tools.
-requirement='anchor apple generic and identifier "ai.kense.kwork" and certificate leaf[subject.OU] = "5L9P7TS6DM" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
+requirement='anchor apple generic and identifier "ai.kense.kgame" and certificate leaf[subject.OU] = "5L9P7TS6DM" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
 verify_bundle() {
-  local info="$1/Contents/Info.plist" exe="$1/Contents/MacOS/Kwrok" other minimum
+  local info="$1/Contents/Info.plist" exe="$1/Contents/MacOS/Kgame" other minimum
   [[ -d "$1" && ! -L "$1" ]] || return 1
   other="$(/usr/bin/find -x "$1" ! -type d ! -type f -print -quit)" || return 1
   [[ -z "$other" && -f "$exe" && -x "$exe" &&
-     "$(field "$info" CFBundleIdentifier)" == ai.kense.kwork &&
-     "$(field "$info" CFBundleExecutable)" == Kwrok &&
+     "$(field "$info" CFBundleIdentifier)" == ai.kense.kgame &&
+     "$(field "$info" CFBundleExecutable)" == Kgame &&
      "$(field "$info" CFBundleVersion)" == "$2" &&
      "$(field "$info" CFBundleShortVersionString)" == "$2" &&
      "$(/usr/bin/file -b "$exe")" == *'Mach-O 64-bit executable arm64'* ]] || return 1
@@ -61,17 +61,17 @@ verify_bundle() {
 private_stage() {
   [[ -d "$1" && ! -L "$1" && -O "$1" && "$(/usr/bin/stat -f '%Lp' "$1")" == 700 ]] || return 1
   local entries=("$1"/*)
-  [[ ${#entries[@]} == 1 && "${entries[0]}" == "$1/Kwork.app" &&
-     -d "$1/Kwork.app" && ! -L "$1/Kwork.app" && -O "$1/Kwork.app" ]]
+  [[ ${#entries[@]} == 1 && "${entries[0]}" == "$1/Kgame.app" &&
+     -d "$1/Kgame.app" && ! -L "$1/Kgame.app" && -O "$1/Kgame.app" ]]
 }
 verify_stage() {
   local reported
-  private_stage "$1" && verify_bundle "$1/Kwork.app" "$version" || return 1
+  private_stage "$1" && verify_bundle "$1/Kgame.app" "$version" || return 1
   # Check that dyld can actually load the signed candidate on this Mac.
   # --version exits before GUI or profile initialization.
   reported="$(/usr/bin/env -i PATH="$PATH" LANG=en_US.UTF-8 HOME="$1" \
-    "$1/Kwork.app/Contents/MacOS/Kwrok" --version)" || return 1
-  [[ "$reported" == "Kwork $version" || "$reported" == "Kwork $version "* ]]
+    "$1/Kgame.app/Contents/MacOS/Kgame" --version)" || return 1
+  [[ "$reported" == "Kgame $version" || "$reported" == "Kgame $version "* ]]
 }
 
 # Validate with the same libarchive reader used for extraction. Public ZIPs
@@ -81,7 +81,7 @@ verify_archive() {
   IFS= read -rn 4 magic < "$1" && [[ "$magic" == $'PK\003\004' ]] || return 1
   /usr/bin/tar -tvf "$1" | /usr/bin/awk '
     NF != 9 || $1 !~ /^[-d][r-][w-][x-][r-]-[x-][r-]-[x-]$/ || $5 !~ /^[0-9]+$/ { exit 1 }
-    $9 !~ /^Kwork[.]app\/([a-zA-Z0-9._-]+\/)*[a-zA-Z0-9._-]*$/ || $9 ~ /\/[.][.]?(\/|$)/ { exit 1 }
+    $9 !~ /^Kgame[.]app\/([a-zA-Z0-9._-]+\/)*[a-zA-Z0-9._-]*$/ || $9 ~ /\/[.][.]?(\/|$)/ { exit 1 }
     { name=tolower($9); sub(/\/$/, "", name); bytes+=$5 }
     seen[name]++ || NR > 8192 || bytes > 1073741824 { exit 1 }
     END { if (!NR) exit 1 }
@@ -102,10 +102,10 @@ JS
 }
 
 [[ $# == 2 && ( "$1" == prepare || "$1" == install ) && "$EUID" != 0 &&
-   "$0" == /*.app/Contents/Resources/kwork-app-update.sh && ! -L "$0" ]] || fail invalid
+   "$0" == /*.app/Contents/Resources/kgame-app-update.sh && ! -L "$0" ]] || fail invalid
 version=$2
 valid_version "$version" || fail invalid
-app="${0%/Contents/Resources/kwork-app-update.sh}"
+app="${0%/Contents/Resources/kgame-app-update.sh}"
 cd -P "${app%/*}" || fail readonly
 parent=$PWD
 app="$parent/${app##*/}"
@@ -127,14 +127,14 @@ exec 9<"$app"
 current="$(field "$app/Contents/Info.plist" CFBundleShortVersionString)" || fail invalid
 valid_version "$current" && newer "$version" "$current" || fail invalid
 [[ "$(identity "$app")" == "$original" ]] && verify_bundle "$app" "$current" || fail invalid
-stage="$parent/.kwork-update-$UID-$original-$version"
-incoming="$stage/Kwork.app"
+stage="$parent/.kgame-update-$UID-$original-$version"
+incoming="$stage/Kgame.app"
 
 if [[ "$1" == prepare ]]; then
-  temp="$(/usr/bin/mktemp -d "$parent/.kwork-download.XXXXXXXXXXXX")" || fail readonly
+  temp="$(/usr/bin/mktemp -d "$parent/.kgame-download.XXXXXXXXXXXX")" || fail readonly
   temp_id="$(identity "$temp")"
-  base="https://github.com/kense-labs/kwork/releases/download/v$version"
-  url="$base/Kwork-$version-darwin-arm64.zip"
+  base="https://github.com/kense-labs/Kgame/releases/download/v$version"
+  url="$base/Kgame-$version-darwin-arm64.zip"
   meta="$temp/feed.json"
   zip="$temp/update.zip"
   fetch "$base/darwin-arm64.json" "$meta" 2097152 25
@@ -164,12 +164,12 @@ if [[ "$1" == prepare ]]; then
 fi
 
 # The requester must still be running this particular installed app. Retain
-# its lock and close the pipes before Kwork performs normal shutdown.
+# its lock and close the pipes before Kgame performs normal shutdown.
 verify_stage "$stage" || fail invalid
 candidate="$(identity "$incoming")"
 # ps escapes non-ASCII filenames in the C locale.
 requester="$(LC_ALL=en_US.UTF-8 /bin/ps -ww -p "$pid" -o comm=)" || fail invalid
-[[ "$pid" -gt 1 && "$requester" -ef "$app/Contents/MacOS/Kwrok" ]] || fail invalid
+[[ "$pid" -gt 1 && "$requester" -ef "$app/Contents/MacOS/Kgame" ]] || fail invalid
 [[ -z "${KAR_CHAT_DIR:-}" || "$KAR_CHAT_DIR" == /* ]] || fail invalid
 trap '' HUP
 printf 'armed\n' >&3

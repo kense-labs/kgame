@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import os;
 import json;
 import std;

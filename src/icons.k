@@ -1,15 +1,14 @@
-namespace kwrok;
+namespace kgame;
 import kgpui;
 import kgpui.desktop;
 import math;
-import base64;
 import src.market_logos;
 
 // Crisp pure-K vector icons rasterized once via `kgpui::SvgPath` + `StrokeMask::fill_svg`
 // into Metal GPU textures (`desktop::Images` asset cache) so drawing any icon at any tint
 // costs a single textured quad with zero per-frame rasterization overhead.
 
-let ICON_KWROK: i64 = 1;
+let ICON_KGAME: i64 = 1;
 let ICON_SIDEBAR_LEFT: i64 = 2;
 let ICON_SIDEBAR_RIGHT: i64 = 3;
 let ICON_SEARCH: i64 = 4;
@@ -152,7 +151,9 @@ let ICON_STATUS_ATTENTION:i64=163;
 let ICON_STATUS_ERROR:i64=164;
 let ICON_STATUS_RUNNING:i64=165;
 let ICON_STATUS_DRAFT:i64=166;
-let ICON_COUNT: i64 = 167;
+let ICON_FLOW_BOLT:i64=167;
+let ICON_FLOW_MEMORY:i64=168;
+let ICON_COUNT: i64 = 169;
 
 // Semantic icon aliases used across UI panels
 let ICON_AUTOMATION: i64 = 6;
@@ -186,6 +187,8 @@ fn market_brand_name(title:const u8[:],name:const u8[:]) -> bool {
 }
 
 fn market_brand_icon(title:const u8[:]) -> i64 {
+    // The directory uses its host's logo for the generic CLI integration.
+    if title=="CLI for Agents" { return ICON_TERMINAL; }
     if str_starts_with(title,"AWS ") || title=="Amazon Location Service" { return ICON_MARKET_AWS; }
     if str_starts_with(title,"Atlassian ") { return 105; }
     if title=="mongodb-atlas" { return 131; }
@@ -220,12 +223,23 @@ fn market_brand_icon(title:const u8[:]) -> i64 {
 }
 
 fn market_logo_name(title:const u8[:]) -> const u8[:] {
+    // Several packages use the same public mark. Share the texture too.
+    if title=="Adspirer Search Ads" || title=="Adspirer Social Ads" { return "Adspirer Retail Ads"; }
+    if title=="Alpaca Trading API" { return "Alpaca Broker API"; }
+    if title=="CrowdStrike Falcon Foundry" || title=="CrowdStrike Falcon Fusion" { return "CrowdStrike Charlotte AI AgentWorks"; }
+    if title=="Docs Canvas" || title=="PR Review Canvas" { return "Agent Compatibility"; }
+    if title=="EULER for Partners" { return "EULER for Partner Managers"; }
+    if title=="Omni Integrations" { return "Omni Analytics"; }
+    if title=="Paper Desktop" { return "Paper"; }
+    if title=="RingCentral Phone" { return "RingCentral Chat"; }
+    if title=="Ryze AI" { return "Meta Ad Library by Ryze AI"; }
+    if title=="Salesforce in Grok Bot" { return "Salesforce (Custom)"; }
     if title=="browser-use" { return "Browser Use"; }
     if title=="html-css-to-image" { return "HTML/CSS to Image"; }
     if title=="pi-security" { return "Pi Security"; }
     if title=="modern-web-guidance" || title=="Modern Web Guidance" { return "Google Chrome"; }
     if str_starts_with(title,"NVIDIA ") || title=="Nvidia Skills" { return "NVIDIA"; }
-    if title=="Chrome Devtools for Agents" || title=="chrome-devtools" { return "Google Chrome"; }
+    if title=="Chrome Devtools for Agents" || title=="chrome-devtools" || title=="Chrome DevTools" { return "Google Chrome"; }
     if title=="Google Cloud BigQuery" { return "Google BigQuery"; }
     if title=="Dart and Flutter" { return "Flutter"; }
     if title=="CockroachDB" { return "Cockroach Labs"; }
@@ -234,7 +248,6 @@ fn market_logo_name(title:const u8[:]) -> const u8[:] {
     if title=="Neon Postgres" { return "Neon"; }
     if title=="Cisco ThousandEyes" { return "Cisco"; }
     if title=="Grafana Labs" || title=="Grafana Cloud" { return "Grafana"; }
-    if title=="ClickHouse Loom" { return "ClickHouse"; }
     if title=="Intuit QuickBooks" { return "QuickBooks"; }
     if title=="TikTok for Business" { return "TikTok"; }
     if title=="Confidence by Spotify" { return "Spotify"; }
@@ -256,10 +269,25 @@ fn market_logo_pixels(index:i64,pixels:u8[>..<]&) -> bool {
     if index<0 || index>=market_logos.len { return false; }
     let logo=market_logos[index];
     if logo.png {
-        var bytes:u8[>..]=[];
-        if !base64::decode(bytes,logo.data) { return false; }
-        let w,h,ok=kgpui::decode_png(pixels,bytes);
-        return ok && w==64 && h==64;
+        let w,h,ok=kgpui::decode_png(pixels,logo.data);
+        if !ok || w<1 || h<1 || w>64 || h>64 { return false; }
+        if w==64 && h==64 { return true; }
+        // Preserve the aspect ratio of wordmarks and small publisher icons.
+        let scale=64/max(w,h);
+        let left=(64-w*scale)/2;
+        let top=(64-h*scale)/2;
+        var square:u8[>..<]=[];
+        square.resize(64*64*4,0);
+        for y in 0..h*scale {
+            for x in 0..w*scale {
+                let src=(y/scale*w+x/scale)*4;
+                let dst=((top+y)*64+left+x)*4;
+                for c in 4 { square[dst+c]=pixels[src+c]; }
+            }
+        }
+        pixels.clear();
+        pixels.append(square);
+        return true;
     }
     var path=kgpui::SvgPath {..};
     var mask=kgpui::StrokeMask {..};
@@ -302,7 +330,7 @@ fn market_brand_color(layer:i64) -> kgpui::Rgba {
 }
 
 fn icon_svg_path(id: i64) -> const u8[:] {
-    // Core Grok Build icons use exact 16x16 filled SVG paths from Grok Build (Molten / Glass);
+    // Core Grok icons use exact 16x16 filled SVG paths from Grok (Molten / Glass);
     // supplementary icons use normalized 24-point stroke paths.
     match id {
         150 => "M1 3.5a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0ZM6 3.5a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0ZM11 3.5Q11 2 12.5 2H16Q17 2 18 1.4A3 3 0 1 1 18 5.6Q17 5 16 5H12.5Q11 5 11 3.5ZM1 12Q1 10.5 2.5 10.5H8Q9 10.5 10 9.9A3 3 0 1 1 10 14.1Q9 13.5 8 13.5H2.5Q1 13.5 1 12ZM17 12A2.8 2.8 0 1 0 22.6 12A2.8 2.8 0 1 0 17 12ZM1 20.5A2.8 2.8 0 1 0 6.6 20.5A2.8 2.8 0 1 0 1 20.5ZM9 20.5A2.8 2.8 0 1 0 14.6 20.5A2.8 2.8 0 1 0 9 20.5ZM17 20.5A2.8 2.8 0 1 0 22.6 20.5A2.8 2.8 0 1 0 17 20.5Z",
@@ -320,6 +348,8 @@ fn icon_svg_path(id: i64) -> const u8[:] {
         163 => "M12 1.75A10.25 10.25 0 1 0 12 22.25A10.25 10.25 0 1 0 12 1.75ZM12 6.75V12.75M12 16.75V17",
         164 => "M12 1.75A10.25 10.25 0 1 0 12 22.25A10.25 10.25 0 1 0 12 1.75ZM8.5 8.5L15.5 15.5M15.5 8.5L8.5 15.5",
         165 => "M12 1.5V6M12 18V22.5M1.5 12H9M15 12H22.5M4.58 4.58L7.76 7.76M16.24 16.24L19.42 19.42M4.58 19.42L7.76 16.24M16.24 7.76L19.42 4.58",
+        167 => "M12.7 2.4Q14.1 0.9 14 3.1L13.7 9H20Q21.75 9 20.5 10.7L11.3 21.7Q9.9 23.2 10 21L10.3 15H4Q2.25 15 3.5 13.3Z",
+        168 => "M12 5C10.5 1 5 2 5.4 6C2.6 6.7 2.1 9 3.5 11C1.5 13 2 16.7 5 17.4C4.9 21.6 10 23.1 12 19.4C14 23.1 19.1 21.6 19 17.4C22 16.7 22.5 13 20.5 11C21.9 9 21.4 6.7 18.6 6C19 2 13.5 1 12 5V19.4M5.4 6Q5.3 8 7.4 9M18.6 6Q18.7 8 16.6 9M5 17.4Q7 17.4 8 15M19 17.4Q17 17.4 16 15",
         166 => "M10 2.2A10 10 0 0 1 14 2.2M17.52 3.66A10 10 0 0 1 20.34 6.48M21.8 10A10 10 0 0 1 21.8 14M20.34 17.52A10 10 0 0 1 17.52 20.34M14 21.8A10 10 0 0 1 10 21.8M6.48 20.34A10 10 0 0 1 3.66 17.52M2.2 14A10 10 0 0 1 2.2 10M3.66 6.48A10 10 0 0 1 6.48 3.66",
         156 => "M2.5 17V7L7 13L11.5 7V17M18 7V17M14 13L18 17L22 13",
         152 => "M4.5 4.8H19.5A1.7 1.7 0 0 1 21.2 6.5V17.5A1.7 1.7 0 0 1 19.5 19.2H4.5A1.7 1.7 0 0 1 2.8 17.5V6.5A1.7 1.7 0 0 1 4.5 4.8ZM7.5 8.75L10.75 12L7.5 15.25M13.25 15.25H17.25",
@@ -501,7 +531,7 @@ fn icon_svg_path(id: i64) -> const u8[:] {
 }
 
 fn icon_stroke(id:i64) -> f32 {
-    if id==ICON_ADAPTION || id==ICON_AGENT_MAIL { return 0; }
+    if id==ICON_ADAPTION || id==ICON_AGENT_MAIL || id==ICON_FLOW_BOLT { return 0; }
     if id==ICON_PROJECT_BOX || (id>=ICON_ANTHROPIC && id<ICON_MARKET_END) { return 0; }
     if icon_is_grok16(id) || id==64 { return 0; }
     // A 1.25 pt line on a 16 pt settings glyph, normalized to the 24 pt path grid.

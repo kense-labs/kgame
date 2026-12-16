@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 
 // Unicode 17.0 base emoji and components in keyboard order. Names and
 // Chinese search terms from CLDR 48. See NOTICE for licensing.

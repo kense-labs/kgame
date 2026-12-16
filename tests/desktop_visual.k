@@ -1,4 +1,4 @@
-// Runs against a disposable, already launched KworkReview bundle only.
+// Runs against a disposable, already launched KgameReview bundle only.
 // Usage: desktop_visual /path/to/agent-desktop w-123 /path/to/artifacts
 // Uses AXPress, AXValue and per-window captures without moving the pointer.
 import kgpui from "../vendor/kgpui";
@@ -10,7 +10,7 @@ import ui from "../vendor/ui";
 import std;
 import os;
 import json;
-import kwrok from "..";
+import kgame from "..";
 import desktop_suite;
 
 // Only a failed lookup before AXPress can be retried. A post-action read
@@ -18,10 +18,10 @@ import desktop_suite;
 fn stale_click_lookup(raw:const u8[:]) -> bool {
     var nodes:json::Node[>..]=[]; var decoded:u8[>..]=[];
     let root,err=json::parse(raw,nodes,decoded);
-    if err.len>0 || kwrok::kar_json_field(root,"command")!="click" { return false; }
+    if err.len>0 || kgame::kar_json_field(root,"command")!="click" { return false; }
     let success,known=json::as_bool(json::member(root,"ok"));
     let failure=json::member(root,"error");
-    if !known || success || kwrok::kar_json_field(failure,"code")!="STALE_REF" { return false; }
+    if !known || success || kgame::kar_json_field(failure,"code")!="STALE_REF" { return false; }
     for i in nodes.len {
         let node .= nodes[i];
         if json::member(node,"after_action") || json::member(node,"delivery") || json::member(node,"disposition") { return false; }
@@ -29,7 +29,7 @@ fn stale_click_lookup(raw:const u8[:]) -> bool {
     let recovery=json::member(failure,"recovery");
     let retry,has_retry=json::as_bool(json::member(recovery,"retryable"));
     if has_retry && !retry { return false; }
-    let message=kwrok::kar_json_field(failure,"message");
+    let message=kgame::kar_json_field(failure,"message");
     if message=="Accessibility surface read failed for AXRole" ||
        message=="Accessibility surface read failed for AXSubrole" {
         // This lookup error has no recovery object in agent-desktop 2.7.
@@ -37,11 +37,11 @@ fn stale_click_lookup(raw:const u8[:]) -> bool {
         let code,has_code=json::as_i64(json::member(details,"ax_error"));
         let complete,has_complete=json::as_bool(json::member(details,"complete"));
         return has_code && code== -25202 && has_complete && !complete &&
-            kwrok::kar_json_field(details,"kind")=="surface_read" &&
-            message==str("Accessibility surface read failed for ",kwrok::kar_json_field(details,"attribute")) &&
-            kwrok::kar_json_field(details,"process_state")=="running";
+            kgame::kar_json_field(details,"kind")=="surface_read" &&
+            message==str("Accessibility surface read failed for ",kgame::kar_json_field(details,"attribute")) &&
+            kgame::kar_json_field(details,"process_state")=="running";
     }
-    has_retry && retry && (kwrok::str_starts_with(message,"Element not found:") ||
+    has_retry && retry && (kgame::str_starts_with(message,"Element not found:") ||
         message=="Element became invalid while reading live state")
 }
 
@@ -51,23 +51,23 @@ fn run(cmd:const u8[:][:],allow_stale:bool=false) -> u8[>..] {
     for attempt in 0..3 {
         output.clear();
         err.clear();
-        if kwrok::run_cmd_sync(cmd,".",output,err,15000)==0 && kwrok::str_contains_ci(output,"\"ok\":true") {
+        if kgame::run_cmd_sync(cmd,".",output,err,15000)==0 && kgame::str_contains_ci(output,"\"ok\":true") {
             return output;
         }
         if allow_stale && cmd[1]=="click" && stale_click_lookup(output) { return str(""); }
         // Never replay a click with its original reference or a set-value.
         if cmd[1]=="click" || cmd[1]=="set-value" { break; }
-        if attempt==0 && cmd[1]=="screenshot" && kwrok::str_contains_ci(output,"\"code\":\"TIMEOUT\"") &&
-           kwrok::str_contains_ci(output,"screencapture: timed out") {
+        if attempt==0 && cmd[1]=="screenshot" && kgame::str_contains_ci(output,"\"code\":\"TIMEOUT\"") &&
+           kgame::str_contains_ci(output,"screencapture: timed out") {
             sleep_ms(350);
             continue;
         }
-        if (cmd[1]=="snapshot" || cmd[1]=="screenshot") && kwrok::str_contains_ci(output,"\"code\":\"TIMEOUT\"") &&
-           kwrok::str_contains_ci(output,"held the ref store lock") && kwrok::str_contains_ci(output,"\"retryable\":true") {
+        if (cmd[1]=="snapshot" || cmd[1]=="screenshot") && kgame::str_contains_ci(output,"\"code\":\"TIMEOUT\"") &&
+           kgame::str_contains_ci(output,"held the ref store lock") && kgame::str_contains_ci(output,"\"retryable\":true") {
             sleep_ms(300);
             continue;
         }
-        if !kwrok::str_contains_ci(output,"POLICY_DENIED") && !kwrok::str_contains_ci(output,"global_window_inventory_unstable") {
+        if !kgame::str_contains_ci(output,"POLICY_DENIED") && !kgame::str_contains_ci(output,"global_window_inventory_unstable") {
             break;
         }
         sleep_ms(200);
@@ -81,7 +81,7 @@ fn allows(node:json::Node?,action:const u8[:]) -> bool {
     var item=actions.first;
     while item {
         let val,ok=json::as_string(item);
-        if ok && kwrok::str_eq(val,action) { return true; }
+        if ok && kgame::str_eq(val,action) { return true; }
         item .= item.next;
     }
     false
@@ -92,13 +92,13 @@ fn find_control(raw:const u8[:],name:const u8[:],click:bool) -> u8[>..] {
     let root,err=json::parse(raw,nodes,decoded);
     if err.len>0 { return str(""); }
     let data=json::member(root,"data");
-    if !kwrok::str_eq(kwrok::kar_json_field(data,"app"),"KworkReview") { abort("Unexpected application"); }
+    if !kgame::str_eq(kgame::kar_json_field(data,"app"),"KgameReview") { abort("Unexpected application"); }
     for i in nodes.len {
         let node .= nodes[i];
-        if !kwrok::str_eq(kwrok::kar_json_field(node,"name"),name) { continue; }
+        if !kgame::str_eq(kgame::kar_json_field(node,"name"),name) { continue; }
         if !click { return str("found"); }
-        let ref=kwrok::kar_json_field(node,"ref_id");
-        if ref.len>0 && allows(node,if kwrok::str_eq(name,"Search automations") || kwrok::str_eq(name,"Automation name") || kwrok::str_eq(name,"Automation prompt") || kwrok::str_eq(name,"Automation time") || kwrok::str_eq(name,"Model search") || kwrok::str_eq(name,"Chat Composer") || kwrok::str_eq(name,"Command Search") || kwrok::str_eq(name,"Worktree Name") || kwrok::str_eq(name,"Worktree Prompt") { "SetValue" } else { "Click" }) { return str(ref); }
+        let ref=kgame::kar_json_field(node,"ref_id");
+        if ref.len>0 && allows(node,if kgame::str_eq(name,"Search automations") || kgame::str_eq(name,"Automation name") || kgame::str_eq(name,"Automation prompt") || kgame::str_eq(name,"Automation time") || kgame::str_eq(name,"Model search") || kgame::str_eq(name,"Chat Composer") || kgame::str_eq(name,"Command Search") || kgame::str_eq(name,"Worktree Name") || kgame::str_eq(name,"Worktree Prompt") { "SetValue" } else { "Click" }) { return str(ref); }
     }
     str("")
 }
@@ -111,10 +111,10 @@ fn model_controls(raw:const u8[:],step:i64) -> bool {
     var edits=0;
     for i in nodes.len {
         let node .= nodes[i];
-        if kwrok::kar_json_field(node,"ref_id").len==0 || !allows(node,"Click") { continue; }
-        let name=kwrok::kar_json_field(node,"name");
-        if kwrok::str_starts_with(name,"Model: ") { rows++; }
-        if kwrok::str_starts_with(name,"Edit model: ") { edits++; }
+        if kgame::kar_json_field(node,"ref_id").len==0 || !allows(node,"Click") { continue; }
+        let name=kgame::kar_json_field(node,"name");
+        if kgame::str_starts_with(name,"Model: ") { rows++; }
+        if kgame::str_starts_with(name,"Edit model: ") { edits++; }
     }
     if find_control(raw,"Auto",false).len>0 { return false; }
     if step==51 || step==59 || step==63 { return rows==0 && edits==0; }
@@ -137,7 +137,7 @@ fn observed(raw:const u8[:],name:const u8[:],step:i64) -> bool {
         if !flow_value(raw,"Model search",model_query(step)) { return false; }
     }
     if (step==4 || (step>=49 && step<=53) || (step>=57 && step<=60) || (step>=62 && step<=64)) && !model_controls(raw,step) { return false; }
-    if step==56 { return (find_control(raw,"local-fixture",false).len>0 || kwrok::str_contains_ci(raw,"local-fixture")) && find_control(raw,"Model Menu",false).len==0; }
+    if step==56 { return (find_control(raw,"local-fixture",false).len>0 || kgame::str_contains_ci(raw,"local-fixture")) && find_control(raw,"Model Menu",false).len==0; }
     // The catalog and defaults occupy the initial viewport. The provider
     // configuration form below them is mounted on scroll.
     if step==5 {
@@ -169,8 +169,8 @@ fn observed(raw:const u8[:],name:const u8[:],step:i64) -> bool {
         if err.len>0 { return false; }
         for i in nodes.len {
             let node .= nodes[i];
-            if kwrok::str_eq(kwrok::kar_json_field(node,"name"),mode) &&
-               kwrok::str_eq(kwrok::kar_json_field(node,"value"),"1") { return true; }
+            if kgame::str_eq(kgame::kar_json_field(node,"name"),mode) &&
+               kgame::str_eq(kgame::kar_json_field(node,"value"),"1") { return true; }
         }
         return false;
     }
@@ -185,13 +185,13 @@ fn visual_window(raw:const u8[:],win:const u8[:]) -> bool {
     if err.len>0 { return false; }
     let data=json::member(root,"data");
     let complete,ok=json::as_bool(json::member(data,"complete"));
-    return ok && complete && kwrok::str_eq(kwrok::kar_json_field(data,"app"),"KworkReview") &&
-        kwrok::str_eq(kwrok::kar_json_field(json::member(data,"window"),"id"),win);
+    return ok && complete && kgame::str_eq(kgame::kar_json_field(data,"app"),"KgameReview") &&
+        kgame::str_eq(kgame::kar_json_field(json::member(data,"window"),"id"),win);
 }
 fn visual_ready(tool:const u8[:],win:const u8[:],name:const u8[:],action:bool) -> u8[>..] {
     for attempt in 0..14 {
         if attempt>0 { sleep_ms(160); }
-        let raw=run([tool,"snapshot","--window-id",win,"--app","KworkReview"]);
+        let raw=run([tool,"snapshot","--window-id",win,"--app","KgameReview"]);
         if visual_window(raw,win) && find_control(raw,name,action).len>0 { return raw; }
     }
     write_stdout(str("Missing control ",name," in ",win,"\n"));
@@ -227,17 +227,17 @@ fn set_field_once(tool:const u8[:],ref:const u8[:],value:const u8[:]) {
     // Never retry a delivered text change. Verify the exact value on readback.
     var out:u8[>..]=[];
     var err:u8[>..]=[];
-    let status=kwrok::run_cmd_sync([tool,"set-value",ref,value],".",out,err,15000);
+    let status=kgame::run_cmd_sync([tool,"set-value",ref,value],".",out,err,15000);
     var nodes:json::Node[>..]=[]; var decoded:u8[>..]=[];
     let root,parse_error=json::parse(out,nodes,decoded);
     let ok,known=json::as_bool(json::member(root,"ok"));
-    if parse_error.len>0 || !known || kwrok::kar_json_field(root,"command")!="set-value" { abort("Invalid fixture text result"); }
+    if parse_error.len>0 || !known || kgame::kar_json_field(root,"command")!="set-value" { abort("Invalid fixture text result"); }
     if ok && status==0 { return; }
     let failure=json::member(root,"error");
     let after=json::member(json::member(failure,"details"),"after_action");
-    if ok || kwrok::kar_json_field(failure,"code")!="ACTION_FAILED" ||
-       kwrok::kar_json_field(after,"action")!="set-value" ||
-       kwrok::kar_json_field(json::member(after,"disposition"),"delivery")!="delivered_unverified" {
+    if ok || kgame::kar_json_field(failure,"code")!="ACTION_FAILED" ||
+       kgame::kar_json_field(after,"action")!="set-value" ||
+       kgame::kar_json_field(json::member(after,"disposition"),"delivery")!="delivered_unverified" {
         abort("Failed to enter fixture text");
     }
 }
@@ -248,7 +248,7 @@ fn verify_approval(tool:const u8[:],win:const u8[:],dir:const u8[:]) {
         "Chat Composer","Send Message","Skip"];
     let expect=["Chat Composer","仅规划模式已拦截命令","Permission: Ask before edits","Chat Composer",
         "Chat Composer","Approve & Run","已拒绝执行"];
-    var raw=run([tool,"snapshot","--window-id",win,"--app","KworkReview"]);
+    var raw=run([tool,"snapshot","--window-id",win,"--app","KgameReview"]);
     if find_control(raw,"Project: Studio",false).len==0 || find_control(raw,"仅规划",false).len==0 ||
        find_control(raw,"local-fixture",false).len==0 { abort("Unexpected test window"); }
     for i in actions.len {
@@ -266,18 +266,18 @@ fn verify_approval(tool:const u8[:],win:const u8[:],dir:const u8[:]) {
                 var local=false;
                 for j in nodes.len {
                     let node .= nodes[j];
-                    if kwrok::str_eq(kwrok::kar_json_field(node,"name"),"Chat Composer") &&
-                       kwrok::str_eq(kwrok::kar_json_field(node,"value"),"/git status -sb") { local=true; }
+                    if kgame::str_eq(kgame::kar_json_field(node,"name"),"Chat Composer") &&
+                       kgame::str_eq(kgame::kar_json_field(node,"value"),"/git status -sb") { local=true; }
                 }
                 if err.len>0 || !local { abort("Expected local status command"); }
             }
             let _=run([tool,"click",ref]);
         }
         sleep_ms(540);
-        let fresh=run([tool,"snapshot","--window-id",win,"--app","KworkReview"]);
+        let fresh=run([tool,"snapshot","--window-id",win,"--app","KgameReview"]);
         raw.clear(); raw.append(fresh);
         let _=write_file(str(key,".json"),raw);
-        let _=run([tool,"screenshot","--window-id",win,"--app","KworkReview",str(key,".png")]);
+        let _=run([tool,"screenshot","--window-id",win,"--app","KgameReview",str(key,".png")]);
         if i==6 && (find_control(raw,"Approve & Run",true).len>0 || find_control(raw,"Toast Notification",false).len>0) {
             abort("Rejected command left a live button or covered the composer");
         }
@@ -298,7 +298,7 @@ fn worktree_step(tool:const u8[:],win:const u8[:],dir:const u8[:],idx:i64,
     if name=="New worktree" {
         if find_control(initial,"New project",true).len==0 { abort("Expected project navigation"); }
         // This shortcut, unlike AXPress, requires keyboard focus on the fixture.
-        let _=run([tool,"press","cmd+alt+n","--window-id",win,"--app","KworkReview","--headed"]);
+        let _=run([tool,"press","cmd+alt+n","--window-id",win,"--app","KgameReview","--headed"]);
     } else if name.len>0 {
         let ref=find_control(initial,name,true);
         if ref.len==0 { write_stdout(str("Missing control ",name,"\n")); abort("Unavailable worktree action"); }
@@ -309,17 +309,17 @@ fn worktree_step(tool:const u8[:],win:const u8[:],dir:const u8[:],idx:i64,
     var raw:u8[>..]=[];
     for attempt in 0..10 {
         sleep_ms(200);
-        let fresh=run([tool,"snapshot","--window-id",win,"--app","KworkReview"]);
+        let fresh=run([tool,"snapshot","--window-id",win,"--app","KgameReview"]);
         raw.clear(); raw.append(fresh);
         if visual_window(raw,win) && find_control(raw,expect,false).len>0 &&
            (value.len==0 || flow_value(raw,name,value)) { break; }
     }
     let _=write_file(str(key,".json"),raw);
-    let _=run([tool,"screenshot","--window-id",win,"--app","KworkReview",str(key,".png")]);
+    let _=run([tool,"screenshot","--window-id",win,"--app","KgameReview",str(key,".png")]);
     if !visual_window(raw,win) || (value.len>0 && !flow_value(raw,name,value)) ||
        find_control(raw,expect,false).len==0 { write_stdout(str("Missing ",expect,"\n")); abort("Wrong worktree state"); }
     if (idx==16 || idx==17) && find_control(raw,"Submit Create Worktree",true).len>0 { abort("Invalid form enabled"); }
-    if idx==14 && !kwrok::str_contains_ci(raw,"Draft only") { abort("Prompt not editable"); }
+    if idx==14 && !kgame::str_contains_ci(raw,"Draft only") { abort("Prompt not editable"); }
     if idx==15 && find_control(raw,"Worktree Prompt",false).len>0 { abort("Hidden prompt visible"); }
     if idx==19 && (find_control(raw,"Create Worktree Dialog",false).len>0 || find_control(raw,"Worktree Name",false).len>0) { abort("Create dialog stayed open"); }
     if idx==27 && find_control(raw,"Confirm removal",false).len>0 { abort("Cancel did not dismiss confirmation"); }
@@ -327,10 +327,10 @@ fn worktree_step(tool:const u8[:],win:const u8[:],dir:const u8[:],idx:i64,
     if idx==34 && find_control(raw,"Submit Create Worktree",true).len>0 { abort("Checked-out branch enabled"); }
     if idx==11 || idx==38 || idx==39 {
         if find_control(raw,"Agent: Anthropic",false).len>0 || find_control(raw,"Agent: Codex CLI",false).len>0 ||
-           find_control(raw,"Agent: Gemini",true).len==0 || !kwrok::str_contains_ci(raw,"Gemini 2.5 Flash") ||
+           find_control(raw,"Agent: Gemini",true).len==0 || !kgame::str_contains_ci(raw,"Gemini 2.5 Flash") ||
            (find_control(raw,"Agent: OpenAI",true).len>0)!=(idx!=39) { abort("Agent availability or filter failed"); }
     }
-    if idx==20 && (kwrok::str_contains_ci(raw,"#42") || kwrok::str_contains_ci(raw,"Draft only")) { abort("Cancelled form leaked"); }
+    if idx==20 && (kgame::str_contains_ci(raw,"#42") || kgame::str_contains_ci(raw,"Draft only")) { abort("Cancelled form leaked"); }
     if idx==24 && (find_control(raw,"Worktree Name",false).len>0 || find_control(raw,"Chat Composer",false).len==0) { abort("Missing new chat"); }
     var bytes:u8[>..]=[];
     if !read_file(str(key,".png"),bytes) || bytes.len<4096 { abort("Empty capture"); }
@@ -389,7 +389,7 @@ fn flow_value(raw:const u8[:],name:const u8[:],value:const u8[:]) -> bool {
     if err.len>0 { return false; }
     for i in nodes.len {
         let n .= nodes[i];
-        if kwrok::str_eq(kwrok::kar_json_field(n,"name"),name) && kwrok::str_eq(kwrok::kar_json_field(n,"value"),value) { return true; }
+        if kgame::str_eq(kgame::kar_json_field(n,"name"),name) && kgame::str_eq(kgame::kar_json_field(n,"value"),value) { return true; }
     }
     false
 }
@@ -423,7 +423,7 @@ fn flow_observed(raw:const u8[:],idx:i64,expect:const u8[:],name:const u8[:],val
     }
     if idx==80 {
         return flow_value(raw,name,"1") && find_control(raw,"Run details 1",true).len>0 &&
-            find_control(raw,"Run details 2",true).len>0 && !kwrok::str_contains_ci(raw,"notes.txt");
+            find_control(raw,"Run details 2",true).len>0 && !kgame::str_contains_ci(raw,"notes.txt");
     }
     if idx==82 { return flow_value(raw,name,"1") && find_control(raw,"Automation prompt",false).len==0; }
     if idx==50 || idx==115 || idx==117 {
@@ -450,11 +450,11 @@ fn flow_observed(raw:const u8[:],idx:i64,expect:const u8[:],name:const u8[:],val
     if idx==57 || idx==59 || idx==60 { return flow_value(raw,name,"1"); }
     if idx==33 { return flow_value(raw,"Enable schedule","1"); }
     if idx==31 || idx==12 || idx==15 || idx==13 || idx==19 || idx==23 { return flow_value(raw,name,"1"); }
-    if idx==26 || idx==37 || idx==43 || idx==84 { return kwrok::str_contains_ci(raw,"notes.txt"); }
-    if idx==27 { return !kwrok::str_contains_ci(raw,"notes.txt"); }
+    if idx==26 || idx==37 || idx==43 || idx==84 { return kgame::str_contains_ci(raw,"notes.txt"); }
+    if idx==27 { return !kgame::str_contains_ci(raw,"notes.txt"); }
     if idx==24 || idx==28 || idx==29 || idx==34 || idx==35 || idx==42 {
         return find_control(raw,"Automation choices",false).len==0 &&
-            kwrok::str_contains_ci(raw,if idx==28 || idx==34 { "09:37  ·  已启用" } else { "09:37  ·  已暂停" });
+            kgame::str_contains_ci(raw,if idx==28 || idx==34 { "09:37  ·  已启用" } else { "09:37  ·  已暂停" });
     }
     if idx==52 || idx==54 || idx==22 || idx==14 { return find_control(raw,"Automation choices",false).len==0; }
     return true;
@@ -484,19 +484,19 @@ fn flow_step(tool:const u8[:],win:const u8[:],dir:const u8[:],idx:i64,
     var raw:u8[>..]=[];
     for attempt in 0..10 {
         sleep_ms(200);
-        let fresh=run([tool,"snapshot","--window-id",win,"--app","KworkReview"]);
+        let fresh=run([tool,"snapshot","--window-id",win,"--app","KgameReview"]);
         raw.clear(); raw.append(fresh);
         if visual_window(raw,win) && flow_observed(raw,idx,expect,name,value) { break; }
     }
     if !write_file(str(key,".json"),raw) { abort("Could not save flow AX state"); }
-    let _=run([tool,"screenshot","--window-id",win,"--app","KworkReview",str(key,".png")]);
+    let _=run([tool,"screenshot","--window-id",win,"--app","KgameReview",str(key,".png")]);
     if !visual_window(raw,win) || !flow_observed(raw,idx,expect,name,value) || stat_size(str(key,".png"),false)<4096 {
         abort(str("Unexpected flow state ",idx," ",name," -> ",expect));
     }
-    if (idx==26 || idx==37 || idx==43) && !kwrok::str_contains_ci(raw,"notes.txt") { abort("Missing Git result"); }
+    if (idx==26 || idx==37 || idx==43) && !kgame::str_contains_ci(raw,"notes.txt") { abort("Missing Git result"); }
     if idx==62 && !flow_value(raw,"Automation name","每日工作树检查") { abort("Incorrect status template"); }
     if idx==64 && !flow_value(raw,"Automation name","每周变更摘要") { abort("Incorrect diff template"); }
-    if idx==66 && !kwrok::str_contains_ci(raw,"请勿修改文件") { abort("Missing template prompt"); }
+    if idx==66 && !kgame::str_contains_ci(raw,"请勿修改文件") { abort("Missing template prompt"); }
     if idx==46 && find_control(raw,"Automation actions: 变更巡检",false).len>0 { abort("Deleted item still visible"); }
     if (idx==14 || idx==22 || idx==52) && find_control(raw,"Automation choices",false).len>0 { abort("Menu did not close"); }
     if idx==23 && find_control(raw,"Automation prompt",false).len>0 { abort("Hidden prompt still visible"); }
@@ -514,8 +514,8 @@ fn automation_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:],restart:
         // Deleted schedules retain their global runs, but a new draft owns none.
         flow_step(tool,win,dir,83,"Automation run history","暂无运行记录");
         flow_step(tool,win,dir,48,"Cancel automation","Run details 2");
-        let _=run([tool,"move-window","--window-id",win,"--app","KworkReview","--x","40","--y","40"]);
-        let _=run([tool,"resize-window","--window-id",win,"--app","KworkReview","--width","1806","--height","1188"]);
+        let _=run([tool,"move-window","--window-id",win,"--app","KgameReview","--x","40","--y","40"]);
+        let _=run([tool,"resize-window","--window-id",win,"--app","KgameReview","--width","1806","--height","1188"]);
         sleep_ms(800);
         flow_step(tool,win,dir,61,"","Template: Git status");
         flow_step(tool,win,dir,62,"Template: Git status","Automation name");
@@ -597,7 +597,7 @@ fn automation_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:],restart:
 // Review tasks and inspect the per-line preview, never start jobs from this test.
 fn multitask_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:]) {
     // Focus the verified fixture window before rapid menu transitions on macOS.
-    let _=run([tool,"focus-window","--window-id",win,"--app","KworkReview","--headed"]);
+    let _=run([tool,"focus-window","--window-id",win,"--app","KgameReview","--headed"]);
     sleep_ms(400);
     flow_step(tool,win,dir,100,"Multitask","Remove multitask mode");
     flow_step(tool,win,dir,101,"Chat Composer","Review tasks","读代码\n检查测试");
@@ -630,13 +630,13 @@ fn first_installed_voice(raw:const u8[:]) -> u8[>..] {
     if err.len>0 { abort("Invalid installed voice list"); }
     for i in nodes.len {
         let node .= nodes[i];
-        let label=kwrok::kar_json_field(node,"name");
-        if !kwrok::str_starts_with(label,"Voice ") || !kwrok::str_contains_ci(label," · ") || !allows(node,"Click") { continue; }
+        let label=kgame::kar_json_field(node,"name");
+        if !kgame::str_starts_with(label,"Voice ") || !kgame::str_contains_ci(label," · ") || !allows(node,"Click") { continue; }
         // The default entry is 74200000. Require an installed voice row,
         // not a language selector, a preview control or a matching text label.
-        let id=kwrok::kar_json_field(json::member(node,"native_id"),"value");
-        for j in 1..kwrok::VOICE_PAGE_SIZE+1 {
-            if kwrok::str_eq(id,str("kgpui-",74200000+j)) { return str(label); }
+        let id=kgame::kar_json_field(json::member(node,"native_id"),"value");
+        for j in 1..kgame::VOICE_PAGE_SIZE+1 {
+            if kgame::str_eq(id,str("kgpui-",74200000+j)) { return str(label); }
         }
     }
     abort("No selectable installed voice in the fixture");
@@ -646,7 +646,7 @@ fn first_installed_voice(raw:const u8[:]) -> u8[>..] {
 fn voice_menu_expected(raw:const u8[:],idx:i64,voice:const u8[:],toggle:const u8[:]) -> bool {
     if find_control(raw,"Microphone level",false).len>0 || find_control(raw,"Send Message",true).len>0 { return false; }
     if idx==252 || idx==253 {
-        let result=if idx==252 { toggle } else if kwrok::str_eq(toggle,"1") { "0" } else { "1" };
+        let result=if idx==252 { toggle } else if kgame::str_eq(toggle,"1") { "0" } else { "1" };
         return flow_value(raw,"Use Command Enter to submit",result);
     }
     if !flow_value(raw,"Chat Composer","") { return false; }
@@ -739,14 +739,14 @@ fn fixture_control_id(raw:const u8[:],name:const u8[:],ref:const u8[:]) -> u8[>.
     var id:u8[>..]=[];
     for i in nodes.len {
         let node .= nodes[i];
-        if kwrok::kar_json_field(node,"name")!=name || !allows(node,"Click") { continue; }
-        if id.len>0 || kwrok::kar_json_field(node,"ref_id")!=ref { return str(""); }
-        let role=kwrok::kar_json_field(node,"role");
+        if kgame::kar_json_field(node,"name")!=name || !allows(node,"Click") { continue; }
+        if id.len>0 || kgame::kar_json_field(node,"ref_id")!=ref { return str(""); }
+        let role=kgame::kar_json_field(node,"role");
         let native=json::member(node,"native_id");
-        let ax_id=kwrok::kar_json_field(native,"value");
-        if role.len==0 || kwrok::kar_json_field(native,"kind")!="ax_identifier" ||
-           !kwrok::str_starts_with(ax_id,"kgpui-") { return str(""); }
-        id.append(str(role,"/",ax_id,"/",kwrok::kar_json_field(node,"value")));
+        let ax_id=kgame::kar_json_field(native,"value");
+        if role.len==0 || kgame::kar_json_field(native,"kind")!="ax_identifier" ||
+           !kgame::str_starts_with(ax_id,"kgpui-") { return str(""); }
+        id.append(str(role,"/",ax_id,"/",kgame::kar_json_field(node,"value")));
     }
     id
 }
@@ -862,8 +862,8 @@ fn composer_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:]) {
                 let menu=composer_item_snapshot(tool,win,name,if idx==210 { "permission" } else { "project file" });
                 raw.clear(); raw.append(menu);
             }
-            if !visual_window(raw,win) || kwrok::str_eq(name,"Start Voice Chat") || kwrok::str_eq(name,"Dictate") ||
-               kwrok::str_eq(name,"Send Message") { abort("Unexpected composer target"); }
+            if !visual_window(raw,win) || kgame::str_eq(name,"Start Voice Chat") || kgame::str_eq(name,"Dictate") ||
+               kgame::str_eq(name,"Send Message") { abort("Unexpected composer target"); }
             let ref=find_control(raw,name,true);
             if ref.len==0 { write_stdout(str("Missing ",idx," ",name,"\n")); abort("Missing composer control"); }
             if idx==233 && !flow_value(raw,"Chat Composer",draft) { abort("Refusing to clear an unexpected draft"); }
@@ -878,13 +878,13 @@ fn composer_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:]) {
         var ok=false;
         for attempt in 0..14 {
             sleep_ms(if attempt==0 { 350 } else { 180 });
-            let fresh=run([tool,"snapshot","--window-id",win,"--app","KworkReview"]);
+            let fresh=run([tool,"snapshot","--window-id",win,"--app","KgameReview"]);
             raw.clear(); raw.append(fresh);
             if !visual_window(raw,win) { continue; }
             if composer_expected(raw,idx,name,expect,value,draft,voice,toggle) { ok=true; break; }
         }
         if !write_file(str(key,".json"),raw) { abort("Could not save composer AX state"); }
-        let _=run([tool,"screenshot","--window-id",win,"--app","KworkReview",str(key,".png")]);
+        let _=run([tool,"screenshot","--window-id",win,"--app","KgameReview",str(key,".png")]);
         if !ok || stat_size(str(key,".png"),false)<4096 {
             write_stdout(str("Failed ",idx," ",name," -> ",expect,"\n"));
             abort("Unexpected composer state");
@@ -978,18 +978,18 @@ fn attachment_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:]) {
                 let before=visual_ready(tool,win,name,true);
                 if !attachment_expected(before,idx-1,expected[j-1],draft) { abort("Attachment state changed before opening the menu"); }
                 raw.clear(); raw.append(before);
-            } else if kwrok::str_eq(name,"Attach project file") {
+            } else if kgame::str_eq(name,"Attach project file") {
                 let menu=composer_item_snapshot(tool,win,name,"project file");
                 raw.clear(); raw.append(menu);
             }
-            if !visual_window(raw,win) || kwrok::str_eq(name,"Send Message") || kwrok::str_eq(name,"Browse Mac") ||
-               kwrok::str_eq(name,"Dictate") || kwrok::str_eq(name,"Start Voice Chat") { abort("Unexpected attachment target"); }
+            if !visual_window(raw,win) || kgame::str_eq(name,"Send Message") || kgame::str_eq(name,"Browse Mac") ||
+               kgame::str_eq(name,"Dictate") || kgame::str_eq(name,"Start Voice Chat") { abort("Unexpected attachment target"); }
             let ref=find_control(raw,name,true);
             if ref.len==0 { write_stdout(str("Missing ",idx," ",name,"\n")); abort("Missing attachment control"); }
-            if kwrok::str_eq(name,"Command Search") {
+            if kgame::str_eq(name,"Command Search") {
                 if find_control(raw,"Command Palette Dialog",false).len==0 { abort("Expected fixture file picker"); }
                 set_field_once(tool,ref,if idx==303 { "notes.txt" } else { "dashboard.png" });
-            } else if kwrok::str_eq(name,"Chat Composer") {
+            } else if kgame::str_eq(name,"Chat Composer") {
                 let prior=if idx==325 { draft } else if idx==327 { "@notes.txt " } else if idx==329 { "查看 @notes.txt " } else { "" };
                 if !flow_value(raw,name,prior) { abort("Unexpected attachment draft"); }
                 let value=if idx==307 { draft } else if idx==325 { "@not" } else if idx==327 { "查看 @not" } else { "" };
@@ -1000,12 +1000,12 @@ fn attachment_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:]) {
         var ok=false;
         for attempt in 0..14 {
             sleep_ms(if attempt==0 { 200 } else { 180 });
-            let fresh=run([tool,"snapshot","--window-id",win,"--app","KworkReview"]);
+            let fresh=run([tool,"snapshot","--window-id",win,"--app","KgameReview"]);
             raw.clear(); raw.append(fresh);
             if visual_window(raw,win) && attachment_expected(raw,idx,expect,draft) { ok=true; break; }
         }
         if !write_file(str(key,".json"),raw) { abort("Could not save attachment AX state"); }
-        let _=run([tool,"screenshot","--window-id",win,"--app","KworkReview",str(key,".png")]);
+        let _=run([tool,"screenshot","--window-id",win,"--app","KgameReview",str(key,".png")]);
         if !ok || stat_size(str(key,".png"),false)<4096 {
             write_stdout(str("Failed ",idx," ",name," -> ",expect,"\n"));
             abort("Unexpected attachment state");
@@ -1025,8 +1025,8 @@ fn desktop_step(tool:const u8[:],win:const u8[:],dir:const u8[:],idx:i64,
     if find_control(before,"Project: FlowFixture",false).len==0 { abort("Wrong fixture project"); }
     if name=="Send Message" || name=="Start tasks" {
         var config:u8[>..]=[];
-        if !read_file("home/.kwrok/providers.json",config) || !kwrok::str_contains_ci(config,"\"endpoint_1\":\"http://127.0.0.1:") ||
-           !kwrok::str_contains_ci(config,"\"active_model\":\"kwork-offline-e2e\"") || !kwrok::str_contains_ci(before,"kwork-offline-e2e") {
+        if !read_file("home/.kwrok/providers.json",config) || !kgame::str_contains_ci(config,"\"endpoint_1\":\"http://127.0.0.1:") ||
+           !kgame::str_contains_ci(config,"\"active_model\":\"kgame-offline-e2e\"") || !kgame::str_contains_ci(before,"kgame-offline-e2e") {
             abort("Not the isolated loopback model");
         }
         if name=="Send Message" && !flow_value(before,"Chat Composer",if idx==503 { "fixture-plan" } else { "fixture-follow-up" }) {
@@ -1051,7 +1051,7 @@ fn desktop_step(tool:const u8[:],win:const u8[:],dir:const u8[:],idx:i64,
     var ok=false;
     for attempt in 0..35 {
         sleep_ms(if attempt==0 { 180 } else { 140 });
-        let next=run([tool,"snapshot","--window-id",win,"--app","KworkReview"]);
+        let next=run([tool,"snapshot","--window-id",win,"--app","KgameReview"]);
         raw.clear(); raw.append(next);
         if !visual_window(raw,win) || find_control(raw,expect,false).len==0 { continue; }
         if absent.len>0 && find_control(raw,absent,false).len>0 { continue; }
@@ -1066,7 +1066,7 @@ fn desktop_step(tool:const u8[:],win:const u8[:],dir:const u8[:],idx:i64,
         break;
     }
     if !write_file(str(key,".json"),raw) { abort("Failed to save AX evidence"); }
-    let _=run([tool,"screenshot","--window-id",win,"--app","KworkReview",str(key,".png")]);
+    let _=run([tool,"screenshot","--window-id",win,"--app","KgameReview",str(key,".png")]);
     if !ok || stat_size(str(key,".png"),false)<4096 { abort(str("Unexpected desktop state ",idx," ",name," -> ",expect)); }
     write_stdout(str("PASS ",idx," ",name," -> ",expect,"\n"));
 }
@@ -1128,10 +1128,10 @@ fn workspace_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:],restart:b
 // Explicitly select the fixture in each chat so the pre-send endpoint,
 // model and prompt checks still guard every request.
 fn select_loopback_model(tool:const u8[:],win:const u8[:],dir:const u8[:],idx:i64) {
-    let row="Model: OpenAI · kwork-offline-e2e";
+    let row="Model: OpenAI · kgame-offline-e2e";
     desktop_step(tool,win,dir,idx,"Select Model","Choose model");
     desktop_step(tool,win,dir,idx+1,"Choose model",row);
-    desktop_step(tool,win,dir,idx+2,row,"kwork-offline-e2e","","Model Menu");
+    desktop_step(tool,win,dir,idx+2,row,"kgame-offline-e2e","","Model Menu");
 }
 
 fn turns_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:]) {
@@ -1176,25 +1176,25 @@ fn main() {
         desktop_suite::run(argv[2],argv[3],if argv.len==5 { argv[4] } else { "all" });
         return;
     }
-    if (argv.len!=4 && argv.len!=5) || !kwrok::str_starts_with(argv[2],"w-") { abort("Need CLI, window ID and artifact folder"); }
+    if (argv.len!=4 && argv.len!=5) || !kgame::str_starts_with(argv[2],"w-") { abort("Need CLI, window ID and artifact folder"); }
     let tool:const u8[:]=argv[1];
     let win:const u8[:]=argv[2];
     let dir=argv[3];
     if argv.len==5 {
         if argv[4]=="--workspace" || argv[4]=="--workspace-restart" { workspace_scenario(tool,win,dir,argv[4]=="--workspace-restart"); return; }
         if argv[4]=="--turns" { turns_scenario(tool,win,dir); return; }
-        if kwrok::str_eq(argv[4],"--attachments") { attachment_scenario(tool,win,dir); return; }
-        if kwrok::str_eq(argv[4],"--composer") { composer_scenario(tool,win,dir); return; }
-        if kwrok::str_eq(argv[4],"--multitask") { multitask_scenario(tool,win,dir); return; }
-        if kwrok::str_eq(argv[4],"--automations") { automation_scenario(tool,win,dir,false); return; }
-        if kwrok::str_eq(argv[4],"--automations-restart") { automation_scenario(tool,win,dir,true); return; }
-        if kwrok::str_eq(argv[4],"--worktree") { worktree_scenario(tool,win,dir); return; }
-        if !kwrok::str_eq(argv[4],"--check-approval") { abort("Unexpected option"); }
+        if kgame::str_eq(argv[4],"--attachments") { attachment_scenario(tool,win,dir); return; }
+        if kgame::str_eq(argv[4],"--composer") { composer_scenario(tool,win,dir); return; }
+        if kgame::str_eq(argv[4],"--multitask") { multitask_scenario(tool,win,dir); return; }
+        if kgame::str_eq(argv[4],"--automations") { automation_scenario(tool,win,dir,false); return; }
+        if kgame::str_eq(argv[4],"--automations-restart") { automation_scenario(tool,win,dir,true); return; }
+        if kgame::str_eq(argv[4],"--worktree") { worktree_scenario(tool,win,dir); return; }
+        if !kgame::str_eq(argv[4],"--check-approval") { abort("Unexpected option"); }
         verify_approval(tool,win,dir);
         return;
     }
-    if kwrok::str_eq(dir,"--check-restart") {
-        let raw=run([tool,"snapshot","--window-id",win,"--app","KworkReview"]);
+    if kgame::str_eq(dir,"--check-restart") {
+        let raw=run([tool,"snapshot","--window-id",win,"--app","KgameReview"]);
         if find_control(raw,"Project: Studio",false).len==0 || find_control(raw,"仅规划",false).len==0 ||
            find_control(raw,"local-fixture",false).len==0 { abort("Lost workspace, permission or model after restart"); }
         write_stdout("PASS workspace, plan mode and custom model after cold restart\n");
@@ -1232,8 +1232,8 @@ fn main() {
         "Model: Codex CLI · local-fixture","Chat Composer","Model search","More models","Edit model: Codex CLI",
         "Use default model","Use default model","Apply model","Model: Codex CLI · local-fixture","Chat Composer"
     ];
-    var raw=run([tool,"snapshot","--window-id",win,"--app","KworkReview"]);
-    if !kwrok::str_contains_ci(raw,"Project: Studio") { abort("Expected isolated Studio fixture"); }
+    var raw=run([tool,"snapshot","--window-id",win,"--app","KgameReview"]);
+    if !kgame::str_contains_ci(raw,"Project: Studio") { abort("Expected isolated Studio fixture"); }
     var previous:u8[>..]=[];
     if steps.len!=expect.len { abort("Mismatched scenario"); }
     for i in steps.len {
@@ -1287,9 +1287,9 @@ fn main() {
             }
             if i==62 {
                 // Exercise model search after resizing the viewport.
-                let _=run([tool,"resize-window","--window-id",win,"--app","KworkReview","--width","1130","--height","764"]);
+                let _=run([tool,"resize-window","--window-id",win,"--app","KgameReview","--width","1130","--height","764"]);
                 sleep_ms(360);
-                let sized=run([tool,"snapshot","--window-id",win,"--app","KworkReview"]);
+                let sized=run([tool,"snapshot","--window-id",win,"--app","KgameReview"]);
                 raw.clear(); raw.append(sized);
             }
             // Re-read while notifications or window changes invalidate AX references.
@@ -1297,7 +1297,7 @@ fn main() {
             for attempt in 0..15 {
                 if attempt>0 || i>0 {
                     if attempt>0 { sleep_ms(140); }
-                    let fresh=run([tool,"snapshot","--window-id",win,"--app","KworkReview"]);
+                    let fresh=run([tool,"snapshot","--window-id",win,"--app","KgameReview"]);
                     raw.clear(); raw.append(fresh);
                 }
                 if !visual_window(raw,win) { continue; }
@@ -1305,12 +1305,12 @@ fn main() {
                 if ref.len>0 { break; }
             }
             if ref.len==0 { write_stdout(str("Missing ",step,"\n")); abort("Control not available"); }
-            if kwrok::str_eq(step,"Model search") {
+            if kgame::str_eq(step,"Model search") {
                 set_field_once(tool,ref,model_query(i));
             } else {
                 if step=="Select Model" {
                     if find_control(raw,"Project: Studio",false).len==0 ||
-                       !kwrok::str_starts_with(fixture_control_id(raw,step,ref),str("button/kgpui-",kwrok::MODEL_BUTTON,"/")) {
+                       !kgame::str_starts_with(fixture_control_id(raw,step,ref),str("button/kgpui-",kgame::MODEL_BUTTON,"/")) {
                         abort("Unexpected model trigger");
                     }
                     let _=run([tool,"click",ref]);
@@ -1320,7 +1320,7 @@ fn main() {
                     let primary=visual_ready(tool,win,"Choose model",true);
                     let submenu=find_control(primary,"Choose model",true);
                     if find_control(primary,"Model Menu",false).len==0 || find_control(primary,"Project: Studio",false).len==0 ||
-                       !kwrok::str_starts_with(fixture_control_id(primary,"Choose model",submenu),str("menuitem/kgpui-",72000000+kwrok::MODEL_OPEN,"/")) {
+                       !kgame::str_starts_with(fixture_control_id(primary,"Choose model",submenu),str("menuitem/kgpui-",72000000+kgame::MODEL_OPEN,"/")) {
                         abort("Unexpected model submenu");
                     }
                     // Pointer hover may have already opened the child automatically.
@@ -1343,14 +1343,14 @@ fn main() {
         let key=str(dir,"/",i);
         for attempt in 0..10 {
             sleep_ms(if attempt==0 { 200 } else { 160 });
-            let next=run([tool,"snapshot","--window-id",win,"--app","KworkReview"]);
+            let next=run([tool,"snapshot","--window-id",win,"--app","KgameReview"]);
             raw.clear(); raw.append(next);
             if visual_window(raw,win) && observed(raw,expect[i],i) { break; }
         }
         let _=write_file(str(key,".json"),raw);
-        let _=run([tool,"screenshot","--window-id",win,"--app","KworkReview",str(key,".png")]);
+        let _=run([tool,"screenshot","--window-id",win,"--app","KgameReview",str(key,".png")]);
         var screenshot:u8[>..]=[];
-        if !read_file(str(key,".png"),screenshot) || screenshot.len<4096 || kwrok::str_eq(previous,screenshot) {
+        if !read_file(str(key,".png"),screenshot) || screenshot.len<4096 || kgame::str_eq(previous,screenshot) {
             abort("No new visual result");
         }
         previous.clear(); previous.append(screenshot);

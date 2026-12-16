@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import kgpui;
 import math;
 import os;
@@ -86,7 +86,7 @@ fn chat_question_panel(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:C
             if rollback { chat_confirm_button(v,row,th,ChatOp.ConfirmRollback,tr(zh,"确认回滚","Roll back")); }
             else if app.focused_group==o.group {
                 let label=if kind!=1 { tr(zh,"打开文件","Open file") }
-                    else if link_in_app(app.browser_links,dest) { tr(zh,"在 Kwork 中打开","Open in Kwork") }
+                    else if link_in_app(app.browser_links,dest) { tr(zh,"在 Kgame 中打开","Open in Kgame") }
                     else { tr(zh,"在系统浏览器中打开","System browser") };
                 chat_confirm_button(v,row,th,ChatOp.OpenLink,label);
             }

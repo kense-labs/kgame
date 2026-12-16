@@ -5,7 +5,7 @@ set -euo pipefail
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 export LC_ALL=C
 umask 022
-fail() { printf 'Kwork packaging failed: %s\n' "$1" >&2; exit 1; }
+fail() { printf 'Kgame packaging failed: %s\n' "$1" >&2; exit 1; }
 [[ $# -le 1 ]] || fail 'unexpected arguments'
 preview=0
 case "${1:-}" in
@@ -14,7 +14,7 @@ case "${1:-}" in
   --help|-h)
     cat <<'HELP'
 Usage: bash scripts/release-macos.sh [--prepare]
-Input: target/Kwork.app built by scripts/macos-kwrok-app.sh.
+Input: target/Kgame.app built by scripts/macos-kgame-app.sh.
 Default: Developer ID signing and Apple notarization. See scripts/release-macos.md.
 --prepare: local preview ZIP, DMG, inventory and checksums only. No credentials needed.
 HELP
@@ -24,9 +24,9 @@ esac
 [[ "$(uname -s)" == Darwin ]] || fail 'macOS required'
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
-source_app="$root/target/Kwork.app"
-entitlements="$root/scripts/kwork.entitlements"
-[[ -d "$source_app" && ! -L "$source_app" ]] || fail 'build target/Kwork.app first'
+source_app="$root/target/Kgame.app"
+entitlements="$root/scripts/kgame.entitlements"
+[[ -d "$source_app" && ! -L "$source_app" ]] || fail 'build target/Kgame.app first'
 contents="$source_app/Contents"
 for private in claude grok codex codex-code-mode-host; do
   for file in "$contents/Helpers/$private" "$contents/Resources/$private-build.txt"; do
@@ -42,13 +42,13 @@ tag="v$version"
 commit="$(git rev-parse --verify HEAD)"
 target="$root/target/release-$tag"
 suffix="$version-darwin-arm64"
-volume=Kwork
+volume=Kgame
 checksums=SHA256SUMS-darwin-arm64.txt
 developer_id='anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
 if (( preview )); then
   target="$root/target/preview-$tag"
   suffix="local-preview-$suffix"
-  volume="Kwork Local Preview"
+  volume="Kgame Local Preview"
   checksums=SHA256SUMS-local-preview-darwin-arm64.txt
 else
   [[ -n "${APPLE_SIGNING_IDENTITY:-}" && "$APPLE_SIGNING_IDENTITY" != - ]] || fail 'set APPLE_SIGNING_IDENTITY to a Developer ID Application identity'
@@ -66,42 +66,47 @@ else
   [[ "$(spctl --status)" == 'assessments enabled' ]] || fail 'Gatekeeper assessment unavailable'
 fi
 [[ ! -e "$target" && ! -L "$target" ]] || fail "destination already exists: $target"
-zip="Kwork-$suffix.zip"
-dmg="Kwork-Installer-$suffix.dmg"
-tmp="$(mktemp -d "$root/target/.kwork-package.XXXXXXXX")"
+zip="Kgame-$suffix.zip"
+dmg="Kgame-Installer-$suffix.dmg"
+tmp="$(mktemp -d "$root/target/.kgame-package.XXXXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
 out="$tmp/result"
 assets="$out/assets"
-app="$out/Kwork.app"
+app="$out/Kgame.app"
 mkdir -p "$assets"
 ditto "$source_app" "$app"
 
 # KStudio retains its own Developer ID seal.
 verify_bundle() {
   local c="$1/Contents" info="$1/Contents/Info.plist" studio="$1/Contents/Helpers/KStudio.app"
-  [[ "$(field "$info" CFBundleIdentifier)" == ai.kense.kwork &&
-     "$(field "$info" CFBundleExecutable)" == Kwrok &&
+  [[ "$(field "$info" CFBundleIdentifier)" == ai.kense.kgame &&
+     "$(field "$info" CFBundleExecutable)" == Kgame &&
      "$(field "$info" CFBundleVersion)" == "$version" &&
      "$(field "$info" CFBundleShortVersionString)" == "$version" &&
      -n "$(field "$info" NSMicrophoneUsageDescription)" &&
-     -n "$(field "$info" NSSpeechRecognitionUsageDescription)" ]] || fail 'invalid Kwork Info.plist'
-  [[ -x "$c/MacOS/Kwrok" && -x "$c/Resources/kwork-update.sh" ]] || fail 'missing Kwork executable or updater'
-  [[ -x "$c/Resources/kwork-app-update.sh" ]] || fail "missing Kwork installer"
-  for item in "$1" "$c" "$c/MacOS" "$c/Resources" "$c/MacOS/Kwrok" "$c/Resources/kwork-app-update.sh"; do
+     -n "$(field "$info" NSSpeechRecognitionUsageDescription)" ]] || fail 'invalid Kgame Info.plist'
+  [[ -x "$c/MacOS/Kgame" && -x "$c/Resources/kgame-update.sh" ]] || fail 'missing Kgame executable or updater'
+  [[ -x "$c/Resources/kgame-app-update.sh" ]] || fail "missing Kgame installer"
+  for item in "$1" "$c" "$c/MacOS" "$c/Resources" "$c/MacOS/Kgame" "$c/Resources/kgame-app-update.sh"; do
     [[ "$(stat -f '%Lp' "$item")" == 755 ]] || fail "unexpected distribution permissions on $item"
   done
-  cmp scripts/kwork-app-update.sh "$c/Resources/kwork-app-update.sh"
-  cmp scripts/kwork-update.sh "$c/Resources/kwork-update.sh"
+  cmp scripts/kgame-app-update.sh "$c/Resources/kgame-app-update.sh"
+  cmp scripts/kgame-update.sh "$c/Resources/kgame-update.sh"
   for document in LICENSE NOTICE README.md README.zh.md GITHUB_LOGIN.zh.md; do
     cmp "$document" "$c/Resources/$document"
   done
-  cmp KWORK_DATA.md "$c/Resources/PRIVACY.md"
-  cmp assets/icons/Kwork.icns "$c/Resources/Kwork.icns"
-  lipo -verify_arch arm64 "$c/MacOS/Kwrok"
+  cmp KGAME_DATA.md "$c/Resources/PRIVACY.md"
+  cmp assets/icons/Kgame.icns "$c/Resources/Kgame.icns"
+  lipo -verify_arch arm64 "$c/MacOS/Kgame"
+  lipo -verify_arch arm64 "$c/Frameworks/KgameSpeech.dylib"
+  for executable in krun krun-vm knix; do
+    lipo -verify_arch arm64 "$c/Helpers/$executable"
+    codesign --verify --strict "$c/Helpers/$executable"
+  done
   codesign --verify --deep --strict "$1"
-  cmp scripts/kwork-adapter-install.sh "$c/Resources/kwork-adapter-install.sh"
-  cmp scripts/kwork-cli-install.sh "$c/Resources/kwork-cli-install.sh"
+  cmp scripts/kgame-adapter-install.sh "$c/Resources/kgame-adapter-install.sh"
+  cmp scripts/kgame-cli-install.sh "$c/Resources/kgame-cli-install.sh"
   codesign --verify --deep --strict -R="$developer_id and identifier \"com.kense.kstudio\" and certificate leaf[subject.OU] = \"5L9P7TS6DM\"" "$studio"
   KSTUDIO_VERSION=2.0.0 /bin/bash scripts/verify-kstudio.sh "$studio" | cmp - "$c/Resources/KStudio-build.txt"
 }
@@ -114,14 +119,16 @@ app = Path(sys.argv[1])
 c = app / 'Contents'
 for path in app.rglob('*'):
     if path.is_symlink() or not (path.is_file() or path.is_dir()):
-        raise SystemExit('unexpected link or special file in Kwork.app')
+        raise SystemExit('unexpected link or special file in Kgame.app')
 for directory, allowed in (
     (app, ['Contents']),
-    (c, ['Info.plist', '_CodeSignature', 'MacOS', 'Resources', 'Helpers']),
-    (c / 'MacOS', ['Kwrok']),
-    (c / 'Helpers', ['KStudio.app']),
-    (c / 'Resources', ['KStudio-build.txt', 'Kwork.icns',
-                       'kwork-cli-install.sh', 'kwork-adapter-install.sh', 'kwork-update.sh', 'kwork-app-update.sh', 'GITHUB_LOGIN.zh.md',
+    (c, ['Info.plist', '_CodeSignature', 'MacOS', 'Resources', 'Helpers', 'Frameworks']),
+    (c / 'Frameworks', ['KgameSpeech.dylib']),
+    (c / 'MacOS', ['Kgame']),
+    (c / 'Helpers', ['KStudio.app', 'krun', 'krun-vm', 'knix']),
+    (c / 'Resources' / 'prebuilt', ['game-aarch64', 'game-x86_64', 'manifest.json']),
+    (c / 'Resources', ['KStudio-build.txt', 'Kgame.icns', 'prebuilt', 'KRun-LICENSE', 'KX-LICENSE',
+                       'kgame-cli-install.sh', 'kgame-adapter-install.sh', 'kgame-update.sh', 'kgame-app-update.sh', 'GITHUB_LOGIN.zh.md',
                        'PRIVACY.md', 'README.md', 'README.zh.md',
                        'LICENSE', 'NOTICE']),
 ):
@@ -140,15 +147,19 @@ notarize() {
   xcrun stapler validate "$2"
 }
 verify_distribution() {
-  codesign --verify --deep --strict -R="$developer_id and identifier \"ai.kense.kwork\"" "$1"
+  codesign --verify --deep --strict -R="$developer_id and identifier \"ai.kense.kgame\"" "$1"
   xcrun stapler validate "$1"
   spctl --assess --type execute --verbose=2 "$1"
 }
 if (( !preview )); then
   plutil -lint "$entitlements"
+  for executable in krun krun-vm knix; do
+    codesign "${signing[@]}" --options runtime "$app/Contents/Helpers/$executable"
+  done
+  codesign "${signing[@]}" --options runtime "$app/Contents/Frameworks/KgameSpeech.dylib"
   codesign "${signing[@]}" --options runtime --entitlements "$entitlements" "$app"
   verify_bundle "$app"
-  codesign --verify --strict -R="$developer_id and identifier \"ai.kense.kwork\"" "$app"
+  codesign --verify --strict -R="$developer_id and identifier \"ai.kense.kgame\"" "$app"
   ditto -c -k --keepParent "$app" "$tmp/submission.zip"
   notarize "$tmp/submission.zip" "$app"
   rm "$tmp/submission.zip"
@@ -158,13 +169,13 @@ fi
 # Build both artifacts from the exact app that ships, after stapling.
 ditto -c -k --keepParent "$app" "$assets/$zip"
 ditto -x -k "$assets/$zip" "$tmp/disk"
-restored="$tmp/disk/Kwork.app"
+restored="$tmp/disk/Kgame.app"
 verify_bundle "$restored"
 if (( !preview )); then verify_distribution "$restored"; fi
 ln -s /Applications "$tmp/disk/Applications"
 hdiutil create -quiet -format UDZO -fs HFS+ -volname "$volume" -srcfolder "$tmp/disk" "$assets/$dmg"
 if (( !preview )); then
-  codesign "${signing[@]}" --identifier ai.kense.kwork.installer "$assets/$dmg"
+  codesign "${signing[@]}" --identifier ai.kense.kgame.installer "$assets/$dmg"
   notarize "$assets/$dmg" "$assets/$dmg"
   codesign --verify --strict -R="$developer_id" "$assets/$dmg"
   spctl --assess --type open --context context:primary-signature --verbose=2 "$assets/$dmg"
@@ -195,7 +206,7 @@ def receipt(name):
 def write(name, obj):
     (archive.parent / name).write_text(json.dumps(obj, indent=2) + '\n', encoding='utf-8')
 
-apps = {'Contents/MacOS/Kwrok': ('Kwork', version),
+apps = {'Contents/MacOS/Kgame': ('Kgame', version),
         'Contents/Helpers/KStudio.app/Contents/MacOS/KStudio': ('KStudio', receipt('KStudio'))}
 components = []
 for path in sorted(app.rglob('*')):
@@ -210,22 +221,29 @@ for path in sorted(app.rglob('*')):
 if not set(apps).issubset(c['bom-ref'] for c in components):
     raise SystemExit('incomplete packaged application inventory')
 sha = digest(archive)
-product = {'type': 'application', 'name': 'Kwork', 'version': version,
+product = {'type': 'application', 'name': 'Kgame', 'version': version,
            'hashes': [{'alg': 'SHA-256', 'content': sha}],
-           'properties': [{'name': 'kwork:commit', 'value': commit},
-                          {'name': 'kwork:coverage', 'value': 'Files shipped in the macOS ZIP'}]}
+           'properties': [{'name': 'kgame:commit', 'value': commit},
+                          {'name': 'kgame:coverage', 'value': 'Files shipped in the macOS ZIP'}]}
 write(archive.name + '.cdx.json', {'bomFormat': 'CycloneDX', 'specVersion': '1.5', 'version': 1,
                                    'metadata': {'component': product}, 'components': components})
 if preview == '0':
     feed = {'version': commit, 'productVersion': version, 'release': 0, 'timestamp': int(time.time() * 1000),
-            'url': f'https://github.com/kense-labs/kwork/releases/download/v{version}/{archive.name}',
+            'url': f'https://github.com/kense-labs/Kgame/releases/download/v{version}/{archive.name}',
             'sha256hash': sha, 'prerelease': False}
     write('darwin-arm64.json', feed)
     write('darwin-arm64-prerelease.json', feed)
 PY
+games="Kgame-$version-starters.zip"
+mkdir "$tmp/starters"
+for mode in tide orbit sprout duel frontier; do
+  "$app/Contents/MacOS/Kgame" --cli game new "$mode" "$tmp/starters"
+  KRUN="$app/Contents/Helpers/krun" KRUN_KNIX_BIN="$app/Contents/Helpers/knix" /usr/bin/python3 -I "$tmp/starters/$mode/run.py" --check
+done
+(cd "$tmp/starters" && /usr/bin/zip -q -r "$assets/$games" tide orbit sprout duel frontier)
 (
   cd "$assets"
-  shasum -a 256 "$zip" "$zip.cdx.json" "$dmg" > "$checksums"
+  shasum -a 256 "$zip" "$zip.cdx.json" "$dmg" "$games" > "$checksums"
   if (( !preview )); then
     shasum -a 256 darwin-arm64.json darwin-arm64-prerelease.json >> "$checksums"
   fi
@@ -235,5 +253,5 @@ mv "$out" "$target"
 if (( preview )); then
   printf 'Local preview only (ad-hoc, no notarization or update feed): %s\n' "$target"
 else
-  printf 'Kwork %s (macOS arm64, Developer ID signed & Apple notarized).\nAssets: %s/assets\n' "$tag" "$target"
+  printf 'Kgame %s (macOS arm64, Developer ID signed & Apple notarized).\nAssets: %s/assets\n' "$tag" "$target"
 fi

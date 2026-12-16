@@ -1,8 +1,8 @@
-namespace kwrok;
+namespace kgame;
 import os;
 import std;
 
-let KWORK_VERSION="0.3.3";
+let KGAME_VERSION="0.4.0";
 let UPDATE_DAY:i64=86400000;
 let UPDATE_CHECK:i64= -1;
 let UPDATE_PREPARE:i64= -2;
@@ -64,9 +64,9 @@ fn update_stop() {
 fn update_start(b:i64,manual:bool,now:i64) -> bool {
     if updates.pid>=0 || market_offline() { return false; }
     let deploy=b==UPDATE_PREPARE || b==UPDATE_INSTALL;
-    if deploy && release_number(updates.available)<=release_number(KWORK_VERSION) { return false; }
+    if deploy && release_number(updates.available)<=release_number(KGAME_VERSION) { return false; }
     let bundle=provider_cli_bundle();
-    let path=str(bundle,if deploy { "/Resources/kwork-app-update.sh" } else { "/Resources/kwork-update.sh" });
+    let path=str(bundle,if deploy { "/Resources/kgame-app-update.sh" } else { "/Resources/kgame-update.sh" });
     let home=project_store_home();
     if bundle.len==0 || !kstudio_absolute(home) || !provider_cli_executable(path) || stat_kind(path,false)!=1 { return false; }
     var args:u8[>..]=[];
@@ -182,11 +182,11 @@ fn update_finish(app:AppState&,success:bool,now:i64) {
         return;
     }
     updates.available.clear();
-    if n>release_number(KWORK_VERSION) {
+    if n>release_number(KGAME_VERSION) {
         updates.available.append(version);
         updates.stage=UpdateStage.Available;
         if app.top_view!=TopView.Settings {
-            show_toast(app,str(tr(zh,"发现 Kwork ","Kwork "),version,tr(zh,"，请在设置中更新"," available in Settings")),false,now);
+            show_toast(app,str(tr(zh,"发现 Kgame ","Kgame "),version,tr(zh,"，请在设置中更新"," available in Settings")),false,now);
         }
     } else {
         updates.stage=UpdateStage.Current;

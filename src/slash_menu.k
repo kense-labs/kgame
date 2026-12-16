@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import kgpui;
 import gfx;
 import std;
@@ -9,7 +9,8 @@ let ACT_SLASH_ITEM: i64 = 4720;
 let SLASH_ROW: i64 = 85500000;
 let SLASH_CANVAS:i64=21;
 let SLASH_RULE:i64=22;
-let SLASH_TOTAL:i64=23;
+let SLASH_ORCH:i64=23;
+let SLASH_TOTAL:i64=24;
 let SLASH_MODEL_FIRST:i64=SLASH_TOTAL+SKILL_MAX_COUNT;
 let SLASH_CAPACITY:i64=SLASH_MODEL_FIRST+MODEL_SLOT_COUNT;
 // Reserve a separate action range. Extending 4720 through all packages
@@ -100,6 +101,7 @@ fn slash_cmd_name(slot: i64) -> const u8[:] {
     if slot == 20 { return "/automate"; }
     if slot==SLASH_CANVAS { return "/canvas"; }
     if slot==SLASH_RULE { return "/create-rule"; }
+    if slot==SLASH_ORCH { return "/orch"; }
     "/web-errors"
 }
 
@@ -125,13 +127,14 @@ fn slash_cmd_desc(slot: i64, zh: bool) -> const u8[:] {
     if slot==19 { return tr(zh,"为此智能体添加插件","Add a plugin to this agent"); }
     if slot==SLASH_CANVAS { return tr(zh,"创建文档或 Markdown 草稿","Create a document or Markdown draft"); }
     if slot==SLASH_RULE { return tr(zh,"编辑当前工作区的持久规则","Edit persistent rules for this workspace"); }
+    if slot==SLASH_ORCH { return tr(zh,"分配子任务，可用 --backend 和 --model 指定模型","Delegate a task with optional --backend and --model"); }
     if slot==20 { return tr(zh,"根据触发器或计划运行智能体。","Run an agent on a trigger or schedule."); }
     tr(zh, "采集内置浏览器 Console 报错、失败请求与 DOM 快照", "Collect browser console errors, failed network, and DOM")
 }
 
 fn slash_title(slot:i64) -> const u8[:] {
     let labels=["Plan","Multitask","Code Review","Diff","Check","Test","Shell","Read","Grep","Git",
-        "Help","Goal","Compact","Fork","Merge","Skills","MCP","Search Chats","Web Errors","Add Plugin","Automate","Canvas","Create Rule"];
+        "Help","Goal","Compact","Fork","Merge","Skills","MCP","Search Chats","Web Errors","Add Plugin","Automate","Canvas","Create Rule","Orchestrate"];
     labels[slot]
 }
 
@@ -145,11 +148,12 @@ fn slash_cmd_arg_hint(slot: i64, zh: bool) -> const u8[:] {
     if slot == 13 { return tr(zh, "[回合]", "[turn]"); }
     if slot == 14 { return "[--squash]"; }
     if slot == 17 { return tr(zh, "<关键词>", "<query>"); }
+    if slot==SLASH_ORCH { return tr(zh,"<任务>","<task>"); }
     ""
 }
 
 fn slash_needs_arg(slot: i64) -> bool {
-    (slot >= 6 && slot <= 9) || slot == 11 || slot == 17
+    (slot >= 6 && slot <= 9) || slot == 11 || slot == 17 || slot==SLASH_ORCH
 }
 
 fn slash_navigation(slot:i64) -> i64 {
@@ -220,12 +224,12 @@ fn slash_filter(app:AppState&) {
         "skills skill.md 技能包", "mcp server tools 工具服务器",
         "search chats history transcript 搜索 历史对话", "web errors console dom network 浏览器 报错",
         "add plugin 插件 市场 自定义","automations 自动化 定时任务",
-        "canvas document 画布 文档","create rule rules 规则 工作区规则"
+        "canvas document 画布 文档","create rule rules 规则 工作区规则","delegate worker 协作 编排 子任务"
     ];
     if q.len==0 {
         // Promote the goal and plugin actions, then show the other available
         // commands by display name. IDs remain stable across searches.
-        let order=[11,19,20,SLASH_CANVAS,4,2,12,SLASH_RULE,3,13,9,8,10,16,14,1,0,7,17,6,15,5,18];
+        let order=[11,19,20,SLASH_CANVAS,4,2,12,SLASH_RULE,3,13,9,8,10,16,14,1,SLASH_ORCH,0,7,17,6,15,5,18];
         for slot in order { slash_menu.rows[slash_menu.count]=slot; slash_menu.count++; }
         for i in slash_menu.package_count {
             slash_menu.rows[slash_menu.count]=SLASH_TOTAL+i;

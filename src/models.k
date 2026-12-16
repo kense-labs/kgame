@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import kgpui;
 import gfx;
 import json;
@@ -133,7 +133,7 @@ fn cli_catalog_json(b:i64,raw:const u8[:],catalog:CodexCatalog&,data:u8[>..]&) {
     if err.len>0 { return; }
     let response=json::member(root,"response");
     if b==6 && (kar_json_field(root,"type")!="control_response" ||
-       kar_json_field(response,"request_id")!="kwork" || kar_json_field(response,"subtype")!="success") { return; }
+       kar_json_field(response,"request_id")!="kgame" || kar_json_field(response,"subtype")!="success") { return; }
     let models=if b==6 { json::member(json::member(response,"response"),"models") } else { json::member(root,"models") };
     guard models else { return; }
     match models.val { Arr => {}, _ => { return; }, }

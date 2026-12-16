@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import os;
 import json;
 import std;
@@ -9,7 +9,7 @@ import kgpui;
 // - Parses GitHub owner/repo from `git remote get-url origin`
 // - Fetches GitHub Issues & PRs (via `gh` CLI or direct REST API via curl `-K`) and Linear Issues (GraphQL)
 // - One-click creates an isolated Git worktree + seeds a Kar chat with the issue/PR spec
-// - Creates/updates GitHub PRs and imports PR inline review comments directly into Kwork's DiffNote threads!
+// - Creates/updates GitHub PRs and imports PR inline review comments directly into Kgame's DiffNote threads!
 
 enum ForgeSource { GitHubIssue, GitHubPr, LinearIssue }
 
@@ -32,7 +32,7 @@ struct ForgeConfig {
 }
 
 fn forge_config_path() -> u8[>..] {
-    kwrok_projects_path_sibling("integrations.json")
+    kgame_projects_path_sibling("integrations.json")
 }
 
 fn load_forge_config(app: AppState&) {
@@ -122,7 +122,7 @@ fn forge_https_request(url: const u8[:], method: const u8[:], auth_header: const
     var tmp: u8[>..] = [];
     if !temp_dir(tmp) || tmp.len == 0 { tmp.append("/tmp"); }
     let stamp = time_ns();
-    let body_path = str(tmp, "/kwork-forge-body-", getpid(), "-", stamp, ".json");
+    let body_path = str(tmp, "/kgame-forge-body-", getpid(), "-", stamp, ".json");
     defer {
         let _ = delete_file(body_path);
     }
@@ -131,7 +131,7 @@ fn forge_https_request(url: const u8[:], method: const u8[:], auth_header: const
     defer github_wipe(cfg);
     cfg.append("url = "); json::format_string(cfg, url); cfg.push('\n');
     cfg.append("request = "); json::format_string(cfg, method); cfg.push('\n');
-    cfg.append("header = \"User-Agent: Kwork-Kar/0.3.3\"\n");
+    cfg.append("header = \"User-Agent: Kgame-Kar/0.4.0\"\n");
     cfg.append("header = \"Accept: application/vnd.github+json\"\n");
     if auth_header.len > 0 {
         cfg.append("header = "); json::format_string(cfg, auth_header); cfg.push('\n');
@@ -327,7 +327,7 @@ fn forge_start_item(app: AppState&, item_idx: i64, now_ms: i64, out_wt_id: i64&)
     true
 }
 
-// Import GitHub PR inline review comments JSON directly into Kwork's DiffNote threads!
+// Import GitHub PR inline review comments JSON directly into Kgame's DiffNote threads!
 fn forge_import_pr_comments_json(app: AppState&, raw_json: const u8[:]) -> i64 {
     var nodes: json::Node[>..] = [];
     var decoded: u8[>..] = [];

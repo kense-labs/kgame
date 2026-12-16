@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import ffi;
 import os;
 import std;
@@ -54,9 +54,12 @@ fn github_secret_result(op: GitHubSecretOp, account: const u8[:], token: u8[>..]
     if !kar_valid_id(account) || !github_load_security() { return false; }
     let pool = macos::pool_push(macos::system.push);
     defer macos::pool_pop(macos::system.pop, pool);
+    // A v2 account keeps the service under which its item was originally
+    // saved. Never copy a Keychain secret into a second item during upgrade.
+    let service=if str_starts_with(account,str(v3_storage_slug(),"-")) { str(v3_storage_title()," GitHub") } else { str("Kgame GitHub") };
     let query = macos::get(macos::cls("NSMutableDictionary"), "dictionary");
     if query == 0 || !github_sec_set(query, "kSecClass", github_sec_symbol("kSecClassGenericPassword")) ||
-        !github_sec_set(query, "kSecAttrService", macos::string("Kwork GitHub")) ||
+        !github_sec_set(query, "kSecAttrService", macos::string(service)) ||
         !github_sec_set(query, "kSecAttrAccount", macos::string(account)) { return false; }
 
     if op == GitHubSecretOp.Delete {
@@ -80,7 +83,7 @@ fn github_secret_result(op: GitHubSecretOp, account: const u8[:], token: u8[>..]
 
 fn github_auth_path() -> u8[>..] {
     if github_auth_path_override.len > 0 { return str(github_auth_path_override); }
-    kwrok_projects_path_sibling("github_auth.json")
+    kgame_projects_path_sibling("github_auth.json")
 }
 
 // Read again under a directory lock. The JSON itself is atomically replaced,
@@ -139,7 +142,7 @@ fn save_github_auth(app: AppState&) -> bool {
     if fresh && !app.github_account.legacy {
         if record != GitHubRecord.Missing { return false; }
     } else if record != GitHubRecord.Owned { return false; }
-    let key = if fresh { str("kwork-", random_seed(), "-", random_seed()) }
+    let key = if fresh { str("kgame-", random_seed(), "-", random_seed()) }
         else { str(app.txt(app.github_account.keychain_id)) };
     if fresh {
         var token = str(app.txt(app.github_account.token));

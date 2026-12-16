@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import channel;
 import kgpui;
 import kgpui.desktop;

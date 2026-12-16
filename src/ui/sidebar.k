@@ -1,13 +1,13 @@
-namespace kwrok;
+namespace kgame;
 import kgpui;
 import std;
 import os;
 import math;
 
-// Pure Grok Build (Molten / Glass) Left Sidebar (`248px` default, `210..400px`):
-// Pixel-matched to local Grok Build (`grok-local.png`):
+// Pure Grok (Molten / Glass) Left Sidebar (`248px` default, `210..400px`):
+// Pixel-matched to local Grok (`grok-local.png`):
 //   - 44px Header: Traffic lights inset | [Hide Sidebar] [Search] | spacer | [Back] [Forward]
-//   - Primary Nav: New Chat (agent) / Automations (robot) / Customize (extensions)
+//   - Primary Nav: New Chat / Task board / Automations (robot) / Customize (extensions)
 //   - Projects: `项目` header + `+ 新建项目` + clean project/worktree rows (ZERO Orca 3-icon toolbar!)
 //   - Chats: `聊天` header + single right `[folder-plus]` Open Workspace button + clean chat rows
 //   - 52px Footer: [Avatar + Account Name] left | ONLY [funnel-simple] Customize Sidebar right (ZERO Tasks/Crosshair!)
@@ -384,20 +384,21 @@ fn build_left_sidebar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: The
             }
         };
 
-        // Primary Navigation (3 items exact: New Chat / Automations / Customize)
+        // Keep each row bound to its original node id across sidebar changes.
         let current = chat_session_for_group(app, app.focused_group);
         let empty = is_home_empty(app,current);
         var rows:SidebarEntry[>..<]=[];
         let listed = sidebar_entries(app,current,rows);
         let _ = u.container(sb, kgpui::div(uid()).flex_col().w_full().px(8).pt(8).pb(11).gap(1).flex_shrink_0()) { v, nav =>
-            let titles = [tr(app.zh_locale, "新建聊天", "New Chat"), tr(app.zh_locale, "自动化", "Automations"), tr(app.zh_locale, "自定义", "Customize")];
-            let labels = ["New chat", "Automations", "Customize"];
-            let actions = [ACT_NEW_KAR_SESSION, ACT_NAV_AUTOMATIONS, ACT_NAV_CUSTOMIZE];
-            let icons = [ICON_NEW_CHAT, ICON_AGENT_TASK, ICON_CUSTOMIZE];
-            for i in 0..3 {
-                let on = if i == 0 { empty && !listed } else if i == 1 { app.top_view == TopView.Automations } else { app.top_view == TopView.Customize };
+            let titles = [tr(app.zh_locale, "新建聊天", "New Chat"), tr(app.zh_locale,"任务看板","Task board"), tr(app.zh_locale, "自动化", "Automations"), tr(app.zh_locale, "自定义", "Customize")];
+            let labels = ["New chat", "Task board", "Automations", "Customize"];
+            let actions = [ACT_NEW_KAR_SESSION, ACT_NAV_CREW, ACT_NAV_AUTOMATIONS, ACT_NAV_CUSTOMIZE];
+            let icons = [ICON_NEW_CHAT, ICON_KANBAN, ICON_AGENT_TASK, ICON_CUSTOMIZE];
+            let ids = [SIDEBAR_TOOLS+5,CREW_NAV_NODE,SIDEBAR_TOOLS+6,SIDEBAR_TOOLS+7];
+            for i in 0..4 {
+                let on = if i == 0 { app.top_view==TopView.Workspace && empty && !listed } else if i==1 { app.top_view==TopView.Crew } else if i == 2 { app.top_view == TopView.Automations } else { app.top_view == TopView.Customize };
                 let ic_col = if on { th.ink_secondary } else { th.ink_muted };
-                let _ = v.container(nav, sidebar_row(SIDEBAR_TOOLS + 5 + i, th, on).on_click(actions[i]), labels[i]) { a, row =>
+                let _ = v.container(nav, sidebar_row(ids[i], th, on).on_click(actions[i]), labels[i]) { a, row =>
                     sidebar_icon(a, row, icons[i], ic_col, 16);
                     let _ = el_label_grow(a, row, titles[i], 14, if on { th.ink_primary } else { th.ink_secondary }, 418);
                 };

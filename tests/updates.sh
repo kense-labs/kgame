@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root="$PWD"
-temp="$(mktemp -d "${TMPDIR:-/tmp}/kwork-updates.XXXXXXXX")"
+temp="$(mktemp -d "${TMPDIR:-/tmp}/kgame-updates.XXXXXXXX")"
 trap 'rm -rf "$temp"' EXIT
 export HOME="$temp/home"
 mkdir "$HOME"
@@ -15,8 +15,8 @@ set -euo pipefail
 while [[ "$1" != --output ]]; do shift; done
 dest="$2"
 case "$3" in
-  https://github.com/kense-labs/kwork/releases/latest/download/darwin-arm64.json) cp "$HOME/feed" "$dest" ;;
-  https://api.github.com/repos/kense-labs/kwork/releases/latest) cp "$HOME/release" "$dest" ;;
+  https://github.com/kense-labs/Kgame/releases/latest/download/darwin-arm64.json) cp "$HOME/feed" "$dest" ;;
+  https://api.github.com/repos/kense-labs/Kgame/releases/latest) cp "$HOME/release" "$dest" ;;
   https://registry.npmjs.org/@openai/codex/latest) cp "$HOME/codex" "$dest" ;;
   https://registry.npmjs.org/@openai/codex/*-darwin-arm64) cp "$HOME/integrity" "$dest" ;;
   https://registry.npmjs.org/@openai/codex/-/*.tgz) cp "$HOME/archive" "$dest" ;;
@@ -29,7 +29,7 @@ case "$3" in
 esac
 MOCK
 chmod +x "$temp/fetch"
-sed 's|/usr/bin/curl -q|"$HOME/../fetch" -q|' scripts/kwork-update.sh > "$temp/updater"
+sed 's|/usr/bin/curl -q|"$HOME/../fetch" -q|' scripts/kgame-update.sh > "$temp/updater"
 run_update() { bash "$temp/updater" "$1"; }
 reject() {
   if run_update "$1" > "$temp/stdout" 2>"$temp/stderr"; then echo "accepted invalid $1 update" >&2; exit 1; fi
@@ -69,10 +69,10 @@ echo 'PASS vendor signatures, package integrity and no downgrade'
 
 # An existing signed archive can exercise an isolated first install
 # without fetching a CLI during a build or a test.
-cache="$root/target/cache/kwork-cli/codex-0.178.0-darwin-arm64.tgz"
+cache="$root/target/cache/kgame-cli/codex-0.178.0-darwin-arm64.tgz"
 if [[ -s "$cache" ]]; then
-  cp "$temp/updater" "$temp/kwork-update.sh"
-  cp scripts/kwork-cli-install.sh "$temp/"
+  cp "$temp/updater" "$temp/kgame-update.sh"
+  cp scripts/kgame-cli-install.sh "$temp/"
   cp "$cache" "$HOME/archive"
   printf '{"version":"0.178.0"}' > "$HOME/codex"
   hash="$(openssl dgst -sha512 -binary "$HOME/archive" | openssl base64 -A)"
@@ -81,9 +81,9 @@ if [[ -s "$cache" ]]; then
   touch "$base/codex/.activation.lock"
   test -z "$(run_update codex)"
   test ! -e "$base/codex/current"
-  test "$(bash "$temp/kwork-cli-install.sh" codex)" = '0.178.0'
+  test "$(bash "$temp/kgame-cli-install.sh" codex)" = '0.178.0'
   for f in codex codex-code-mode-host; do
-    cmp "$base/codex/0.178.0/$f" "$root/target/cache/kwork-cli/codex-0.178.0-darwin-arm64/$f"
+    cmp "$base/codex/0.178.0/$f" "$root/target/cache/kgame-cli/codex-0.178.0-darwin-arm64/$f"
   done
   test -z "$(run_update codex)"
   printf '{"version":"0.179.0"}' > "$HOME/codex"

@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import os;
 import std;
 
@@ -52,7 +52,7 @@ fn adapter_find(name:const u8[:],found:u8[>..]&) -> bool {
 
 fn adapter_install_start(id:const u8[:],now:i64) -> bool {
     let root=provider_cli_bundle();
-    let helper=str(root,"/Resources/kwork-adapter-install.sh");
+    let helper=str(root,"/Resources/kgame-adapter-install.sh");
     let home=project_store_home();
     if !adapter_managed(id) || root.len==0 || home.len==0 || !provider_cli_executable(helper) ||
         stat_kind(helper,false)!=1 || adapter_job.pid>=0 { return false; }

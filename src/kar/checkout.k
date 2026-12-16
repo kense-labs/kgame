@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import kgpui;
 import os;
 import std;
@@ -65,7 +65,7 @@ fn queue_task_checkouts(app:AppState&,p:TaskPreview,now:i64) -> bool {
     let root=str(app.txt(app.projects[pi].path));
     for i in p.count {
         // Do not publish prompt text in a Git ref, directory name or argv.
-        let branch=str("kwork/task-",stamp,"-",i+1);
+        let branch=str("kgame/task-",stamp,"-",i+1);
         let dest=tree_destination(root,branch);
         app.checkouts.push(Checkout {
             id:alloc_id(app),group:group,parent:p.owner,source:p.worktree,project:p.project,

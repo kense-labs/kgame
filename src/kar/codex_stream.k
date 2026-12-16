@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import ffi;
 import os;
 import json;
@@ -138,7 +138,7 @@ fn codex_start(job:LiveAiStream&,argv:u8[>..]&,dir:const u8[:],bin:const u8[:],
     stream_append(job.codex.input,input);
     for arg in ["/bin/sh","-c","exec \"$@\" < \"$0\"",pipe,bin,"app-server","--stdio"] { argv_push(argv,arg); }
     argv_finish(argv);
-    codex_queue(job.codex,"{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"kwork\",\"title\":\"Kwork\",\"version\":\"0.3.3\"}}}");
+    codex_queue(job.codex,"{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"kgame\",\"title\":\"Kgame\",\"version\":\"0.4.0\"}}}");
     true
 }
 

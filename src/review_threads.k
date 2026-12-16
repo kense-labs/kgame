@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import kgpui;
 import math;
 import std;
@@ -116,7 +116,7 @@ fn review_notes_key(path:const u8[:]) -> u8[>..] {
 fn review_notes_path(app:AppState&) -> u8[>..] {
     let wt=find_worktree_idx(app,app.active_worktree_id);
     if wt<0 { return ""; }
-    let dir=kwrok_projects_path_sibling("review-notes");
+    let dir=kgame_projects_path_sibling("review-notes");
     let _=make_dir(dir);
     str(dir,"/",review_notes_key(app.txt(app.worktrees[wt].path)),".json")
 }

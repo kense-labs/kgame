@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import kgpui;
 import json;
 import os;
@@ -326,7 +326,7 @@ fn market_sources_action(app:AppState&,act:i64,now:i64) -> bool {
     }
     if market.forget>=0 && act==MARKET_CONFIRM_REMOVE+market.forget {
         if !market_save_sources(market.forget,"","","") {
-            show_toast(app,tr(app.zh_locale,"目录已更改或不可写，请重新打开应用","The catalog changed or is read-only. Reopen Kwork."),true,now);
+            show_toast(app,tr(app.zh_locale,"目录已更改或不可写，请重新打开应用","The catalog changed or is read-only. Reopen Kgame."),true,now);
         } else {
             market.list_y=0;
             show_toast(app,tr(app.zh_locale,"已移除市场，已安装的技能不受影响","Marketplace removed. Installed skills are unchanged."),false,now);
@@ -357,7 +357,7 @@ fn build_market_sources(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
     let _=el_pill_btn(ui,parent,tr(zh,"返回市场","Back to marketplace"),ICON_ARROW_LEFT,th,MARKET_BACK,false,false,28,"Back to marketplace");
     let _=el_nowrap(ui,parent,tr(zh,"添加市场","Add marketplace"),17,th.ink_primary,500);
     let _=ui.container(parent,settings_card(th).p(14).gap(12)) { u,card =>
-        let _=el_text(u,card,tr(zh,"选择包含 .grok-plugin 文件夹的本机目录。Kwork 会读取 marketplace.json 和 plugin-index.json，支持本地插件及固定版本的 GitHub 仓库。","Choose a local folder containing .grok-plugin/marketplace.json and plugin-index.json. Local plugins and pinned GitHub repositories are supported."),14,th.ink_primary,400,false);
+        let _=el_text(u,card,tr(zh,"选择包含 .grok-plugin 文件夹的本机目录。Kgame 会读取 marketplace.json 和 plugin-index.json，支持本地插件及固定版本的 GitHub 仓库。","Choose a local folder containing .grok-plugin/marketplace.json and plugin-index.json. Local plugins and pinned GitHub repositories are supported."),14,th.ink_primary,400,false);
         let _=el_text(u,card,tr(zh,"只导入目录信息。预览后可单独安装技能文档。","Only catalog metadata is imported. Preview skill documents before installing them individually."),13,th.ink_secondary,400,false);
         if market.sources_invalid {
             let _=el_text(u,card,tr(zh,"无法读取本机市场列表，请检查 ~/.kwrok/marketplaces.json。","Cannot read ~/.kwrok/marketplaces.json."),14,th.danger,400,false);

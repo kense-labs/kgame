@@ -1,11 +1,11 @@
-namespace kwrok;
+namespace kgame;
 import std;
 import os;
 import kgpui;
 import src.settings;
 import src.jump_palette;
 
-// Pure Grok Build Command Palette & Quick Open navigation.
+// Pure Grok Command Palette & Quick Open navigation.
 // A palette row points at a stable domain action; never use display rank as an ID.
 enum Picker { All, Files, Jump, Settings, Mention, ReviewRecipient }
 struct PickRow { action: i64, score: i64, icon: i64, label: Span, detail: Span }
@@ -374,6 +374,7 @@ fn picker_refresh(app: AppState&, keep: bool = false) {
             ICON_SIDEBAR_LEFT,ICON_SPLIT_H,ICON_SPLIT_V,ICON_SUN,ICON_GLOBE,
             ICON_SLIDERS,ICON_FILE,ICON_SEARCH,ICON_SETTINGS,
         ];
+        offer_pick(app,q,tr(zh,"任务看板","Task board"),"Agents",ICON_KANBAN,ACT_NAV_CREW,6);
         for i in acts.len {
             offer_pick(app,q,labels[i],keys[i],icons[i],acts[i],6);
         }

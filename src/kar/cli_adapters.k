@@ -1,11 +1,11 @@
-namespace kwrok;
+namespace kgame;
 import os;
 import json;
 import std;
 import kgpui;
 
 // Pure-K Extensible Generic CLI & ACP Adapter Registry:
-// - Built-in adapters for Claude Code, Codex, Grok Build, Gemini CLI,
+// - Built-in adapters for Claude Code, Codex, Grok, Gemini CLI,
 //   OpenCode, Cursor CLI, Aider, Copilot, Qwen, Pi and Kilo. Custom adapters can also use ACP.
 // - Loads user-defined custom adapters from `~/.kwrok/cli_adapters.json`
 // - Discovers installed CLIs in PATH, builds invocation argv safely, parses uniform streaming output,
@@ -68,7 +68,7 @@ fn register_builtin_cli_adapters(app: AppState&) {
     let specs = [
         ["claude", "Claude Code CLI", "claude", "claude-stream-json", "-p --output-format stream-json --verbose --model {model}", "--resume", ".claude/projects"],
         ["codex", "Codex CLI", "codex", "codex-jsonl", "exec --model {model} --json", "resume", ".codex/sessions"],
-        ["grok", "Grok Build CLI", "grok", "grok-streaming-messages-json", "--output-format streaming-messages-json --prompt-file", "--resume", ""],
+        ["grok", "Grok CLI", "grok", "grok-streaming-messages-json", "--output-format streaming-messages-json --prompt-file", "--resume", ""],
         ["gemini", "Gemini CLI", "gemini", "gemini-json", "-p {prompt} --output-format stream-json -m {model}", "--resume", ".gemini/tmp"],
         ["opencode", "OpenCode CLI", "opencode", "opencode-json", "run --format json --model {model}", "--session", ".local/share/opencode"],
         ["cursor", "Cursor Agent CLI", "cursor-agent", "plain-text", "-p {prompt} --model {model}", "--resume", ".cursor"],
@@ -101,7 +101,7 @@ fn register_builtin_cli_adapters(app: AppState&) {
 
 fn load_cli_adapters(app: AppState&) {
     register_builtin_cli_adapters(app);
-    let path = kwrok_projects_path_sibling("cli_adapters.json");
+    let path = kgame_projects_path_sibling("cli_adapters.json");
     if stat_kind(path, false) != 1 || stat_size(path, false) > 262144 { return; }
     var raw: u8[>..] = [];
     if !read_file(path, raw) || !kgpui::valid_utf8(raw) { return; }

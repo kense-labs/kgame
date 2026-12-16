@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import ffi;
 import kgpui;
 import kgpui.desktop;
@@ -19,7 +19,7 @@ extern ptr fn web_remove_data(fp:u64,obj:u64,sel:u64,types:u64,since:u64,handler
 struct WebCleared { owner:i64, cmd:i64 }
 var web_cleared:WebCleared[>..<]=[];
 
-export raw "kwork_web_data_cleared" fn web_data_cleared(callback:u64) {
+export raw "kgame_web_data_cleared" fn web_data_cleared(callback:u64) {
     web_cleared.push(WebCleared {ffi::load_u64(callback+32) as! i64,ffi::load_u64(callback+40) as! i64});
 }
 
@@ -57,7 +57,7 @@ struct WebClipboardShot {
 }
 var web_clipboard_shot=WebClipboardShot {..};
 
-export raw "kwork_web_clipboard_image" fn web_clipboard_image(callback:u64,image:u64,error:u64) {
+export raw "kgame_web_clipboard_image" fn web_clipboard_image(callback:u64,image:u64,error:u64) {
     let serial=ffi::load_u64(callback+40) as! i64;
     if web_clipboard_shot.serial!=serial || web_clipboard_shot.done { return; }
     if error==0 && image!=0 { web_clipboard_shot.image=macos::get(image,"retain"); }

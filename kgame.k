@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import src.theme;
 import src.motion;
 import src.fonts;
@@ -72,6 +72,8 @@ import src.ui.project_dialog;
 import src.ui.model_menu;
 import src.automations;
 import src.market_catalog;
+import src.game;
+import src.ui.game_market;
 import src.customize_market;
 import src.customize_installed;
 import src.mcp_install;
@@ -112,3 +114,8 @@ import src.ui.grok_popovers;
 import src.ui.shell;
 import src.png;
 import src.app;
+
+import src.crew;
+import src.ui.crew_card;
+import src.ui.crew_board;
+import src.game_genres;

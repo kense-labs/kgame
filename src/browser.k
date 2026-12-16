@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import src.browser_design;
 import src.browser_options;
 import kgpui;

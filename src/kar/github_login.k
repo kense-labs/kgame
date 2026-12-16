@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import os;
 import json;
 import std;
@@ -50,8 +50,8 @@ fn github_client_file(path: const u8[:], client: u8[>..]&) -> bool {
 fn github_store_client(id: const u8[:], repair: bool = false, revision: u64 = 0) -> bool {
     if !github_public_client_id(id) { return false; }
     var override: u8[>..] = [];
-    if env("KWORK_GITHUB_CLIENT_ID", override) && override.len > 0 { return false; }
-    let path = kwrok_projects_path_sibling("github_client_id");
+    if env("KGAME_GITHUB_CLIENT_ID", override) && override.len > 0 { return false; }
+    let path = kgame_projects_path_sibling("github_client_id");
     let lock = kar_lock_reserved_turn(path_dirname(path));
     if lock < 0 { return false; }
     defer kar_unlock_fd(lock);
@@ -71,7 +71,7 @@ fn github_store_client(id: const u8[:], repair: bool = false, revision: u64 = 0)
 fn github_read_client(app: AppState&) {
     var client: u8[>..] = [];
     defer github_wipe(client);
-    if !env("KWORK_GITHUB_CLIENT_ID", client) || client.len == 0 {
+    if !env("KGAME_GITHUB_CLIENT_ID", client) || client.len == 0 {
         let path = str(config_dir_path(), "/github_client_id");
         if !github_client_file(path, client) { app.github_client_id = arena_empty(); return; }
     }
@@ -136,7 +136,7 @@ fn github_request(app: AppState&, stage: GitHubStage, now: i64) -> bool {
         else if stage == GitHubStage.Poll { "/login/oauth/access_token" }
         else if stage == GitHubStage.Emails { "/user/emails" } else { "/user" };
     cfg.append("url = "); json::format_string(cfg, str(base, path)); cfg.push('\n');
-    cfg.append("header = \"User-Agent: Kwork-Kar/0.3.3\"\nheader = \"Accept: application/json\"\n");
+    cfg.append("header = \"User-Agent: Kgame-Kar/0.4.0\"\nheader = \"Accept: application/json\"\n");
     if oauth {
         let client = app.txt(app.github_client_id);
         if !github_public_client_id(client) { return false; }

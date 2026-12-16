@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import os;
 import json;
 import std;
@@ -46,7 +46,7 @@ fn capture_worktree_tree_sha(cwd_path: const u8[:], store: const u8[:] = "") -> 
     if !ckpt_store_outside(cwd_path, store) || !ckpt_is_git_dir(cwd_path) { return empty; }
     var tmp: u8[>..] = [];
     if !temp_dir(tmp) || tmp.len == 0 { tmp.append("/tmp"); }
-    let idx_path = str(tmp, "/kwork-ckpt-idx-", getpid(), "-", time_ns());
+    let idx_path = str(tmp, "/kgame-ckpt-idx-", getpid(), "-", time_ns());
     defer { let _ = delete_file(idx_path); }
 
     let env_arg = str("GIT_INDEX_FILE=", idx_path);
@@ -122,7 +122,7 @@ fn restore_worktree_tree_sha(cwd_path: const u8[:], tree_sha: const u8[:], store
     // 3. Checkout target tree via temporary index file
     var tmp: u8[>..] = [];
     if !temp_dir(tmp) || tmp.len == 0 { tmp.append("/tmp"); }
-    let idx_path = str(tmp, "/kwork-restore-idx-", getpid(), "-", time_ns());
+    let idx_path = str(tmp, "/kgame-restore-idx-", getpid(), "-", time_ns());
     defer { let _ = delete_file(idx_path); }
     let env_arg = str("GIT_INDEX_FILE=", idx_path);
 

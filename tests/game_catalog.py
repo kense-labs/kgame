@@ -1,0 +1,50 @@
+"""Create every advertised genre in 2D and 3D using the packaged desktop CLI."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+
+def check(contents, home):
+    binary = contents / 'MacOS/Kgame'
+    env = dict(PATH='/usr/bin:/bin', HOME=str(home), KGAME_MARKET_OFFLINE='1',
+               KRUN=str(contents / 'Helpers/krun'), KRUN_KNIX_BIN=str(contents / 'Helpers/knix'),
+               K=str(home / 'no-compiler'), ZIG=str(home / 'no-zig'))
+
+    def cli(*args):
+        return subprocess.check_output([binary, '--cli', 'game', *args], env=env, cwd=home,
+                                       timeout=10).decode().strip()
+
+    catalog = [line.split('  ') for line in cli('genres').splitlines()]
+    slugs = {row[0] for row in catalog}
+    if len(slugs) != len(catalog) or not {'fighting', 'open-world'}.issubset(slugs):
+        raise RuntimeError("Missing or duplicate genre ID")
+    briefs = set()
+    played = set()
+    for slug, name, base in catalog:
+        for dimension in ['2d', '3d']:
+            with tempfile.TemporaryDirectory(prefix='Game 原型 ', dir=home) as parent:
+                root = Path(parent)
+                game = Path(cli('new', f'{dimension}-{slug}', root))
+                expected = base.split()[1 if dimension == '2d' else -1]
+                if game.parent.resolve() != root.resolve() or json.loads((game / 'game.json').read_text())['mode'] != expected:
+                    raise RuntimeError(f"Incorrect {dimension} base for {slug}")
+                document = (game / 'GAME_BRIEF.md').read_text()
+                title = name.split(' · ')[0]
+                if not document.startswith(f'# {dimension.upper()} · {title}\n') or document in briefs:
+                    raise RuntimeError(f"Incorrect brief for {slug}")
+                briefs.add(document)
+                if 'GAME_BRIEF.md' not in (game / 'AGENTS.md').read_text():
+                    raise RuntimeError("Missing link for agents")
+                if expected not in played:
+                    subprocess.run([sys.executable, '-IB', game / 'run.py', '--check'],
+                                   env=env, cwd=root, check=True, timeout=20)
+                    played.add(expected)
+    print(f'PASS {len(catalog)} unique genres, {len(briefs)} distinct briefs, {len(played)} playable bases')
+
+
+if __name__ == '__main__':
+    with tempfile.TemporaryDirectory() as tmp:
+        check(Path(sys.argv[1]).resolve() / 'Contents', Path(tmp))

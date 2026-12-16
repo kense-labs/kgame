@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import kgpui;
 import os;
 import std;
@@ -8,7 +8,7 @@ import math;
 
 let ACT_FOCUS_CUSTOMIZE_RULES: i64      = 4650;
 let ACT_NAV_CUSTOMIZE: i64              = 4651;
-let ACT_CUSTOMIZE_TAB_BASE: i64         = 4652; // + 0..6 (7 Grok Build tabs!)
+let ACT_CUSTOMIZE_TAB_BASE: i64         = 4652; // + 0..6 (7 Grok tabs!)
 let ACT_CUSTOMIZE_PLUGIN_BASE: i64      = 4660; // + 0..4
 let ACT_CUSTOMIZE_RULES_ALWAYS: i64     = 4668;
 let ACT_CUSTOMIZE_RULES_TEMPLATE: i64   = 4669;

@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import kgpui;
 import std;
 
@@ -125,7 +125,7 @@ fn el_maybe_click(e: kgpui::Element, action: i64) -> kgpui::Element {
     inert
 }
 
-// Grok Build soft-squircle icon button with tactile hover/pressed, active highlight & keyboard focus ring
+// Grok soft-squircle icon button with tactile hover/pressed, active highlight & keyboard focus ring
 fn el_icon_btn(ui: kgpui::Elements&, parent: i64, icon_id: i64, th: Theme, action: i64, active: bool = false, size: f32 = 26, icon_sz: f32 = 14, ax_name: const u8[:] = "", node_id: i64 = 0) -> i64 {
     let bg_col = if active { th.bg_tab_active } else { rgba(0, 0, 0, 0) };
     let hov_col = if active { th.bg_active_hover } else { th.bg_hover };
@@ -143,7 +143,7 @@ fn el_icon_btn(ui: kgpui::Elements&, parent: i64, icon_id: i64, th: Theme, actio
     }
 }
 
-// Grok Build circular composer/terminal primary action button
+// Grok circular composer/terminal primary action button
 fn el_circle_btn(ui: kgpui::Elements&, parent: i64, icon_id: i64, size: f32,
                  bg_col: kgpui::Rgba, hov_col: kgpui::Rgba, ink_col: kgpui::Rgba, action: i64, ax_name: const u8[:] = "", alpha: f32 = 1.0) -> i64 {
     let prs_col = lerp_rgba(hov_col, c_rgb(0x000000), 0.16);
@@ -163,7 +163,7 @@ fn el_circle_btn(ui: kgpui::Elements&, parent: i64, icon_id: i64, size: f32,
     }
 }
 
-// Compact primary, secondary, active and destructive actions aligned to Grok Build button.stylex.ts
+// Compact primary, secondary, active and destructive actions aligned to Grok button.stylex.ts
 fn el_pill_btn(ui: kgpui::Elements&, parent: i64, label: const u8[:], icon_id: i64, th: Theme, action: i64, primary: bool = false, active: bool = false, height: f32 = 28, ax_name: const u8[:] = "", node_id:i64=0, destructive:bool=false) -> i64 {
     let bg_col = if destructive { th.danger_bg } else if primary { th.accent_bg } else if active { th.codex_accent_soft } else { th.pill_bg };
     let hov_col = if destructive { th.danger_hover } else if primary { th.accent_hover } else if active { lerp_rgba(th.codex_accent_soft, th.codex_accent, 0.18) } else { th.pill_hover };

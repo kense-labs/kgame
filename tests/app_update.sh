@@ -1,20 +1,20 @@
 #!/bin/bash
-# bash tests/app_update.sh [older/Kwork.app target/release-vX.Y.Z/assets [--live]]
+# bash tests/app_update.sh [older/Kgame.app target/release-vX.Y.Z/assets [--live]]
 # Signed fixtures opt in to a real bundle replacement in a disposable HOME.
 # --live downloads the final release from GitHub. Never launch a GUI.
 set -euo pipefail
 umask 077
 [[ $# == 0 || $# == 2 || ( $# == 3 && $3 == --live ) ]] || {
-  echo "Usage: $0 [older/Kwork.app release-assets [--live]]" >&2; exit 2
+  echo "Usage: $0 [older/Kgame.app release-assets [--live]]" >&2; exit 2
 }
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 root="$(cd "$(dirname "$0")/.." && pwd -P)"
-temp="$(mktemp -d /private/tmp/kwork-update.XXXXXXXX)"
+temp="$(mktemp -d /private/tmp/kgame-update.XXXXXXXX)"
 trap 'rm -rf "$temp"' EXIT
 export HOME="$temp/home" TMPDIR="$temp/tmp"
-app="$HOME/Test Applications/Kwork.app"
-bin="$app/Contents/MacOS/Kwrok"
-helper="$temp/Test.app/Contents/Resources/kwork-app-update.sh"
+app="$HOME/Test Applications/Kgame.app"
+bin="$app/Contents/MacOS/Kgame"
+helper="$temp/Test.app/Contents/Resources/kgame-app-update.sh"
 mkdir -p "${helper%/*}" "${bin%/*}" "$TMPDIR"
 fixture() {
   env -i PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" LANG=en_US.UTF-8 \
@@ -26,13 +26,13 @@ identity() { stat -f '%d-%i' "$app"; }
 
 # The old signed release predates this helper. Point the test copy at the
 # unmodified bundle. Model the GUI parent and Launch Services at the boundary.
-sed -e 's|^app=.*|app="$HOME/Test Applications/Kwork.app"|' \
+sed -e 's|^app=.*|app="$HOME/Test Applications/Kgame.app"|' \
     -e "s|/bin/ps|$temp/parent|g" -e "s|/usr/bin/open |$temp/launch |g" \
-    -e "s|/usr/bin/curl|$temp/fetch|g" "$root/scripts/kwork-app-update.sh" > "$helper"
+    -e "s|/usr/bin/curl|$temp/fetch|g" "$root/scripts/kgame-app-update.sh" > "$helper"
 grep -qF "$temp/launch" "$helper"
 cat > "$temp/parent" <<'MOCK'
 #!/bin/bash
-echo "$HOME/Test Applications/Kwork.app/Contents/MacOS/Kwrok"
+echo "$HOME/Test Applications/Kgame.app/Contents/MacOS/Kgame"
 MOCK
 cat > "$temp/fetch" <<'MOCK'
 #!/bin/bash
@@ -58,8 +58,8 @@ if [[ $# == 4 ]]; then
   export "$3"
   set -- "$1" "$4"
 fi
-[[ $# == 2 && $1 == -n && $2 == "$HOME/Test Applications/Kwork.app" ]]
-bin="$2/Contents/MacOS/Kwrok"
+[[ $# == 2 && $1 == -n && $2 == "$HOME/Test Applications/Kgame.app" ]]
+bin="$2/Contents/MacOS/Kgame"
 "$bin" --version >> "$HOME/versions"
 if [[ -e "$HOME/fail-once" ]]; then rm "$HOME/fail-once"; exit 1; fi
 cd "$HOME/My Project"
@@ -78,7 +78,7 @@ reject() {
   [[ "$(identity)" == "$before" && ! -e "$HOME/launches" ]]
 }
 # A matching Info.plist alone cannot authorize replacement.
-echo '{"CFBundleIdentifier":"ai.kense.kwork","CFBundleExecutable":"Kwrok","CFBundleShortVersionString":"0.1.0","CFBundleVersion":"0.1.0","LSMinimumSystemVersion":"13.0"}' > "$app/Contents/Info.plist"
+echo '{"CFBundleIdentifier":"ai.kense.kgame","CFBundleExecutable":"Kgame","CFBundleShortVersionString":"0.1.0","CFBundleVersion":"0.1.0","LSMinimumSystemVersion":"13.0"}' > "$app/Contents/Info.plist"
 cp /usr/bin/true "$bin"
 reject invalid prepare 1.0.0
 test ! -e "$HOME/requests"
@@ -90,17 +90,17 @@ fi
 
 rm -rf "$app"
 ditto "$1" "$app"
-codesign --verify --deep --strict -R='anchor apple generic and identifier "ai.kense.kwork" and certificate leaf[subject.OU] = "5L9P7TS6DM" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists' "$app"
+codesign --verify --deep --strict -R='anchor apple generic and identifier "ai.kense.kgame" and certificate leaf[subject.OU] = "5L9P7TS6DM" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists' "$app"
 old="$(field "$app/Contents/Info.plist" CFBundleShortVersionString)"
 cp "$2/darwin-arm64.json" "$temp/manifest"
 new="$(field "$temp/manifest" productVersion)"
 [[ "$new" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-zip="Kwork-$new-darwin-arm64.zip"
+zip="Kgame-$new-darwin-arm64.zip"
 cp "$2/$zip" "$temp/release.zip"
-url="https://github.com/kense-labs/kwork/releases/download/v$new"
+url="https://github.com/kense-labs/Kgame/releases/download/v$new"
 printf '%s\n' "$url/darwin-arm64.json" "$url/$zip" > "$HOME/expected"
 previous="$(identity)"
-cache="${app%/*}/.kwork-update-$UID-$previous-$new/Kwork.app"
+cache="${app%/*}/.kgame-update-$UID-$previous-$new/Kgame.app"
 
 project="$HOME/My Project"
 chat="$HOME/.kar-k/k-v1/chat-101-202"
@@ -133,7 +133,7 @@ cp "$temp/manifest" "$HOME/feed"
 plutil -replace prerelease -bool true "$HOME/feed"
 reject invalid prepare "$new"
 cp "$temp/manifest" "$HOME/feed"
-plutil -replace url -string https://example.invalid/Kwork.zip "$HOME/feed"
+plutil -replace url -string https://example.invalid/Kgame.zip "$HOME/feed"
 reject invalid prepare "$new"
 cp "$temp/manifest" "$HOME/feed"
 echo 'corrupt archive' > "$HOME/archive"
@@ -154,9 +154,9 @@ cp "$temp/release.zip" "$HOME/archive"
 prepare
 # macOS may protect individual files once the helper has run --version.
 ditto -x -k "$temp/release.zip" "$temp/changed"
-echo 'modified after verification' >> "$temp/changed/Kwork.app/Contents/Resources/NOTICE"
+echo 'modified after verification' >> "$temp/changed/Kgame.app/Contents/Resources/NOTICE"
 mv "$cache" "$temp/verified.app"
-mv "$temp/changed/Kwork.app" "$cache"
+mv "$temp/changed/Kgame.app" "$cache"
 reject invalid install "$new"
 echo 'PASS install revalidates the staged signature before quitting'
 
@@ -171,7 +171,7 @@ install_and_wait() {
       if grep -qx armed "$HOME/ack" 2>/dev/null; then
         [[ "$(stat -f "%d-%i" "$3")" == "$4" && ! -e "$HOME/launches" ]]
         if [[ "$5" == cancel ]]; then
-          # Kwork can still refuse the handoff if saving a draft failed.
+          # Kgame can still refuse the handoff if saving a draft failed.
           kill -TERM "$!"
           if wait "$!"; then exit 1; fi
         fi

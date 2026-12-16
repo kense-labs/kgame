@@ -1,124 +1,119 @@
 <div align="center">
-  <img src="assets/icons/Kwork.svg" alt="Kwork icon" width="96" height="96" />
-  <h1>Kwork</h1>
-  <p><strong>A native macOS workbench for coding agents, Git worktrees and code review.</strong></p>
+  <img src="assets/icons/Kgame.svg" alt="Kgame icon" width="96" height="96" />
+  <h1>Kgame</h1>
+  <p><strong>A native macOS workspace for making and playtesting games with AI agents.</strong></p>
   <p>
-    <a href="https://github.com/kense-labs/kwork/releases/latest"><img src="https://img.shields.io/github/v/release/kense-labs/kwork?label=release&color=4f46e5" alt="Latest release" /></a>
-    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2da44e" alt="License" /></a>
+    <a href="https://github.com/kense-labs/Kgame/releases/tag/v0.4.0"><img src="https://img.shields.io/badge/release-v0.4.0-4f46e5" alt="Kgame v0.4.0" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2da44e" alt="MIT license" /></a>
     <img src="https://img.shields.io/badge/macOS-Apple%20Silicon-111827" alt="macOS Apple Silicon" />
     <img src="https://img.shields.io/badge/built%20with-K%20%2B%20KGPUI-ea580c" alt="Built with K and KGPUI" />
   </p>
   <p>
     <strong>English</strong> ·
     <a href="README.zh.md">简体中文</a> ·
-    <a href="#download--install">Download</a> ·
-    <a href="#your-first-project">First project</a> ·
-    <a href="#build">Build</a> ·
-    <a href="#privacy">Privacy</a> ·
-    <a href="https://github.com/kense-labs/kwork/issues">Issues</a>
+    <a href="#quick-start">Quick start</a> ·
+    <a href="#templates">Templates</a> ·
+    <a href="#cli">CLI</a> ·
+    <a href="#development">Development</a> ·
+    <a href="#privacy">Privacy</a>
   </p>
 </div>
 
 ---
 
-Kwork brings your conversation, files, terminal and browser into one workspace. Ask an agent to trace a bug, mark the affected part of a page and review the patch alongside the conversation. Open the same worktree in [KStudio](https://github.com/kense-labs/kstudio) with **⇧⌘N**.
+Start with a playable game, change a rule, then try another round. Each template includes the [KX](https://github.com/kense-labs/kx) simulation, a browser interface and a local launcher. Play on your own or ask an agent to design a level, tune the controls or test a change.
 
-## Highlights
+![Tide Courier in the browser, with a sailboat, a glowing delivery buoy and jellyfish between islands](docs/tide.png)
 
-- **Choose your model.** Connect a model API, a local Ollama server or a supported CLI. Enable the models you use and choose defaults for new chats and the Explore agent.
-- **Plan and delegate.** Review a read-only plan before coding. Use Multitask to preview up to eight requests and give each task its own Git worktree when edits might overlap.
-- **Inspect the result.** Follow file reads, open linked Markdown documents, compare changes side by side and add review notes to individual lines.
-- **Work in context.** Run commands in an interactive zsh terminal, annotate a web page, draft a Markdown canvas or schedule a recurring task while Kwork is open.
+*Tide Courier in WebKit. Deliver five letters in 75 seconds. The starter games use Chinese on-screen text.*
 
-### New in v0.3.3
+## Quick start
 
-- Download and verify releases in **Settings → General**. Choose **Restart to Update** when ready. Kwork checks for drafts and running terminals before restarting.
-- Switch zsh sessions in the terminal list. Prompts, backspace and the caret now handle Chinese directory names.
-- The input method candidate window follows the caret in the browser address bar.
+1. On **macOS 13 or later with Apple silicon**, download [Kgame-Installer-0.4.0-darwin-arm64.dmg](https://github.com/kense-labs/Kgame/releases/download/v0.4.0/Kgame-Installer-0.4.0-darwin-arm64.dmg). Open the disk image and drag **Kgame** into **Applications**.
+2. Press **⌘O** to open a folder. Go to **Customize → Game development** and choose **Create** on a template. Kgame opens a new subfolder and leaves existing projects intact.
+3. Click **Play**. In the browser, press **Enter** to start, move with **WASD** or the arrow keys and press **P** to pause. You can also use the on-screen controls.
+4. Try a longer round. Stop the server with **Control+C** in the game terminal, change `seconds` in `game.json` from `75` to `90` in Tide Courier, then click **Play** again.
 
-See the [changelog](CHANGELOG.md) for details.
+The release app includes [KRun](https://github.com/kense-labs/krun), knix and precompiled games. **Play** uses `/usr/bin/python3`. Install Xcode Command Line Tools if macOS prompts you. Creating and playing a template requires no model account.
 
-## Download & Install
+**Upgrading from 0.3.3?** Install this release manually once. Kgame keeps your existing settings and chat history in their original locations.
 
-### macOS (Apple Silicon)
+## Choose a genre
 
-1. Open [GitHub Releases](https://github.com/kense-labs/kwork/releases/latest) and download `Kwork-Installer-<version>-darwin-arm64.dmg`.
-2. Open the disk image and drag **Kwork** into **Applications**.
-3. Launch Kwork and press **⌘O** to open a local folder.
+Open **Customize → Game development → Create by genre**, choose 2D or 3D, then pick one of 60 genres. Search for strategy, farming, deck building, co-op, interactive fiction or a hybrid idea such as “Farm a floating island by day and defend the harvest with cards by night.”
 
-Use the installer above to upgrade from 0.3.2 or earlier. From 0.3.3 onward, use **Kwork → Check for Updates…** to check manually. When an update is available, choose **Update** in **Settings → General** and then **Restart to Update**. Your chats and settings stay in place. Automatic checks and managed CLI updates have separate switches.
+Each choice identifies its playable base. Kgame creates a `GAME_BRIEF.md` with mechanics and acceptance criteria and prepares an editable request for your agent. Review the draft before sending it to a configured model. The five games below are playable out of the box. Genre choices guide further development, including any multiplayer networking or VR hardware integration.
 
-### Development Quick Start
+## Templates
 
-Install Xcode Command Line Tools, Git and the [K compiler](https://github.com/kense-labs/klang). Make sure `k` is on your PATH.
+<p align="center">
+  <img src="docs/duel.png" alt="Pulse Duel" width="49%" />
+  <img src="docs/frontier.png" alt="Windward Isles" width="49%" />
+</p>
+
+| Game | Objective | Space |
+| --- | --- | --- |
+| Tide Courier · `tide` | Steer around reefs and jellyfish to deliver five letters. | Boost |
+| Orbit Collector · `orbit` | Use momentum to collect five star cores while dodging satellites. | Brake |
+| Sprout Steps · `sprout` | Climb the canopy and collect five flowers without hitting the beetles. | Jump |
+| Pulse Duel · `duel` | Move, jump and block in a 2D arena. Land five hits before your opponent. | Punch |
+| Windward Isles · `frontier` | Explore a 3D landscape. Turn left and right and travel to five landmarks in any order. | Jump |
+
+Edit `game.json` for the title and time limit, `index.html` for drawing and input, and `game.k` for physics, collisions and scoring. The KX simulation advances in 50 ms steps. KRun runs the Linux game binary through knix. If KRun fails, the simulation stops.
+
+## Create with agents
+
+Open the **Task board** in the sidebar. Group by status to find approvals and running tasks, or by team to see how many tasks each batch has completed. Open a card to return to its worktree and conversation. **Delegate tasks** opens a draft for review, with one task per line.
+
+- Choose from [eight game skills](assets/game/skills) covering gameplay, level design, animation, controls, sound, game AI, performance and cross-platform testing. Under **Customize → Game development**, select **Install**, then **Use in chat**.
+- Speak during a task to steer Codex, or queue follow-ups for other models. Say “stop the current task” to interrupt. Unsent instructions return to your draft if you mute the call.
+- Press **⇧⌘Space** to dictate a draft and send it when ready. **Voice chat → Start call** sends transcribed speech to the displayed model when you pause and reads replies aloud. Mute or end the call to stop.
+- Connect a model API, Ollama, Claude Code, Codex or Grok in **Settings → Models**. Try `/plan Make the first delivery easier without moving the last buoy`. Review the plan and inspect edits in **Changes**.
+- With Grok enabled, use `/orch --backend grok Review the reef collision rules` and track the worker with `/orch status`. In a Git project, workers start in separate worktrees at the parent’s HEAD. They cannot see one another’s uncommitted edits.
+
+## CLI
+
+List templates and create a new game from Terminal. The last command prints the project path.
 
 ```sh
-git clone https://github.com/kense-labs/kwork.git
-cd kwork
+kgame=/Applications/Kgame.app/Contents/MacOS/Kgame
+"$kgame" --cli game list
+"$kgame" --cli game genres
+"$kgame" --cli game new 3d-farming .
+"$kgame" --cli game new tide .
+```
+
+To play without the desktop app, extract [Kgame-0.4.0-starters.zip](https://github.com/kense-labs/Kgame/releases/download/v0.4.0/Kgame-0.4.0-starters.zip) and open a game folder. Install Python 3 and [KRun with knix](https://github.com/kense-labs/krun/releases). Run these commands from the folder containing `game.json`.
+
+```sh
+python3 run.py --check
+python3 run.py --port 0 --open
+```
+
+### Platform limits
+
+The ZIP contains ARM64 and x86-64 Linux game binaries. We tested the games on Apple silicon. Linux ARM64, Linux x86-64 and Windows x64 need the corresponding KRun distribution and have not been tested here. The preview listens only on `127.0.0.1`. Review third-party code before running it. If you edit `run.py`, review and launch it manually.
+
+## Development
+
+Install Git, Xcode Command Line Tools and the [K compiler](https://github.com/kense-labs/klang) on an Apple silicon Mac. The repository includes [KGPUI](vendor/kgpui) and [UI](vendor/ui).
+
+```sh
+git clone https://github.com/kense-labs/Kgame.git
+cd Kgame
 make run
 ```
 
-## Your First Project
+Run `make check`, `make test` and `make cli-test` to check the desktop code and CLI. Run `make app` for a local app bundle.
 
-### Sign in with GitHub
+To rebuild a game after changing its K code or when a matching binary is missing, install [Zig](https://ziglang.org/download/) as well. With Python 3, K, Zig, KRun and knix available, run `python3 tests/game_templates.py` to play through all five games.
 
-Open the account menu at the bottom of the sidebar and select **Sign in with GitHub**. Use a local credential or a personal access token. For browser authorization, select **Set up browser sign-in** and enter the public client ID of a GitHub OAuth app with Device Flow enabled. See the [sign-in guide](KWORK_DATA.md#github-sign-in).
-
-In **New Project → Workspace**, select a local folder or a GitHub repository. Kwork clones remote repositories when you confirm creation. Model providers require separate authorization.
-
-### Connect a model
-
-Open **Settings → Models**. Kwork downloads vendor CLIs only when you choose to install them.
-
-| Connection | Setup |
-| --- | --- |
-| Native chat CLI | Choose **Install and sign in** for Claude Code, Codex or Grok Build. Enable an existing installation if you already signed in. Refresh the models and enable the ones you want. |
-| Model API | Configure the provider, key and model ID. For a compatible service, enter its endpoint. |
-| Terminal CLI | Install Gemini, OpenCode, GitHub Copilot, Qwen Code, Pi or Kilo separately. Sign in and select models in the tool's terminal. |
-
-Only native chat providers appear in the chat model picker. Model availability depends on the provider and your account.
-
-### Try a task
-
-1. Type `/plan Trace the login flow and propose a regression test`. Review the steps before allowing edits.
-2. Use `/goal Add the regression test and run it` to keep the objective across turns. Check it with `/goal status` or pause it with `/goal pause`.
-3. Open **Changes** to inspect the patch and **Terminal** to run your own checks.
-
-Under **Customize**, preview a plugin's `SKILL.md` files before installing them. Under **Manage → MCP**, review the command or server URL, confirm installation and choose **Connect** to list tools. Local commands may require additional software.
-
-### Keyboard Shortcuts
-
-| Action | macOS |
-| --- | --- |
-| Open a local folder | `⌘O` |
-| Find a file | `⌘P` |
-| Search commands | `⌘K` |
-| Toggle the sidebar / Apps panel | `⌘B` / `⌥⌘B` |
-| Open the active worktree in KStudio | `⇧⌘N` |
-| Open Settings | `⌘,` |
-
-## Build
-
-The [KGPUI](vendor/kgpui) and [UI](vendor/ui) sources are included. Run `make app` for a local build in `target/Kwork.app`. To require a verified KStudio bundle, set `KSTUDIO_APP` to its path and run `KSTUDIO_REQUIRED=1 make app`.
-
-### Verification
-
-| Command | What it checks |
-| --- | --- |
-| `make check` | K source and types |
-| `make smoke` | Desktop rendering with an isolated profile |
-| `make test` | K suites covering chat, GitHub, Git, input and rendering |
-| `make cli-test` | Kar history, forks, rollback and conflict recovery |
-| `make desktop-test` | Desktop workflows in KworkReview using `agent-desktop` |
-
-See [Architecture](ARCHITECTURE.md), [desktop scenarios](tests/desktop_suite.k) and [macOS packaging](scripts/release-macos.md).
+[Project guide](assets/game/README.md) · [Architecture](ARCHITECTURE.md) · [macOS packaging](scripts/release-macos.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Issues](https://github.com/kense-labs/Kgame/issues)
 
 ## Privacy
 
-Kwork stores settings in `~/.kwrok` and Kar history in `~/.kar-k/k-v1` by default. New GitHub tokens use macOS Keychain. Provider configuration files can contain secrets.
-
-The selected provider may receive chat history, attachments, browser annotations and tool output. Review these before sending. Read [Data and network access](KWORK_DATA.md) for storage locations and connected features.
+Kgame retains the existing settings directory `~/.kwrok` and chat history directory `~/.kar-k/k-v1`. Speech recognition runs on your Mac. The selected model provider may receive transcripts, conversation history, attachments and tool output. See [Data and network access](KGAME_DATA.md) and [GitHub sign-in](KGAME_DATA.md#github-sign-in).
 
 ## License
 
-Kwork is released under the [MIT License](LICENSE). Third-party components retain their own licenses. See [NOTICE](NOTICE).
+Kgame is available under the [MIT License](LICENSE). Third-party components retain their own licenses. See [NOTICE](NOTICE).

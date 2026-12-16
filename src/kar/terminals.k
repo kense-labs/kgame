@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import src.kar.terminal_find;
 import src.kar.terminal_tools;
 import src.kar.terminal_links;

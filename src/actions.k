@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import kgpui;
 import kgpui.desktop;
 import std;
@@ -14,6 +14,7 @@ let ACT_SPLIT_FOCUSED_DOWN:i64=453;
 
 let ACT_MENU_NOOP: i64             = 99;
 let ACT_NAV_WORKSPACE: i64         = 100;
+let ACT_NAV_CREW:i64 = 102;
 let ACT_NAV_AUTOMATIONS: i64       = 103;
 let ACT_NAV_SETTINGS: i64          = 105;
 let ACT_NAV_HELP: i64              = 106;
@@ -946,6 +947,8 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
     if act>=ACT_TERM_RIGHT && act<=ACT_TERM_ZOOM {
         return shell_command(app,act,now_ms);
     }
+    if act == ACT_GAME_PLAY { return game_play(app,now_ms); }
+    if act>=GAME_GENRE_CREATE && act<GAME_GENRE_END { return game_genre_action(app,act,now_ms); }
     if act == ACT_NEW_TERMINAL {
         if app.create_modal_open { return false; }
         app.top_view = TopView.Workspace;
@@ -966,6 +969,13 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         let _ = select_tab(app,active_tab_id_for_group(app,app.focused_group),now_ms);
         return true;
     }
+    if act == ACT_NAV_CREW {
+        app.top_view=TopView.Crew;
+        app.crew_limit=18;
+        app.reset_changes_scroll=true;
+        return true;
+    }
+    if act>=CREW_LANES && act<=CREW_MORE { return crew_action(app,act,now_ms); }
     if act == ACT_NAV_AUTOMATIONS { app.top_view = TopView.Automations; flow_reset(app); flow_clear_filter(app); close_popovers(app); return true; }
     if act == ACT_NAV_SETTINGS {
         enter_settings(app);
@@ -1060,6 +1070,12 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         if web_more_open(app) || app.review.options>=0 { close_popovers(app); return true; }
         let overlay = app.create_modal_open || app.diff_annotating_line >= 0;
         let had = overlay || app.permission_menu_open || app.model_menu_open;
+        if !had && app.top_view==TopView.Crew {
+            app.top_view=TopView.Workspace;
+            close_popovers(app);
+            let _=select_tab(app,active_tab_id_for_group(app,app.focused_group),now_ms);
+            return true;
+        }
         if !had && app.floating_terminal_open {
             app.floating_terminal_open = false;
             restore_workspace_focus(app,now_ms);

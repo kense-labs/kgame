@@ -1,0 +1,154 @@
+import kgpui from "../vendor/kgpui";
+import kgpui.desktop;
+import kgpui.macos;
+import kgpui.macos_ime;
+import gfx;
+import ui from "../vendor/ui";
+import std;
+import kgame from "..";
+
+fn verify(ok:bool,what:const u8[:]) {
+    if !ok { abort(what); }
+}
+fn row(rows:const kgame::CrewItem[:],id:i64) -> kgame::CrewItem {
+    var found=kgame::CrewItem {..};
+    for item in rows {
+        if item.id!=id { continue; }
+        verify(found.id<0,"duplicate crew item");
+        found=item;
+    }
+    verify(found.id==id,"missing crew item");
+    found
+}
+fn main() {
+    var app=kgame::AppState {active_project_id:1,active_worktree_id:10,..};
+    var rows:kgame::CrewItem[>..<]=[];
+    kgame::crew_collect(app,rows);
+    verify(rows.len==0,"empty project");
+
+    let root=app.put_txt("/fixture");
+    let other=app.put_txt("/other");
+    let dev=app.put_txt("dev");
+    let title=app.put_txt("Improve movement");
+    let objective=app.put_txt("Finish the next level");
+    let role=app.put_txt("Animator");
+    let model=app.put_txt("agent-model");
+    let secret=app.put_txt("private output");
+    let file=app.put_txt("player.k");
+    let tool=app.put_txt("read_file");
+    let cid=app.put_txt("saved-chat");
+    let result=app.put_txt("  Added jump animation  \nPrivate second line");
+    app.worktrees.push(kgame::WorktreeInfo {id:10,project_id:1,branch:dev,path:root,..});
+    app.worktrees.push(kgame::WorktreeInfo {id:11,project_id:1,branch:dev,..});
+    app.worktrees.push(kgame::WorktreeInfo {id:20,project_id:2,path:other,..});
+    app.sessions.push(kgame::SessionInfo {id:100,worktree_id:10,title:title,multitask:true,..});
+    app.sessions.push(kgame::SessionInfo {id:101,worktree_id:11,kar_turns:1,title:title,archived:true,..});
+    app.sessions.push(kgame::SessionInfo {id:102,worktree_id:20,kar_turns:1,title:title,..});
+    app.sessions.push(kgame::SessionInfo {id:103,worktree_id:10,kar_chat_id:other,kar_turns:1,title:title,..});
+    app.sessions.push(kgame::SessionInfo {id:104,worktree_id:10,kar_chat_id:cid,kar_turns:1,title:title,..});
+    app.messages.push(kgame::ChatMsg {session_id:100,kind:kgame::MsgKind.SystemNote,task_group:40,..});
+    app.messages.push(kgame::ChatMsg {session_id:103,kind:kgame::MsgKind.AssistantText,body:result,..});
+    app.orch_runs.push(kgame::OrchRun {id:40,project_id:1,objective:objective,..});
+    app.orch_runs.push(kgame::OrchRun {id:41,project_id:2,..});
+    app.orch_workers.push(kgame::OrchWorker {id:200,run_id:40,role:role,prompt:title,worktree_id:10,
+        worktree_path:root,branch:dev,session_id:103,kar_chat_id:cid,backend:1,model:model,
+        phase:kgame::OrchPhase.Completed,summary:result,..});
+    app.orch_workers.push(kgame::OrchWorker {id:201,run_id:40,role:role,prompt:title,worktree_id:10,
+        session_id:103,kar_chat_id:app.put_txt("removed-chat"),phase:kgame::OrchPhase.Cancelled,..});
+    app.orch_workers.push(kgame::OrchWorker {id:202,run_id:41,prompt:secret,phase:kgame::OrchPhase.Running,..});
+    app.orch_workers.push(kgame::OrchWorker {id:203,run_id:40,prompt:title,worktree_id:10,session_id:103,..});
+    kgame::crew_collect(app,rows);
+    verify(rows.len==4 && row(rows,103).group== -1 && kgame::crew_key(row(rows,103))== -1,
+        "ignore blank, archived and foreign chats, keep an unrelated reused session id");
+    let worker=row(rows,200);
+    verify(worker.sid==104 && worker.worker && worker.group==40 && worker.lane==2 &&
+        app.txt(worker.role)=="Animator" && app.txt(worker.model)=="agent-model" &&
+        app.txt(worker.objective)=="Finish the next level" && app.txt(worker.detail)=="Added jump animation" &&
+        worker.provider==kgame::ProviderKind.OpenAI,"rebind restored worker by persistent chat id and show one public line");
+    verify(row(rows,201).sid== -1 && row(rows,201).state==kgame::CrewState.Cancelled &&
+        row(rows,203).sid== -1 && row(rows,203).state==kgame::CrewState.Queued &&
+        kgame::crew_key(row(rows,201))==kgame::crew_key(worker),"detached workers never open recycled numeric ids");
+
+    app.sessions.push(kgame::SessionInfo {id:105,worktree_id:10,title:title,task_group:40,..});
+    app.sessions.push(kgame::SessionInfo {id:106,worktree_id:10,title:title,status:kgame::AgentStatus.Working,
+        task_group:40,task_status:kgame::AgentStatus.Error,task_finished:true,..});
+    app.sessions.push(kgame::SessionInfo {id:107,worktree_id:11,title:title,status:kgame::AgentStatus.Working,task_group:42,..});
+    app.agent_loops.push(kgame::LiveAgentLoop {session_id:105,active:true,waiting_approval:true,kar_turn:1,..});
+    app.messages.push(kgame::ChatMsg {session_id:105,kind:kgame::MsgKind.ToolApproval,body:secret,approval_cmd:secret,..});
+    app.messages.push(kgame::ChatMsg {session_id:107,kind:kgame::MsgKind.ToolRow,title:tool,body:secret,tool_subject:file,..});
+    app.messages.push(kgame::ChatMsg {session_id:107,kind:kgame::MsgKind.ReasoningFold,body:secret,..});
+    app.checkouts.push(kgame::Checkout {id:301,group:42,project:1,prompt:title,phase:kgame::CheckoutPhase.Started,target:11,..});
+    app.checkouts.push(kgame::Checkout {id:302,group:42,project:1,prompt:title,phase:kgame::CheckoutPhase.SettingUp,..});
+    app.checkouts.push(kgame::Checkout {id:303,group:42,project:1,prompt:title,phase:kgame::CheckoutPhase.Failed,reason:secret,..});
+    app.checkouts.push(kgame::Checkout {id:304,group:50,project:2,prompt:secret,..});
+    kgame::crew_collect(app,rows);
+    verify(rows.len==9 && rows[0].lane==1 && rows[1].lane==1 && rows[2].lane==0 &&
+        rows[6].lane==0 && rows[7].lane==2 && rows[8].lane==2,"live, pending, completed order with no duplicate checkout");
+    verify(row(rows,105).state==kgame::CrewState.Approval && row(rows,105).detail.len==0 &&
+        row(rows,106).state==kgame::CrewState.Failed && kgame::crew_key(row(rows,105))==kgame::crew_key(row(rows,106)) &&
+        kgame::crew_key(row(rows,105))!=kgame::crew_key(worker),"shared task group and frozen first turn outcome");
+    verify(row(rows,302).checkout && row(rows,302).sid== -1 && row(rows,302).state==kgame::CrewState.SettingUp &&
+        kgame::crew_key(row(rows,302))==kgame::crew_key(row(rows,107)) && app.txt(row(rows,107).detail)=="player.k" &&
+        row(rows,303).detail.len==0,"public file summary without setup logs, reasoning or private tool data");
+    verify(kgame::crew_status(row(rows,105),true)=="等待审批" && kgame::crew_status(worker,false)=="Completed",
+        "localized status");
+    app.sessions.push(kgame::SessionInfo {id:108,worktree_id:10,title:title,..});
+    app.streams.push(kgame::LiveAiStream {session_id:108,..});
+    app.messages.push(kgame::ChatMsg {session_id:108,kind:kgame::MsgKind.ToolRow,title:tool,body:secret,
+        tool_subject:other,tool_path:other,..});
+    let arena=app.arena_bytes.len;
+    for _ in 16 { kgame::crew_collect(app,rows); }
+    verify(rows.len==10 && app.arena_bytes.len==arena && app.txt(row(rows,108).detail)=="read_file" &&
+        row(rows,108).lane==1,"stream is live without a label, repeated reads never grow the text arena");
+    board_layout(app);
+    app.active_project_id=2;
+    app.active_worktree_id=20;
+    kgame::crew_collect(app,rows);
+    verify(rows.len==3 && row(rows,102).tree==20 && row(rows,202).worker && row(rows,304).checkout,
+        "all sources switch to the new project");
+    write_stdout("PASS crew collection, project scope, worker identities, shared tasks, priorities and safe summaries\n");
+}
+
+fn hit(tree:kgpui::Tree&,els:kgpui::Elements&,id:i64) -> i64 {
+    let bounds=kgame::element_rect(tree,id);
+    if bounds.w<10 || bounds.h<18 { return 0; }
+    els.element_action(tree,tree.hit_target(kgpui::Point {bounds.x+bounds.w/2,bounds.y+bounds.h/2}))
+}
+
+fn board_layout(app:kgame::AppState&) {
+    kgame::init_editors();
+    verify(kgame::handle_action(app,kgame::ACT_NAV_CREW,120) && app.top_view==kgame::TopView.Crew,"open the board");
+    var tree=kgpui::Tree {..};
+    var els=kgpui::Elements {..};
+    var state=kgpui::State {..};
+    for width in [1120,421] {
+        let vp=kgpui::Rect {0,0,width,900};
+        let eff=kgame::EffectiveLayout {center_w:width,..};
+        app.viewport_h=900;
+        app.viewport_w=width;
+        app.zh_locale=width==421;
+        for view in [kgame::CREW_LANES,kgame::CREW_TEAMS] {
+            verify(kgame::handle_action(app,view,130) && app.crew_grouped==(view==kgame::CREW_TEAMS),"switch board grouping");
+            kgame::paint_clear();
+            kgame::reset_frame_uids();
+            verify(els.render_elements(tree,state,vp) { u =>
+                let root=u.child(-1,kgpui::div(1).flex_col().size_full());
+                kgame::build_crew_page(u,root,app,if width==421 { kgame::light_theme() } else { kgame::dark_theme() },eff);
+                let _=u.measure_elements() { text,size => kgpui::Size { text.len*4,20 } };
+            },"render task board");
+            for id in [kgame::CREW_LANES,kgame::CREW_TEAMS,kgame::CREW_DELEGATE] {
+                verify(hit(tree,els,id)==id,str("clickable board control ",id," at ",width));
+            }
+            let action=kgame::ACT_SELECT_SESS_BASE+105;
+            verify(hit(tree,els,action)==action,str("approval card opens the exact session at ",width," in ",view));
+            if width==1120 && view==kgame::CREW_LANES {
+                let left=kgame::element_rect(tree,action);
+                let mid=kgame::element_rect(tree,kgame::ACT_SELECT_SESS_BASE+107);
+                let right=kgame::element_rect(tree,kgame::ACT_SELECT_SESS_BASE+104);
+                verify(left.w>=232 && mid.x>=left.x+left.w && right.x>=mid.x+mid.w && right.x+right.w<=width,"three distinct status columns");
+            }
+        }
+    }
+    verify(kgame::handle_action(app,kgame::ACT_CLOSE_MODALS,150) && app.top_view==kgame::TopView.Workspace &&
+        !kgame::crew_action(app,kgame::CREW_DELEGATE,160),"escape returns to chat, stale buttons do nothing");
+}

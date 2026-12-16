@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import os;
 import json;
 import std;
@@ -8,7 +8,7 @@ import kgpui;
 // - Persists parent/worker orchestration trees atomically in `~/.kwrok/orchestrations.json`
 // - Spawns child workers in isolated Git worktrees (running setup hooks automatically)
 // - Tracks worker completion, gathers final answers + `git diff --stat`, and posts aggregated reports
-// - Callable both from UI/Agent Loop (`orchestrate_task` tool) and headless CLI (`kwrok --cli orch ...`)
+// - Callable both from UI/Agent Loop (`orchestrate_task` tool) and headless CLI (`kgame --cli orch ...`)
 
 enum OrchPhase { Queued, Running, Completed, Failed, Cancelled }
 
@@ -61,7 +61,7 @@ fn orch_parse_phase(s: const u8[:]) -> OrchPhase {
 }
 
 fn orch_store_path() -> u8[>..] {
-    kwrok_projects_path_sibling("orchestrations.json")
+    kgame_projects_path_sibling("orchestrations.json")
 }
 
 fn save_orchestrations(app: AppState&) -> bool {
@@ -417,7 +417,8 @@ fn orch_collect_report(app: AppState&, run_id: i64, out: u8[>..]&) {
         out.append(str("### Orchestration Run #", r.id, ": ", app.txt(r.objective), "\n"));
         for w in app.orch_workers {
             if w.run_id != run_id { continue; }
-            out.append(str("- **Worker #", w.id, " [", app.txt(w.role), "]** (", orch_phase_str(w.phase), ") branch=`", app.txt(w.branch), "`\n"));
+            out.append(str("- **Worker #", w.id, " [", app.txt(w.role), "]** (", orch_phase_str(w.phase), ") ",
+                backend_name(w.backend), " · `", app.txt(w.model), "` branch=`", app.txt(w.branch), "`\n"));
             if w.diff_stat.len > 0 { out.append(str("  Git: `", app.txt(w.diff_stat), "`\n")); }
             if w.summary.len > 0 {
                 let s = app.txt(w.summary);
@@ -447,6 +448,9 @@ fn orch_format_json(app: AppState&, run_id: i64, out: u8[>..]&) {
             first_w = false;
             out.append("{\"id\":"); format(out, w.id);
             out.append(",\"role\":"); json::format_string(out, app.txt(w.role));
+            out.append(",\"backend\":"); format(out, w.backend);
+            out.append(",\"provider\":"); json::format_string(out, backend_name(w.backend));
+            out.append(",\"model\":"); json::format_string(out, app.txt(w.model));
             out.append(",\"branch\":"); json::format_string(out, app.txt(w.branch));
             out.append(",\"worktree_path\":"); json::format_string(out, app.txt(w.worktree_path));
             out.append(",\"kar_chat_id\":"); json::format_string(out, app.txt(w.kar_chat_id));
@@ -460,9 +464,59 @@ fn orch_format_json(app: AppState&, run_id: i64, out: u8[>..]&) {
     out.append("]}\n");
 }
 
+// Only explicit user commands parse routing flags. An agent's tool arguments
+// are task text and cannot switch the worker to another provider.
+fn orch_worker_option(app:AppState&,choice:ModelRef&,flag:const u8[:],value:const u8[:]) -> bool {
+    if flag=="--backend" && choice.backend<0 {
+        for b in 0..BACKEND_COUNT {
+            if value==str(b) || (provider_login_backend(b) && value==provider_cli_name(b)) {
+                choice.backend=b;
+                return true;
+            }
+        }
+    } else if flag=="--model" && choice.id.len==0 && model_id_ok(value) {
+        choice.id=app.put_txt(value);
+        return true;
+    }
+    false
+}
+
+fn orch_worker_model(app:AppState&,requested:ModelRef,fallback:i64) -> ModelRef {
+    let backend=if requested.backend>=0 { requested.backend } else { fallback };
+    if !model_configured(app,backend) { return ModelRef {..}; }
+    let model=if requested.id.len>0 { requested.id } else { app.put_txt(str(configured_model(app,backend))) };
+    let choice=ModelRef {backend,model};
+    if settings_ref_slot(app,choice)<0 || !usable_model_id(app,backend,app.txt(model)) { return ModelRef {..}; }
+    choice
+}
+
+// Return the byte offset of the task. Preserve the rest of the text exactly,
+// including line breaks, and leave unqualified offline delegations queueable.
+fn orch_slash_task(app:AppState&,sid:i64,arg:const u8[:],choice:ModelRef&) -> i64 {
+    var pos=0;
+    while str_starts_with(arg[pos..],"--") {
+        let start=pos;
+        while pos<arg.len && arg[pos]>32 { pos++; }
+        let flag=arg[start..pos];
+        while pos<arg.len && arg[pos]<=32 { pos++; }
+        if flag=="--" { break; }
+        let at=pos;
+        while pos<arg.len && arg[pos]>32 { pos++; }
+        if !orch_worker_option(app,choice,flag,arg[at..pos]) { return -1; }
+        while pos<arg.len && arg[pos]<=32 { pos++; }
+    }
+    if pos>=arg.len { return -1; }
+    if choice.backend>=0 || choice.id.len>0 {
+        choice=orch_worker_model(app,choice,chat_backend(app,sid));
+        if choice.backend<0 { return -1; }
+    }
+    pos
+}
+
 // Agent Loop bridge for `orchestrate_task` tool call
 fn orch_agent_tool_spawn(app: AppState&, parent_sid: i64, cwd_path: const u8[:],
-                         prompt: const u8[:], role: const u8[:], now_ms: i64, out: u8[>..]&) -> bool {
+                         prompt: const u8[:], role: const u8[:], now_ms: i64, out: u8[>..]&,
+                         choice:ModelRef=ModelRef {..}) -> bool {
     out.clear();
     if trim_slice(prompt).len == 0 { out.append("error: empty prompt"); return false; }
     let si = find_session_idx(app, parent_sid);
@@ -488,8 +542,8 @@ fn orch_agent_tool_spawn(app: AppState&, parent_sid: i64, cwd_path: const u8[:],
         out.append("error: the configured Explore model is unavailable");
         return false;
     }
-    let bk = if explore { app.model_prefs.explore.backend } else { chat_backend(app, parent_sid) };
-    let model = if explore { str(app.txt(app.model_prefs.explore.id)) } else { str(menu_model(app, parent_sid, bk)) };
+    let bk = if choice.backend>=0 { choice.backend } else if explore { app.model_prefs.explore.backend } else { chat_backend(app, parent_sid) };
+    let model = if choice.backend>=0 { str(app.txt(choice.id)) } else if explore { str(app.txt(app.model_prefs.explore.id)) } else { str(menu_model(app, parent_sid, bk)) };
     var wid: i64 = -1;
     if !orch_spawn_worker(app, run_id, role, prompt, bk, model, now_ms, wid) {
         out.append("error: failed to spawn orchestrated worker");

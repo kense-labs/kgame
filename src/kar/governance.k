@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import os;
 import json;
 import std;
@@ -341,7 +341,7 @@ fn turn_command(text:const u8[:]) -> TurnCommand {
     }
     if command_token(rest,"set") { rest=trim_slice(rest[3..]); }
     var budget=0;
-    // Accept both Kwork's historical leading option and Grok's trailing
+    // Accept both Kgame's historical leading option and Grok's trailing
     // option. Neither belongs in the user bubble or the provider prompt.
     if command_token(rest,"--budget") || str_starts_with(rest,"--budget=") {
         let option=if rest.len>8 && rest[8]=='=' { 9 } else { 8 };

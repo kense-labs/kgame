@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import kgpui;
 import kgpui.desktop;
 import kgpui.macos;
@@ -73,7 +73,7 @@ fn handle_live_resize_event(event: u64) {
     ui::input_from_gfx(live_host.ctx);
     live_host.viewport = kgpui::Rect { 0, 0, live_app.viewport_w, live_app.viewport_h };
     live_host.active = true;
-    let ok = render_kwrok_frame(live_host, live_tree, live_ui_els, live_scene, live_images, live_book, live_app, now_ms / 1000.0, live_font_scale);
+    let ok = render_kgame_frame(live_host, live_tree, live_ui_els, live_scene, live_images, live_book, live_app, now_ms / 1000.0, live_font_scale);
     live_host.active = false;
     live_resize_occurred=true;
     if ok && macos_present_live_resize_frame(sdl_win,pw,ph) {
@@ -82,7 +82,7 @@ fn handle_live_resize_event(event: u64) {
     }
 }
 
-export raw "kwrok_live_resize_watch" fn live_resize_watch(check: u64, event: u64) -> u8 {
+export raw "kgame_live_resize_watch" fn live_resize_watch(check: u64, event: u64) -> u8 {
     if check == 0 || sdl::main_thread(check) != 0 {
         handle_live_resize_event(event);
     }
@@ -117,6 +117,7 @@ fn current_view_key(app: AppState&) -> i64 {
         Settings => 1,
         Automations => 2,
         Customize => 3,
+        Crew => 4,
     };
     let ss: i64 = match app.settings_section {
         General => 0,
@@ -251,7 +252,7 @@ fn apply_scene_preset(app: AppState&, preset: const u8[:], now_ms: i64) {
         app.messages.push(ChatMsg {
             id: alloc_id(app), session_id: sid, kar_turn: 1, kind: MsgKind.UserPrompt, provider: ProviderKind.Anthropic,
             title: Span { 0, 0 },
-            body: app.put_txt("检查右侧 Apps 面板与纯 K 渲染管线，确保暗色模式与 Grok Build 完全对齐。"),
+            body: app.put_txt("检查关卡的触控操作，确保窄屏时仍能看到计分和暂停按钮。"),
             meta: Span { 0, 0 }, delta_add: 0, delta_del: 0, timestamp: app.put_txt("23:18"), expanded: false, approval_cmd: Span { 0, 0 }, approval_state: 0,
         });
         app.messages.push(ChatMsg {
@@ -534,7 +535,7 @@ fn chat_follow_output(app:AppState&,tree:kgpui::Tree&,before:i64) -> i64 {
 
 // Both layout and idle frames sample the same clock, even when the
 // provider is quiet. Blink and progress highlights never require layout.
-fn paint_kwrok_scene(app:AppState&,book:FontBook&,tree:kgpui::Tree&,ui_els:kgpui::Elements&,
+fn paint_kgame_scene(app:AppState&,book:FontBook&,tree:kgpui::Tree&,ui_els:kgpui::Elements&,
                      state:kgpui::State,scene:kgpui::Scene&,scale:f32) -> bool {
     field_ime_id=0;
     composer_blink_sync(app,app.motion.now_ms);
@@ -544,7 +545,7 @@ fn paint_kwrok_scene(app:AppState&,book:FontBook&,tree:kgpui::Tree&,ui_els:kgpui
     }
 }
 
-fn render_kwrok_frame(host: desktop::Host&, tree: kgpui::Tree&, ui_els: kgpui::Elements&,
+fn render_kgame_frame(host: desktop::Host&, tree: kgpui::Tree&, ui_els: kgpui::Elements&,
                       scene: kgpui::Scene&, images: desktop::Images&, book: FontBook&,
                       app: AppState&, seconds: f64, font_scale: i64 = 1) -> bool {
     render_pixel_scale = max(1.0, host.pixel_scale);
@@ -643,7 +644,7 @@ fn render_kwrok_frame(host: desktop::Host&, tree: kgpui::Tree&, ui_els: kgpui::E
     }
     app.chat_off_bottom_mask=chat_scroll_mask(app,tree);
     app.hover_active = update_button_feedback(app,tree,ui_els,host.state);
-    if !paint_kwrok_scene(app,book,tree,ui_els,host.state,scene,host.pixel_scale) { return false; }
+    if !paint_kgame_scene(app,book,tree,ui_els,host.state,scene,host.pixel_scale) { return false; }
     if app.top_view==TopView.Customize { upload_market_logos(scene,images); }
     host.finish_frame(scene, images, seconds, fonts)
 }
@@ -712,7 +713,7 @@ fn is_popover_backdrop_action(act: i64) -> bool {
         act == VOICE_SETTINGS_CLOSE || act == FLOW_DISMISS || act==INSTALLED_DISMISS
 }
 
-// 1-click seamless popover handoff (Grok Build Glass behavior):
+// 1-click seamless popover handoff (Grok Glass behavior):
 // Clicking outside an open popover directly onto another underlying interactive
 // button, tab, sidebar row, or editor closes the popover and routes the click
 // in one single frame, while clicking empty canvas or the popover's own trigger
@@ -1567,7 +1568,7 @@ fn handle_workspace_events(app:AppState&,host:desktop::Host&,tree:kgpui::Tree&,
 fn run_headless_screenshot(preset: const u8[:], out_path: const u8[:], w: i64 = 1440, h: i64 = 900) -> i32 {
     var host = desktop::Host { .. };
     var images = desktop::Images { .. };
-    if !host.open("Kwork Screenshot", w, h, true) {
+    if !host.open("Kgame Screenshot", w, h, true) {
         out_line("error: failed to open headless Metal surface");
         return 1;
     }
@@ -1617,8 +1618,8 @@ fn run_headless_screenshot(preset: const u8[:], out_path: const u8[:], w: i64 = 
         var snap = build_motion_targets(app, 1000);
         snap.reduced_motion = true;
         let _ = step_motion(app.motion, snap, 1000);
-        if !render_kwrok_frame(host, tree, ui_els, scene, images, book, app, 0.25 * f) {
-            out_line("error: render_kwrok_frame failed");
+        if !render_kgame_frame(host, tree, ui_els, scene, images, book, app, 0.25 * f) {
+            out_line("error: render_kgame_frame failed");
             return 1;
         }
         let _ = reveal_document(app,tree);
@@ -1642,7 +1643,7 @@ fn run_headless_smoke() -> i32 {
     let h: i64 = 800;
     var host = desktop::Host { .. };
     var images = desktop::Images { .. };
-    if !host.open("Kwork Smoke", w, h, true) {
+    if !host.open("Kgame Smoke", w, h, true) {
         out_line("FAIL: could not open headless Metal host");
         return 1;
     }
@@ -1678,7 +1679,7 @@ fn run_headless_smoke() -> i32 {
     for s in scenes {
         apply_scene_preset(app, s, 2000);
         if !host.begin_frame(tree, []) { out_line(str("FAIL: begin_frame on ", s)); return 1; }
-        if !render_kwrok_frame(host, tree, ui_els, scene, images, book, app, 0.5) {
+        if !render_kgame_frame(host, tree, ui_els, scene, images, book, app, 0.5) {
             out_line(str("FAIL: render failed on ", s));
             return 1;
         }
@@ -1707,7 +1708,7 @@ fn run_headless_smoke() -> i32 {
         out_line(str("PASS smoke [", s, "]: ", ui_els.records.len, " elements, ", sem.nodes.len, " ax_nodes, luma_sample=", sum));
     }
 
-    // Verify pure Grok Build interactive states: Right Apps Panel, Customize 7 tabs, Automations, Settings, Popovers, Palette 3 tabs!
+    // Verify pure Grok interactive states: Right Apps Panel, Customize 7 tabs, Automations, Settings, Popovers, Palette 3 tabs!
     apply_scene_preset(app, "build_dark", 3000);
     let extra_acts = [
         ACT_APPS_TOGGLE,
@@ -1726,6 +1727,9 @@ fn run_headless_smoke() -> i32 {
         ACT_PALETTE_TAB_BASE + 2,
         ACT_PALETTE_TAB_BASE + 0,
         ACT_CLOSE_MODALS,
+        ACT_NAV_CREW,
+        CREW_TEAMS,
+        CREW_LANES,
         ACT_NAV_AUTOMATIONS,
         ACT_NAV_CUSTOMIZE,
         ACT_CUSTOMIZE_TAB_BASE + 1,
@@ -1744,6 +1748,7 @@ fn run_headless_smoke() -> i32 {
         if !handle_action(app, act, 3100) { out_line(str("FAIL ignored action ",act)); return 1; }
         if (act == ACT_TOGGLE_PERM_MENU && !app.permission_menu_open) ||
            (act == ACT_TOGGLE_MODEL_MENU && !app.model_menu_open) ||
+           (act == ACT_NAV_CREW && app.top_view != TopView.Crew) ||
            (act == ACT_NAV_AUTOMATIONS && app.top_view != TopView.Automations) ||
            (act == ACT_NAV_CUSTOMIZE && app.top_view != TopView.Customize) ||
            (act == ACT_NAV_SETTINGS && app.top_view != TopView.Settings) ||
@@ -1754,7 +1759,7 @@ fn run_headless_smoke() -> i32 {
         tgt.reduced_motion = true;
         let _ = step_motion(app.motion, tgt, 3200);
         if !host.begin_frame(tree, []) { out_line(str("FAIL: begin_frame on extra act ", act)); return 1; }
-        if !render_kwrok_frame(host, tree, ui_els, scene, images, book, app, 0.75) {
+        if !render_kgame_frame(host, tree, ui_els, scene, images, book, app, 0.75) {
             out_line(str("FAIL: render failed on extra act ", act));
             return 1;
         }
@@ -1787,7 +1792,7 @@ fn run_headless_smoke() -> i32 {
         open_tgt.reduced_motion = true;
         let _ = step_motion(app.motion, open_tgt, 3330);
         for _ in 0..3 {
-            if !host.begin_frame(tree,[]) || !render_kwrok_frame(host,tree,ui_els,scene,images,book,app,0.85) { return 1; }
+            if !host.begin_frame(tree,[]) || !render_kgame_frame(host,tree,ui_els,scene,images,book,app,0.85) { return 1; }
             let _ = reveal_document(app,tree);
         }
         let caret = tl_code.caret_rect(kgpui::Caret { ed_code.selection.cursor, ed_code.upstream });
@@ -1846,7 +1851,7 @@ fn run_headless_smoke() -> i32 {
         let esc = gfx::Event {kind: gfx::EVENT_KEY,scancode: gfx::scancode("Escape") as i32,down:true, .. };
         if !handle_shortcuts_and_events(app,host,tree,[find],false,3340) || !find_is_active(app) || !app.show_replace { return 1; }
         editor_set(ED_FIND,"fn");
-        if !host.begin_frame(tree,[]) || !render_kwrok_frame(host,tree,ui_els,scene,images,book,app,0.90) { return 1; }
+        if !host.begin_frame(tree,[]) || !render_kgame_frame(host,tree,ui_els,scene,images,book,app,0.90) { return 1; }
         if app.matches.len<2 || element_rect(tree,9200+ED_FIND).w<50 || element_rect(tree,9200+ED_REPLACE).w<50 { return 1; }
         if !handle_shortcuts_and_events(app,host,tree,[enter],false,3350) || app.find_index!=1 { return 1; }
         if !handle_shortcuts_and_events(app,host,tree,[esc],false,3360) || app.active_editor_id!=ED_CODE || app.matches.len>0 { return 1; }
@@ -1863,8 +1868,8 @@ fn run_headless_smoke() -> i32 {
 }
 
 fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[:] = "") -> i32 {
-    if !live_host.open("Kwork", init_w, init_h, false) {
-        out_line("error: failed to open Kwork Metal window");
+    if !live_host.open("Kgame", init_w, init_h, false) {
+        out_line("error: failed to open Kgame Metal window");
         return 1;
     }
     defer live_host.close(live_images);
@@ -1938,7 +1943,7 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
     defer stop_review(live_app);
     defer talk_release();
     hydrate_real_workspace(live_app, 0, true);
-    if init_preset.len==0 { let _=load_automations(live_app,kwrok_projects_path_sibling("automations.json")); }
+    if init_preset.len==0 { let _=load_automations(live_app,kgame_projects_path_sibling("automations.json")); }
     if init_preset.len > 0 {
         apply_scene_preset(live_app, init_preset, 0);
         macos_sync_appearance(live_app.dark_mode);
@@ -2282,13 +2287,13 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
         if need_rebuild {
             let before_lines=composer_lines();
             let before_scroll=live_app.chat_off_bottom_mask;
-            ok_frame = render_kwrok_frame(live_host, live_tree, live_ui_els, live_scene, live_images, live_book, live_app, seconds, live_font_scale);
+            ok_frame = render_kgame_frame(live_host, live_tree, live_ui_els, live_scene, live_images, live_book, live_app, seconds, live_font_scale);
             need_rebuild = ok_frame && (before_lines!=composer_lines() || reveal_document(live_app,live_tree) || live_app.terminal_relayout || live_app.preview_relayout);
             if ok_frame && before_scroll!=live_app.chat_off_bottom_mask { need_rebuild=true; }
             if ok_frame { ax_dirty = true; }
         } else {
             if live_app.hover_active { live_app.hover_active = update_button_feedback(live_app,live_tree,live_ui_els,live_host.state,false); }
-            let ok_paint=paint_kwrok_scene(live_app,live_book,live_tree,live_ui_els,live_host.state,live_scene,live_host.pixel_scale);
+            let ok_paint=paint_kgame_scene(live_app,live_book,live_tree,live_ui_els,live_host.state,live_scene,live_host.pixel_scale);
             if ok_paint { ok_frame = live_host.finish_frame(live_scene, live_images, seconds, fonts); }
         }
         if !ok_frame {

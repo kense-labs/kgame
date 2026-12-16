@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import os;
 import std;
 import math;
@@ -59,7 +59,7 @@ fn github_token_syntax_ok(tok: const u8[:]) -> bool {
 }
 
 fn github_display_name(app: AppState&) -> const u8[:] {
-    if !app.github_account.signed_in { return "Kwork"; }
+    if !app.github_account.signed_in { return "Kgame"; }
     let nm = trim_slice(app.txt(app.github_account.name));
     if nm.len > 0 { return nm; }
     let lg = trim_slice(app.txt(app.github_account.login));
@@ -243,8 +243,8 @@ fn github_auth_dispatch(app: AppState&, act: i64, now: i64) -> bool {
     if act == ACT_GH_SETUP_CLIENT && app.github_client_id.len == 0 {
         var previous: u8[>..] = [];
         defer github_wipe(previous);
-        if env("KWORK_GITHUB_CLIENT_ID", previous) && previous.len > 0 {
-            app.github_account.error = app.put_txt(tr(zh, "请更正或移除 KWORK_GITHUB_CLIENT_ID 后重启。", "Fix or unset KWORK_GITHUB_CLIENT_ID and restart."));
+        if env("KGAME_GITHUB_CLIENT_ID", previous) && previous.len > 0 {
+            app.github_account.error = app.put_txt(tr(zh, "请更正或移除 KGAME_GITHUB_CLIENT_ID 后重启。", "Fix or unset KGAME_GITHUB_CLIENT_ID and restart."));
             return true;
         }
         let path = str(config_dir_path(), "/github_client_id");
@@ -268,7 +268,7 @@ fn github_auth_dispatch(app: AppState&, act: i64, now: i64) -> bool {
     if act == ACT_GH_CREATE_TOKEN {
         app.github_job.button_focus = 0;
         app.active_editor_id = ED_GITHUB_TOKEN;
-        let opened = github_open_external_url("https://github.com/settings/tokens/new?scopes=read:user,user:email&description=Kwork");
+        let opened = github_open_external_url("https://github.com/settings/tokens/new?scopes=read:user,user:email&description=Kgame");
         if !opened { show_toast(app, tr(zh, "请访问 github.com/settings/tokens/new", "Visit github.com/settings/tokens/new"), true, now); }
         return true;
     }

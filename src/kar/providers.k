@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import os;
 import slice_pool;
 import json;
@@ -492,7 +492,7 @@ fn build_system_context(app: AppState&, cwd_path: const u8[:]) -> u8[>..] {
     let has_b = git_branch_for_dir(cwd_path, branch);
     let dirty = git_dirty_count(cwd_path);
     var sys: u8[>..] = [];
-    sys.append("You are Kwrok (powered by the pure-K Kar engine), a concise senior software engineering assistant working in local repository `");
+    sys.append("You are Kgame, a game development assistant. Build original games with KX. Keep gameplay in deterministic K guests executed exclusively through KRun. Support keyboard and touch, and test each available target. You are working in local repository `");
     sys.append(path_basename(cwd_path));
     sys.append("` at `");
     sys.append(cwd_path);
@@ -1176,7 +1176,7 @@ fn try_handle_slash_tool(app: AppState&, session_id: i64, prompt: const u8[:], c
     if str_eq(prompt, "/help") {
         app.messages.push(ChatMsg {
             id: alloc_id(app), session_id: session_id, kar_turn: 0, kind: MsgKind.SystemNote, provider: prov,
-            title: app.put_txt(tr(app.zh_locale, "Kwork 内置纯 K 本地工具", "Kwork Built-in Pure-K Local Tools")),
+            title: app.put_txt(tr(app.zh_locale, "Kgame 内置纯 K 本地工具", "Kgame Built-in Pure-K Local Tools")),
             body: app.put_txt(str(
                 "/sh <cmd>        Run shell command in active worktree (honors Permission Mode)\n",
                 "/read <path>     Read a real file from the active worktree\n",
@@ -1184,6 +1184,8 @@ fn try_handle_slash_tool(app: AppState&, session_id: i64, prompt: const u8[:], c
                 "/git <args>      Run any git command (e.g. /git log -n 5 --oneline)\n",
                 "/diff            Summarize unstaged and staged Git changes\n",
                 "/check           Auto-detect & run build check (k build / cargo / npm)\n",
+                "/orch [--backend <id>] [--model <id>] <task>    Delegate a task to an enabled model\n",
+                "/orch status     Show workers, providers and results\n",
                 "/rollback <N>    Restore chat and file checkpoint at turn N (requires no newer edits)"
             )),
             meta: app.put_txt("kar local"), delta_add: 0, delta_del: 0, timestamp: app.put_txt("now"),
@@ -1200,7 +1202,7 @@ fn try_handle_slash_tool(app: AppState&, session_id: i64, prompt: const u8[:], c
         var sh_cmd:u8[>..]=[];
         if shell { sh_cmd.append(trim_slice(prompt[4..])); }
         else if git { sh_cmd.append("git "); sh_cmd.append(trim_slice(prompt[5..])); }
-        else if file_exists(str(cwd_path, "/kwrok.k")) || file_exists(str(cwd_path, "/main.k")) {
+        else if file_exists(str(cwd_path, "/kgame.k")) || file_exists(str(cwd_path, "/main.k")) {
             sh_cmd.append(if str_eq(prompt,"/check") && file_exists(str(cwd_path, "/Makefile")) { "make check" }
                 else { "git status -sb && ls -lh target/ 2>/dev/null || true" });
         }
@@ -1501,15 +1503,29 @@ fn try_handle_workspace_slash_cmd(app: AppState&, session_id: i64, prompt: const
         return true;
     }
 
-    if str_starts_with(prompt, "/orch ") {
-        let arg = trim_slice(prompt[6..]);
+    if str_starts_with(prompt,"/orch") && (prompt.len==5 || prompt[5]<=32) {
+        let arg = trim_slice(prompt[5..]);
         var rep: u8[>..] = [];
         if str_eq(arg, "status") {
             orch_format_json(app, -1, rep);
-        } else if !approved && local_permission(app.sessions[sidx])==PermissionMode.AskBeforeEdits {
-            return request_slash_approval(app,sidx,prompt,cwd_path);
         } else {
-            let _ = orch_agent_tool_spawn(app, session_id, cwd_path, arg, "worker", now_ms, rep);
+            var choice=ModelRef {..};
+            let task=orch_slash_task(app,session_id,arg,choice);
+            if task<0 {
+                rep.append(tr(app.zh_locale,"请选择已启用的模型并填写任务。","Choose an enabled model and provide a task."));
+                rep.append("\n/orch [--backend <id>] [--model <id>] <task>");
+            } else if !approved && local_permission(app.sessions[sidx])==PermissionMode.AskBeforeEdits {
+                // Pin the resolved destination in the approval. Reparse and
+                // recheck it when approved, even if a default has since changed.
+                let b=choice.backend;
+                let cmd=if b<0 { str("/orch ",arg) } else {
+                    let name=if provider_login_backend(b) { str(provider_cli_name(b)) } else { str(b) };
+                    str("/orch --backend ",name," --model ",app.txt(choice.id)," -- ",arg[task..])
+                };
+                return request_slash_approval(app,sidx,cmd,cwd_path);
+            } else {
+                let _ = orch_agent_tool_spawn(app,session_id,cwd_path,arg[task..],"worker",now_ms,rep,choice);
+            }
         }
         app.messages.push(ChatMsg {
             id: alloc_id(app), session_id: session_id, kar_turn: 0, kind: MsgKind.SystemNote, provider: prov,
@@ -1847,6 +1863,10 @@ fn run_turn_direct(app: AppState&, session_id: i64, prompt: const u8[:], cwd_pat
     } else if backend>=6 && goal.status==GoalStatus.Active && goal.objective.len>0 && app.txt(goal.objective)!=clean_prompt {
         contextual=str("Active user goal:\n",app.txt(goal.objective),"\n\nCurrent user message:\n",clean_prompt);
     }
+    if backend>=6 && thread_str.len==0 && game_is_project(cwd_path) {
+        let request=if contextual.len>0 { str(contextual) } else { str(clean_prompt) };
+        contextual=str("Kgame project. Keep gameplay in KX with fixed ticks. Run the Linux simulation only via KRun. Preserve browser keyboard and touch support. See AGENTS.md for tests.\n\n",request);
+    }
     let cli_prompt=if contextual.len>0 { contextual[..] } else { clean_prompt };
     if rpc {
         if !codex_start(job,argv,private_dir,bin_str,cli_prompt,files,data) {
@@ -1887,8 +1907,8 @@ fn run_turn_direct(app: AppState&, session_id: i64, prompt: const u8[:], cwd_pat
             url.append(if custom_url.len > 0 { custom_url } else { "https://openrouter.ai/api/v1/chat/completions" });
             cfg.append("header = \"content-type: application/json\"\n");
             cfg.append("header = \"Authorization: Bearer "); cfg.append(api_key); cfg.append("\"\n");
-            cfg.append("header = \"HTTP-Referer: https://github.com/kense-labs/kwrok\"\n");
-            cfg.append("header = \"X-Title: Kwrok\"\n");
+            cfg.append("header = \"HTTP-Referer: https://github.com/kense-labs/kgame\"\n");
+            cfg.append("header = \"X-Title: Kgame\"\n");
         } else if backend == 3 {
             url.append(if custom_url.len > 0 { custom_url } else { "https://api.deepseek.com/v1/chat/completions" });
             cfg.append("header = \"content-type: application/json\"\n");

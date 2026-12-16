@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import os;
 import slice_pool;
 import std;
@@ -84,9 +84,9 @@ fn provider_turn_ready(app:AppState&,b:i64) -> bool {
     }
     false
 }
-// Resolve helpers only relative to the executable of a packaged Kwork.
+// Resolve helpers only relative to the executable of a packaged Kgame.
 fn cli_bundle_dir(exe:const u8[:]) -> u8[>..] {
-    if !kstudio_absolute(exe) || path_basename(exe)!="Kwrok" { return str(""); }
+    if !kstudio_absolute(exe) || path_basename(exe)!="Kgame" { return str(""); }
     let contents=kstudio_contents(exe);
     let bundle=path_dirname(contents);
     if contents.len==0 || bundle.len<=4 || bundle[bundle.len-4..]!=".app" { return str(""); }
@@ -95,7 +95,7 @@ fn cli_bundle_dir(exe:const u8[:]) -> u8[>..] {
 fn provider_cli_bundle() -> u8[>..] {
     var raw:u8[>..]=[];
     if arg_count()>0 { arg(0,raw); }
-    if path_basename(raw)!="Kwrok" { return str(""); }
+    if path_basename(raw)!="Kgame" { return str(""); }
     var exe:u8[>..]=[];
     if !realpath(raw,exe) { return str(""); }
     cli_bundle_dir(exe)
@@ -104,7 +104,7 @@ fn provider_installer(b:i64) -> u8[>..] {
     if !provider_login_backend(b) { return str(""); }
     let bundle=provider_cli_bundle();
     if bundle.len==0 { return str(""); }
-    let helper=str(bundle,"/Resources/kwork-cli-install.sh");
+    let helper=str(bundle,"/Resources/kgame-cli-install.sh");
     if !provider_cli_executable(helper) || stat_kind(helper,false)!=1 { return str(""); }
     helper
 }
@@ -163,7 +163,7 @@ fn provider_login_busy() -> bool {
     false
 }
 
-// Kwork reserves the private stage before spawning Bash. Even an interrupted
+// Kgame reserves the private stage before spawning Bash. Even an interrupted
 // shell cannot strand a partial download. Never scan the bin directory or
 // remove an installed executable. delete_dir only removes an empty directory.
 fn cli_install_cleanup(job:CliLoginJob&) {
@@ -259,7 +259,7 @@ fn provider_cli_start(app:AppState&,i:i64,login:bool,notify:bool,now:i64,authori
     var args:u8[>..]=[];
     argv_push(args,bin);
     // No user event, tools or session: only ask this installation for its choices.
-    let input=if catalog && b==6 { "{\"type\":\"control_request\",\"request_id\":\"kwork\",\"request\":{\"subtype\":\"initialize\"}}\n" } else { "" };
+    let input=if catalog && b==6 { "{\"type\":\"control_request\",\"request_id\":\"kgame\",\"request\":{\"subtype\":\"initialize\"}}\n" } else { "" };
     if catalog && b==6 {
         for flag in ["-p","--input-format","stream-json","--output-format","stream-json","--verbose",
             "--no-session-persistence","--strict-mcp-config","--disable-slash-commands","--tools=",
@@ -273,7 +273,7 @@ fn provider_cli_start(app:AppState&,i:i64,login:bool,notify:bool,now:i64,authori
     }
     else { argv_push(args,"login"); if !login { argv_push(args,"status"); } }
     argv_finish(args);
-    // A narrowly scoped environment prevents an API key inherited by Kwork
+    // A narrowly scoped environment prevents an API key inherited by Kgame
     // from masquerading as an interactive CLI login. No shell or project cwd.
     var vars:u8[>..]=[];
     argv_push(vars,provider_cli_path(bin));
@@ -392,7 +392,7 @@ fn provider_install_start(app:AppState&,i:i64,helper:const u8[:],now:i64) -> boo
     var vars:u8[>..]=[];
     argv_push(vars,"PATH=/usr/bin:/bin:/usr/sbin:/sbin");
     argv_push(vars,str("HOME=",home)); argv_push(vars,"LANG=en_US.UTF-8");
-    argv_push(vars,str("KWORK_INSTALL_STAGE=",stage));
+    argv_push(vars,str("KGAME_INSTALL_STAGE=",stage));
     argv_finish(vars);
     let pid=proc_spawn_ex(args,"/",vars,false,"",true,true);
     if pid<0 { let _=delete_dir(stage); return false; }

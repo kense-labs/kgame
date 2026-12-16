@@ -1,8 +1,8 @@
 #!/bin/bash
 # Fake transport and fake Node tarball. Never run a package or access npm.
 set -euo pipefail
-src="$(cd "$(dirname "$0")/.." && pwd)/scripts/kwork-adapter-install.sh"
-tmp="$(mktemp -d "${TMPDIR:-/tmp}/kwork-adapter.XXXXXXXX")"
+src="$(cd "$(dirname "$0")/.." && pwd)/scripts/kgame-adapter-install.sh"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/kgame-adapter.XXXXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"
 export HOME="$PWD/home with spaces"

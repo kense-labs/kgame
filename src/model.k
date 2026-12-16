@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import kgpui;
 import std;
 import src.chat_reveal;
@@ -9,7 +9,7 @@ struct Span { start: i64, len: i64 }
 
 fn arena_empty() -> Span { Span { 0, 0 } }
 
-enum TopView { Workspace, Automations, Settings, Customize }
+enum TopView { Workspace, Automations, Settings, Customize, Crew }
 enum AppsTab { Empty, Changes, Files, Terminal, Browser, Context, Canvas }
 enum PaneKind { Chat, Terminal, Diff, Editor, Browser }
 enum SplitLayout { Single, SplitHorizontal, SplitVertical, Nested }
@@ -248,7 +248,7 @@ root struct AppState {
     claude_models: CodexCatalog = CodexCatalog { .. },
     grok_models: GrokCatalog = GrokCatalog { .. },
 
-    // Core visual & shell preferences (pure Grok Build)
+    // Core visual & shell preferences (pure Grok)
     dark_mode: bool = true,
     zh_locale: bool = true,
     reduced_motion: bool = false,
@@ -295,11 +295,14 @@ root struct AppState {
 
     // Active navigation & workspace context
     top_view: TopView = TopView.Workspace,
+    crew_grouped: bool = false,
+    crew_limit: i64 = 18,
     settings_origin: TopView = TopView.Workspace,
     settings_section: SettingsSection = SettingsSection.General,
     split_layout: SplitLayout = SplitLayout.Single,
     active_project_id: i64 = -1,
     active_worktree_id: i64 = -1,
+    game_project:bool=false,
     focused_group: i64 = 0,
     active_tab_g0: i64 = -1,
     active_tab_g1: i64 = -1,
@@ -644,7 +647,7 @@ fn backend_name(backend_id: i64) -> const u8[:] {
     if backend_id == 5 { return "Ollama (Local)"; }
     if backend_id == 6 { return "Claude CLI"; }
     if backend_id == 7 { return "Codex CLI"; }
-    if backend_id == GROK_BACKEND { return "Grok Build CLI"; }
+    if backend_id == GROK_BACKEND { return "Grok CLI"; }
     "Anthropic"
 }
 

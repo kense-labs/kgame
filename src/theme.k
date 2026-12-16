@@ -1,8 +1,8 @@
-namespace kwrok;
+namespace kgame;
 import kgpui;
 import math;
 
-// Pure Grok Build (Molten / Glass) geometry & typography scale
+// Pure Grok (Molten / Glass) geometry & typography scale
 let HEADER_H: f32 = 44.0;         // Unified 44px macOS titlebar & panel chrome height
 let TAB_ROW_H: f32 = 44.0;        // Panel header bar height
 let TABBAR_H: f32 = 44.0;

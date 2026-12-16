@@ -1,15 +1,15 @@
 #!/bin/bash
 # Invoked only after the user chooses a provider. Install its native CLI in
-# Kwork's own directory without invoking the CLI or a remote shell script.
+# Kgame's own directory without invoking the CLI or a remote shell script.
 set -euo pipefail
 umask 077
-fail() { printf 'Kwork CLI: %s\n' "$1" >&2; exit 1; }
+fail() { printf 'Kgame CLI: %s\n' "$1" >&2; exit 1; }
 [[ $# == 1 ]] || fail 'expected claude, codex or grok'
 provider="$1"
 case "$provider" in
   codex)
     # Install both signed binaries together using the updater's atomic staging.
-    exec /bin/bash "$(/usr/bin/dirname "$0")/kwork-update.sh" codex --install
+    exec /bin/bash "$(/usr/bin/dirname "$0")/kgame-update.sh" codex --install
     ;;
   claude)
     # https://downloads.claude.ai/claude-code-releases/2.1.348/manifest.json
@@ -73,8 +73,8 @@ else
   }
   trap cleanup EXIT
   trap 'exit 1' HUP INT TERM
-  if [[ -n "${KWORK_INSTALL_STAGE:-}" ]]; then
-    stage="$KWORK_INSTALL_STAGE"
+  if [[ -n "${KGAME_INSTALL_STAGE:-}" ]]; then
+    stage="$KGAME_INSTALL_STAGE"
     [[ "$stage" == "$bin/.install-$provider."???????????? && "${stage##*/}" =~ ^\.install-(claude|grok)\.[a-zA-Z0-9]{12}$ &&
        -d "$stage" && -O "$stage" && ! -L "$stage" && ! -e "$stage/payload" && ! -L "$stage/payload" ]] ||
       fail 'invalid temporary install directory'

@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import kgpui;
 import kgpui.macos;
 import os;
@@ -48,7 +48,7 @@ fn kstudio_target(exe:const u8[:]) -> const u8[:] {
     ""
 }
 
-// All candidates originate from Kwork's own executable or a fixed
+// All candidates originate from Kgame's own executable or a fixed
 // Applications directory. The selected project's files and PATH are ignored.
 fn kstudio_candidate(exe:const u8[:],home:const u8[:],index:i64) -> u8[>..] {
     if index==0 && kstudio_absolute(exe) {
@@ -105,7 +105,7 @@ fn kstudio_configuration(dir:const u8[:],exe:const u8[:],home:const u8[:],review
     if argv==0 { return 0; }
     macos::set_value(config,"setCreatesNewApplicationInstance:",1);
     macos::set_value(config,"setArguments:",argv);
-    // Launch Services provides its own environment. Never copy Kwork's
+    // Launch Services provides its own environment. Never copy Kgame's
     // process environment, provider keys or authentication settings.
     if review {
         let vars=macos::get(macos::cls("NSMutableDictionary"),"dictionary");
@@ -144,7 +144,7 @@ fn kstudio_open(app:AppState&,now:i64) -> bool {
     copy_cstr_ptr(macos::get(macos::get(bundle,"executablePath"),"UTF8String"),raw);
     var exe:u8[>..]=[];
     let _=realpath(raw,exe);
-    let review=kstudio_matches(macos::get(bundle,"bundleIdentifier"),"ai.kense.kwork.review");
+    let review=kstudio_matches(macos::get(bundle,"bundleIdentifier"),"ai.kense.kgame.review");
     let config=kstudio_configuration(dir,exe,home,review);
     let workspace=macos::get(macos::cls("NSWorkspace"),"sharedWorkspace");
     if config==0 || workspace==0 {

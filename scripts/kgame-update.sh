@@ -51,11 +51,11 @@ trap '/bin/rm -rf "$stage"' EXIT
 trap 'exit 1' HUP INT TERM
 meta="$stage/metadata"
 if [[ "$provider" == app ]]; then
-  if fetch https://github.com/kense-labs/kwork/releases/latest/download/darwin-arm64.json "$meta"; then
+  if fetch https://github.com/kense-labs/Kgame/releases/latest/download/darwin-arm64.json "$meta"; then
     version="$(field "$meta" productVersion)"
     [[ "$(field "$meta" prerelease)" == false ]] || fail 'not a stable release'
   else
-    fetch https://api.github.com/repos/kense-labs/kwork/releases/latest "$meta"
+    fetch https://api.github.com/repos/kense-labs/Kgame/releases/latest "$meta"
     [[ "$(field "$meta" prerelease)" == false && "$(field "$meta" draft)" == false ]] || fail 'not a published release'
     tag="$(field "$meta" tag_name)"
     [[ "$tag" == v* ]] || fail 'invalid tag'
@@ -121,7 +121,7 @@ case "$provider" in
 esac
 
 # Serialize activation across windows, then re-check the installed version.
-# A descriptor lock is released by the kernel even if Kwork is killed.
+# A descriptor lock is released by the kernel even if Kgame is killed.
 lock="$base/.activation.lock"
 [[ ! -L "$lock" && ( ! -e "$lock" || -f "$lock" ) ]] || fail 'invalid lock file'
 exec 9>>"$lock"

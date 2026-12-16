@@ -1,10 +1,43 @@
-Kwork
+Kgame
 
-Kwork is released under the MIT License in LICENSE. The notices below
+Kgame is released under the MIT License in LICENSE. The notices below
 apply to the respective third-party components. KStudio carries its own
 license and notices inside the signed KStudio.app bundle.
 
-KGPUI is distributed under the same MIT terms as Kwork. Its full license
+KX engine excerpts (revision c529fa93d998419c371e85be1a6881ab23a7247e)
+are included in assets/game/kx. The public macOS bundle includes KRun
+v2.2.0 and its knix runtime. Both are copyright 2026 Kense Labs and
+distributed under the MIT License. See assets/game/kx/LICENSE and the
+KX-LICENSE and KRun-LICENSE files inside Contents/Resources.
+https://github.com/kense-labs/kx
+https://github.com/kense-labs/krun
+
+The task board adapts the KUI agent inbox and crew components.
+KUI is copyright 2026 Kense. Its MIT license follows.
+
+MIT License
+
+Copyright (c) 2026 Kense
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+KGPUI is distributed under the same MIT terms as Kgame. Its full license
 is in vendor/kgpui/LICENSE. The Unicode license below also applies to
 KGPUI's Unicode data.
 
@@ -13,13 +46,21 @@ Source assets included separately in the repository
 - Agent registry artwork is documented in assets/icons/agents/SOURCES.md.
   See assets/icons/agents/LICENSE-ACP for the corresponding Apache 2.0 terms.
 
-Marketplace icons in src/icons.k
+Marketplace icons in src/icons.k and src/market_logos.k
 
 The 1Password, Algolia, Appwrite, Atlassian, Auth0, Cloudflare, Datadog, Gmail,
 Linear, MongoDB, Netlify, Notion, Sentry, Stripe, Supabase and Vercel SVG paths
 come from Simple Icons 16.41.0. The collection is distributed under CC0 1.0.
 https://github.com/simple-icons/simple-icons/tree/16.41.0
 https://creativecommons.org/publicdomain/zero/1.0/
+
+Additional Simple Icons paths are identified by their upstream SVG filenames
+in src/market_logos.k. The same file credits the Aikido mark and lists each
+source URL for assets/icons/market.pngs. These thumbnail images come from
+the public plugin directory at https://cursor.com/marketplace, publishers'
+GitHub organization profiles and the usedby site at https://www.usedby.ai/.
+They are included for identification of the corresponding products only.
+Rights to the marks and artwork remain with their respective owners.
 
 The six Google Drive paths come from the 2020 Google Drive icon, marked
 public domain (simple geometric shapes) on Wikimedia Commons.
@@ -57,7 +98,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-Kwork includes an emoji list and search terms derived from Unicode 17.0 and CLDR 48.
+Kgame includes an emoji list and search terms derived from Unicode 17.0 and CLDR 48.
 
 UNICODE LICENSE V3
 
@@ -100,8 +141,8 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 
 Third-party CLIs are separate products of their respective vendors.
-Kwork offers individual installations on request. Each CLI is subject to
-its own license and terms. No redistribution rights are granted by Kwork.
+Kgame offers individual installations on request. Each CLI is subject to
+its own license and terms. No redistribution rights are granted by Kgame.
 
 K runtime and UI bindings
 

@@ -1,9 +1,9 @@
-namespace kwrok;
+namespace kgame;
 import kgpui;
 import math;
 import std;
 
-// Pure Grok Build (Molten / Glass) 3-column workbench shell:
+// Pure Grok (Molten / Glass) 3-column workbench shell:
 //   [ Left Sidebar (248px, 210..600px) | Center Main (Chat / Home / Cover Page) | Right Apps Panel (optional, 10..90%) ]
 // Zero window-wide bottom status bar. Zero Orca empty pane or center tab strip.
 
@@ -157,6 +157,7 @@ fn build_pane_group(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme
 }
 
 fn build_center_workbench(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, eff: EffectiveLayout) {
+    if app.top_view == TopView.Crew { build_crew_page(ui,parent,app,th,eff); return; }
     if app.top_view == TopView.Automations { build_automations_page(ui, parent, app, th, eff); return; }
     if app.top_view == TopView.Customize { build_customize_page(ui, parent, app, th, eff); return; }
 
@@ -204,7 +205,7 @@ fn build_root_ui(ui: kgpui::Elements&, app: AppState&) {
         .bg(if frosted { rgba(0,0,0,0) } else { th.bg_shell }).text_color(th.ink_primary).text_size(FS_BODY)
         .accessible(kgpui::Role.Group);
 
-    let _ = ui.container(-1, root_el, "Kwork") { u, root =>
+    let _ = ui.container(-1, root_el, "Kgame") { u, root =>
         let settings=app.top_view==TopView.Settings;
         if !settings || app.viewport_w>=684 {
             let left_open = eff.left_w >= 4.0;
@@ -227,6 +228,7 @@ fn build_root_ui(ui: kgpui::Elements&, app: AppState&) {
                         .bg(th.bg_canvas);
                     let _ = u2.container(body, center_el) { u3, center =>
                         if settings && app.settings_origin==TopView.Automations { build_automations_page(u3,center,app,th,eff); }
+                        else if settings && app.settings_origin==TopView.Crew { build_crew_page(u3,center,app,th,eff); }
                         else if settings && app.settings_origin==TopView.Customize { build_customize_page(u3,center,app,th,eff); }
                         else { build_center_workbench(u3, center, app, th, eff); }
                     };

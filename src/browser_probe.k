@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import os;
 import json;
 import std;
@@ -58,7 +58,7 @@ fn web_console_tick(page:WebTab&,now:i64) {
        page.url.len==0 || now<page.probe.console_due_ms { return; }
     if page.probe.console_serial!=0 && page.probe.console_due_ms>0 && now-page.probe.console_due_ms<4000 { return; }
     page.probe.console_due_ms=now+650;
-    let _=web_eval_js(page,WEB_PROBE_CONSOLE,str("window.__kworkReadConsole(",page.probe.console_rev,",false);"));
+    let _=web_eval_js(page,WEB_PROBE_CONSOLE,str("window.__kgameReadConsole(",page.probe.console_rev,",false);"));
 }
 
 fn web_console_clear(app:AppState&,i:i64) {
@@ -80,14 +80,14 @@ fn web_console_clear(app:AppState&,i:i64) {
     pr.console_due_ms=app.motion.now_ms+650;
     app.web_tabs[i].probe=pr;
     if !app.web_tabs[i].pending && !app.web_tabs[i].loading && !app.web_tabs[i].failed {
-        let _=web_eval_js(app.web_tabs[i],WEB_PROBE_CONSOLE,"window.__kworkReadConsole(0,true);");
+        let _=web_eval_js(app.web_tabs[i],WEB_PROBE_CONSOLE,"window.__kgameReadConsole(0,true);");
     }
 }
 
 fn web_probe_bootstrap_js() -> u8[>..] {
     var out:u8[>..]=[];
-    out.append("(function(){'use strict';if(window.__kworkProbeInstalled)return;window.__kworkProbeInstalled=true;");
-    out.append("var P={console:[],network:[]},rows=[],rev=1;window.__kworkProbe=P;");
+    out.append("(function(){'use strict';if(window.__kgameProbeInstalled)return;window.__kgameProbeInstalled=true;");
+    out.append("var P={console:[],network:[]},rows=[],rev=1;window.__kgameProbe=P;");
     out.append("function clip(x,n){return String(x).slice(0,n).replace(/[\\uD800-\\uDBFF]$/,'');}");
     out.append("function append(a,v){a.push(v);if(a.length>64)a.shift();}");
     out.append("function write(level,msg,ts){append(rows,{level:level,msg:clip(msg,800),ts:ts});rev++;}");
@@ -104,7 +104,7 @@ fn web_probe_bootstrap_js() -> u8[>..] {
     out.append("console[level]=function(){try{if(level==='clear')clear();else if(level==='error'||level==='warn')push(P.console,{level:level,msg:fmt(arguments),ts:Date.now()});");
     out.append("else write(level,fmt(arguments),Date.now());}catch(e){}return f.apply(console,arguments);};});");
     // Bound the UTF-8 response below the native 64 KiB bridge even for CJK text.
-    out.append("window.__kworkReadConsole=function(last,reset){if(reset)clear();if(last===rev)return '';var a=rows.slice(),out='';");
+    out.append("window.__kgameReadConsole=function(last,reset){if(reset)clear();if(last===rev)return '';var a=rows.slice(),out='';");
     out.append("do{out=JSON.stringify({consoleRevision:rev,entries:a});if(out.length<=20000||a.length<=1)break;a=a.slice(Math.ceil(a.length/2));}while(a.length);return out;};");
     out.append("window.addEventListener('error',function(e){push(P.console,{level:'error',msg:String(e.message||'Error')+(e.filename?' @ '+e.filename+':'+e.lineno:''),ts:Date.now()});});");
     out.append("window.addEventListener('unhandledrejection',function(e){push(P.console,{level:'error',msg:'UnhandledRejection: '+String(e.reason||''),ts:Date.now()});});");
@@ -116,16 +116,16 @@ fn web_probe_bootstrap_js() -> u8[>..] {
     out.append("function diagnostics(info){var c=P.console,n=P.network,s;info.url=clip(location.href,2048);info.title=clip(document.title||'',512);");
     out.append("for(;;){info.console=c;info.network=n;s=JSON.stringify(info);if(s.length<=20000)return s;if(!c.length&&!n.length)return '';");
     out.append("if(c.length>=n.length)c=c.slice(Math.ceil(c.length/2));else n=n.slice(Math.ceil(n.length/2));}}");
-    out.append("window.__kworkCollectDiagnostics=function(){return diagnostics({});};");
-    out.append("window.__kworkInspectAt=function(nx,ny){var x=Math.max(0,Math.min(window.innerWidth-1,nx*window.innerWidth));var y=Math.max(0,Math.min(window.innerHeight-1,ny*window.innerHeight));var el=document.elementFromPoint(x,y);return diagnostics({element:packEl(el)});};");
-    out.append("window.__kworkInspectSelector=function(sel){var el=sel?document.querySelector(sel):document.body;return diagnostics({element:packEl(el)});};})();");
+    out.append("window.__kgameCollectDiagnostics=function(){return diagnostics({});};");
+    out.append("window.__kgameInspectAt=function(nx,ny){var x=Math.max(0,Math.min(window.innerWidth-1,nx*window.innerWidth));var y=Math.max(0,Math.min(window.innerHeight-1,ny*window.innerHeight));var el=document.elementFromPoint(x,y);return diagnostics({element:packEl(el)});};");
+    out.append("window.__kgameInspectSelector=function(sel){var el=sel?document.querySelector(sel):document.body;return diagnostics({element:packEl(el)});};})();");
     out
 }
 
 fn web_probe_inspect_point_js(nx: f32, ny: f32) -> u8[>..] {
     var out: u8[>..] = [];
     out.append(web_probe_bootstrap_js());
-    out.append("window.__kworkInspectAt(");
+    out.append("window.__kgameInspectAt(");
     out.append(str(clamp(nx, 0.0, 1.0)));
     out.push(',');
     out.append(str(clamp(ny, 0.0, 1.0)));
@@ -136,7 +136,7 @@ fn web_probe_inspect_point_js(nx: f32, ny: f32) -> u8[>..] {
 fn web_probe_inspect_selector_js(selector: const u8[:]) -> u8[>..] {
     var out: u8[>..] = [];
     out.append(web_probe_bootstrap_js());
-    out.append("window.__kworkInspectSelector(");
+    out.append("window.__kgameInspectSelector(");
     json::format_string(out, selector);
     out.append(");");
     out
@@ -145,7 +145,7 @@ fn web_probe_inspect_selector_js(selector: const u8[:]) -> u8[>..] {
 fn web_probe_collect_diag_js() -> u8[>..] {
     var out: u8[>..] = [];
     out.append(web_probe_bootstrap_js());
-    out.append("window.__kworkCollectDiagnostics();");
+    out.append("window.__kgameCollectDiagnostics();");
     out
 }
 

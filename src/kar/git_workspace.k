@@ -1,4 +1,4 @@
-namespace kwrok;
+namespace kgame;
 import os;
 import kgpui;
 import dictionary;
@@ -833,6 +833,7 @@ fn switch_active_worktree(app: AppState&, wt_id: i64, now_ms: i64, spawn_live_pt
     app.pty_focused = false;
     select_integrations(app,wt_id,app.active_worktree_id!=wt_id || app.integration_tree!=wt_id);
     app.active_worktree_id = wt_id;
+    app.game_project=game_is_project(active_worktree_dir(app));
     app.active_project_id = app.worktrees[widx].project_id;
     sync_worktree_history(app);
     let dir = str(app.txt(app.worktrees[widx].path));
@@ -851,7 +852,7 @@ fn switch_active_worktree(app: AppState&, wt_id: i64, now_ms: i64, spawn_live_pt
         restore_groups(app,widx);
         return;
     }
-    // Pure Grok Build workspace: bind ONLY the primary Chat session cleanly (zero Orca starter zsh/Diff tabs).
+    // Pure Grok workspace: bind ONLY the primary Chat session cleanly (zero Orca starter zsh/Diff tabs).
     var chat_tab: i64 = -1;
     for t in app.tabs {
         if t.worktree_id == wt_id && t.group == 0 && t.kind == PaneKind.Chat {
@@ -908,16 +909,16 @@ fn hydrate_real_workspace(app: AppState&, now_ms: i64, spawn_live_pty: bool) {
     }
 
     if !loaded_any {
-        // Default to current real workspace directory (or ~/Documents/Kwork if running from /Applications/Kwork.app!)
+        // Default to current real workspace directory (or ~/Documents/Kgame if running from /Applications/Kgame.app!)
         var cwd_buf: u8[>..] = [];
         let _ = cwd(cwd_buf);
         var default_dir: u8[>..] = [];
-        if is_dir(str(cwd_buf, "/.git")) || file_exists(str(cwd_buf, "/kwrok.k")) {
+        if is_dir(str(cwd_buf, "/.git")) || file_exists(str(cwd_buf, "/kgame.k")) {
             default_dir.append(cwd_buf);
         } else {
             var home: u8[>..] = [];
-            if env("HOME", home) && is_dir(str(home, "/Documents/Kwork")) {
-                default_dir.append(home); default_dir.append("/Documents/Kwork");
+            if env("HOME", home) && is_dir(str(home, "/Documents/Kgame")) {
+                default_dir.append(home); default_dir.append("/Documents/Kgame");
             } else if home.len > 0 {
                 default_dir.append(home);
             } else {

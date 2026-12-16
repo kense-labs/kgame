@@ -1,22 +1,23 @@
-namespace kwrok;
+namespace kgame;
 import os;
 import json;
 import std;
 
-// Full Headless Pure-K Kar + Kwork Control Plane CLI:
-//   kwrok --cli status [--json]
-//   kwrok --cli providers [--json]
-//   kwrok --cli adapters
-//   kwrok --cli skills list
-//   kwrok --cli mcp list|call <server> <tool> [json_args]
-//   kwrok --cli worktree list|create <name> [prompt]|merge <name> [--squash|--cherry-pick] [--cleanup]
-//   kwrok --cli chat list|search <query>|rollback <chat_id> <turn>|fork <chat_id> <turn>
-//   kwrok --cli orch create <objective>|spawn <run_id> <role> <prompt>|status [run_id]|collect <run_id>|cancel <run_id>
-//   kwrok --cli github issues|prs|pr-comments <pr_num>|pr-create <title> [base]
-//   kwrok --cli linear issues
-//   kwrok --cli automation list|tick|install-launchd [interval_s]|uninstall-launchd
-//   kwrok --cli pty list|daemon <id> [cwd]|attach <id>|send <id> <text>|kill <id>
-//   kwrok --cli serve [port] [--lan]
+// Full Headless Pure-K Kar + Kgame Control Plane CLI:
+//   kgame --cli status [--json]
+//   kgame --cli providers [--json]
+//   kgame --cli adapters
+//   kgame --cli skills list
+//   kgame --cli mcp list|call <server> <tool> [json_args]
+//   kgame --cli worktree list|create <name> [prompt]|merge <name> [--squash|--cherry-pick] [--cleanup]
+//   kgame --cli chat list|search <query>|rollback <chat_id> <turn>|fork <chat_id> <turn>
+//   kgame --cli orch create <objective>|spawn <run_id> <role> <prompt> [--backend <id>] [--model <id>]
+//   kgame --cli orch status [run_id]|collect <run_id>|cancel <run_id>
+//   kgame --cli github issues|prs|pr-comments <pr_num>|pr-create <title> [base]
+//   kgame --cli linear issues
+//   kgame --cli automation list|tick|install-launchd [interval_s]|uninstall-launchd
+//   kgame --cli pty list|daemon <id> [cwd]|attach <id>|send <id> <text>|kill <id>
+//   kgame --cli serve [port] [--lan]
 
 fn out_line(s: const u8[:]) {
     write_stdout(s);
@@ -27,26 +28,38 @@ fn cli_arg(argv: const u8[:][:], idx: i64) -> u8[>..] {
     if idx >= 0 && idx < argv.len { str(argv[idx]) } else { str("") }
 }
 
+fn cli_worker_model(app:AppState&,options:const u8[:][:]) -> ModelRef {
+    var choice=ModelRef {..};
+    var i=0;
+    while i<options.len {
+        if i+1>=options.len || !orch_worker_option(app,choice,options[i],options[i+1]) { return ModelRef {..}; }
+        i+=2;
+    }
+    orch_worker_model(app,choice,app.provider_cfg.active_backend)
+}
+
 fn run_cli(start_idx: i64) -> i32 {
     let argv = args();
     if start_idx >= argv.len {
-        out_line("Kwork v0.3.3 (Pure K Kar Engine + KGPUI v1.0.0)");
+        out_line("Kgame v0.4.0 (Pure K Kar Engine + KGPUI v1.0.0)");
         out_line("Usage:");
-        out_line("  kwrok --cli status [--json]");
-        out_line("  kwrok --cli providers [--json]");
-        out_line("  kwrok --cli adapters");
-        out_line("  kwrok --cli skills list");
-        out_line("  kwrok --cli mcp list | call <server> <tool> [json_args]");
-        out_line("  kwrok --cli worktree list | create <name> [prompt] | merge <branch> [--squash|--cherry-pick] [--cleanup]");
-        out_line("  kwrok --cli chat list | search <query> | rollback <chat_id> <turn> | fork <chat_id> <turn>");
-        out_line("  kwrok --cli orch create <objective> | spawn <run_id> <role> <prompt> | status [run_id] | collect <run_id> | cancel <run_id>");
-        out_line("  kwrok --cli github issues | prs | pr-comments <num> | pr-create <title> [base]");
-        out_line("  kwrok --cli linear issues");
-        out_line("  kwrok --cli automation list | tick | install-launchd [secs] | uninstall-launchd");
-        out_line("  kwrok --cli pty list | daemon <id> [cwd] | attach <id> | send <id> <text> | kill <id>");
-        out_line("  kwrok --cli serve [port] [--lan]");
-        out_line("  kwrok --smoke");
-        out_line("  kwrok --screenshot <scene> <out.png> [width height]");
+        out_line("  kgame --cli game list | game genres | game new <tide|orbit|sprout|duel|frontier|genre|3d-genre> [parent-directory]");
+        out_line("  kgame --cli status [--json]");
+        out_line("  kgame --cli providers [--json]");
+        out_line("  kgame --cli adapters");
+        out_line("  kgame --cli skills list");
+        out_line("  kgame --cli mcp list | call <server> <tool> [json_args]");
+        out_line("  kgame --cli worktree list | create <name> [prompt] | merge <branch> [--squash|--cherry-pick] [--cleanup]");
+        out_line("  kgame --cli chat list | search <query> | rollback <chat_id> <turn> | fork <chat_id> <turn>");
+        out_line("  kgame --cli orch create <objective> | status [run_id] | collect <run_id> | cancel <run_id>");
+        out_line("  kgame --cli orch spawn <run_id> <role> <prompt> [--backend <id|claude|codex|grok>] [--model <id>]");
+        out_line("  kgame --cli github issues | prs | pr-comments <num> | pr-create <title> [base]");
+        out_line("  kgame --cli linear issues");
+        out_line("  kgame --cli automation list | tick | install-launchd [secs] | uninstall-launchd");
+        out_line("  kgame --cli pty list | daemon <id> [cwd] | attach <id> | send <id> <text> | kill <id>");
+        out_line("  kgame --cli serve [port] [--lan]");
+        out_line("  kgame --smoke");
+        out_line("  kgame --screenshot <scene> <out.png> [width height]");
         return 0;
     }
 
@@ -55,6 +68,8 @@ fn run_cli(start_idx: i64) -> i32 {
     let arg2 = cli_arg(argv, start_idx + 2);
     let arg3 = cli_arg(argv, start_idx + 3);
     let arg4 = cli_arg(argv, start_idx + 4);
+
+    if cmd=="game" { return game_cli(arg1,arg2,arg3); }
 
     // PTY daemon & control operate without full workspace hydration for instant response
     if str_eq(cmd, "pty") {
@@ -113,7 +128,7 @@ fn run_cli(start_idx: i64) -> i32 {
             write_stdout(js);
             return 0;
         }
-        out_line("Kwork v0.3.3 — Pure K Kar Engine + KGPUI Native Metal");
+        out_line("Kgame v0.4.0 — Pure K Kar Engine + KGPUI Native Metal");
         out_line(str("  Kar Store: ", app.txt(app.kar_store_dir), " (", app.kar_total_chats, " chats)"));
         out_line(str("  Projects:  ", app.projects.len));
         out_line(str("  Worktrees: ", app.worktrees.len));
@@ -271,15 +286,15 @@ fn run_cli(start_idx: i64) -> i32 {
             return if rid > 0 { 0 } else { 1 };
         }
         if str_eq(sub, "spawn") && arg2.len > 0 && arg4.len > 0 {
-            let rid = parse_i64_prefix(arg2);
-            let backend=app.provider_cfg.active_backend;
-            let model=str(configured_model(app,backend));
-            if !model_configured(app,backend) || !usable_model_id(app,backend,model) || trim_slice(arg4).len==0 {
-                out_line("{\"ok\":false,\"worker_id\":-1,\"error\":\"Choose an available model and provide a task.\"}");
+            let rid=kar_parse_turn(arg2);
+            let choice=cli_worker_model(app,argv[start_idx+5..]);
+            if rid<=0 || choice.backend<0 || trim_slice(arg4).len==0 {
+                out_line("{\"ok\":false,\"worker_id\":-1,\"error\":\"Expected a run ID, role and task followed by optional --backend and --model with enabled values.\"}");
                 return 1;
             }
             var wid: i64 = -1;
-            var ok=orch_spawn_worker(app,rid,arg3,arg4,backend,model,now_ms,wid);
+            let model=str(app.txt(choice.id));
+            var ok=orch_spawn_worker(app,rid,arg3,arg4,choice.backend,model,now_ms,wid);
             if ok {
                 // The child pipes belong to this process. Drain them and
                 // persist the report before another CLI process reads it.
@@ -358,7 +373,7 @@ fn run_cli(start_idx: i64) -> i32 {
 
     if str_eq(cmd, "automation") {
         let sub = if arg1.len > 0 { arg1[..] } else { "list" };
-        let _ = load_automations(app, kwrok_projects_path_sibling("automations.json"));
+        let _ = load_automations(app, kgame_projects_path_sibling("automations.json"));
         if str_eq(sub, "list") {
             out_line(str("Scheduled automations: ", app.flows.len, " · Event rules: ", app.event_rules.len));
             for f in app.flows {
@@ -406,7 +421,7 @@ fn run_cli(start_idx: i64) -> i32 {
             out_line(str("Failed to start companion server on port ", app.companion_port));
             return 1;
         }
-        out_line(str("Kwork Mobile Companion listening: ", app.txt(app.companion_web_url)));
+        out_line(str("Kgame Mobile Companion listening: ", app.txt(app.companion_web_url)));
         out_line(str("Status endpoint: ", app.txt(app.companion_url)));
         for _ in 0..200 {
             companion_poll_once(app);

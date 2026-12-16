@@ -118,7 +118,64 @@ fn exercise_tools(backend:i64) {
         app.txt(app.messages[0].timestamp)=="done","stopping a parallel tool affected another session");
 }
 
+fn exercise_reveal(backend:i64) {
+    var app=kwrok::AppState {..};
+    let provider=kwrok::backend_to_provider(backend);
+    app.active_worktree_id=1;
+    app.sessions.push(kwrok::SessionInfo {id:11,worktree_id:1,provider:provider,..});
+    let _=kwrok::ensure_pane_tab(app,0,kwrok::PaneKind.Chat,"Reply",provider,11,-1);
+    var job=kwrok::LiveAiStream {backend:backend,session_id:11,msg_id:41,kar_turn:1,..};
+    defer kwrok::cleanup_stream(app,job);
+    let packet=if backend==1 { "data: {\"choices\":[{\"delta\":{\"content\":\"先\"}}]}\ndata: {\"choices\":[{\"delta\":{\"content\":\"检查。\"}}]}\n" }
+        else if backend==7 { "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"先检查。\"}}\n" }
+        else { "{\"type\":\"result\",\"result\":\"先检查。\"}\n" };
+    require(kwrok::process_stream_lines(app,job,packet,100) && job.answer.data[..job.answer.len]=="先检查。" &&
+        job.think_id<0 && job.reasoning_since_ms<0,"snapshot altered or reasoning invented");
+    let size=job.answer.len;
+    require(kwrok::chat_reveal_end(app,11,41,1,size)==3 && kwrok::chat_reveal_end(app,11,41,2,size)==size &&
+        !kwrok::chat_reveal_tick(app,101,false),"first Chinese cluster or wrong turn");
+    require(kwrok::chat_reveal_tick(app,160,false) && kwrok::chat_reveal_end(app,11,41,1,size)==6 &&
+        app.sessions[0].new_output,"reply frame or follow signal missing");
+    require(kwrok::chat_reveal_tick(app,500,false) && kwrok::chat_reveal_end(app,11,41,1,size)==size &&
+        !kwrok::chat_reveal_tick(app,501,false),"snapshot did not settle");
+    let cluster="👩‍💻";
+    let joined=str(cluster,"你好");
+    kwrok::chat_reveal_batch(app,11,42,2,joined,0,600);
+    require(kwrok::chat_reveal_end(app,11,42,2,joined.len)==cluster.len &&
+        kwrok::chat_reveal_tick(app,601,true) && app.chat_reveal.session<0,"split emoji or selection kept animating");
+    kwrok::chat_reveal_batch(app,11,43,3,"[link](a.md)",0,700);
+    require(app.chat_reveal.session<0,"partial file link painted");
+    kwrok::chat_reveal_batch(app,11,44,4,"你好",0,800);
+    kwrok::chat_reveal_batch(app,11,44,4,"你好世界",6,820);
+    require(kwrok::chat_reveal_tick(app,855,false) && kwrok::chat_reveal_end(app,11,44,4,12)==6,
+        "back-to-back packets replayed or starved");
+    kwrok::chat_reveal_cancel(app,11);
+    require(kwrok::chat_reveal_end(app,11,44,4,12)==12,"stop left a partial reply");
+    var prose=str("第一段。\n\n");
+    for _ in 0..260 { prose.append("第二段。"); }
+    kwrok::chat_reveal_batch(app,11,47,6,prose,0,860);
+    kwrok::chat_reveal_batch(app,12,47,6,"后台",0,861);
+    require(kwrok::chat_reveal_end(app,12,47,6,6)==6 && kwrok::chat_reveal_end(app,11,47,6,prose.len)==3 &&
+        kwrok::chat_reveal_tick(app,1060,false),"background session displaced long snapshot");
+    let partial=kwrok::chat_reveal_end(app,11,47,6,prose.len);
+    require(partial>3 && partial<prose.len && partial%3==2 &&
+        kwrok::chat_reveal_tick(app,1260,false) && app.chat_reveal.session<0,"long snapshot or UTF-8 boundary");
+    app.reduced_motion=true;
+    kwrok::chat_reveal_batch(app,11,45,5,"你好世界",0,900);
+    require(app.chat_reveal.session<0,"reduced motion ignored");
+    if backend==7 {
+        let start="{\"type\":\"item.started\",\"item\":{\"type\":\"reasoning\"}}\n";
+        let done="{\"type\":\"item.completed\",\"item\":{\"type\":\"reasoning\",\"text\":\"private-marker\"}}\n";
+        require(kwrok::process_stream_lines(app,job,start,1000) && job.reasoning_since_ms==1000 &&
+            kwrok::process_stream_lines(app,job,done,1200) && job.reasoning_ms==200 &&
+            job.thinking.len==0 && !kwrok::str_contains_ci(app.arena_bytes,"private-marker"),
+            "legacy Codex reasoning signal or privacy");
+    }
+}
+
 fn test_messages_cli() {
+    for backend in [1,6,7,kwrok::GROK_BACKEND] { exercise_reveal(backend); }
+    kwrok::out_line("PASS CLI snapshot presentation, Unicode, reduced motion and interruption");
     require(kwrok::cli_auth_error("401 Unauthorized") && kwrok::cli_auth_error("Please log out and sign in again.") &&
         !kwrok::cli_auth_error("403 Forbidden: model not allowed"),"CLI authorization error classification");
     for backend in [6,kwrok::GROK_BACKEND] {

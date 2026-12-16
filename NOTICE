@@ -190,17 +190,6 @@ not be used in advertising or otherwise to promote the sale, use or other
 dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 
-Kwork for macOS includes the unmodified OpenAI Codex CLI and code mode host from
-@openai/codex 0.178.0-darwin-arm64, Copyright 2025 OpenAI, under the
-Apache License, Version 2.0. Its source is available at
-https://github.com/openai/codex/tree/rust-v0.178.0
-
-The application bundle includes the complete license and upstream notice
-in Contents/Resources/Codex-LICENSE.txt and Contents/Resources/Codex-NOTICE.txt.
-The MIT license for Ratatui, credited by Codex, is included alongside them in
-Contents/Resources/Ratatui-LICENSE.txt.
-
-Claude Code and Grok CLI are separate products of their respective vendors.
-Kwork downloads them directly from those vendors on request. A personal
-build with KWORK_PRIVATE_CLI=1 includes their unmodified executables
-for local use. No redistribution rights are granted by Kwork.
+Third-party CLIs are separate products of their respective vendors.
+Kwork offers individual installations on request. Each CLI is subject to
+its own license and terms. No redistribution rights are granted by Kwork.

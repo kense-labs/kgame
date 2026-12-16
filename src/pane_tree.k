@@ -15,6 +15,7 @@ let ACT_SPLIT_DOWN: i64 = 601;
 let ACT_JOIN_PANE: i64 = 602;
 let ACT_RESTORE_NESTED: i64 = 603;
 let ACT_CLOSE_EDITORS: i64 = 604;
+let ACT_CLOSE_SIDE_CHAT: i64 = 4520; // + group
 
 struct PaneCut {
     target: i64 = 0,
@@ -205,7 +206,7 @@ fn merge_plan(old: PaneTree, group: i64, result: PaneMerge&) -> bool {
     true
 }
 
-fn join_leaf(app: AppState&, group: i64, now: i64) -> bool {
+fn join_leaf(app: AppState&, group: i64, now: i64, closing:bool=false) -> bool {
     let old=current_tree(app);
     var result=PaneMerge { .. };
     if !merge_plan(old,group,result) { return false; }
@@ -219,7 +220,8 @@ fn join_leaf(app: AppState&, group: i64, now: i64) -> bool {
         if i!=group { tabs[remap[i]]=active_tab_id_for_group(app,i); }
     }
     let dst=remap[group];
-    tabs[dst]=if focused>0 { focused } else { other };
+    tabs[dst]=if focused>0 && (!closing || other<1) { focused } else { other };
+    let focus=if closing && app.focused_group!=group { remap[app.focused_group] } else { dst };
     for i in app.tabs.len {
         let t=app.tabs[i];
         if t.worktree_id==app.active_worktree_id && t.group>=0 && t.group<=old.count {
@@ -228,10 +230,29 @@ fn join_leaf(app: AppState&, group: i64, now: i64) -> bool {
     }
     for g in 0..old.count+1 { set_active_tab_for_group(app,g,tabs[g]); }
     store_tree(app,panes);
-    app.focused_group=dst;
+    app.focused_group=focus;
     restore_workspace_focus(app,now);
     remember_groups(app);
     true
+}
+
+// Closing a split differs from merging it: keep the adjacent conversation
+// visible. restore_workspace_focus parks the old draft before rebinding.
+// The chat remains in the session list, including any live provider job.
+fn close_side_chat(app:AppState&,group:i64,now:i64) -> bool {
+    if group<=0 || app.top_view!=TopView.Workspace || app.create_modal_open || app.floating_terminal_open ||
+       ed_composer.composing || talk_input_locked() || !group_visible(compute_effective_layout(app),group) { return false; }
+    let tid=active_tab_id_for_group(app,group);
+    let idx=find_tab_idx(app,tid);
+    if idx<0 || app.tabs[idx].group!=group || app.tabs[idx].worktree_id!=app.active_worktree_id ||
+       app.tabs[idx].kind!=PaneKind.Chat { return false; }
+    close_popovers(app);
+    if !join_leaf(app,group,now,true) { return false; }
+    let after=find_tab_idx(app,tid);
+    if after>=0 && !app.tabs[after].pinned && active_tab_id_for_group(app,app.tabs[after].group)!=tid {
+        remove_tab_at(app.tabs,after);
+    }
+    return true;
 }
 
 fn pane_command(app: AppState&, group: i64, act: i64, now: i64) -> bool {

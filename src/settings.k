@@ -346,6 +346,7 @@ fn settings_action(app:AppState&, act:i64, now:i64) -> bool {
     let id=settings_target_page(target);
     close_popovers(app);
     if id==SET_MODELS {
+        if app.cli_adapters.len==0 { load_cli_adapters(app); }
         if !here || (app.settings_section!=SettingsSection.Providers &&
             settings_location.editing_backend!=settings_backend(app)) {
             sync_provider_editors(app);

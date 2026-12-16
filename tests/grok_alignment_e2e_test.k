@@ -396,13 +396,27 @@ fn main() {
     app.worktrees[0].name=app.put_txt("main");
     render_pass(host,tree,els,scene,images,book,app,1292);
     check_shortcuts(els,tree);
+    check(kwrok::element_rect(tree,kwrok::CHAT_REVIEW_CARD).w==0 &&
+        els.element_action(tree,kwrok::CHAT_REVIEW_HEADER)==0,
+        "plain conversation inherited changed files from the working tree");
+    app.messages.push(kwrok::ChatMsg {id:kwrok::alloc_id(app),session_id:origin,kar_turn:2,
+        kind:kwrok::MsgKind.UserPrompt,body:app.put_txt("update files"),..});
+    for idx in 1..app.diff_files.len {
+        app.messages.push(kwrok::ChatMsg {id:kwrok::alloc_id(app),session_id:origin,kar_turn:2,
+            kind:kwrok::MsgKind.ToolRow,title:app.put_txt("edit_file"),meta:app.put_txt("ok"),
+            delta_add:7,delta_del:1,tool_path:app.diff_files[idx].path,..});
+    }
+    app.messages.push(kwrok::ChatMsg {id:kwrok::alloc_id(app),session_id:origin,kar_turn:2,
+        kind:kwrok::MsgKind.AssistantText,body:app.put_txt("updated files"),..});
+    render_pass(host,tree,els,scene,images,book,app,1292);
     let card=kwrok::element_rect(tree,kwrok::CHAT_REVIEW_CARD);
     let file_action=els.element_action(tree,kwrok::CHAT_REVIEW_ROW);
     let review_action=els.element_action(tree,kwrok::CHAT_REVIEW_HEADER);
     check(abs(card.h-152)<1 && abs(card.w-738)<1 && abs(kwrok::element_rect(tree,kwrok::CHAT_REVIEW_ROW+3).h-28)<1 &&
         kwrok::element_rect(tree,kwrok::CHAT_REVIEW_ROW+4).w==0,"change card bounds or preview limit");
-    check(file_action>0 && review_action>0 && !kwrok::ui_action(app,review_action,1292) && !app.apps_panel_open,
-        "mixed-worktree review should not start");
+    check(file_action>0 && review_action>0 && kwrok::ui_action(app,review_action,1292) &&
+        app.active_diff_file==1 && !app.review.all,"mixed worktree review targeted an unrelated file");
+    app.apps_panel_open=false;
     let first=app.diff_files[1];
     app.diff_files[1]=app.diff_files[2];
     app.diff_files[2]=first;
@@ -413,7 +427,7 @@ fn main() {
     check(!kwrok::ui_action(app,file_action,1292) && !app.apps_panel_open,"removed preview retargeted its replacement");
     app.diff_files.clear();
     app.diff_files.push(first);
-    check(kwrok::ui_action(app,review_action,1292) && app.review.all && app.apps_panel_open &&
+    check(kwrok::ui_action(app,kwrok::REVIEW_ALL,1292) && app.review.all && app.apps_panel_open &&
         kwrok::str_eq(kwrok::ed_composer.text,"draft on the left"),"review all lost the draft");
     kwrok::stop_review(app);
     kwrok::reset_review_rows(app);
@@ -471,15 +485,25 @@ fn main() {
     check(menu==kwrok::ACT_HEADER_PANE && kwrok::ui_action(app,menu,1295) && kwrok::grok_pop.group==0 &&
         kwrok::grok_pop.owner==origin && kwrok::str_eq(kwrok::ed_composer.text,"draft on the left"),"inactive chat header targeted current tab");
     kwrok::grok_pop_hide(app,1296);
-    check(kwrok::ui_action(app,kwrok::ACT_FOCUS_GROUP_BASE+1,1297) &&
-        kwrok::ui_action(app,kwrok::ACT_CLOSE_CURRENT_TAB,1298) && kwrok::model_owner(app)==right &&
-        kwrok::str_eq(kwrok::ed_composer.text,"right draft"),"closing the last chat orphaned the input");
+    check(kwrok::ui_action(app,kwrok::ACT_FOCUS_GROUP_BASE+1,1297) && kwrok::model_owner(app)==right &&
+        kwrok::str_eq(kwrok::ed_composer.text,"right draft"),"refocusing side chat lost its draft");
     let prior=kwrok::active_tab_id_for_group(app,1);
     let _=kwrok::ensure_pane_tab(app,1,kwrok::PaneKind.Terminal,"Background",kwrok::ProviderKind.Anthropic,-1,-1);
     check(kwrok::select_tab(app,prior,1299) && kwrok::new_chat(app,1300) &&
         kwrok::handle_action(app,kwrok::ACT_CLOSE_CURRENT_TAB,1301) && kwrok::model_owner(app)==right &&
         kwrok::str_eq(kwrok::ed_composer.text,"right draft"),"closing chat lost input to a background app");
-    check(kwrok::ui_action(app,kwrok::ACT_SPLIT_SINGLE,1302),"return from side chat");
+    render_pass(host,tree,els,scene,images,book,app,1302);
+    let close_side=els.element_action(tree,kwrok::HEADER_CLOSE_SIDE_NODE+1);
+    let right_idx=kwrok::find_session_idx(app,right);
+    check(close_side==kwrok::ACT_CLOSE_SIDE_CHAT+1 && right_idx>=0 &&
+        kwrok::ui_action(app,close_side,1303) && app.split_layout==kwrok::SplitLayout.Single &&
+        app.focused_group==0 && kwrok::model_owner(app)==origin && kwrok::ed_composer.text=="draft on the left" &&
+        app.sessions[right_idx].id==right && !app.sessions[right_idx].archived &&
+        app.txt(app.sessions[right_idx].draft)=="right draft","side close lost a chat, draft or focus");
+    check(!kwrok::ui_action(app,close_side,1304) && kwrok::ui_action(app,side,1305) &&
+        kwrok::ui_action(app,kwrok::ACT_CLOSE_CURRENT_TAB,1306) && app.split_layout==kwrok::SplitLayout.Single &&
+        kwrok::model_owner(app)==origin && kwrok::ed_composer.text=="draft on the left",
+        "stale side close or Cmd+W failed to restore the original chat");
     app.reduced_motion=false;
     // 11. Retina @2x 1806x1188 large-modal drop-shadow budget verification
     host.close(images);

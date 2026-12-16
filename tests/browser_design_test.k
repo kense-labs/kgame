@@ -79,13 +79,16 @@ fn image_rect() -> kgpui::Rect {
 fn capture(channel:i64) -> i64 {
     press(kwrok::web_button(0,kwrok::WEB_DESIGN));
     let request=app.web_tabs[0].design.request;
-    check(request>0 && !app.web_tabs[0].visible && kwrok::web_flag(app.web_tabs[0].view,"isHidden"),"native page not frozen");
+    check(request>0 && app.web_tabs[0].visible && kwrok::web_divider.capturing &&
+        !kwrok::web_flag(app.web_tabs[0].view,"isHidden"),"reduced motion blanked the page while capturing");
     for n in 0..350 {
         tick();
         if app.web_tabs[0].design.request==0 { break; }
     }
     mount();
     let _=image_rect();
+    check(!app.web_tabs[0].visible && app.web_tabs[0].underlay && kwrok::web_divider.frozen,
+        "WebKit was not isolated beneath the frozen capture");
     let d=app.web_tabs[0].design;
     let f=d.frames[d.latest];
     check(f.serial==request && f.w*f.h*4==f.rgba.len,"wrong image generation or dimensions");
@@ -552,25 +555,97 @@ fn check_annotation_motion() {
     check(d.motion.mode.value==0 && d.motion.editor.value==0 &&
         !kwrok::design_motion_step(d,1153,true),"reduced motion kept an animation active");
 }
+// Use the real WebKit document, including state that a browser reload cannot
+// restore from its URL or history. Distinct titles acknowledge each script.
+fn annotation_script(script:const u8[:],title:const u8[:]) {
+    let code=str("(()=>{",script,";document.title='",title,"';})()");
+    check(kwrok::web_eval_js(app.web_tabs[0],kwrok::WEB_PROBE_DIAG,code),"annotation script");
+    for n in 0..180 {
+        tick();
+        let actual=kwrok::web_string(macos::get(app.web_tabs[0].view,"title"));
+        if actual==title { return; }
+    }
+    abort(str("page state lost at ",title));
+}
 fn check_animated_capture() {
+    let pool=macos::pool_push(macos::system.push);
+    defer macos::pool_pop(macos::system.pop,pool);
+    annotation_script(str(
+        "history.replaceState({test:42},'','#annotation');scrollTo(0,64);",
+        "const input=document.createElement('input');input.hidden=true;document.body.append(input);input.value='unsaved';",
+        "const url=location.href, len=history.length;let y=scrollY;if(y<10)throw Error();",
+        "window.checkPage=()=>{if(!input.isConnected||input.value!=='unsaved'||location.href!==url||",
+        "location.hash!=='#annotation'||history.length!==len||history.state.test!==42||scrollY!==y)throw Error()};",
+        "window.movePage=()=>{checkPage();scrollTo(0,128);if(scrollY===y)throw Error();y=scrollY};"),"Seeded");
+    let saved_view=app.web_tabs[0].view;
+    let saved_tab=app.web_tabs[0].tab;
+    let saved_navigation=app.web_tabs[0].navigation;
+    let saved_url=app.web_tabs[0].url;
+    let saved_back=app.web_tabs[0].back;
+    let saved_forward=app.web_tabs[0].forward;
+    let list=macos::get(saved_view,"backForwardList");
+    let item=macos::get(list,"currentItem");
+    let address=kwrok::web_string(macos::get(macos::get(saved_view,"URL"),"absoluteString"));
+    let history=app.web_history.len;
+    let slot=kwrok::element_rect(tree,kwrok::WEB_NODE+saved_tab);
     app.reduced_motion=false;
     press(kwrok::web_button(0,kwrok::WEB_DESIGN));
-    let p=app.web_tabs[0];
-    let f=macos::ax_rect(macos::system.msg,p.view,macos::selector("frame"));
+    let f=macos::ax_rect(macos::system.msg,saved_view,macos::selector("frame"));
     let center=macos::NativePoint {f.x+f.w/2,f.y+f.h/2};
-    check(p.visible && p.design.request>0 && kwrok::web_divider.capturing &&
-        kwrok::web_hit_native(macos::system.msg,p.view,macos::selector("hitTest:"),center)==0,
+    check(app.web_tabs[0].visible && app.web_tabs[0].design.request>0 && kwrok::web_divider.capturing &&
+        kwrok::web_hit_native(macos::system.msg,saved_view,macos::selector("hitTest:"),center)==0,
         "pending snapshot blanked the page or accepted a native click");
+    let over=gfx::Event {kind:gfx::EVENT_MOUSE_MOTION,x:slot.x+slot.w/2,y:slot.y+slot.h/2,..};
+    let _=kwrok::web_design_event(app,tree,over,now());
+    let _=kwrok::web_design_tick(app,now());
+    check(app.web_tabs[0].design.hover_pending && app.web_tabs[0].design.lookup==0,
+        "pointer was lost or inspected before the capture");
+    wait_recapture();
+    // A completion may land between building the pending tree and laying
+    // out its native subviews. The old frame must still contain the page.
+    kwrok::layout_web(app,tree);
+    check(app.web_tabs[0].visible && kwrok::web_divider.capturing,"completion exposed a blank frame");
+    mount();
+    let frozen=image_rect();
+    check(abs(slot.x-frozen.x)<1 && abs(slot.y-frozen.y)<1 && abs(slot.w-frozen.w)<1 &&
+        abs(slot.h-frozen.h)<1,"page shifted or shrank when annotation started");
+    check(!app.web_tabs[0].visible && !kwrok::web_divider.capturing && kwrok::web_divider.frozen &&
+        !kwrok::web_flag(saved_view,"isHidden") && macos::ax_double_value(macos::system.msg,saved_view,macos::selector("alphaValue"))==0 &&
+        kwrok::web_hit_native(macos::system.msg,saved_view,macos::selector("hitTest:"),center)==0,
+        "native view obscured the annotation or accepted a click");
+    annotation_script("checkPage()","Frozen");
+    for n in 0..160 {
+        tick();
+        if app.web_tabs[0].design.hover.w>0 { break; }
+    }
+    check(app.web_tabs[0].design.hover.w>0 && app.txt(app.web_tabs[0].design.caption)=="div .mx-auto",
+        "stationary pointer did not resolve after capture");
+    var space=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Space") as i32,down:true,..};
+    check(kwrok::web_design_event(app,tree,space,now()),"interact with stateful page");
+    mount();
+    check(app.web_tabs[0].visible && !kwrok::web_divider.frozen &&
+        macos::ax_double_value(macos::system.msg,saved_view,macos::selector("alphaValue"))==1,"Space kept page transparent");
+    annotation_script("movePage()","Scrolled");
+    space.down=false;
+    check(kwrok::web_design_event(app,tree,space,now()),"resume stateful page");
     wait_recapture();
     mount();
     let _=image_rect();
-    check(!app.web_tabs[0].visible && !kwrok::web_divider.capturing,"native view obscured the annotation");
+    annotation_script("checkPage()","Recaptured");
     design(kwrok::DESIGN_EXIT);
     check(kwrok::web_design_ready(app.web_tabs[0]),"exit delayed WebKit interaction");
+    annotation_script("checkPage()","Restored");
+    let after=app.web_tabs[0];
+    check(after.view==saved_view && after.navigation==saved_navigation && after.url==saved_url &&
+        after.back==saved_back && after.forward==saved_forward && app.web_history.len==history &&
+        macos::get(list,"currentItem")==item && kwrok::web_string(macos::get(macos::get(after.view,"URL"),"absoluteString"))==address &&
+        macos::ax_double_value(macos::system.msg,saved_view,macos::selector("alphaValue"))==1,
+        "annotation changed URL, browser history, WebKit identity or native opacity");
+    annotation_script("history.replaceState(null,'',location.href.split('#')[0]);scrollTo(0,0);document.querySelector('input').remove();delete window.checkPage;delete window.movePage","Red");
     app.reduced_motion=true;
     mount();
     check(kwrok::element_rect(tree,kwrok::design_button(0,61)).w==0,"exit outline survived reduced motion");
-    kwrok::out_line("PASS annotation handoff, pointer isolation, interrupted animations and reduced motion");
+    kwrok::out_line("PASS annotation handoff, DOM, scroll, URL/hash, navigation history, pointer isolation and reduced motion");
 }
 fn check_geometry() {
     let a=kgpui::Rect {0.2,0.3,0.4,0.5};

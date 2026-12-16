@@ -1085,9 +1085,10 @@ fn turns_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:]) {
     desktop_step(tool,win,dir,508,"Send Message","Offline follow-up complete","","Stop Streaming");
     desktop_step(tool,win,dir,524,"Choose branch","Pick branch: main");
     desktop_step(tool,win,dir,525,"Pick branch: main","Offline follow-up complete","","Branch Picker Menu");
-    desktop_step(tool,win,dir,520,"Review file: notes.txt","Line 2");
-    desktop_step(tool,win,dir,521,"Hide Apps","Review changed files","","Line 2");
-    desktop_step(tool,win,dir,522,"Review changed files","Line 2","","在编辑器中打开");
+    desktop_step(tool,win,dir,520,"Review Changes","Enter Full Screen","","Review changed files");
+    desktop_step(tool,win,dir,535,"Enter Full Screen","Diff: notes.txt");
+    desktop_step(tool,win,dir,521,"Diff: notes.txt","Line 2");
+    desktop_step(tool,win,dir,522,"Review All Changes","Line 2","","在编辑器中打开");
     desktop_step(tool,win,dir,523,"Hide Apps","Offline follow-up complete","","Line 2");
     desktop_step(tool,win,dir,526,"Composer actions","Command Search");
     desktop_step(tool,win,dir,527,"Command Search","Mention file: notes.txt","notes.txt","Plan Mode");

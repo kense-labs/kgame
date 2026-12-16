@@ -135,34 +135,45 @@ struct ChatReviewFile {
     path:Span, index:i64= -1, added:i64=0, removed:i64=0, created:bool=false,
 }
 struct ChatReviewFiles {
-    scoped:bool=false, count:i64=0,
+    count:i64=0,
     rows:ChatReviewFile[CHAT_REVIEW_LIMIT]=[ChatReviewFile {..};CHAT_REVIEW_LIMIT],
 }
 
 // A tool turn owns only its successful writes. Read-only, failed and stale
 // tool events must not turn unrelated working-tree edits into assistant output.
 // Reconcile paths against the current diff without relying on its ordering.
-fn chat_review_files(app:AppState&,owner:ChatOwner,work:ChatChanges) -> ChatReviewFiles {
+fn chat_review_files(app:AppState&,owner:ChatOwner) -> ChatReviewFiles {
     var card=ChatReviewFiles {..};
-    var paths=dictionary<const u8[:],i64> {..};
-    var files:ChatReviewFile[>..<]=[];
-    var first=0;
-    var end=app.messages.len;
-    if owner.turn<=0 {
-        // Local rows may have no persisted turn ID. Limit these to the
-        // tool results immediately preceding the answer in this session.
-        for i in app.messages.len {
-            let m=app.messages[i];
-            if m.session_id!=owner.session { continue; }
-            if m.id==owner.message { end=i; break; }
-            if m.kind==MsgKind.UserPrompt || m.kind==MsgKind.AssistantText { first=i+1; }
+    if owner.live || owner.kind!=MsgKind.AssistantText { return card; }
+    let si=find_session_idx(app,owner.session);
+    if si<0 || app.sessions[si].worktree_id!=owner.tree ||
+       (owner.turn>0 && app.sessions[si].kar_turns>owner.turn) { return card; }
+    // Kar restores writes after its answer placeholder. Walk back to the
+    // prompt, ignoring other sessions, and reject actions from older replies.
+    // Local rows with no turn ID can only claim tools before their answer.
+    var first=app.messages.len;
+    var end=first;
+    var found_owner=false;
+    while first>0 {
+        first--;
+        let m=app.messages[first];
+        if m.session_id!=owner.session { continue; }
+        if m.kind==MsgKind.UserPrompt { first++; break; }
+        if m.kind!=MsgKind.AssistantText { continue; }
+        if found_owner && owner.turn<=0 { first++; break; }
+        if !found_owner {
+            if m.id!=owner.message || m.kar_turn!=owner.turn { return card; }
+            found_owner=true;
+            if owner.turn<=0 { end=first; }
         }
     }
+    if !found_owner { return card; }
+    var paths=dictionary<const u8[:],i64> {..};
+    var files:ChatReviewFile[>..<]=[];
     for i in first..end {
         let m=app.messages[i];
         if m.session_id!=owner.session || m.kar_turn!=owner.turn || m.kind!=MsgKind.ToolRow { continue; }
         let title=app.txt(m.title);
-        if owner.turn>0 || tool_change_title(title) || title=="write_file" { card.scoped=true; }
         if m.tool_path.len==0 || !chat_written(app,m) { continue; }
         let path=app.txt(m.tool_path);
         let found=paths.get(path);
@@ -182,15 +193,6 @@ fn chat_review_files(app:AppState&,owner:ChatOwner,work:ChatChanges) -> ChatRevi
             files[slot].added+=m.delta_add;
             files[slot].removed+=m.delta_del;
         }
-    }
-    if !card.scoped {
-        card.count=work.count;
-        for i in min(work.count,CHAT_REVIEW_LIMIT) {
-            let idx=work.rows[i];
-            let f=app.diff_files[idx];
-            card.rows[i]=ChatReviewFile {path:f.path,index:idx,added:f.additions,removed:f.deletions,..};
-        }
-        return card;
     }
     if files.len==0 { return card; }
     for i in app.diff_files.len {
@@ -229,18 +231,17 @@ fn chat_change_counts(ui:kgpui::Elements&,parent:i64,th:Theme,added:i64,removed:
     if removed>0 { chat_change_count(ui,parent,str("-",removed),if !th.dark { th.git_deleted } else if rail { c_rgb(0xff6161) } else { c_rgb(0xff6868) },rail); }
 }
 
-fn chat_review_card(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,owner:ChatOwner,work:ChatChanges,width:f32,short:bool) {
-    if work.count==0 || width<234 { return; }
-    let changes=chat_review_files(app,owner,work);
+fn chat_review_card(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,owner:ChatOwner,width:f32) {
+    if width<234 { return; }
+    let changes=chat_review_files(app,owner);
     if changes.count==0 { return; }
     let zh=app.zh_locale;
-    let shown=if !changes.scoped && (short || width<320) { 0 } else { min(changes.count,CHAT_REVIEW_LIMIT) };
+    let shown=min(changes.count,CHAT_REVIEW_LIMIT);
     let label=if zh { str(changes.count," 个文件已更改") }
         else { str(changes.count,if changes.count==1 { " file changed" } else { " files changed" }) };
-    let review=if !changes.scoped && shown<changes.count { tr(zh,"审核全部","Review all") } else { tr(zh,"审核","Review") };
+    let review=tr(zh,"审核","Review");
     let ink=if th.dark { c_rgb(0xbbbbbb) } else { th.ink_secondary };
-    let target=if changes.scoped { changes.rows[0].path } else { arena_empty() };
-    let nonce:i64=if changes.scoped { 1 } else { 0 };
+    let target=changes.rows[0].path;
     let _=ui.container(parent,kgpui::div(uid()).w_full().mt(8).pl(if width<400 { 0 } else { 12 })
         .pr(if width<400 { 0 } else { 14 }).min_w(0).flex_shrink_0()) { a,wrap =>
         let _=a.container(wrap,kgpui::div(CHAT_REVIEW_CARD).flex_col().w_full().min_w(0).h(40+28*shown)
@@ -248,7 +249,7 @@ fn chat_review_card(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,owner:
             .bg(th.editor_surface).overflow_hidden()) { b,card =>
             let _=b.container(card,kgpui::div(CHAT_REVIEW_HEADER).flex_row().w_full().min_w(0).h(28).items_center().px(8).gap(6)
                 .rounded(7).hover(th.bg_hover).pressed(th.bg_active).focus_visible(th.focus_ring)
-                .on_click(chat_bind(ChatCommand {owner,ChatOp.ReviewChanges,target,nonce})),"Review changed files") { c,row =>
+                .on_click(chat_bind(ChatCommand {owner,ChatOp.ReviewChanges,target,1})),"Review changed files") { c,row =>
                 let _=el_label_grow(c,row,label,14,ink,418);
                 let _=el_nowrap(c,row,review,14,ink,418);
             };
@@ -262,7 +263,7 @@ fn chat_review_card(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,owner:
                 }
                 let _=b.container(card,kgpui::div(CHAT_REVIEW_ROW+slot).flex_row().w_full().h(28).min_w(0).pl(10.5).pr(8).gap(7)
                     .items_center().rounded(7).hover(th.bg_hover).pressed(th.bg_active).focus_visible(th.focus_ring)
-                    .on_click(chat_bind(ChatCommand {owner,ChatOp.ReviewFile,file.path,nonce})),str("Review file: ",path)) { c,row =>
+                    .on_click(chat_bind(ChatCommand {owner,ChatOp.ReviewFile,file.path,1})),str("Review file: ",path)) { c,row =>
                     let _=el_icon(c,row,if markdown_path(path) { ICON_MARKDOWN } else { ICON_FILE },14,
                         if th.dark { c_rgb(0xaaaaaa) } else { th.ink_muted });
                     let _=el_label_grow(c,row,if duplicate { path } else { name },14,ink,418);
@@ -626,7 +627,7 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                     }
                     if !is_streaming && is_focused_group && last_assistant_pos>=0 && changes.count>0 && !session_running(app,session_id) {
                         let owner=chat_owner(app,group,app.messages[order[last_assistant_pos]],ji);
-                        chat_review_card(u3,feed,app,th,owner,changes,transcript_w,short_pane);
+                        chat_review_card(u3,feed,app,th,owner,transcript_w);
                     }
                 };
             };

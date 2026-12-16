@@ -173,6 +173,20 @@ fn test_cli_adapters(repo:const u8[:],prior_home:const u8[:]) {
         for path in [acp_sh[..],generic[..],used[..],claude[..],codex[..],grok[..],replacement[..],registry[..]] { let _=delete_file(path); }
         for path in [bin[..],local[..],managed[..],config[..],home[..]] { let _=delete_dir(path); }
     }
+    // Detection must be local. Only the selected tool is present, and its
+    // launcher must win over any system command of the same name.
+    let cli_root=str(config,"/cli");
+    let qwen_dir=str(cli_root,"/qwen");
+    let qwen_bin=str(qwen_dir,"/bin");
+    let qwen=str(qwen_bin,"/qwen");
+    assert_true(make_dir(cli_root) && make_dir(qwen_dir) && make_dir(qwen_bin) &&
+        write_file(qwen,"#!/bin/sh\n[ \"$#\" = 2 ] && [ \"$1\" = -p ] && [ \"$2\" = 'hello world' ] || exit 7\necho QWEN_OK\n") && chmod(qwen,448),"managed terminal fixture");
+    defer {
+        let _=delete_file(qwen);
+        let _=delete_dir(qwen_bin);
+        let _=delete_dir(qwen_dir);
+        let _=delete_dir(cli_root);
+    }
     let native=str("#!/bin/sh\nset -eu\n",
         "case \"$0\" in\n",
         "*/codex)\n",
@@ -225,6 +239,15 @@ fn test_cli_adapters(repo:const u8[:],prior_home:const u8[:]) {
     p_ans.clear();
 
     var exec_ans: u8[>..] = []; var exec_th: u8[>..] = []; var exec_err: u8[>..] = [];
+    for id in kwrok::adapter_ids {
+        assert_true(kwrok::adapter_index(app,id)>=0,"missing terminal CLI");
+        assert_true(kwrok::adapter_managed(id)==(id!="aider" && id!="cursor"),"install choice");
+    }
+    assert_true(!kwrok::adapter_managed("../qwen") && !kwrok::adapter_managed("generic") &&
+        !kwrok::adapter_action(app,kwrok::ADAPTER_INSTALL,100),"untrusted install target");
+    assert_true(fixture_adapter(app,"qwen",qwen) && stat_kind(str(cli_root,"/gemini"),false)==0 &&
+        kwrok::run_cli_adapter_once(app,"qwen",repo,"","hello world","",exec_ans,exec_th,exec_err) &&
+        contains(exec_ans,"QWEN_OK"),"selected terminal tool dispatch");
     assert_true(kwrok::run_cli_adapter_once(app, "mock-acp", repo, "", "ping", "", exec_ans, exec_th, exec_err), str("run custom ACP adapter failed: ", exec_err));
     assert_true(contains(exec_ans, "ACP_OK_RESPONSE"), str("unexpected ACP output: ", exec_ans));
 

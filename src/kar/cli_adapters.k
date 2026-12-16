@@ -6,7 +6,7 @@ import kgpui;
 
 // Pure-K Extensible Generic CLI & ACP Adapter Registry:
 // - Built-in adapters for Claude Code, Codex, Grok Build, Gemini CLI,
-//   OpenCode, Cursor CLI and Aider. Custom adapters can also use ACP.
+//   OpenCode, Cursor CLI, Aider, Copilot, Qwen, Pi and Kilo. Custom adapters can also use ACP.
 // - Loads user-defined custom adapters from `~/.kwrok/cli_adapters.json`
 // - Discovers installed CLIs in PATH, builds invocation argv safely, parses uniform streaming output,
 //   and scans external CLI local transcript directories for resumable sessions.
@@ -72,14 +72,18 @@ fn register_builtin_cli_adapters(app: AppState&) {
         ["gemini", "Gemini CLI", "gemini", "gemini-json", "-p {prompt} --output-format stream-json -m {model}", "--resume", ".gemini/tmp"],
         ["opencode", "OpenCode CLI", "opencode", "opencode-json", "run --format json --model {model}", "--session", ".local/share/opencode"],
         ["cursor", "Cursor Agent CLI", "cursor-agent", "plain-text", "-p {prompt} --model {model}", "--resume", ".cursor"],
-        ["aider", "Aider CLI", "aider", "plain-text", "--yes --no-auto-commits --message {prompt} --model {model}", "", ""],
+        ["aider", "Aider CLI", "aider", "plain-text", "--no-auto-commits --message {prompt} --model {model}", "", ""],
+        ["copilot", "GitHub Copilot CLI", "copilot", "plain-text", "-p {prompt} --model {model}", "", ""],
+        ["qwen", "Qwen Code", "qwen", "plain-text", "-p {prompt} --model {model}", "", ""],
+        ["pi", "Pi", "pi", "plain-text", "-p {prompt} --model {model}", "", ""],
+        ["kilo", "Kilo CLI", "kilo", "plain-text", "run --model {model}", "", ""],
     ];
     for sp in specs {
         var found: u8[>..] = [];
         let proto=cli_parse_protocol(sp[3]);
         let backend=cli_adapter_backend(proto);
         let ok=if backend>=0 { provider_cli_find(backend,found) }
-            else { find_tool_in_path(sp[2],found) && provider_cli_executable(found) };
+            else { adapter_find(sp[2],found) };
         app.cli_adapters.push(CliAdapter {
             id: app.put_txt(sp[0]),
             name: app.put_txt(sp[1]),

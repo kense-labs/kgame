@@ -600,6 +600,40 @@ fn settings_models(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f
         settings_model_list(ui,parent,app,th,width);
         settings_api_cards(ui,parent,app,th);
     }
+    settings_terminal_clis(ui,parent,app,th);
+}
+
+fn settings_terminal_clis(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
+    let zh=app.zh_locale;
+    let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().min_w(0).gap(8)) { u,section =>
+        settings_caption(u,section,tr(zh,"终端 CLI","Terminal CLIs"),th);
+        settings_card_rows(u,section,th,"Terminal CLIs",kgpui::Role.List) { v,card =>
+            var first=true;
+            for slot in adapter_ids.len {
+                let id=adapter_ids[slot];
+                let i=adapter_index(app,id);
+                if i<0 { continue; }
+                let ad=app.cli_adapters[i];
+                let name=app.txt(ad.name);
+                let installing=slot==adapter_active;
+                let guide=!ad.available && adapter_guide(id).len>0;
+                let button=if installing { tr(zh,"取消","Cancel") } else if ad.available { tr(zh,"打开","Open") }
+                    else if guide { tr(zh,"安装指南","Install guide") } else { tr(zh,"安装","Install") };
+                let action=if installing { ADAPTER_CANCEL+slot } else if ad.available { ADAPTER_OPEN+slot }
+                    else if adapter_active>=0 { 0 } else { ADAPTER_INSTALL+slot };
+                if !first { settings_divider(v,card,th); }
+                first=false;
+                let _=v.container(card,setting_row(uid(),th).gap(8),name) { w,row =>
+                    let _=el_label_grow(w,row,name,14,th.ink_primary);
+                    if installing { let _=el_nowrap(w,row,tr(zh,"正在安装…","Installing…"),12,th.ink_muted); }
+                    let _=el_pill_btn(w,row,button,if guide { ICON_EXTERNAL_LINK } else { 0 },th,action,false,false,26,
+                        str(button," ",name));
+                };
+            }
+        };
+        let _=el_text(u,section,tr(zh,"按需安装，首次安装会下载共享的 Node.js。打开后在独立终端登录和选择模型。手动安装后请重新扫描。",
+            "Install individually. The first install downloads a shared Node.js runtime. Open a terminal to sign in and choose a model. Rescan after manual installs."),12,th.ink_muted,400,false);
+    };
 }
 
 fn settings_provider_actions(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,inset:f32,offset:f32) {

@@ -38,7 +38,7 @@ fn updated_cli(home:const u8[:],b:i64) -> u8[>..] {
         !read_file(file,data) { return str(""); }
     let version=trim_slice(data);
     let floor=if b==6 { "2.1.348" } else if b==7 { "0.178.0" } else { "2.0.21" };
-    if release_number(version)<=release_number(floor) { return str(""); }
+    if release_number(version)<release_number(floor) { return str(""); }
     let dir=str(base,"/",version);
     let bin=str(dir,"/",name);
     if stat_kind(bin,false)!=1 || !provider_cli_valid(b,bin) { return str(""); }

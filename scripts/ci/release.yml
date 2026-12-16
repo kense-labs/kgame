@@ -12,7 +12,6 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 100
     env:
-      KWORK_PRIVATE_CLI: '0'
       KSTUDIO_REQUIRED: '1'
       KSTUDIO_VERSION: 2.0.0
       KSTUDIO_SHA256: 87343abbe8ba19290cf8ac16e1915ca8852fb28027ce428d0e4e2582d8ad57b0
@@ -50,7 +49,8 @@ jobs:
           make -j1 check app smoke
           bash tests/kar_cli_e2e.sh target/Kwork.app/Contents/MacOS/Kwrok
           bash tests/updates.sh
-          make -j1 plan_payload_test model_menu_test providers_git_test settings_navigation_test voice_test browser_design_test
+          bash tests/adapter_install.sh
+          make -j1 plan_payload_test model_menu_test providers_git_test settings_navigation_test voice_test browser_design_test editor_test chat_content_test grok_alignment_e2e_test
       - name: Sign, notarize and staple both the application and the installer
         env:
           APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}

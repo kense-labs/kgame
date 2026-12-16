@@ -16,6 +16,7 @@ import src.kar.inbox;
 import src.kar.companion;
 import src.kar.governance;
 import src.kar.cli_adapters;
+import src.kar.adapter_setup;
 import src.kar.event_daemon;
 import src.kar.pty_daemon;
 import src.pane_tree;

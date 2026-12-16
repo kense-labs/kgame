@@ -183,31 +183,13 @@ fn chat_action_with_clipboard<F>(app:AppState&,act:i64,now:i64) -> bool {
                session_running(app,o.session) || ed_composer.composing || app.diff_files.len==0 { return false; }
             // Never widen a tool-scoped review to the entire worktree, even
             // if its first file was removed while the pointer was held down.
-            let card=chat_review_files(app,o,ChatChanges {..});
-            if card.scoped || cmd.nonce!=0 {
-                if !card.scoped || cmd.nonce!=1 { return false; }
-                for slot in min(card.count,CHAT_REVIEW_LIMIT) {
-                    let target=card.rows[slot];
-                    if target.path==cmd.span { return select_diff_file(app,target.index,now); }
-                }
-                return false;
+            if cmd.nonce!=1 { return false; }
+            let card=chat_review_files(app,o);
+            for slot in min(card.count,CHAT_REVIEW_LIMIT) {
+                let target=card.rows[slot];
+                if target.path==cmd.span { return select_diff_file(app,target.index,now); }
             }
-            // The list can be reordered by a Git refresh between press and release.
-            // Here the command span is the full path in the app's text arena.
-            for idx in app.diff_files.len {
-                let file=app.diff_files[idx];
-                if file.worktree_id!=o.tree {
-                    if op==ChatOp.ReviewChanges { return false; }
-                    continue;
-                }
-                if op==ChatOp.ReviewFile && file.path==cmd.span {
-                    return select_diff_file(app,idx,now);
-                }
-            }
-            if op!=ChatOp.ReviewChanges { return false; }
-            let ok=handle_review(app,REVIEW_ALL,now);
-            if ok && app.diff_annotating_line<0 { app.apps_compact_list=false; }
-            return ok;
+            return false;
         }
         if op==ChatOp.ToggleWrite {
             if !chat_written(app,m) { return false; }

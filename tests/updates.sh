@@ -67,18 +67,21 @@ grep -q 'Codex package integrity' "$temp/stderr"
 test ! -e "$base/codex/current"
 echo 'PASS vendor signatures, package integrity and no downgrade'
 
-# After make app the pinned, signed npm artifact is available for an
-# isolated reinstallation with a test-only lower version floor.
+# An existing signed archive can exercise an isolated first install
+# without fetching a CLI during a build or a test.
 cache="$root/target/cache/kwork-cli/codex-0.178.0-darwin-arm64.tgz"
 if [[ -s "$cache" ]]; then
-  sed -i '' 's/floor=0.178.0/floor=0.177.0/' "$temp/updater"
+  cp "$temp/updater" "$temp/kwork-update.sh"
+  cp scripts/kwork-cli-install.sh "$temp/"
   cp "$cache" "$HOME/archive"
   printf '{"version":"0.178.0"}' > "$HOME/codex"
   hash="$(openssl dgst -sha512 -binary "$HOME/archive" | openssl base64 -A)"
   printf '{"dist":{"integrity":"sha512-%s"}}' "$hash" > "$HOME/integrity"
   # An empty lock file left by a prior process must not block activation.
   touch "$base/codex/.activation.lock"
-  test "$(run_update codex)" = '0.178.0'
+  test -z "$(run_update codex)"
+  test ! -e "$base/codex/current"
+  test "$(bash "$temp/kwork-cli-install.sh" codex)" = '0.178.0'
   for f in codex codex-code-mode-host; do
     cmp "$base/codex/0.178.0/$f" "$root/target/cache/kwork-cli/codex-0.178.0-darwin-arm64/$f"
   done

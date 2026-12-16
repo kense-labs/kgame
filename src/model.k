@@ -1,6 +1,7 @@
 namespace kwrok;
 import kgpui;
 import std;
+import src.chat_reveal;
 
 // Contiguous UTF-8 arena so every domain record stays fixed-size, cache-friendly,
 // randomly indexable, and completely free of string length caps.
@@ -384,6 +385,7 @@ root struct AppState {
     palette_selected: i64 = 0,
     picker: Picker = Picker.All,
     composer_session: i64 = -1,
+    chat_reveal:ChatReveal=ChatReveal {..},
     task_preview:TaskPreview=TaskPreview {..},
     task_motion:TaskMotion=TaskMotion {..},
     checkouts:Checkout[>..<],

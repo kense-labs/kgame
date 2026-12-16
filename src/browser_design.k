@@ -134,6 +134,7 @@ fn web_design_release(app:AppState&,i:i64) {
 fn web_design_failed(app:AppState&,i:i64) {
     app.web_tabs[i].design.latest= -1;
     app.web_tabs[i].design.request=0;
+    design_cancel_lookup(app.web_tabs[i].design);
     web_design_collect(app,i);
 }
 fn web_design_ready(p:WebTab) -> bool {
@@ -362,7 +363,7 @@ fn web_design_leave(app:AppState&,i:i64,now:i64) -> bool {
 // pointer coordinate even when motion stops before the throttle expires.
 fn design_probe_hover(page:WebTab&,now:i64) {
     let d=page.design;
-    if !d.hover_pending || now-d.probe_at<24 || (d.lookup!=0 && now-d.probe_at<500) { return; }
+    if d.request!=0 || !d.hover_pending || now-d.probe_at<24 || (d.lookup!=0 && now-d.probe_at<500) { return; }
     page.design.hover_pending=false;
     page.design.lookup=0;
     page.design.probe_at=now;
@@ -770,6 +771,15 @@ fn web_design_event(app:AppState&,tree:kgpui::Tree&,e:gfx::Event,now:i64) -> boo
             return true;
         }
         if d.queue || (!button && !motion) || (d.drag.mode==0 && !motion && !e.down) { continue; }
+        // The pointer can settle over the page before WebKit delivers the
+        // capture. Keep its last position, without replaying any clicks.
+        if d.request>0 && motion && focus && !d.editing {
+            let live=element_rect(tree,WEB_NODE+page.tab);
+            let inside=live.w>=12 && live.h>=12 && kgpui::inside(live,e.x,e.y);
+            app.web_tabs[i].design.hover_pending=inside;
+            if inside { app.web_tabs[i].design.hover_point=design_point(live,e.x,e.y); }
+            continue;
+        }
         let k=design_frame(d);
         if k<0 || d.frames[k].rgba.len==0 { continue; }
         let r=element_rect(tree,design_asset(d.frames[k].serial));

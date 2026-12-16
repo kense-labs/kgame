@@ -30,6 +30,8 @@ jobs:
           make -j1 check app
           plutil -lint target/Kwork.app/Contents/Info.plist
           codesign --verify --deep --strict target/Kwork.app
+          bash tests/adapter_install.sh
+          bash tests/updates.sh
       - name: Test the packaged Kar CLI
         run: bash tests/kar_cli_e2e.sh target/Kwork.app/Contents/MacOS/Kwrok
       - name: Run the isolated Kar and provider suites

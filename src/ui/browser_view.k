@@ -64,13 +64,12 @@ fn design_toolbar(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,p:WebTab
             .rounded(6).hover(th.bg_hover).pressed(th.bg_active).on_click(design_button(g,DESIGN_EXIT)),"Exit Design Mode") { v,x =>
             let _=el_icon(v,x,ICON_CLOSE,14,blue);
         };
-        let help=if d.request>0 { tr(zh,"正在截取…","Capturing…") }
-            else if d.resume_until>0 { tr(zh,"正在等待网页加载…","Waiting for the page…") }
+        let help=if d.resume_until>0 && p.loading { tr(zh,"正在等待网页加载…","Waiting for the page…") }
             else if d.interact { tr(zh,"松开空格键继续批注","Release Space to annotate") }
             else if d.queue { tr(zh,"勾选要加入的批注","Choose notes") }
             else if width<425 { tr(zh,"点击或拖动以选择","Click or drag to select") }
             else { tr(zh,"点击或拖动以选择 · 按住空格键以使用页面 · 按↑↓调整","Click or drag to select · Hold Space to use the page · ↑↓ to adjust") };
-        let _=el_label_grow(u,row,help,14,blue,500);
+        let _=el_label_grow(u,row,help,14,blue.with_alpha(design_progress(d.motion.mode,true,app.reduced_motion)),500);
         if d.count>0 && !d.editing && !d.interact {
             let n=design_selected(d);
             let _=el_pill_btn(u,row,str(d.count),ICON_CHEVRON_DOWN,th,design_button(g,DESIGN_QUEUE),false,d.queue,26,"Design notes");
@@ -301,12 +300,13 @@ fn build_web_design(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,page:W
             let viewport=web_design_viewport(page,room,height);
             let slot=kgpui::div(WEB_NODE+page.tab).absolute().left(viewport.x).top(viewport.y)
                 .w(viewport.w).h(viewport.h).flex_col().items_center().justify_center();
-            if d.interact { let _=v.child(area,slot); }
+            if d.interact || d.request>0 { let _=v.child(area,slot); }
             else if k>=0 && d.frames[k].rgba.len>0 {
                 // Very small previews and older notes need the whole canvas
                 // for a readable editor. Keep their original aspect ratio.
-                let in_slot=k==d.latest && viewport.w>=180 && viewport.h>=100 &&
-                    (page.responsive.active || page.console_open || page.viewport_preset>0);
+                // Paint the outline on top, without shrinking the live
+                // viewport by the border width when switching to a capture.
+                let in_slot=k==d.latest && viewport.w>=180 && viewport.h>=100;
                 let bounds=if in_slot { viewport } else { kgpui::Rect {2,2,max(1.0,w-4),max(1.0,h-4)} };
                 let image=design_fit_image(d.frames[k],bounds);
                 if in_slot {
@@ -317,10 +317,6 @@ fn build_web_design(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,page:W
                 if d.editing && d.drag.mode==0 && !design_waiting_hit(d) {
                     design_floating_editor(v,area,app,th,page,g,image,w,h);
                 }
-            }
-            else if d.request>0 {
-                let _=v.child(area,slot);
-                let _=el_spinner(v,area,18,th.codex_accent);
             }
             else if d.cache_full { let _=el_text(v,area,tr(app.zh_locale,"快照缓存已满，请先删除旧批注","Snapshot cache full. Remove older notes."),FS_SMALL,th.ink_secondary); }
             else { let _=el_text(v,area,tr(app.zh_locale,"快照不可用，请退出后重试","Snapshot unavailable. Exit and retry."),FS_SMALL,th.ink_secondary); }

@@ -73,28 +73,12 @@ cp "${ROOT_DIR}/PRIVACY.md" "${APP_DIR}/Contents/Resources/Kantor-PRIVACY.md"
 cp "${ROOT_DIR}/KWORK_DATA.md" "${APP_DIR}/Contents/Resources/PRIVACY.md"
 cp "${ROOT_DIR}/GITHUB_LOGIN.zh.md" "${APP_DIR}/Contents/Resources/GITHUB_LOGIN.zh.md"
 
-# Preserve each vendor's signature. Public builds keep Claude and Grok
-# on demand. For a private local build, stage the pinned native CLIs too.
+# Package installers only. Selecting a CLI is a per-user setup action.
 if [[ "$APP_NAME" == Kwork ]]; then
-  /usr/bin/install -m 755 "$ROOT_DIR/scripts/kwork-update.sh" "$APP_DIR/Contents/Resources/kwork-update.sh"
+  for script in kwork-update.sh kwork-cli-install.sh kwork-adapter-install.sh; do
+    /usr/bin/install -m 755 "$ROOT_DIR/scripts/$script" "$APP_DIR/Contents/Resources/$script"
+  done
 fi
-CLI_STAGE="$ROOT_DIR/scripts/kwork-cli-codex.sh"
-/bin/bash "$CLI_STAGE" --stage "$APP_DIR/Contents"
-case "${KWORK_PRIVATE_CLI:-0}" in
-  0) ;;
-  1)
-    CACHE_HOME="$ROOT_DIR/target/cache/kwork-cli/private"
-    mkdir -p "$CACHE_HOME"
-    for vendor in grok claude; do
-      # Use a build-only home. Never package a developer's existing install,
-      # settings, plugins, sessions or account credentials.
-      HOME="$CACHE_HOME" /bin/bash "$ROOT_DIR/scripts/kwork-cli-install.sh" "$vendor" \
-        > "$APP_DIR/Contents/Resources/$vendor-build.txt"
-      /usr/bin/install -m 755 "$CACHE_HOME/.kwrok/bin/$vendor" "$APP_DIR/Contents/Helpers/$vendor"
-    done
-    ;;
-  *) echo 'KWORK_PRIVATE_CLI must be 0 or 1' >&2; exit 1 ;;
-esac
 
 if [[ -n "$RECEIPT" ]]; then
   HELPER="$APP_DIR/Contents/Helpers/KStudio.app"
@@ -146,13 +130,6 @@ EOF
 # KSTUDIO_APP first. Recursive signing would replace its original seal.
 codesign --force --sign - "${APP_DIR}"
 codesign --verify --deep --strict "${APP_DIR}"
-/bin/bash "$CLI_STAGE" --verify "$APP_DIR/Contents"
-if [[ "${KWORK_PRIVATE_CLI:-0}" == 1 ]]; then
-  for vendor in grok claude; do
-    cmp "$CACHE_HOME/.kwrok/bin/$vendor" "$APP_DIR/Contents/Helpers/$vendor"
-    codesign --verify --strict "$APP_DIR/Contents/Helpers/$vendor"
-  done
-fi
 if [[ -n "$RECEIPT" ]]; then
   bash "$VERIFY" "$HELPER" | cmp - "$APP_DIR/Contents/Resources/KStudio-build.txt"
   printf 'Embedded KStudio\n%s\n' "$RECEIPT"

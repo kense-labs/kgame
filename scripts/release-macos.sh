@@ -14,14 +14,13 @@ case "${1:-}" in
   --help|-h)
     cat <<'HELP'
 Usage: bash scripts/release-macos.sh [--prepare]
-Input: target/Kwork.app built by scripts/macos-kwrok-app.sh with KWORK_PRIVATE_CLI=0.
+Input: target/Kwork.app built by scripts/macos-kwrok-app.sh.
 Default: Developer ID signing and Apple notarization. See scripts/release-macos.md.
 --prepare: local preview ZIP, DMG, inventory and checksums only. No credentials needed.
 HELP
     exit 0 ;;
   *) fail 'expected --prepare or no arguments' ;;
 esac
-[[ "${KWORK_PRIVATE_CLI:-0}" == 0 ]] || fail 'private CLI bundles are local only'
 [[ "$(uname -s)" == Darwin ]] || fail 'macOS required'
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
@@ -29,9 +28,9 @@ source_app="$root/target/Kwork.app"
 entitlements="$root/scripts/kwork.entitlements"
 [[ -d "$source_app" && ! -L "$source_app" ]] || fail 'build target/Kwork.app first'
 contents="$source_app/Contents"
-for private in claude grok; do
+for private in claude grok codex codex-code-mode-host; do
   for file in "$contents/Helpers/$private" "$contents/Resources/$private-build.txt"; do
-    [[ ! -e "$file" && ! -L "$file" ]] || fail 'rebuild without private CLI helpers'
+    [[ ! -e "$file" && ! -L "$file" ]] || fail 'rebuild without bundled CLI helpers'
   done
 done
 field() { plutil -extract "$2" raw -o - "$1"; }
@@ -78,7 +77,7 @@ app="$out/Kwork.app"
 mkdir -p "$assets"
 ditto "$source_app" "$app"
 
-# KStudio and both Codex binaries retain their own Developer ID seals.
+# KStudio retains its own Developer ID seal.
 verify_bundle() {
   local c="$1/Contents" info="$1/Contents/Info.plist" studio="$1/Contents/Helpers/KStudio.app"
   [[ "$(field "$info" CFBundleIdentifier)" == ai.kense.kwork &&
@@ -91,7 +90,8 @@ verify_bundle() {
   cmp scripts/kwork-update.sh "$c/Resources/kwork-update.sh"
   lipo -verify_arch arm64 "$c/MacOS/Kwrok"
   codesign --verify --deep --strict "$1"
-  /bin/bash scripts/kwork-cli-codex.sh --verify "$c"
+  cmp scripts/kwork-adapter-install.sh "$c/Resources/kwork-adapter-install.sh"
+  cmp scripts/kwork-cli-install.sh "$c/Resources/kwork-cli-install.sh"
   codesign --verify --deep --strict -R="$developer_id and identifier \"com.kense.kstudio\" and certificate leaf[subject.OU] = \"5L9P7TS6DM\"" "$studio"
   KSTUDIO_VERSION=2.0.0 /bin/bash scripts/verify-kstudio.sh "$studio" | cmp - "$c/Resources/KStudio-build.txt"
 }
@@ -109,10 +109,9 @@ for directory, allowed in (
     (app, ['Contents']),
     (c, ['Info.plist', '_CodeSignature', 'MacOS', 'Resources', 'Helpers']),
     (c / 'MacOS', ['Kwrok']),
-    (c / 'Helpers', ['KStudio.app', 'codex', 'codex-code-mode-host']),
-    (c / 'Resources', ['Codex-LICENSE.txt', 'Codex-NOTICE.txt', 'Ratatui-LICENSE.txt',
-                       'KStudio-build.txt', 'Codex-build.txt', 'Kwork.icns',
-                       'kwork-cli-install.sh', 'kwork-update.sh', 'GITHUB_LOGIN.zh.md',
+    (c / 'Helpers', ['KStudio.app']),
+    (c / 'Resources', ['KStudio-build.txt', 'Kwork.icns',
+                       'kwork-cli-install.sh', 'kwork-adapter-install.sh', 'kwork-update.sh', 'GITHUB_LOGIN.zh.md',
                        'Kantor-PRIVACY.md', 'PRIVACY.md', 'README.md', 'README.zh.md',
                        'LICENSE', 'LICENSE-MIT', 'NOTICE']),
 ):
@@ -187,9 +186,7 @@ def write(name, obj):
     (archive.parent / name).write_text(json.dumps(obj, indent=2) + '\n', encoding='utf-8')
 
 apps = {'Contents/MacOS/Kwrok': ('Kwork', version),
-        'Contents/Helpers/KStudio.app/Contents/MacOS/KStudio': ('KStudio', receipt('KStudio')),
-        'Contents/Helpers/codex': ('Codex CLI', receipt('Codex')),
-        'Contents/Helpers/codex-code-mode-host': ('Codex code mode host', receipt('Codex'))}
+        'Contents/Helpers/KStudio.app/Contents/MacOS/KStudio': ('KStudio', receipt('KStudio'))}
 components = []
 for path in sorted(app.rglob('*')):
     if not path.is_file():

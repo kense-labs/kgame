@@ -756,6 +756,7 @@ fn finish_stream(app: AppState&, index: i64, now_ms: i64, stopped: bool, exit_co
 
     // Autonomous Direct-Model Tool-Calling Loop continuation!
     let tc_count = count_stream_tool_calls(job.session_id);
+    if tc_count>0 || stopped || job.failed || exit_code!=0 { chat_reveal_cancel(app,job.session_id); }
     let invalid_tools = job.backend < 6 && stream_tools_invalid(job.session_id);
     if !stopped && !job.failed && exit_code == 0 && !invalid_tools && job.backend < 6 && tc_count > 0 && app.agent_tools_enabled {
         let li = agent_loop_begin_or_get(app, job);
@@ -864,6 +865,7 @@ fn finish_stream(app: AppState&, index: i64, now_ms: i64, stopped: bool, exit_co
     }
     let canvas_done=saved && !stopped && !failed &&
         canvas_result(app.txt(job.prompt_text),answer,"completed",tools_meta);
+    if canvas_done || failed { chat_reveal_cancel(app,job.session_id); }
     // Other sessions can prune their history while this process is running.
     for i in app.messages.len {
         if app.messages[i].session_id == job.session_id && app.messages[i].kar_turn == job.kar_turn &&
@@ -1971,6 +1973,7 @@ fn launch_agent_continuation_step(app: AppState&, loop_idx: i64, now_ms: i64) ->
 }
 
 fn process_stream_lines(app: AppState&, job: LiveAiStream&, chunk: const u8[:],now_ms:i64) -> bool {
+    let before=job.answer.len;
     var updated = false;
     var start = 0;
     for i in chunk.len {
@@ -2042,6 +2045,11 @@ fn process_stream_lines(app: AppState&, job: LiveAiStream&, chunk: const u8[:],n
         }
     }
     stream_append(job.line_buf,chunk[start..]);
+    if job.failed || job.active_tools>0 || job.tool_rows>0 || job.reasoning_since_ms>=0 {
+        chat_reveal_cancel(app,job.session_id);
+    } else if job.answer.len>before {
+        chat_reveal_batch(app,job.session_id,job.msg_id,job.kar_turn,job.answer.data[..job.answer.len],before,now_ms);
+    }
     updated
 }
 

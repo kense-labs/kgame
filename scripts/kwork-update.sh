@@ -26,6 +26,11 @@ verify() {
   /usr/bin/lipo -verify_arch arm64 "$1"
   /usr/bin/codesign --verify --strict -R="$req" "$1" || fail "invalid vendor signature"
 }
+install=0
+if [[ "$#" == 2 && "$1" == codex && "$2" == --install ]]; then
+  install=1
+  set -- codex
+fi
 [[ "$#" == 1 && "$EUID" != 0 && "$HOME" == /* && "$HOME" != / && -d "$HOME" ]] || fail 'invalid update context'
 provider="$1"
 case "$provider" in
@@ -69,7 +74,10 @@ case "$provider" in
   codex) root=https://registry.npmjs.org/@openai/codex; fetch "$root/latest" "$meta"; version="$(field "$meta" version)" ;;
 esac
 valid_version "$version" || fail 'unsupported CLI version'
-newer "$version" "$floor" || exit 0
+if ! newer "$version" "$floor"; then
+  [[ "$install" == 1 ]] || exit 0
+  [[ "$version" == "$floor" ]] || fail 'unsupported CLI version'
+fi
 if [[ -f "$base/current" && ! -L "$base/current" ]]; then
   previous="$(head -c 32 "$base/current")"
   if valid_version "$previous" && [[ -x "$base/$previous/$provider" ]]; then

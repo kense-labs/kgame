@@ -2,6 +2,7 @@ namespace kwrok;
 import kgpui;
 import kgpui.desktop;
 import gfx;
+import math;
 import std;
 
 // Editor IDs matching focusable KGPUI input surfaces.
@@ -399,11 +400,19 @@ fn cluster_advance(faces: const kgpui::TrueTypeFace[:], cluster: const u8[:], fo
     }
 }
 
-// Logical window coordinates, shared by the blinking caret and SDL's
-// candidate panel. Keep the anchor valid even during the blink's off phase.
+// Keep the full candidate-panel anchor independent from the narrower
+// paint rectangle, including while the caret is off or during IME preedit.
 var composer_ime_rect=kgpui::Rect { .. };
 fn editor_caret_box(caret:kgpui::Rect,box:kgpui::Rect,x:f32,y:f32) -> kgpui::Rect {
     kgpui::Rect {min(x+caret.x,box.x+box.w-2.0),y+caret.y+1.0,1.5,max(12.0,caret.h-2.0)}
+}
+
+fn editor_caret_ink(field:i64,rect:kgpui::Rect,preedit:bool) -> kgpui::Rect {
+    if field!=ED_COMPOSER || preedit { return rect; }
+    // Measured at 2x: 2 by 35 physical pixels. Keep both edges sharp at 1x.
+    let scale=max(1.0,render_pixel_scale);
+    let h=min(rect.h,round(17.5*scale)/scale);
+    kgpui::Rect {round(rect.x*scale)/scale,round((rect.y+(rect.h-h)*0.5)*scale)/scale,1.0,h}
 }
 
 fn paint_one_editor(ed: kgpui::Editor&, tl: kgpui::TextLayout&, faces: const kgpui::TrueTypeFace[:],
@@ -447,7 +456,7 @@ fn paint_editor_display(ed:kgpui::Editor&,tl:kgpui::TextLayout&,faces:const kgpu
         if focused {
             let rect=editor_caret_box(kgpui::Rect {0,0,1,line_h},box,box.x,box.y);
             if field==ED_COMPOSER { composer_ime_rect=kgpui::intersection(mask,rect); }
-            if caret_on { scene.draw(mask,rect,ink,kgpui::Paint.Fill { 0 }); }
+            if caret_on { scene.draw(mask,editor_caret_ink(field,rect,false),ink,kgpui::Paint.Fill { 0 }); }
         }
         return;
     }
@@ -528,7 +537,9 @@ fn paint_editor_display(ed:kgpui::Editor&,tl:kgpui::TextLayout&,faces:const kgpu
         if focused {
             let rect=editor_caret_box(caret_rect,box,origin_x,origin_y);
             if field==ED_COMPOSER { composer_ime_rect=kgpui::intersection(mask,rect); }
-            if caret_on && left==right && (field!=ED_COMPOSER || inline_focus<0) { scene.draw(mask,rect,ink,kgpui::Paint.Fill { 0 }); }
+            if caret_on && left==right && (field!=ED_COMPOSER || inline_focus<0) {
+                scene.draw(mask,editor_caret_ink(field,rect,!marked.absent()),ink,kgpui::Paint.Fill { 0 });
+            }
         }
         if !marked.absent() {
             let _=tl.underline_marked_text(ed,marked,scene,kgpui::Point {origin_x,origin_y},mask,ink);

@@ -764,6 +764,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
     if act >= ACT_GH_OPEN_LOGIN && act < ACT_GH_END {
         return github_auth_dispatch(app, act, now_ms);
     }
+    if act>=ADAPTER_INSTALL && act<ADAPTER_END { return adapter_action(app,act,now_ms); }
     if act>=CLI_LOGIN && act<CLI_ACTION_END { return provider_login_action(app,act,now_ms); }
     if act>=MODEL_SETTINGS_BASE && act<MODEL_SETTINGS_END { return settings_model_action(app,act,now_ms); }
     if act>=SET_GENERAL && act<SET_LIMIT { return settings_action(app,act,now_ms); }
@@ -814,6 +815,9 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
     }
     if act>=ACT_SPLIT_RIGHT && act<=ACT_JOIN_PANE {
         return pane_command(app, app.focused_group, act, now_ms);
+    }
+    if act>ACT_CLOSE_SIDE_CHAT && act<ACT_CLOSE_SIDE_CHAT+PANE_LIMIT {
+        return close_side_chat(app,act-ACT_CLOSE_SIDE_CHAT,now_ms);
     }
     if act >= ACT_FIND && act<=ACT_FIND_EXPAND { return find_action(app,act,now_ms); }
     if act >= ACT_AUTO_SAVE && act <= ACT_DISK_RECHECK { return disk_action(app,act,now_ms); }
@@ -1745,7 +1749,10 @@ fn close_tab(app: AppState&, tid: i64, now_ms: i64) -> bool {
                 chat_replacement=candidate.id;
                 latest=candidate.visited;
             }
-            if chat_replacement<0 { return true; }
+            if chat_replacement<0 {
+                if g>0 && wt==app.active_worktree_id { return close_side_chat(app,g,now_ms); }
+                return true;
+            }
         }
         if tab.kind == PaneKind.Editor && app.auto_save && tab.file_idx>=0 && app.documents[tab.file_idx].due>0 {
             let _ = save_document(app,tab.file_idx,now_ms,false);

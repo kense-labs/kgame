@@ -317,14 +317,13 @@ fn chat_pending_label(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,thin
     let label=if thinking { tr(app.zh_locale,"思考中","Thinking") }
         else { tr(app.zh_locale,"正在规划下一步","Planning next steps") };
     let animate= !app.reduced_motion && app.window_focused;
-    let base=if thinking && th.dark { if animate { c_rgb(0xb4b4b4) } else { th.ink_secondary } }
+    let base=if thinking && th.dark { if animate { c_rgb(0x969696) } else { th.ink_secondary } }
         else if th.dark && animate { c_rgb(0x7a7a7a) } else { th.ink_muted };
     let id=uid();
     let _=ui.child(parent,kgpui::div(id).text_size(15).font_weight(418).line_height(20)
         .text_color(base).whitespace_nowrap().flex_shrink_0(),label);
     if animate {
-        // Spread the highlight across the entire short reasoning label.
-        let peak=if !th.dark { th.ink_secondary } else if thinking { c_rgb(0xcecece) } else { th.ink_muted };
+        let peak=if !th.dark { th.ink_primary } else if thinking { c_rgb(0xf4f4f4) } else { c_rgb(0xdadada) };
         paint_reg_text_shimmer(id,label,15,base,peak,if thinking { 172 } else { 14 });
     }
 }
@@ -390,13 +389,15 @@ fn chat_answer(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner
     let state=live_host.state;
     let hot=state.hover==node || chat_reply_control(o,state.hover) ||
         chat_reply_control(o,state.focus) || chat_reply_control(o,state.capture);
-    let reveal= !o.live || hot;
-    let final=body.len>0 && !o.live && !literal && o.message>=0;
+    let end=if literal || begin>0 { body.len } else { chat_reveal_end(app,o.session,o.message,o.turn,body.len) };
+    let revealing=end<body.len;
+    let reveal= (!o.live && !revealing) || hot;
+    let final=body.len>0 && !o.live && !revealing && !literal && o.message>=0;
     let compact=w<225;
     let _=ui.container(parent,article,
         tr(zh,"助手回复","Assistant message")) { u,answer =>
         if literal { chat_code_body(u,answer,th,o,body,w,Grammar.Plain); }
-        else if body.len>0 { chat_markdown(u,answer,app,th,o,body,w,begin); }
+        else if body.len>0 { chat_markdown(u,answer,app,th,o,body[..end],w,begin); }
         // Reserve the final action strip to avoid a jump at completion. The
         // live copy target remains available to the keyboard and VoiceOver.
         let _=u.container(answer,kgpui::div(uid()).flex_row().items_center().min_w(0).w_full().gap(2).h(24)

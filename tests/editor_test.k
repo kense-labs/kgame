@@ -104,6 +104,47 @@ fn render_input(scene:kgpui::Scene&,box:kgpui::Rect,blink:bool,focused:bool=true
     kwrok::paint_one_editor(kwrok::ed_composer,kwrok::tl_composer,[],scene,box,box,
         15,24,ink,ink,ink,"Placeholder",focused,blink,kwrok::ED_COMPOSER);
 }
+fn check_composer_blink() {
+    var app=kwrok::AppState {..};
+    var scene=kgpui::Scene {..};
+    let box=kgpui::Rect {40,82,126,48};
+    app.active_editor_id=kwrok::ED_COMPOSER;
+    kwrok::editor_set(kwrok::ED_COMPOSER,"");
+    // Simulate repeated stream-driven repaints after sending a prompt.
+    let old_scale=kwrok::render_pixel_scale;
+    kwrok::render_pixel_scale=2;
+    defer { kwrok::render_pixel_scale=old_scale; }
+    for ms in [660,770,1159,1160,1500,1659,1660] {
+        app.motion.now_ms=ms;
+        kwrok::composer_blink_sync(app,ms);
+        render_input(scene,box,kwrok::composer_caret_on(app),kwrok::composer_keyboard_focus(app));
+        let expected=if ms>=1160 && ms<1660 { 1 } else { 2 };
+        check(scene.commands.len==expected && kwrok::composer_ime_rect.h==22,"placeholder caret stuck or IME anchor lost");
+        if expected==2 {
+            let caret=scene.commands[1].rect;
+            check(caret.w*2==2 && caret.h*2==35 && caret.y==box.y+3.5,"2x caret paint did not match reference");
+        }
+    }
+    kwrok::editor_set(kwrok::ED_COMPOSER,"输入");
+    app.motion.now_ms=2280;
+    kwrok::composer_blink_sync(app,2280);
+    check(kwrok::composer_caret_on(app),"edit did not restart visible phase");
+    app.motion.now_ms=2850;
+    kwrok::composer_blink_sync(app,2850);
+    check(!kwrok::composer_caret_on(app),"post-edit caret did not blink");
+    app.window_focused=false;
+    kwrok::composer_blink_sync(app,2860);
+    app.reduced_motion=true;
+    check(!kwrok::composer_caret_on(app),"unfocused caret still painted");
+    app.window_focused=true;
+    kwrok::composer_blink_sync(app,3000);
+    app.motion.now_ms=3580;
+    check(kwrok::composer_caret_on(app),"reduced motion blinked");
+    app.web_edit_target=true;
+    check(!kwrok::composer_caret_on(app),"browser and composer both owned caret");
+    kwrok::out_line("PASS 2x composer caret, 500 ms cycle edges, editor activity, focus and reduced motion");
+    kwrok::editor_set(kwrok::ED_COMPOSER,"");
+}
 fn check_composer_ime() {
     var scene=kgpui::Scene { .. };
     let box=kgpui::Rect {40,82,126,48};
@@ -152,6 +193,7 @@ fn main() {
     var app = kwrok::AppState { .. };
     defer kwrok::release_documents(app);
     kwrok::init_editors();
+    check_composer_blink();
     check_composer_ime();
     kwrok::align_review(app,"a\nb\nc\nd\n","a\ninsert\nb\nc\nd\n");
     check(app.review_rows.len==5 && app.review_rows[1].disk<0 && !app.review_rows[2].changed && app.review_rows[2].local==2,"insertion alignment");

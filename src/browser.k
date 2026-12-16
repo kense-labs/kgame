@@ -70,6 +70,9 @@ struct WebTab {
     url:Span=Span {0,0},
     draft:Span=Span {0,0},
     visible:bool=false,
+    // While a capture is painted by Metal, keep the document mounted and
+    // transparent. Only a visible tab is eligible for page interactions.
+    underlay:bool=false,
     loading:bool=false,
     failed:bool=false,
     pending:bool=false,
@@ -435,7 +438,8 @@ fn web_action(app:AppState&, action:i64, now:i64) -> bool {
         return false;
     }
     var cmd=if action==ACT_WEB_LOCATION { WEB_ADDRESS } else if action==ACT_WEB_BACK { WEB_BACK }
-        else if action==ACT_WEB_FORWARD { WEB_FORWARD } else if action==ACT_WEB_HARD { WEB_HARD } else { WEB_RELOAD };
+        else if action==ACT_WEB_FORWARD { WEB_FORWARD } else if action==ACT_WEB_HARD { WEB_HARD }
+        else if action==ACT_WEB_RELOAD { WEB_RELOAD } else { -1 };
     if action>=ACT_WEB_CONTROLS {
         let g=(action-ACT_WEB_CONTROLS)/176;
         let in_apps=app.apps_panel_open && app.apps_tab==AppsTab.Browser && current_web(app)>=0;
@@ -447,7 +451,7 @@ fn web_action(app:AppState&, action:i64, now:i64) -> bool {
         cmd=(action-ACT_WEB_CONTROLS)%176;
     }
     let i=current_web(app);
-    if i<0 { return false; }
+    if i<0 || cmd<0 { return false; }
     if (cmd>=WEB_COPY_URL && cmd<=WEB_CLEAR_CACHE) || cmd==WEB_CONFIRM || cmd==WEB_CANCEL_CLEAR {
         return web_more_action(app,i,cmd,now);
     }

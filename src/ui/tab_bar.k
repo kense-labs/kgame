@@ -11,6 +11,7 @@ import math;
 let TAB_TOOLS: i64 = 88000000;
 let HEADER_MENU_NODE: i64 = 88000030;
 let HEADER_TITLE_NODE: i64 = 88000040;
+let HEADER_CLOSE_SIDE_NODE: i64 = CUT_NODE+PANE_LIMIT;
 
 fn pane_kind_icon(t: TabItem) -> i64 {
     match t.kind {
@@ -99,6 +100,10 @@ fn build_tab_bar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, e
                 }
             }
             let _ = el_icon_btn(u2, ctrls, ICON_MORE_H, th, menu_action, menu_open, 28, 14, "Chat actions", HEADER_MENU_NODE + group);
+            if group>0 && sid>0 {
+                let _ = el_icon_btn(u2, ctrls, ICON_CLOSE, th, ACT_CLOSE_SIDE_CHAT+group, false, 28, 14,
+                    tr(zh,"关闭侧边对话","Close side chat"), HEADER_CLOSE_SIDE_NODE+group);
+            }
             if show_global_controls && app.viewport_w >= 760.0 {
                 let _ = el_icon_btn(u2, ctrls, ICON_SIDEBAR_RIGHT, th, ACT_APPS_TOGGLE, app.apps_panel_open, 28, 14,
                     if app.apps_panel_open { "Hide Apps" } else { "Show Apps" }, TAB_TOOLS + 1);

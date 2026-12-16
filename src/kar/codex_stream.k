@@ -186,6 +186,12 @@ fn codex_legacy_event(app:AppState&,job:LiveAiStream&,root:json::Node?,text:u8[>
     if event!="item.started" && event!="item.updated" && event!="item.completed" { return false; }
     let item=json::member(root,"item");
     let kind=kar_json_field(item,"type");
+    if kind=="reasoning" {
+        // Legacy JSONL also reports reasoning starts. Never copy its text.
+        if event=="item.completed" { stream_reasoning_end(job,now); }
+        else { stream_reasoning_start(app,job,now); }
+        return true;
+    }
     if kind=="agent_message" && event=="item.completed" {
         text.append(kar_json_field(item,"text"));
         return text.len>0;
@@ -305,6 +311,9 @@ fn codex_event(app:AppState&,job:LiveAiStream&,root:json::Node?,text:u8[>..]&,th
         if full.len>0 {
             let prior=job.answer.data[job.codex.message_start..job.answer.len];
             if prior==full { return false; }
+            // A corrected snapshot can have the original byte length but
+            // different UTF-8 boundaries. Retire the old display offsets.
+            if !str_starts_with(full,prior) { chat_reveal_cancel(app,job.session_id); }
             job.answer.len=job.codex.message_start;
             text.append(full);
             return true;

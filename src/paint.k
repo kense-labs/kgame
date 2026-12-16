@@ -253,8 +253,9 @@ fn paint_custom_node(app: AppState&, book: FontBook&, th: Theme, scene: kgpui::S
 
     if slot.kind == PAINT_EDITOR {
         let placeholder = paint_strings[slot.text_start..slot.text_start + slot.text_len];
-        let focused = slot.b == 1;
-        let caret = app.window_focused && caret_visible(app.motion.now_ms, app.reduced_motion);
+        let focused = if slot.a==ED_COMPOSER { composer_keyboard_focus(app) } else { slot.b==1 };
+        let caret = if slot.a==ED_COMPOSER { composer_caret_on(app) }
+            else { app.window_focused && caret_visible(app.motion.now_ms, app.reduced_motion) };
         let inner = editor_inset(slot.a, box, slot.val2);
         let is_code = slot.a == ED_CODE || (slot.a >= 30 && slot.a < 30+PANE_LIMIT);
         let clip = if is_code { box } else { inner };
@@ -414,9 +415,11 @@ fn paint_custom_node(app: AppState&, book: FontBook&, th: Theme, scene: kgpui::S
             },
             _ => { return true; },
         }
-        let phase:f32=app.motion.now_ms%1000;
-        let radius=max(slot.val2,box.w*0.32);
-        let center=box.x-radius+(box.w+radius*2.0)*phase/1000.0;
+        let phase:f32=app.motion.now_ms%1280;
+        // A wash wider than a short status just pulses the entire word.
+        // Keep a bright leading edge and a visibly dim tail at either end.
+        let radius=max(box.w*0.32,min(slot.val2,max(14.0,box.w*0.55)));
+        let center=box.x-radius+(box.w+radius*2.0)*phase/1280.0;
         let clip=glyph.clip;
         let end=clip.x+clip.w;
         var x=clip.x;

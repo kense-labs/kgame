@@ -4,11 +4,11 @@
 
 ```bash
 make build
-KWORK_PRIVATE_CLI=0 KSTUDIO_REQUIRED=1 KSTUDIO_VERSION=2.0.0 \
+KSTUDIO_REQUIRED=1 KSTUDIO_VERSION=2.0.0 \
   bash scripts/macos-kwrok-app.sh
 ```
 
-需要指定 IDE 位置时，设置 `KSTUDIO_APP` 为已经签名的 KStudio.app 路径。可以通过 `KSTUDIO_SHA256` 再固定其主程序摘要。脚本检查 KStudio 2.0.0 的版本、开发团队、签名和构建回执，也检查 Codex CLI 及其辅助程序的厂商签名和固定摘要。公开包内保留 Claude 和 Grok 的按需安装脚本。若发现私用二进制、构建回执或未知辅助程序，打包会终止。
+需要指定 IDE 位置时，设置 `KSTUDIO_APP` 为已经签名的 KStudio.app 路径。可以通过 `KSTUDIO_SHA256` 再固定其主程序摘要。脚本检查 KStudio 2.0.0 的版本、开发团队、签名和构建回执。包内只包含 CLI 安装与更新脚本，不包含任何模型服务商的可执行文件。若发现私用二进制、构建回执或未知辅助程序，打包会终止。
 
 ## 本地预览
 
@@ -25,7 +25,7 @@ KWORK_PRIVATE_CLI=0 KSTUDIO_REQUIRED=1 KSTUDIO_VERSION=2.0.0 \
 TAG=v0.3.1 bash scripts/release-macos.sh
 ```
 
-如指定 `TAG`，其值必须与当前版本一致。外层 Kwork 启用加固运行时和[音频输入权限](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.device.audio-input)。内置 KStudio 和 Codex 保留各自签名。应用及 DMG 分别签名并提交 [Apple 公证](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)，均需通过票据和 Gatekeeper 检查。ZIP 包含已装订票据的应用。DMG 由解压验证后的同一应用和“应用程序”目录链接制作。
+如指定 `TAG`，其值必须与当前版本一致。外层 Kwork 启用加固运行时和[音频输入权限](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.device.audio-input)。内置 KStudio 保留原签名。应用及 DMG 分别签名并提交 [Apple 公证](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)，均需通过票据和 Gatekeeper 检查。ZIP 包含已装订票据的应用。DMG 由解压验证后的同一应用和“应用程序”目录链接制作。
 
 成功后，`target/release-v<版本>/Kwork.app` 可用于安装验证，GitHub Release 的发布步骤只上传同级 `assets/` 目录中的六个文件。
 

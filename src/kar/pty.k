@@ -215,7 +215,7 @@ fn pty_release(pty: LivePty&) {
     pty.attempted = false;
 }
 
-fn pty_spawn_zsh(pty: LivePty&, dir: const u8[:], rows: i32 = 28, cols: i32 = 100) -> bool {
+fn pty_spawn_zsh(pty: LivePty&, dir: const u8[:], rows: i32 = 28, cols: i32 = 100, program:const u8[:] = "") -> bool {
     let folder = str(if dir.len > 0 { dir } else { "." });
     pty_close_live(pty);
     pty.attempted = true;
@@ -245,6 +245,16 @@ fn pty_spawn_zsh(pty: LivePty&, dir: const u8[:], rows: i32 = 28, cols: i32 = 10
     var storage: u8[56] = [0;56];
     let args_ptr = ffi::slice_ptr(storage);
     for i in argv.len { ffi::store_u64(args_ptr+(i as u64)*8,ffi::slice_ptr(argv[i])); }
+    // A CLI terminal gets its own process. No shell input is sent to an
+    // existing tab, and spaces in the executable path need no quoting.
+    let program_c=str(program,"\0");
+    let path_c=str("PATH=",expanded_macos_path(),"\0");
+    if program.len>0 {
+        if !provider_cli_executable(program) { return false; }
+        ffi::store_u64(args_ptr+24,ffi::slice_ptr(path_c));
+        ffi::store_u64(args_ptr+32,ffi::slice_ptr(program_c));
+        ffi::store_u64(args_ptr+40,0);
+    }
     let cwd_ptr = ffi::slice_ptr(dir_c);
     let shell_ptr = ffi::slice_ptr(shell_c);
     var master: i32 = -1;

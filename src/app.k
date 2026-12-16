@@ -1915,6 +1915,7 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
     let main_thread_sym = sdl::symbol("SDL_IsMainThread");
     live_resize_window=sdl::single_window();
     live_resize_cocoa=sdl::cocoa_window();
+    let key_window_sel=macos::selector("isKeyWindow");
     live_resize_pending=false;
     live_resize_last_ms= -1000;
     let resize_watch_ok = macos_install_resize_watch(c_fn_ptr(live_resize_watch), main_thread_sym);
@@ -2138,7 +2139,9 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
         }
 
         if scroll_selection(live_app,live_tree,now_ms) { need_rebuild=true; }
-        let focused=gfx::focused();
+        // SDL can retain keyboard focus while a native panel or preview is key.
+        let focused=if live_resize_cocoa!=0 { macos::flag0(macos::system.msg,live_resize_cocoa,key_window_sel)!=0 }
+            else { gfx::focused() };
         if live_app.window_focused!=focused { live_app.window_focused=focused; need_rebuild=true; place_buttons=true; }
         if step_tab_hint(live_app, live_tree, live_ui_els, live_host.state, now_ms) { need_rebuild = true; }
         if live_app.palette_open && (live_app.picker == Picker.Files || live_app.picker == Picker.Mention || live_app.picker == Picker.All) && index_step(live_app) {
@@ -2176,7 +2179,8 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
         if poll_checkouts(live_app,now_ms) { need_rebuild=true; }
         if orch_sync_workers(live_app, now_ms) { need_rebuild = true; }
         let pty_dirty = poll_terminals(live_app);
-        let ai_dirty = poll_ai_stream(live_app, now_ms);
+        let streamed = poll_ai_stream(live_app, now_ms);
+        let ai_dirty = chat_reveal_tick(live_app,now_ms,live_host.state.capture>0) || streamed;
         let minute=time_ns()/60000000000;
         if sidebar_minute!=minute {
             sidebar_minute=minute;
@@ -2221,6 +2225,8 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
         if settings_model_tick(live_app,now_ms) { need_rebuild=true; }
         if grok_pop_tick(live_app,now_ms) { need_rebuild=true; }
         if spring_active || was_moving { need_rebuild = true; }
+        composer_blink_sync(live_app,now_ms,prev_cap!=live_host.state.capture &&
+            live_host.state.capture==9200+ED_COMPOSER);
 
         let fonts = ui_fonts(live_book, live_font_scale);
         let just_rebuilt = need_rebuild;
@@ -2234,6 +2240,8 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
             if ok_frame && before_scroll!=live_app.chat_off_bottom_mask { need_rebuild=true; }
             if ok_frame { ax_dirty = true; }
         } else {
+            // Repaint time-based ink even on an idle frame. Marking the host
+            // dirty or requesting layout for a blink would relayout all panes.
             let th = active_theme(live_app.dark_mode);
             if live_app.hover_active { live_app.hover_active = update_button_feedback(live_app,live_tree,live_ui_els,live_host.state,false); }
             let ok_paint = live_ui_els.paint_elements_with(live_tree, live_host.state, live_scene, live_host.pixel_scale) { canvas, idx, node =>

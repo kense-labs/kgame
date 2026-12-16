@@ -150,6 +150,7 @@ struct MotionState {
     cur_toast: f32 = 0.0,
 
     now_ms: i64 = 0,
+    composer_blink:ComposerBlink=ComposerBlink {..},
     any_spring_active: bool = false,
     shortcuts_collapsed:bool=false,
     shortcut_fold:kgpui::AnimatedValue=kgpui::AnimatedValue {..},
@@ -429,6 +430,38 @@ fn pulse_wave(now_ms: i64, reduced_motion: bool) -> f32 {
 fn caret_visible(now_ms: i64, reduced_motion: bool) -> bool {
     if reduced_motion { return true; }
     ((now_ms / 520) % 2) == 0
+}
+
+struct ComposerBlink {
+    active:bool=false, session:i64= -1, group:i64= -1, since:i64=0,
+    revision:i64= -1, cursor:i64= -1, anchor:i64= -1, composing:bool=false,
+}
+
+fn composer_keyboard_focus(app:AppState&) -> bool {
+    if !app.window_focused || app.active_editor_id!=ED_COMPOSER || app.top_view!=TopView.Workspace ||
+       app.pty_focused || app.web_edit_target || app.palette_open || app.create_modal_open ||
+       app.floating_terminal_open || app.remove_target>=0 || talk_input_locked() { return false; }
+    let choice=active_choice_menu(app);
+    choice==0 || choice==MENTION_MENU || choice==SLASH_MENU
+}
+
+// Measure from an actual focus, selection or edit change. Rebuilding the tree
+// for every incoming token must never prolong the lit phase.
+fn composer_blink_sync(app:AppState&,now:i64,pressed:bool=false) {
+    if !composer_keyboard_focus(app) { app.motion.composer_blink.active=false; return; }
+    let b=app.motion.composer_blink;
+    let sel=ed_composer.selection;
+    if !b.active || pressed || b.session!=app.composer_session || b.group!=app.focused_group ||
+       b.revision!=ed_composer.revision || b.cursor!=sel.cursor || b.anchor!=sel.anchor ||
+       b.composing!=ed_composer.composing || b.since>now {
+        app.motion.composer_blink=ComposerBlink {true,app.composer_session,app.focused_group,now,
+            ed_composer.revision,sel.cursor,sel.anchor,ed_composer.composing};
+    }
+}
+fn composer_caret_on(app:AppState&) -> bool {
+    if !composer_keyboard_focus(app) { return false; }
+    let b=app.motion.composer_blink;
+    !b.active || ed_composer.composing || app.reduced_motion || (max(0,app.motion.now_ms-b.since)/500)%2==0
 }
 
 // Hover feedback is paint-only. Pointer targets keep their full bounds.

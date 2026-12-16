@@ -50,7 +50,7 @@ Kwork 是用 [K 语言](https://kense.ai)、[KGPUI](vendor/kgpui) 和 Metal 实�
 
 输入 `/goal 目标` 开始执行，后续消息会保留当前目标。`/plan 需求` 进入只读规划模式，先确认计划再执行修改。
 
-「更多模型」打开模型设置。Apple Silicon 应用包内含 Codex CLI。个人本机可用 `KWORK_PRIVATE_CLI=1 make app` 将经过校验的 Claude Code 和 Grok Build CLI 一并打入包中。它们可以直接启动，各服务的登录和云端对话仍需联网。请勿将个人版用于分发。未检测到 Claude Code 或 Grok Build 时，可点击「安装并登录」。Kwork 从厂商下载对应的原生程序，核验文件摘要和 Apple 签名后安装到 `~/.kwrok/bin`，不会修改终端 PATH。下载时离开模型设置会跳过自动登录。已安装的 CLI 可在这里发起浏览器授权。在终端已登录时，点击「启用」即可选择模型。下次启动会重新验证登录状态。要更改默认模型，请选择服务商并保存。CLI 授权与 Kwork 的 GitHub 账号分开。模型的实际访问权限由服务商决定。
+「更多模型」打开模型设置。Kwork 不预装 CLI，首次启动也不会自动下载。Claude Code、Codex 和 Grok Build 可分别选择「安装并登录」，校验后安装在 `~/.kwrok`，不改动系统 PATH。「终端 CLI」可按需分别安装 Gemini、OpenCode、GitHub Copilot、Qwen Code、Pi 和 Kilo，首次安装会下载共享的私有 Node.js 运行时。Aider 和 Cursor Agent 提供安装指南。打开独立终端后在对应 CLI 中登录和选择模型，也可以配置后使用 `/adapter <标识> <提示词>`。聊天模型菜单只展示已配置的原生对话服务。下载时离开模型设置会跳过自动登录。已安装的 CLI 可在这里发起浏览器授权。在终端已登录时，点击「启用」即可选择模型。下次启动会重新验证登录状态。要更改默认模型，请选择服务商并保存。CLI 授权与 Kwork 的 GitHub 账号分开。模型的实际访问权限由服务商决定。
 
 「常规 → 版本」右侧的「更新」可检查 GitHub 稳定版。检测到新版本后，点击按钮打开发布页并选择安装包。自动检查和 CLI 自动更新可以分别关闭。Kwork 只更新由它管理且已启用的 CLI，在本机验证下载内容和厂商签名，重启后使用新版本。终端自行安装的组件请用原来的方式更新。
 

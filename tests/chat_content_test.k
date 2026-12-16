@@ -541,6 +541,32 @@ fn has_chat_sweep(label:const u8[:]) -> bool {
     }
     false
 }
+// Use the idle paint path without rebuilding the layout. A registered paint
+// slot alone does not prove that any pixels changed.
+fn reasoning_peak(app:kwrok::AppState&,ms:i64) -> f32 {
+    app.motion.now_ms=ms;
+    let th=kwrok::active_theme(app.dark_mode);
+    check(elements.paint_elements_with(tree,state,scene,kwrok::live_font_scale) { canvas,i,node =>
+        kwrok::paint_custom_node(app,kwrok::live_book,th,canvas,node)
+    },"idle frame");
+    var darkest:i64=255;
+    var brightest:i64=0;
+    var at:f32=0;
+    for cmd in scene.commands {
+        match cmd.paint {
+            Text t => {
+                if scene.bytes[t.start..t.start+t.length]=="思考中" {
+                    let intensity:i64=cmd.ink.r;
+                    darkest=min(darkest,intensity);
+                    if intensity>brightest { brightest=intensity; at=cmd.clip.x+cmd.clip.w/2; }
+                }
+            },
+            _ => {},
+        }
+    }
+    check(brightest-darkest>=30,"reasoning status has no visible contrast");
+    at
+}
 fn exercise_pending(app:kwrok::AppState&) {
     let focused=app.window_focused;
     app.window_focused=true;
@@ -564,6 +590,9 @@ fn exercise_pending(app:kwrok::AppState&) {
     app.messages.push(kwrok::ChatMsg {id:42,session_id:11,kar_turn:1,kind:kwrok::MsgKind.ReasoningFold,..});
     app.streams[0].think_id=42;
     app.streams[0].reasoning_since_ms=200;
+    let original_dark=app.dark_mode;
+    let original_time=app.motion.now_ms;
+    app.dark_mode=true;
     mount(app,800,640);
     var broad=false;
     for slot in kwrok::paint_slots {
@@ -572,6 +601,11 @@ fn exercise_pending(app:kwrok::AppState&) {
     check(broad && has_chat_sweep("思考中") && !frame_contains("正在规划下一步") &&
         action(kwrok::ChatOp.ToggleDetail,42)==0 && !kwrok::str_contains_ci(ax.bytes,"Toggle Reasoning"),
         "duration-only reasoning created a second placeholder or empty fold");
+    let left=reasoning_peak(app,500);
+    let right=reasoning_peak(app,780);
+    check(right>left+8,"thinking sweep did not move on idle frames");
+    app.dark_mode=original_dark;
+    app.motion.now_ms=original_time;
     app.reduced_motion=true;
     mount(app,800,640);
     check(label_style("思考中",15,418) && !has_chat_sweep("思考中"),"reduced motion still swept the reasoning label");
@@ -774,10 +808,36 @@ fn exercise_tool_card(root:const u8[:]) {
     app.messages.push(kwrok::ChatMsg {id:784,session_id:11,kar_turn:1,kind:kwrok::MsgKind.ToolRow,
         title:app.put_txt("edit_file"),meta:app.put_txt("ok"),delta_add:19,tool_path:app.put_txt("other/Guide.md"),..});
     let owner=kwrok::chat_owner(app,0,app.messages[1],-1);
-    let files=kwrok::chat_review_files(app,owner,kwrok::chat_changes(app));
-    check(files.scoped && files.count==2 && files.rows[0].index==0 && files.rows[0].added==14 &&
+    let files=kwrok::chat_review_files(app,owner);
+    check(files.count==2 && files.rows[0].index==0 && files.rows[0].added==14 &&
         files.rows[0].removed==0 && files.rows[1].index==2 && files.rows[1].added==5 && files.rows[1].removed==2,
         "duplicate paths, earlier turns or API tool counts mixed into a change card");
+    app.messages.push(kwrok::ChatMsg {id:785,session_id:11,kar_turn:3,kind:kwrok::MsgKind.UserPrompt,
+        body:app.put_txt("hello"),..});
+    check(!kwrok::ui_action(app,file_action,102) && !kwrok::ui_action(app,review_action,102) &&
+        !app.apps_panel_open,"prior review remained actionable after a new prompt");
+    mount(app,922,760);
+    check(kwrok::element_rect(tree,kwrok::CHAT_REVIEW_CARD).w==0,"unanswered prompt inherited a file card");
+    app.sessions[0].kar_turns=3;
+    app.messages.push(kwrok::ChatMsg {id:786,session_id:11,kar_turn:3,kind:kwrok::MsgKind.AssistantText,
+        body:app.put_txt("hello again"),..});
+    mount(app,922,760);
+    check(kwrok::element_rect(tree,kwrok::CHAT_REVIEW_CARD).w==0 && kwrok::chat_changes(app).count==3,
+        "plain reply claimed the dirty tree or hid global Git changes");
+    // Kar restores tool rows after the answer. A read is not a write.
+    var saved=kwrok::KarActivity {..};
+    check(kwrok::activity_add(saved,"hello again","read_file","done","Guide.md","Guide.md",1,3,0),"saved read");
+    let current=kwrok::chat_owner(app,0,app.messages[app.messages.len-1],-1);
+    kwrok::restore_turn_activity(app,11,3,dir,kwrok::ProviderKind.OpenAI,saved);
+    check(kwrok::chat_review_files(app,current).count==0,"restored read claimed a dirty file");
+    var writes=kwrok::KarActivity {..};
+    check(kwrok::activity_add(writes,"hello again","edit_file","done","Guide.md","Guide.md",0,0,0,2,1),"saved edit");
+    kwrok::restore_turn_activity(app,11,3,dir,kwrok::ProviderKind.OpenAI,writes);
+    let restored=kwrok::chat_review_files(app,current);
+    check(restored.count==1 && restored.rows[0].added==2 && restored.rows[0].removed==1,
+        "restored write lost its own operation counts");
+    app.sessions[0].kar_turns=4;
+    check(kwrok::chat_review_files(app,current).count==0,"missing final Kar row exposed a stale review");
     kwrok::out_line("PASS generated file links, tool detail, Markdown change card, operation counts and targeted review");
 }
 

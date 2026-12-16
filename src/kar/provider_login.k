@@ -40,6 +40,7 @@ struct CliLoginJob {
     grok_draft:GrokDraft=GrokDraft {..},
 }
 var cli_jobs=[CliLoginJob {..};3];
+var adapter_job=CliLoginJob {..};
 var grok_pending=GrokDraft {..};
 var grok_pending_ok:bool=false;
 var cli_retiring:CliLoginJob[>..<]=[];
@@ -100,7 +101,7 @@ fn provider_cli_bundle() -> u8[>..] {
     cli_bundle_dir(exe)
 }
 fn provider_installer(b:i64) -> u8[>..] {
-    if b!=6 && b!=GROK_BACKEND { return str(""); }
+    if !provider_login_backend(b) { return str(""); }
     let bundle=provider_cli_bundle();
     if bundle.len==0 { return str(""); }
     let helper=str(bundle,"/Resources/kwork-cli-install.sh");
@@ -120,9 +121,9 @@ fn provider_cli_find(b:i64,bin:u8[>..]&) -> bool {
     var home:u8[>..]=[];
     if env("HOME",home) && home.len>0 {
         let managed_update=updated_cli(home,b);
+        if managed_update.len>0 { bin.append(managed_update); return true; }
         if b!=7 {
             let managed=str(home,"/.kwrok/bin/",name);
-            if provider_cli_valid(b,managed) && managed_update.len>0 { bin.append(managed_update); return true; }
             if provider_cli_valid(b,managed) { bin.append(managed); return true; }
         }
         if b==GROK_BACKEND {
@@ -131,7 +132,6 @@ fn provider_cli_find(b:i64,bin:u8[>..]&) -> bool {
         }
         let local=str(home,"/.local/bin/",name);
         if provider_cli_valid(b,local) { bin.append(local); return true; }
-        if managed_update.len>0 { bin.append(managed_update); return true; }
     }
     let packaged=provider_packaged_cli(provider_cli_bundle(),b);
     if packaged.len>0 { bin.append(packaged); return true; }
@@ -158,7 +158,7 @@ fn provider_cli_find(b:i64,bin:u8[>..]&) -> bool {
 }
 
 fn provider_login_busy() -> bool {
-    if cli_retiring.len>0 { return true; }
+    if cli_retiring.len>0 || adapter_job.pid>=0 { return true; }
     for job in cli_jobs { if job.pid>=0 { return true; } }
     false
 }
@@ -213,6 +213,8 @@ fn cli_stop(job:CliLoginJob&) {
     job=CliLoginJob {..};
 }
 fn provider_login_stop() {
+    cli_stop(adapter_job);
+    adapter_active= -1;
     for i in 0..cli_jobs.len { cli_stop(cli_jobs[i]); }
     cli_drain_installs(true);
 }
@@ -375,7 +377,7 @@ fn provider_cli_poll(app:AppState&,b:i64,job:CliLoginJob&,now:i64) -> i32,bool {
 
 fn provider_install_start(app:AppState&,i:i64,helper:const u8[:],now:i64) -> bool {
     let b=app.runtimes[i].backend_id;
-    if (b!=6 && b!=GROK_BACKEND) || helper.len==0 || cli_jobs[b-6].pid>=0 { return false; }
+    if !provider_login_backend(b) || helper.len==0 || cli_jobs[b-6].pid>=0 { return false; }
     var args:u8[>..]=[];
     argv_push(args,"/bin/bash"); argv_push(args,helper); argv_push(args,provider_cli_name(b));
     argv_finish(args);
@@ -401,7 +403,7 @@ fn provider_install_start(app:AppState&,i:i64,helper:const u8[:],now:i64) -> boo
 
 fn provider_login_tick(app:AppState&,now:i64) -> bool {
     cli_drain_installs(false);
-    var changed=false;
+    var changed=adapter_install_tick(app,now);
     let settings=app.top_view==TopView.Settings && app.settings_section==SettingsSection.Providers;
     for i in app.runtimes.len {
         let rt=app.runtimes[i];

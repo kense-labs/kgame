@@ -4,9 +4,13 @@
 set -euo pipefail
 umask 077
 fail() { printf 'Kwork CLI: %s\n' "$1" >&2; exit 1; }
-[[ $# == 1 ]] || fail 'expected claude or grok'
+[[ $# == 1 ]] || fail 'expected claude, codex or grok'
 provider="$1"
 case "$provider" in
+  codex)
+    # Install both signed binaries together using the updater's atomic staging.
+    exec /bin/bash "$(/usr/bin/dirname "$0")/kwork-update.sh" codex --install
+    ;;
   claude)
     # https://downloads.claude.ai/claude-code-releases/2.1.348/manifest.json
     version=2.1.348
@@ -25,7 +29,7 @@ case "$provider" in
     bytes=319811680
     team=5Y6N3AJ54S
     ;;
-  *) fail 'expected claude or grok' ;;
+  *) fail 'expected claude, codex or grok' ;;
 esac
 
 [[ "$EUID" != 0 ]] || fail 'run as the current user without sudo'

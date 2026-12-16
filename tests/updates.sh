@@ -14,6 +14,10 @@ cat > "$temp/fetch" <<'MOCK'
 set -euo pipefail
 while [[ "$1" != --output ]]; do shift; done
 dest="$2"
+case "$(cat "$HOME/response" 2>/dev/null || true)" in
+  gone) printf 404; exit 22 ;;
+  timeout) printf 000; exit 28 ;;
+esac
 case "$3" in
   https://github.com/kense-labs/Kgame/releases/latest/download/darwin-arm64.json) cp "$HOME/feed" "$dest" ;;
   https://api.github.com/repos/kense-labs/Kgame/releases/latest) cp "$HOME/release" "$dest" ;;
@@ -36,14 +40,27 @@ reject() {
 }
 printf '{"productVersion":"0.10.2","prerelease":false}' > "$HOME/feed"
 test "$(run_update app)" = '0.10.2'
+echo gone > "$HOME/response"
+reject app
+grep -qx missing "$temp/stdout"
+echo timeout > "$HOME/response"
+reject app
+grep -qx timeout "$temp/stdout"
+rm "$HOME/response"
 for v in '0.1.2/../file' '0.3' '0.4.3.0' '1.2.3-beta.2' '01.2.3' '12.45.+6'; do
   printf '{"productVersion":"%s","prerelease":false}' "$v" > "$HOME/feed"
   reject app
+  grep -qx invalid "$temp/stdout"
 done
 printf '{"productVersion":"1.2.3","prerelease":true}' > "$HOME/feed"
 reject app
 rm "$HOME/feed"
-printf '{"tag_name":"v1.2.3","draft":false,"prerelease":false}' > "$HOME/release"
+for assets in '[]' '[{"name":"Kgame-1.2.3-darwin-arm64.zip"}]' '[{"name":"darwin-arm64.json"},{"name":"Kgame-1.2.2-darwin-arm64.zip"}]'; do
+  printf '{"tag_name":"v1.2.3","draft":false,"prerelease":false,"assets":%s}' "$assets" > "$HOME/release"
+  reject app
+  grep -qx missing "$temp/stdout"
+done
+printf '{"tag_name":"v1.2.3","draft":false,"prerelease":false,"assets":[{"name":"Kgame-1.2.3-darwin-arm64.zip"},{"name":"darwin-arm64.json"}]}' > "$HOME/release"
 test "$(run_update app 2>/dev/null)" = '1.2.3'
 printf '{"tag_name":"v3.0.0","draft":true,"prerelease":false}' > "$HOME/release"
 reject app

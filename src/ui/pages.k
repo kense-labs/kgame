@@ -850,6 +850,8 @@ fn update_description(zh:bool) -> u8[>..] {
     match updates.error {
         None => {},
         Network => { return str(tr(zh,"无法连接更新服务，请检查网络后重试","Could not reach the update service. Check your connection and retry.")); },
+        Timeout => { return str(tr(zh,"更新请求超时，请重试","The update request timed out. Try again.")); },
+        Missing => { return str(tr(zh,"该版本的更新包不可用，请重新检查更新","The update package is unavailable. Check for updates again.")); },
         ReadOnly => { return str(tr(zh,"请将 Kgame 移至可写的应用程序文件夹后重试","Move Kgame to a writable Applications folder and retry.")); },
         Invalid => { return str(tr(zh,"更新未通过验证，原版本已保留","Update verification failed. Your current version is unchanged.")); },
         Busy => { return str(tr(zh,"另一项更新正在进行，请稍后重试","Another update is in progress. Try again shortly.")); },
@@ -884,7 +886,7 @@ fn settings_update_button(w:kgpui::Elements&,row:i64,th:Theme,zh:bool) {
         }
     }
     let _=w.container(row,btn,ax) { x,button =>
-        if busy { let _=el_spinner(x,button,11,ink); }
+        if busy { let _=el_spinner(x,button,11,ink,SPINNER_UPDATE); }
         let _=el_nowrap(x,button,label,14,ink,448);
     };
 }

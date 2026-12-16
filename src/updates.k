@@ -2,13 +2,13 @@ namespace kgame;
 import os;
 import std;
 
-let KGAME_VERSION="0.4.1";
+let KGAME_VERSION="0.4.2";
 let UPDATE_DAY:i64=86400000;
 let UPDATE_CHECK:i64= -1;
 let UPDATE_PREPARE:i64= -2;
 let UPDATE_INSTALL:i64= -3;
 enum UpdateStage { Idle, Checking, Current, Available, Downloading, Verifying, Ready, Installing }
-enum UpdateError { None, Network, ReadOnly, Invalid, Busy, Work, Terminal, Draft, Save, Failed }
+enum UpdateError { None, Network, Timeout, Missing, ReadOnly, Invalid, Busy, Work, Terminal, Draft, Save, Failed }
 root struct Updates {
     stage:UpdateStage=UpdateStage.Idle, error:UpdateError=UpdateError.None, restart:bool=false,
     pid:i64= -1, deadline:i64=0, backend:i64= -1,
@@ -150,6 +150,8 @@ fn update_action(app:AppState&,now:i64,check_only:bool=false) {
 }
 fn update_problem(msg:const u8[:]) -> UpdateError {
     if msg=="network" { return UpdateError.Network; }
+    if msg=="timeout" { return UpdateError.Timeout; }
+    if msg=="missing" { return UpdateError.Missing; }
     if msg=="readonly" { return UpdateError.ReadOnly; }
     if msg=="invalid" { return UpdateError.Invalid; }
     if msg=="busy" { return UpdateError.Busy; }
@@ -171,14 +173,21 @@ fn update_finish(app:AppState&,success:bool,now:i64) {
             updates.stage=UpdateStage.Ready;
         } else {
             updates.error=update_problem(version);
-            updates.stage=UpdateStage.Available;
+            // Don't retry a removed release indefinitely. The next click
+            // checks for a new version before attempting another download.
+            if updates.error==UpdateError.Missing {
+                updates.available.clear();
+                updates.stage=UpdateStage.Idle;
+            } else { updates.stage=UpdateStage.Available; }
         }
         return;
     }
     if !success || n<0 {
         updates.next_app=now+3600000;
+        let problem=if success { UpdateError.Invalid } else { update_problem(version) };
+        if problem==UpdateError.Missing { updates.available.clear(); }
         updates.stage=if updates.available.len==0 { UpdateStage.Idle } else { UpdateStage.Available };
-        if updates.manual { updates.error=UpdateError.Network; }
+        if updates.manual { updates.error=problem; }
         return;
     }
     updates.available.clear();
@@ -254,6 +263,10 @@ fn update_tick(app:AppState&,now:i64) -> bool {
         let flags=proc_poll(pid,0);
         if flags<0 || now>=updates.deadline || updates.reply.len>64 {
             update_stop();
+            if now>=updates.deadline && updates.backend<0 {
+                updates.reply.clear();
+                updates.reply.append("timeout");
+            }
             update_finish(app,false,now);
             return true;
         }

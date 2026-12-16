@@ -125,7 +125,7 @@ fn project_github_list_args(args:u8[>..]&,cfg:u8[>..]&,page:i64,token:const u8[:
         "--max-filesize","1048576","--write-out","%{http_code}","-K","-"] { argv_push(args,arg); }
     argv_push(args,str("https://api.github.com/user/repos?sort=updated&direction=desc&per_page=",PROJECT_GITHUB_PAGE,
         "&page=",page));
-    cfg.append("header = \"User-Agent: Kgame-Kar/0.4.1\"\nheader = \"Accept: application/vnd.github+json\"\n");
+    cfg.append("header = \"User-Agent: Kgame-Kar/0.4.2\"\nheader = \"Accept: application/vnd.github+json\"\n");
     cfg.append("header = \"Authorization: Bearer ");
     cfg.append(token);
     cfg.append("\"\n");

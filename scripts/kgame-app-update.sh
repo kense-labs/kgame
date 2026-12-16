@@ -34,9 +34,20 @@ newer() {
 }
 field() { /usr/bin/plutil -extract "$2" raw -expect "${3:-string}" -o - "$1"; }
 fetch() {
-  /usr/bin/curl -q --fail --silent --location --proto '=https' --proto-redir '=https' \
-    --max-redirs 5 --connect-timeout 10 --max-time "$4" --max-filesize "$3" \
-    --output "$2" "$1" || fail network
+  local status rc
+  # Keep diagnostics off the progress pipe. Retry only transient errors and
+  # leave enough time for signature checks within the parent's deadline.
+  if status="$(/usr/bin/curl -q --fail --silent --location --proto '=https' --proto-redir '=https' \
+      --retry 2 --retry-delay 1 --retry-max-time 35 --write-out '%{http_code}' \
+      --max-redirs 5 --connect-timeout 10 --max-time "$4" --max-filesize "$3" \
+      --output "$2" "$1")"; then return 0; else rc=$?; fi
+  case "$status" in 404|410) fail missing ;; esac
+  case "$rc" in
+    23) fail readonly ;;
+    28) fail timeout ;;
+    63) fail invalid ;;
+    *) fail network ;;
+  esac
 }
 
 # Both the installed and incoming app must satisfy Kgame's Developer ID

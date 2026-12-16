@@ -15,8 +15,8 @@ newer() {
   return 1
 }
 fetch() {
-  /usr/bin/curl -q --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-    --connect-timeout 10 --max-time "${4:-25}" --max-filesize "${3:-2097152}" --output "$2" "$1"
+  http_status="$(/usr/bin/curl -q --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+    --connect-timeout 10 --max-time "${4:-25}" --max-filesize "${3:-2097152}" --write-out '%{http_code}' --output "$2" "$1")"
 }
 field() { /usr/bin/plutil -extract "$2" raw -o - "$1"; }
 verify() {
@@ -51,17 +51,42 @@ trap '/bin/rm -rf "$stage"' EXIT
 trap 'exit 1' HUP INT TERM
 meta="$stage/metadata"
 if [[ "$provider" == app ]]; then
+  # The desktop client reads only stdout. Keep these error codes distinct
+  # from the version string and never send arbitrary server text to the UI.
+  check_failed() { printf '%s\n' "$1"; exit 1; }
   if fetch https://github.com/kense-labs/Kgame/releases/latest/download/darwin-arm64.json "$meta"; then
-    version="$(field "$meta" productVersion)"
-    [[ "$(field "$meta" prerelease)" == false ]] || fail 'not a stable release'
+    version="$(field "$meta" productVersion)" || check_failed invalid
+    [[ "$(field "$meta" prerelease)" == false ]] || check_failed invalid
   else
-    fetch https://api.github.com/repos/kense-labs/Kgame/releases/latest "$meta"
-    [[ "$(field "$meta" prerelease)" == false && "$(field "$meta" draft)" == false ]] || fail 'not a published release'
-    tag="$(field "$meta" tag_name)"
-    [[ "$tag" == v* ]] || fail 'invalid tag'
+    fetch https://api.github.com/repos/kense-labs/Kgame/releases/latest "$meta" || {
+      rc=$?
+      case "$http_status" in 404|410) check_failed missing ;; esac
+      case "$rc" in
+        23) check_failed readonly ;;
+        28) check_failed timeout ;;
+        *) check_failed network ;;
+      esac
+    }
+    [[ "$(field "$meta" prerelease)" == false && "$(field "$meta" draft)" == false ]] || check_failed invalid
+    tag="$(field "$meta" tag_name)" || check_failed invalid
+    [[ "$tag" == v* ]] || check_failed invalid
     version="${tag#v}"
+    # A tag alone is not installable. The release API can remain available
+    # while an asset is missing or the release is still being assembled.
+    valid_version "$version" || check_failed invalid
+    count="$(/usr/bin/plutil -extract assets raw -expect array -o - "$meta")" || check_failed invalid
+    manifest=0 archive=0
+    for ((i=0; i<count; i++)); do
+      name="$(field "$meta" "assets.$i.name")" || check_failed invalid
+      case "$name" in
+        darwin-arm64.json) manifest=1 ;;
+        "Kgame-$version-darwin-arm64.zip") archive=1 ;;
+      esac
+      if (( manifest && archive )); then break; fi
+    done
+    (( manifest && archive )) || check_failed missing
   fi
-  valid_version "$version" || fail 'invalid release version'
+  valid_version "$version" || check_failed invalid
   printf '%s\n' "$version"
   exit 0
 fi

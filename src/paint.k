@@ -78,10 +78,14 @@ fn paint_reg_editor(node_id: i64, ed_id: i64, font_size: f32, line_h: f32,
     let _ = paint_index.insert(node_id, idx);
 }
 
-fn paint_reg_spinner(node_id: i64, ink: kgpui::Rgba, running_chat: bool) {
+let SPINNER_STANDARD: i64 = 0;
+let SPINNER_CHAT: i64 = 1;
+let SPINNER_UPDATE: i64 = 2;
+
+fn paint_reg_spinner(node_id: i64, ink: kgpui::Rgba, mode: i64) {
     let idx = paint_slots.len;
     paint_slots.push(PaintSlot {
-        node_id: node_id, kind: PAINT_SPINNER, a: if running_chat { 1 } else { 0 }, b: 0, val: 0, val2: 0,
+        node_id: node_id, kind: PAINT_SPINNER, a: mode, b: 0, val: 0, val2: 0,
         color: ink, color2: rgba(0, 0, 0, 0), text_start: 0, text_len: 0,
     });
     let _ = paint_index.insert(node_id, idx);
@@ -289,13 +293,14 @@ fn paint_custom_node(app: AppState&, book: FontBook&, th: Theme, scene: kgpui::S
         let ring: i64[9] = [1, 2, 3, 0, -1, 4, 7, 6, 5];
         let trail: f32[8] = [0.56, 0.74, 0.90, 1.0, 0.16, 0.16, 0.16, 0.16];
         let step_ms: i64 = 180;
-        let sweep = app.window_focused && !app.reduced_motion;
+        // Updates keep running when another window becomes key.
+        let animate = app.window_focused || slot.a==SPINNER_UPDATE;
+        let sweep = animate && !app.reduced_motion;
         let now = if sweep { max(0,app.motion.now_ms) } else { 0 };
         let cycle = (now / step_ms) % 8;
         let sub = ((now % step_ms) as f32) / step_ms;
-        // With reduced motion the four active dots stay in place. Only a
-        // running chat varies their brightness, and only while focused.
-        let pulse: f32 = if slot.a==1 && app.reduced_motion && app.window_focused {
+        // With reduced motion the four active dots stay in place.
+        let pulse: f32 = if slot.a!=SPINNER_STANDARD && app.reduced_motion && animate {
             pulse_wave(app.motion.now_ms,false)
         } else { 0.0 };
         for row in 0..3 {

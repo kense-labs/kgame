@@ -36,7 +36,7 @@ Start with a playable game, change a rule, then try another round. Each template
 
 The release app includes [KRun](https://github.com/kense-labs/krun), knix and precompiled games. **Play** uses `/usr/bin/python3`. Install Xcode Command Line Tools if macOS prompts you. Creating and playing a template requires no model account.
 
-**Upgrading from 0.3.3?** Install this release manually once. Kgame keeps your existing settings and chat history in their original locations.
+**Upgrading from 0.3.3?** Save drafts, finish your tasks and quit the old app before opening Kgame. The application identifier changed, so the old updater cannot install this release. Drag Kgame into Applications once. Settings and chats stay in place. Use **Settings → General** for subsequent updates.
 
 ## Choose a genre
 

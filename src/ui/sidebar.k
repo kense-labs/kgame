@@ -280,7 +280,7 @@ fn sidebar_chat(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, s:
     let _ = ui.container(parent, sidebar_row(SIDEBAR_SESSION_NODE + s.id, th, active || menu).h(if details.len>0 { 46 } else { 32 })
         .aria_selected(active).on_click(ACT_SELECT_SESS_BASE + s.id), str("Session: ", name)) { u, row =>
         let _ = u.container(row, kgpui::div(uid()).w(20).h(20).items_center().justify_center().flex_shrink_0()) { a, slot =>
-            if jump_chat_badge(app,s)==JumpBadge.Busy { let _ = el_spinner(a, slot, 13, th.working, true); }
+            if jump_chat_badge(app,s)==JumpBadge.Busy { let _ = el_spinner(a, slot, 13, th.working, SPINNER_CHAT); }
             else if s.unread || s.status == AgentStatus.NeedsYou || s.status == AgentStatus.Error {
                 let _ = el_status_dot(a, slot, if s.unread { AgentStatus.Ready } else { s.status }, th);
             } else if s.pinned || draft {

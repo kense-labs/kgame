@@ -684,12 +684,62 @@ fn navigation_spacing(book:kgame::FontBook&) {
     kgame::out_line("PASS navigation tracking at 1x/2x, caret stops, ellipsis, combining marks and scene transport");
 }
 
+// Repaint the mounted settings page without input, layout or process output.
+fn update_dots(app:kgame::AppState&,button:kgpui::Rect,ms:i64) -> i64, f32 {
+    app.motion.now_ms=ms;
+    var scene=kgpui::Scene {..};
+    check(kgame::paint_kgame_scene(app,kgame::live_book,tree,els,host.state,scene,2),"idle settings repaint");
+    var count=0;
+    var mask=0;
+    var first:f32=0;
+    for cmd in scene.commands {
+        match cmd.paint {
+            Ellipse => {
+                if !kgpui::inside(button,cmd.rect.x,cmd.rect.y) { continue; }
+                if count==0 { first=cmd.opacity; }
+                if cmd.opacity>0.5 { mask|=1<<count; }
+                count++;
+            },
+            _ => {},
+        }
+    }
+    check(count==9,"update button must paint nine dots");
+    return mask,first;
+}
+
+fn check_update_spinner(app:kgame::AppState&,label:const u8[:]) {
+    let reduced=app.reduced_motion;
+    let focused=app.window_focused;
+    let pid=kgame::updates.pid;
+    kgame::updates.pid=1; // Only mount the busy button. No process is started or polled.
+    mount(app);
+    kgame::updates.pid=pid;
+    let button=node(label);
+    check(button.id==kgame::SET_UPDATE && button.busy && !button.enabled,str("missing busy button ",label));
+    for active in [true,false] {
+        app.window_focused=active;
+        app.reduced_motion=false;
+        let start,_=update_dots(app,button.bounds,0);
+        let next,_=update_dots(app,button.bounds,180);
+        check(start!=next,str("frozen update indicator ",label));
+        app.reduced_motion=true;
+        let still,bright=update_dots(app,button.bounds,1400);
+        let dimmed,dim=update_dots(app,button.bounds,2100);
+        check(still==dimmed && bright>dim+0.25,str("missing stationary update pulse ",label));
+    }
+    app.reduced_motion=reduced;
+    app.window_focused=focused;
+    app.motion.now_ms=now;
+}
+
 fn check_update_states(app:kgame::AppState&) {
     let saved_locale=app.zh_locale;
     app.zh_locale=true;
     let saved_profile=kgame::serialize_state_json(app);
     kgame::updates.backend=kgame::UPDATE_CHECK;
     kgame::updates.manual=true;
+    kgame::updates.stage=kgame::UpdateStage.Checking;
+    check_update_spinner(app,"Checking…");
     kgame::updates.reply.clear();
     kgame::updates.reply.append(kgame::KGAME_VERSION);
     kgame::update_finish(app,true,now);
@@ -712,6 +762,8 @@ fn check_update_states(app:kgame::AppState&) {
     check(kgame::updates.error==kgame::UpdateError.Failed && kgame::updates.available=="8.1.2","missing installer must be retryable");
     kgame::updates.backend=kgame::UPDATE_PREPARE;
     kgame::updates.stage=kgame::UpdateStage.Downloading;
+    kgame::updates.error=kgame::UpdateError.None;
+    check_update_spinner(app,"Downloading…");
     kgame::updates.reply.clear();
     kgame::updates.reply.append("veri");
     check(!kgame::update_output(app),"partial line not a complete signal");
@@ -733,6 +785,25 @@ fn check_update_states(app:kgame::AppState&) {
     kgame::update_finish(app,false,now);
     check(kgame::updates.error==kgame::UpdateError.Invalid && !kgame::updates.restart &&
         kgame::updates.stage==kgame::UpdateStage.Available,"stale signature prevents restart");
+    kgame::updates.backend=kgame::UPDATE_PREPARE;
+    kgame::updates.reply.clear();
+    kgame::updates.reply.append("timeout\n");
+    kgame::update_finish(app,false,now);
+    check(kgame::updates.error==kgame::UpdateError.Timeout && kgame::updates.available=="8.1.2" &&
+          kgame::updates.stage==kgame::UpdateStage.Available,"timeout allows retrying the same download");
+    kgame::updates.reply.clear();
+    kgame::updates.reply.append("missing\n");
+    kgame::update_finish(app,false,now);
+    check(kgame::updates.error==kgame::UpdateError.Missing && kgame::updates.available.len==0 &&
+          kgame::updates.stage==kgame::UpdateStage.Idle && kgame::update_label(true)=="重试",
+          "removed release returns to checking on retry");
+    kgame::updates.backend=kgame::UPDATE_CHECK;
+    kgame::update_finish(app,false,now);
+    check(kgame::updates.error==kgame::UpdateError.Missing,"unpublished assets are distinct from network errors");
+    kgame::updates.reply.clear();
+    kgame::updates.reply.append("not-a-version");
+    kgame::update_finish(app,true,now);
+    check(kgame::updates.error==kgame::UpdateError.Invalid,"malformed metadata isn't a connectivity problem");
     kgame::updates.reply.clear();
     kgame::updates.available.clear();
     kgame::updates.manual=false;

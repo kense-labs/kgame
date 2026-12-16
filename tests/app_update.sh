@@ -39,6 +39,12 @@ cat > "$temp/fetch" <<'MOCK'
 set -euo pipefail
 url="${!#}"
 echo "$url" >> "$HOME/requests"
+if [[ -f "$HOME/response" ]]; then
+  case "$(cat "$HOME/response")" in
+    gone) printf 404; exit 22 ;;
+    timeout) printf 000; exit 28 ;;
+  esac
+fi
 case "$url" in
   "$(head -1 "$HOME/expected")") file=feed ;;
   "$(tail -1 "$HOME/expected")") file=archive ;;
@@ -129,6 +135,11 @@ check_profile "$old"
 for v in "$old" 0.0.0 1.0.0-beta '1.2.3/../file'; do reject invalid prepare "$v"; done
 test ! -e "$HOME/requests"
 reject network prepare "$new"
+echo gone > "$HOME/response"
+reject missing prepare "$new"
+echo timeout > "$HOME/response"
+reject timeout prepare "$new"
+rm "$HOME/response"
 cp "$temp/manifest" "$HOME/feed"
 plutil -replace prerelease -bool true "$HOME/feed"
 reject invalid prepare "$new"
@@ -145,7 +156,11 @@ echo 'PASS no downgrade, network failure, invalid feed and corrupt ZIP preserve 
 
 prepare() {
   : > "$HOME/requests"
-  fixture bash "$helper" prepare "$new" > "$temp/out"
+  fixture bash "$helper" prepare "$new" > "$temp/out" || {
+    echo 'Download or validation failed' >&2
+    cat "$temp/out" >&2
+    return 1
+  }
   [[ "$(cat "$temp/out")" == $'verifying\nready' ]]
   cmp "$HOME/expected" "$HOME/requests"
   [[ "$(identity)" == "$previous" && ! -e "$HOME/launches" && -d "$cache" ]]

@@ -59,7 +59,7 @@ fn build_tab_bar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, e
                     .hover(th.bg_hover).pressed(th.bg_active)
                     .on_click(if si >= 0 { ACT_CHAT_OPTIONS + sid } else { menu_action }), str("Chat Title: ", title)) { a, btn =>
                     if si >= 0 && jump_chat_badge(app,app.sessions[si])==JumpBadge.Busy {
-                        let _ = el_spinner(a, btn, 12, th.working, true);
+                        let _ = el_spinner(a, btn, 12, th.working, SPINNER_CHAT);
                     }
                     let _ = a.child(btn, kgpui::div(uid()).min_w(0).max_w(min(280.0, max(80.0, pane_w * 0.42)))
                         .text_size(14).line_height(20).font_weight(418).text_color(th.ink_primary).whitespace_nowrap().truncate(), title);

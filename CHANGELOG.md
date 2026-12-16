@@ -1,5 +1,11 @@
 # Kgame changelog
 
+## [0.4.2] - 2026-12-16
+
+- Keep the nine-dot indicator moving while checking, downloading and verifying updates, including when the window loses focus. With Reduce Motion enabled, the dots pulse in place.
+- Retry transient download failures and distinguish timeouts, unavailable releases and verification failures. Retry checks for a new version if the previous download was removed.
+- Upgrading from 0.3.3 requires one manual installation because the application identifier changed. Existing chats and settings stay in place.
+
 ## [0.4.1] - 2026-12-16
 
 - Keep the automation editor and schedule controls. Add local smoke and replay checks, plus agent templates for bug reproduction and gameplay edge cases.

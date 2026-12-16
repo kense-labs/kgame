@@ -41,7 +41,7 @@ fn cli_worker_model(app:AppState&,options:const u8[:][:]) -> ModelRef {
 fn run_cli(start_idx: i64) -> i32 {
     let argv = args();
     if start_idx >= argv.len {
-        out_line("Kgame v0.4.1 (Pure K Kar Engine + KGPUI v1.0.0)");
+        out_line("Kgame v0.4.2 (Pure K Kar Engine + KGPUI v1.0.0)");
         out_line("Usage:");
         out_line("  kgame --cli game list | game genres | game new <tide|orbit|sprout|duel|frontier|genre|3d-genre> [parent-directory]");
         out_line("  kgame --cli status [--json]");
@@ -128,7 +128,7 @@ fn run_cli(start_idx: i64) -> i32 {
             write_stdout(js);
             return 0;
         }
-        out_line("Kgame v0.4.1 — Pure K Kar Engine + KGPUI Native Metal");
+        out_line("Kgame v0.4.2 — Pure K Kar Engine + KGPUI Native Metal");
         out_line(str("  Kar Store: ", app.txt(app.kar_store_dir), " (", app.kar_total_chats, " chats)"));
         out_line(str("  Projects:  ", app.projects.len));
         out_line(str("  Worktrees: ", app.worktrees.len));

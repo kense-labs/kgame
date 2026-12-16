@@ -51,10 +51,10 @@ fn el_icon(ui: kgpui::Elements&, parent: i64, icon_id: i64, size: f32, ink: kgpu
     idx
 }
 
-fn el_spinner(ui: kgpui::Elements&, parent: i64, size: f32, ink: kgpui::Rgba, running_chat: bool = false) -> i64 {
+fn el_spinner(ui: kgpui::Elements&, parent: i64, size: f32, ink: kgpui::Rgba, mode: i64 = SPINNER_STANDARD) -> i64 {
     let id = uid();
     let idx = ui.child(parent, kgpui::div(id).w(size).h(size).flex_shrink_0());
-    paint_reg_spinner(id, ink, running_chat);
+    paint_reg_spinner(id, ink, mode);
     idx
 }
 

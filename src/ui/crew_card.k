@@ -68,7 +68,7 @@ fn crew_card(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,item:CrewItem
             }
             let _=v.container(row,kgpui::div(uid()).flex_row().items_center().flex_shrink_0()
                 .h(21).px(7).gap(4).rounded(6).bg(lerp_rgba(th.bg_surface,tone,0.10))) { w,pill =>
-                if item.lane==1 { let _=el_spinner(w,pill,12,tone,true); }
+                if item.lane==1 { let _=el_spinner(w,pill,12,tone,SPINNER_CHAT); }
                 else if item.lane==2 { let _=el_icon(w,pill,ICON_CHECK,12,tone); }
                 else { let _=w.child(pill,kgpui::div(uid()).w(6).h(6).rounded_full().bg(tone).flex_shrink_0()); }
                 let _=el_nowrap(w,pill,status,11,tone,500);

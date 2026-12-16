@@ -117,10 +117,16 @@ fn model_controls(raw:const u8[:],step:i64) -> bool {
         if kwrok::str_starts_with(name,"Edit model: ") { edits++; }
     }
     if step==51 || step==59 { return rows==0 && edits==0; }
-    if step==50 || step==53 || step==58 || step==64 { return rows==1 && edits==1; }
+    let saved=find_control(raw,"Model: Codex CLI · GPT-5.2 Codex",true).len>0;
+    let custom=find_control(raw,"Model: Codex CLI · local-fixture",true).len>0;
+    if step==50 || step==53 { return rows==1 && edits==1 && saved; }
+    if step==58 { return rows==1 && edits==1 && custom; }
     if step==63 { return rows==0 && edits==0 && find_control(raw,"Auto",true).len>0; }
-    let selected=if step>=57 { "Model: Codex CLI · local-fixture" } else { "Model: Codex CLI · GPT-5.2 Codex" };
-    rows==1 && find_control(raw,selected,true).len>0 && edits==0 && find_control(raw,"Auto",true).len>0 &&
+    // The override belongs to the chat. The configured default remains
+    // available both in the unfiltered list and in a provider search.
+    if !saved || custom!=(step>=57) || rows!=(if custom { 2 } else { 1 }) { return false; }
+    if step==64 { return edits==1; }
+    edits==0 && find_control(raw,"Auto",true).len>0 &&
         find_control(raw,"Configure Providers",false).len==0 && find_control(raw,"Close models",false).len==0 &&
         find_control(raw,"Clear model search",false).len==0
 }
@@ -1035,8 +1041,19 @@ fn workspace_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:],restart:b
     desktop_step(tool,win,dir,420,"Close GitHub Login","Chat Composer","","GitHub Token");
 }
 
+// A new chat can display Auto even with just one configured backend.
+// Explicitly select the fixture in each chat so the pre-send endpoint,
+// model and prompt checks still guard every request.
+fn select_loopback_model(tool:const u8[:],win:const u8[:],dir:const u8[:],idx:i64) {
+    let row="Model: OpenAI · kwork-offline-e2e";
+    desktop_step(tool,win,dir,idx,"Select Model","Choose model");
+    desktop_step(tool,win,dir,idx+1,"Choose model",row);
+    desktop_step(tool,win,dir,idx+2,row,"kwork-offline-e2e","","Model Menu");
+}
+
 fn turns_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:]) {
     desktop_step(tool,win,dir,500,"","Choose workspace");
+    select_loopback_model(tool,win,dir,529);
     desktop_step(tool,win,dir,501,"规划新想法","Remove plan mode");
     desktop_step(tool,win,dir,502,"Chat Composer","Send Message","fixture-plan");
     desktop_step(tool,win,dir,503,"Send Message","收起代码","","Stop Streaming");
@@ -1055,6 +1072,7 @@ fn turns_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:]) {
     desktop_step(tool,win,dir,527,"Command Search","Mention file: notes.txt","notes.txt","Plan Mode");
     desktop_step(tool,win,dir,528,"Mention file: notes.txt","Send Message","","Composer menu");
     desktop_step(tool,win,dir,509,"New chat","Multitask");
+    select_loopback_model(tool,win,dir,532);
     desktop_step(tool,win,dir,510,"Multitask","Remove multitask mode");
     desktop_step(tool,win,dir,516,"Chat Composer","Review tasks","fixture-alpha\nfixture-beta");
     desktop_step(tool,win,dir,517,"Review tasks","Start tasks");

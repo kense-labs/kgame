@@ -151,7 +151,7 @@ fn check_setup(app:kwrok::AppState&,repo:const u8[:],mode:i64) {
         else if cancel || timeout { "exec >/dev/null 2>&1; echo started > waiting; exec /bin/sleep 4" }
         else { "echo ready > waiting" };
     check(write_file(cfg,str("{\"setup_commands\":[\"echo first > first.txt\",\"",command,
-        "\",\"echo unexpected > late.txt\"]}")),"write setup fixture");
+        "\",\"echo unexpected > late.txt\"],\"teardown_commands\":[\"echo unexpected > teardown.txt\"]}")),"write setup fixture");
     app.sessions[0].permission=kwrok::PermissionMode.AskBeforeEdits;
     let index=app.checkouts.len;
     let chats=app.sessions.len;
@@ -181,8 +181,12 @@ fn check_setup(app:kwrok::AppState&,repo:const u8[:],mode:i64) {
             check(clock_ns()-before<1000000000 && app.checkouts[index].setup_step==2,
                 "closed pipes made the UI wait for setup");
             if cancel {
+                check(!kwrok::git_remove_worktree_real(app,job.target,304) &&
+                    !file_exists(str(path,"/teardown.txt")),"teardown ran during setup");
                 check(kwrok::handle_action(app,kwrok::ACT_CANCEL_CHECKOUT+job.id,305) &&
                     !kwrok::handle_action(app,kwrok::ACT_CANCEL_CHECKOUT+job.id,306),"setup cancellation must be idempotent");
+                check(!kwrok::git_remove_worktree_real(app,job.target,306) &&
+                    !file_exists(str(path,"/teardown.txt")),"teardown ran before cancellation settled");
             }
         } else { app.sessions[0].permission=kwrok::PermissionMode.PlanOnly; }
     }
@@ -220,6 +224,27 @@ fn check_busy_recovery(app:kwrok::AppState&,id:i64) {
     check(kwrok::handle_action(app,kwrok::ACT_RECOVER_CHECKOUT+id,212) && app.sessions[0].multitask &&
         kwrok::ed_composer.text=="do not initialize" && !kwrok::handle_action(app,kwrok::ACT_RECOVER_CHECKOUT+id,213),
         "recovery was consumed while busy or duplicated after retry");
+}
+
+fn check_queued_source(app:kwrok::AppState&) {
+    // Start a nested batch from a finished task's secondary worktree.
+    let source=app.sessions[1].worktree_id;
+    let path=str(app.txt(app.worktrees[kwrok::find_worktree_idx(app,source)].path));
+    kwrok::switch_active_worktree(app,source,400,false);
+    check(kwrok::handle_action(app,kwrok::ACT_MULTITASK,401),"enable nested multitask");
+    kwrok::editor_set(kwrok::ED_COMPOSER,"nested task");
+    let index=app.checkouts.len;
+    check(kwrok::handle_action(app,kwrok::ACT_TASK_REVIEW,402) &&
+        kwrok::handle_action(app,kwrok::ACT_TASK_START,403) && app.checkouts.len==index+1 &&
+        app.checkouts[index].source==source,"queue nested task");
+    let id=app.checkouts[index].id;
+    kwrok::switch_active_worktree(app,2,404,false);
+    check(!kwrok::git_remove_worktree_real(app,source,405) && !file_exists(str(path,"/teardown.txt")) &&
+        !kwrok::handle_action(app,kwrok::ACT_CANCEL_CHECKOUT+id,406),"queued source lost after switching worktrees");
+    kwrok::switch_active_worktree(app,source,407,false);
+    check(kwrok::handle_action(app,kwrok::ACT_CANCEL_CHECKOUT+id,408) &&
+        kwrok::handle_action(app,kwrok::ACT_RECOVER_CHECKOUT+id,409) && kwrok::ed_composer.text=="nested task",
+        "nested task could not be restored in the source composer");
 }
 
 fn main() {
@@ -315,5 +340,6 @@ fn main() {
     for mode in 0..4 { check_setup(app,repo,mode); }
     kwrok::editor_set(kwrok::ED_COMPOSER,"");
     check_busy_recovery(app,app.checkouts[4].id);
+    check_queued_source(app);
     write_stdout("PASS Git base drift, real isolated checkouts, per-task cwd and Kar, cancellation, setup policy and busy draft recovery\n");
 }

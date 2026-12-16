@@ -1090,6 +1090,14 @@ fn git_remove_worktree_real(app: AppState&, wt_id: i64, now_ms: i64, force: bool
         show_toast(app, tr(app.zh_locale, "无法删除主工作树", "Cannot remove the primary worktree"), true, now_ms);
         return false;
     }
+    // A checkout owns both trees before its child session exists. Keep the
+    // source chat available for recovery and never run teardown during setup.
+    for job in app.checkouts {
+        if checkout_pending(job) && (job.source==wt_id || job.target==wt_id) {
+            show_toast(app,tr(app.zh_locale,"请等待并行任务初始化完成，或先取消任务","Wait for parallel task setup to finish or cancel it first"),true,now_ms);
+            return false;
+        }
+    }
     for s in app.sessions {
         if s.worktree_id != wt_id { continue; }
         let draft = if app.composer_session == s.id { ed_composer.text.len } else { s.draft.len };

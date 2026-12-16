@@ -149,7 +149,7 @@ fn toast_geometry() {
 }
 
 fn browser_settings(app:kwrok::AppState&) {
-    check_row_edges("Dark Theme",0,16);
+    check_row_edges("Check for Kwork updates automatically",0,16);
     check_row_edges("Reduced Motion",16,0);
     check_row_edges("Use in-app browser for web links",0,0);
     check_row_edges("Restore worktree layout on startup",0,16);
@@ -280,6 +280,9 @@ fn layout_sweep(app:kwrok::AppState&) {
     browser_settings(app);
     let update=target(app,"Check for Updates").bounds;
     check(update.h==28 && update.w>=48 && update.y<account.y+160,"update button in version row");
+    let auto=target(app,"Check for Kwork updates automatically").bounds;
+    check(auto.y>update.y && auto.y<update.y+106 && node("Dark Theme").id==0,
+        "automatic checks belong with version, appearance controls belong in Appearance");
     check(kwrok::release_number("0.10.0")>kwrok::release_number("0.9.21") &&
         kwrok::release_number("01.2.3")<0 && kwrok::release_number("0.3.2-beta")<0 &&
         kwrok::release_number("0.0.1/..")<0 && kwrok::release_number("1.0")<0,"stable update version order");
@@ -290,6 +293,12 @@ fn layout_sweep(app:kwrok::AppState&) {
     key(app,"Return");
     mount(app);
     click(app,"Check for Kwork updates automatically");
+    // The app switch is now next to the version. Reveal the independent
+    // CLI preference lower down before dispatching a real pointer click.
+    click(app,"Search Settings");
+    search(app,"自动更新 Kwork 管理的 CLI",kwrok::SET_GENERAL+9);
+    key(app,"Return");
+    mount(app);
     click(app,"Automatically update managed CLIs");
     check(!app.check_updates && !app.auto_cli_updates,"independent update preferences");
     var prefs=kwrok::AppState {..};
@@ -423,6 +432,15 @@ fn settings_search(app:kwrok::AppState&) {
     click(app,"Chinese UI");
     check(app.zh_locale,"language switch");
     key(app,"K",true);
+    search(app,"full width chat",kwrok::SET_APPEARANCE+4);
+    search(app,"全宽聊天",kwrok::SET_APPEARANCE+4);
+    choose_first(app);
+    let width_switch=target(app,"Full Width Chat");
+    check(!app.full_width_chat && width_switch.role==kgpui::Role.Switch && width_switch.checked==0,
+        "full width chat should stay off until clicked");
+    click(app,"Full Width Chat",0.94);
+    check(app.full_width_chat && target(app,"Full Width Chat").checked==1,"enable full width chat");
+    key(app,"K",true);
     search(app,"reduce-motion",kwrok::SET_APPEARANCE+3);
     search(app,"快捷键",kwrok::SET_KEYS);
     search(app,"⌘K",kwrok::SET_KEYS+2);
@@ -430,7 +448,10 @@ fn settings_search(app:kwrok::AppState&) {
     check(!app.palette_open && app.active_editor_id==kwrok::ED_NONE,"restore after Escape");
     var saved=kwrok::AppState {..};
     check(kwrok::load_default_state(saved) && saved.zh_locale && saved.chat.speed==3 && saved.submit_with_mod &&
-        !saved.auto_save && saved.review.wrap,"preferences did not survive reload");
+        !saved.auto_save && saved.review.wrap && saved.full_width_chat,"preferences did not survive reload");
+    click(app,"Full Width Chat",0.12);
+    check(!app.full_width_chat && kwrok::load_default_state(saved) && !saved.full_width_chat,
+        "disabling full width chat did not survive reload");
     kwrok::out_line("PASS global/scoped ⌘K, Enter and pointer results, aliases, one-shot reveal, stale/empty guards and persisted switches");
 }
 

@@ -38,6 +38,7 @@ let WEB_DISMISS:i64=14;
 let WEB_DESIGN:i64=15;
 let WEB_HISTORY:i64=16;
 let WEB_LOCAL:i64=144;
+let WEB_REFRESH_PORTS:i64=159;
 let WEB_VP_AUTO:i64=160;
 let WEB_VP_390:i64=161;
 let WEB_VP_768:i64=162;
@@ -400,6 +401,12 @@ fn web_forget(links:WebLink[>..<]&, owner:i64) {
 
 fn web_button(group:i64, act:i64) -> i64 { ACT_WEB_CONTROLS+group*176+act }
 
+fn web_refresh_ports(app:AppState&,now:i64) -> bool {
+    scan_listening_ports(app);
+    if app.ports.len==0 { show_toast(app,tr(app.zh_locale,"未发现本地监听端口","No local listeners found"),false,now); }
+    true
+}
+
 fn web_action(app:AppState&, action:i64, now:i64) -> bool {
     if app.create_modal_open || app.palette_open { return false; }
     if action>=ACT_WEB_DESIGN && action<ACT_WEB_DESIGN+PANE_LIMIT*100 { return web_design_action(app,action,now); }
@@ -410,11 +417,7 @@ fn web_action(app:AppState&, action:i64, now:i64) -> bool {
         let path=if action==ACT_WEB_PREVIEW { str(app.txt(app.editor_file_path)) } else { str("") };
         return web_new(app,group,path,now);
     }
-    if action==ACT_WEB_REFRESH_PORTS {
-        scan_listening_ports(app);
-        if app.ports.len==0 { show_toast(app,tr(app.zh_locale,"未发现本地监听端口","No local listeners found"),false,now); }
-        return true;
-    }
+    if action==ACT_WEB_REFRESH_PORTS { return web_refresh_ports(app,now); }
     if action>=ACT_WEB_PORT && action<ACT_WEB_PORT+65536 {
         let port=action-ACT_WEB_PORT;
         for p in app.ports {
@@ -452,7 +455,7 @@ fn web_action(app:AppState&, action:i64, now:i64) -> bool {
     }
     let i=current_web(app);
     if i<0 || cmd<0 { return false; }
-    if (cmd>=WEB_COPY_URL && cmd<=WEB_CLEAR_CACHE) || cmd==WEB_CONFIRM || cmd==WEB_CANCEL_CLEAR {
+    if cmd==WEB_REFRESH_PORTS || (cmd>=WEB_COPY_URL && cmd<=WEB_CLEAR_CACHE) || cmd==WEB_CONFIRM || cmd==WEB_CANCEL_CLEAR {
         return web_more_action(app,i,cmd,now);
     }
     let zoom=cmd==WEB_RESET || cmd==WEB_ZOOM_IN || cmd==WEB_ZOOM_OUT;

@@ -374,13 +374,13 @@ fn check_sidebar_facets() {
     app.sidebar_chat_filter=0;
     app.sidebar_group=1;
     let _=kwrok::sidebar_entries(app,-1,rows);
-    check(rows.len==3 && rows[0].index==1 && kwrok::sidebar_section(app,rows[0],0,0,0,true)=="Project",
+    check(rows.len==3 && rows[0].index==1 && kwrok::sidebar_section(app,rows[0],true)=="Project",
         "group by project should merge worktrees");
     app.sidebar_group=2;
     app.sidebar_oldest_first=true;
     let _=kwrok::sidebar_entries(app,-1,rows);
     check(rows.len==3 && rows[0].index==0 && rows[1].index==2 && rows[2].index==1 &&
-        kwrok::sidebar_section(app,rows[1],0,0,0,true)=="Review","oldest first within worktree groups");
+        kwrok::sidebar_section(app,rows[1],true)=="Review","oldest first within worktree groups");
     app.sidebar_pull_filter=1;
     app.sidebar_environment=3;
     app.sidebar_source=1;
@@ -403,10 +403,58 @@ fn check_sidebar_facets() {
     app.sidebar_environment=0;
     app.sidebar_pull_filter=0;
     app.sidebar_source=0;
-    app.sidebar_group=3;
+    app.sidebar_group=kwrok::SB_GROUP_RECENT;
     app.sessions[1].pinned=true;
     let _=kwrok::sidebar_entries(app,-1,rows);
     check(rows.len==3 && rows[0].index==1 && rows[1].index==0,"pinned conversations remain first");
+    app.sessions[1].pinned=false;
+    app.sidebar_oldest_first=false;
+    app.sidebar_group=kwrok::SB_GROUP_ENV;
+    let _=kwrok::sidebar_entries(app,-1,rows);
+    check(rows.len==3 && kwrok::sidebar_section(app,rows[0],true)=="主工作树" &&
+        kwrok::sidebar_section(app,rows[1],true)=="关联工作树" && rows[1].group_id==rows[2].group_id,
+        "environment groups must use the worktree type");
+    app.sidebar_group=kwrok::SB_GROUP_SOURCE;
+    let _=kwrok::sidebar_entries(app,-1,rows);
+    check(rows.len==3 && kwrok::sidebar_section(app,rows[0],true)=="自动化" &&
+        kwrok::sidebar_section(app,rows[1],true)=="多任务" && kwrok::sidebar_section(app,rows[2],true)=="其他聊天",
+        "source groups must use a matching run or task");
+    app.sidebar_details=63;
+    app.zh_locale=true;
+    let details=kwrok::sidebar_chat_details(app,app.sessions[1],app.worktrees[1]);
+    check(details=="关联工作树 · PR #42 · Review · review/pr-42 · 这台 Mac · 自动化","missing or invented chat metadata");
+    app.sidebar_details=0;
+    check(kwrok::sidebar_chat_details(app,app.sessions[1],app.worktrees[1]).len==0,"hidden metadata leaked");
+    app.sessions[0].kar_turns=1;
+    app.sessions[2].draft=app.put_txt("unsent");
+    app.sessions.push(kwrok::SessionInfo {id:4,worktree_id:1,last_activity_s:40,status:kwrok::AgentStatus.NeedsYou,..});
+    app.sessions.push(kwrok::SessionInfo {id:5,worktree_id:1,last_activity_s:45,unread:true,..});
+    app.sessions.push(kwrok::SessionInfo {id:6,worktree_id:1,last_activity_s:50,status:kwrok::AgentStatus.Working,..});
+    app.sidebar_group=kwrok::SB_GROUP_STATUS;
+    let _=kwrok::sidebar_entries(app,-1,rows);
+    let priority=[3,1,4,5,2,0];
+    let statuses=["需要关注","出错","未读","运行中","草稿","已完成"];
+    check(rows.len==6,"status groups lost a chat");
+    for i in priority.len {
+        check(rows[i].index==priority[i] && kwrok::sidebar_section(app,rows[i],true)==statuses[i],"status group mismatch");
+    }
+    app.sidebar_group=kwrok::SB_GROUP_REPO;
+    app.sidebar_sort_status=true;
+    let _=kwrok::sidebar_entries(app,-1,rows);
+    for i in priority.len { check(rows[i].index==priority[i],"status ordering did not override activity"); }
+    app.sidebar_statuses=5;
+    let _=kwrok::sidebar_entries(app,-1,rows);
+    check(rows.len==2 && rows[0].index==3 && rows[1].index==4,"status selection must include both checked states");
+    app.sidebar_group=kwrok::SB_GROUP_SOURCE;
+    check(kwrok::apply_state_json(prefs,kwrok::serialize_state_json(app)) && prefs.sidebar_group==kwrok::SB_GROUP_SOURCE &&
+        prefs.sidebar_sort_status && prefs.sidebar_statuses==5 && prefs.sidebar_details==0,"new sidebar preferences lost");
+    var legacy=kwrok::AppState {..};
+    check(kwrok::apply_state_json(legacy,"{\"sidebar_group\":3,\"sidebar_oldest_first\":true,\"sidebar_show_time\":false}") &&
+        legacy.sidebar_group==kwrok::SB_GROUP_RECENT && legacy.sidebar_oldest_first && !legacy.sidebar_show_time &&
+        !legacy.sidebar_sort_status && legacy.sidebar_details==3 && legacy.sidebar_statuses==63,"legacy grouping migration");
+    check(kwrok::apply_state_json(legacy,"{\"sidebar_group\":99,\"sidebar_details\":-1,\"sidebar_statuses\":64}") &&
+        legacy.sidebar_group==kwrok::SB_GROUP_RECENT && legacy.sidebar_details==3 && legacy.sidebar_statuses==63,
+        "invalid sidebar preferences were not rejected");
 }
 
 fn main() {
@@ -522,8 +570,16 @@ fn main() {
         app.top_view==kwrok::TopView.Settings && app.settings_section==kwrok::SettingsSection.General,"account settings shortcut");
     check(kwrok::handle_action(app,kwrok::ACT_NAV_WORKSPACE,360) && kwrok::ed_composer.text=="untouched","settings lost the draft");
 
-    // 2. Customize Sidebar menu: filters + show projects + mark all read
+    // 2. Customize Sidebar menu and project disclosure
     check_sidebar_facets();
+    mount(app,tree,els,state,scene,book);
+    click(app,tree,els,state,kwrok::SIDEBAR_TOOLS+9,390);
+    var restored=kwrok::AppState {..};
+    check(!app.sidebar_show_projects && kwrok::apply_state_json(restored,kwrok::serialize_state_json(app)) &&
+        !restored.sidebar_show_projects,"project visibility lost");
+    mount(app,tree,els,state,scene,book);
+    click(app,tree,els,state,kwrok::SIDEBAR_TOOLS+9,395);
+    check(app.sidebar_show_projects,"project disclosure did not restore hidden projects");
     check(kwrok::handle_action(app, kwrok::ACT_GROK_SIDEBAR, 400), "open customize sidebar");
     check(kwrok::grok_pop.kind == kwrok::GROK_POP_SIDEBAR, "sidebar menu active");
     let _ = kwrok::grok_pop_tick(app, 500);
@@ -537,28 +593,48 @@ fn main() {
     let sb_status=kwrok::element_rect(tree,kwrok::WORKSPACE_ROW+kwrok::ACT_SB_STATUS);
     check(sb_group.x==sb_r.x+6 && sb_group.y==sb_r.y+6 && sb_group.w==208 && sb_group.h==32 &&
         sb_status.y==sb_r.y+143,"sidebar row inset or filter section height");
+    check(kwrok::workspace_menu_events(app,tree,[next_row,open_help],500) &&
+        kwrok::sidebar_menu.page==kwrok::ACT_SB_GROUP,"open grouping by keyboard");
+    mount(app,tree,els,state,scene,book);
+    let groups=kwrok::element_rect(tree,kwrok::SIDEBAR_FLYOUT_NODE);
+    check(groups.x==sb_r.x+216 && groups.y==sb_r.y && groups.w==200 && groups.h==204 &&
+        kwrok::workspace_rows.len==6,"group flyout geometry");
+    let group_order=[kwrok::SB_GROUP_REPO,kwrok::SB_GROUP_WORKSPACE,kwrok::SB_GROUP_RECENT,
+        kwrok::SB_GROUP_STATUS,kwrok::SB_GROUP_ENV,kwrok::SB_GROUP_SOURCE];
+    for i in group_order.len {
+        let act=kwrok::ACT_SB_GROUP_BY+group_order[i];
+        let id=kwrok::WORKSPACE_ROW+act;
+        let r=kwrok::element_rect(tree,id);
+        check(kwrok::workspace_rows[i]==act && r.y==groups.y+6+32*i && r.x==groups.x+6 && r.w==188 && r.h==32 &&
+            tree.hit_target(kgpui::Point {r.x+32,r.y+16})==id,"group order, padding or hit target");
+        let idx=tree.ids.get(id);
+        guard idx else { abort("missing group row"); }
+        check((els.records[idx].element.aria.selected==1)==(i==2),"wrong default grouping checkmark");
+    }
     let sb_move=gfx::Event {kind:gfx::EVENT_MOUSE_MOTION,x:sb_show.x+16,y:sb_show.y+12,..};
-    check(kwrok::workspace_menu_events(app,tree,[sb_move],501) && kwrok::sidebar_menu.page==0 &&
+    check(kwrok::workspace_menu_events(app,tree,[sb_move],501) && kwrok::sidebar_menu.page==kwrok::ACT_SB_GROUP &&
         !kwrok::ui_action(app,kwrok::ACT_GROK_TOGGLE_PROJECTS,502),"stale submenu action before hover");
     let _=kwrok::grok_pop_tick(app,622);
     mount(app,tree,els,state,scene,book);
     let sb_child=kwrok::element_rect(tree,kwrok::SIDEBAR_FLYOUT_NODE);
     check(kwrok::sidebar_menu.page==kwrok::ACT_SB_SHOW && sb_child.x==sb_r.x+sb_r.w-4 &&
-        sb_child.y==sb_show.y-6 && sb_child.h==76 && sb_child.x+sb_child.w<=app.viewport_w-8,
+        sb_child.y==sb_show.y-6 && sb_child.w==200 && sb_child.h==249 && sb_child.x+sb_child.w<=app.viewport_w-8 &&
+        kwrok::workspace_rows.len==7 && kwrok::element_rect(tree,kwrok::WORKSPACE_ROW+kwrok::ACT_SB_TIME+3).y==sb_child.y+115,
         "show flyout placement");
     let sb_right=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Right") as i32,down:true,..};
     check(kwrok::workspace_menu_events(app,tree,[close_help],623) && kwrok::workspace_row_selected(kwrok::ACT_SB_SHOW) &&
         !kwrok::ui_action(app,kwrok::ACT_SB_TIME,624),"left arrow or stale child action");
-    check(kwrok::workspace_menu_events(app,tree,[sb_right,enter],625) && !app.sidebar_show_projects &&
+    check(kwrok::workspace_menu_events(app,tree,[sb_right,enter],625) && !app.sidebar_show_time &&
         kwrok::sidebar_menu.page==kwrok::ACT_SB_SHOW,"keyboard child selection");
     click(app,tree,els,state,kwrok::WORKSPACE_ROW+kwrok::ACT_SB_TIME,626);
-    check(!app.sidebar_show_time,"toggle sidebar time by mouse");
-    check(kwrok::handle_action(app,kwrok::ACT_SB_TIME,627) && app.sidebar_show_time,"toggle sidebar time on");
-
-    var restored=kwrok::AppState {..};
-    check(kwrok::apply_state_json(restored,kwrok::serialize_state_json(app)) && !restored.sidebar_show_projects,"project visibility lost");
-    check(kwrok::handle_action(app, kwrok::ACT_GROK_TOGGLE_PROJECTS, 640) && app.sidebar_show_projects, "toggle projects on");
-    check(kwrok::handle_action(app,kwrok::ACT_SB_ENV,645) && !kwrok::ui_action(app,kwrok::ACT_GROK_TOGGLE_PROJECTS,646),
+    check(app.sidebar_show_time && app.sidebar_details==3,"toggle sidebar time by mouse");
+    click(app,tree,els,state,kwrok::WORKSPACE_ROW+kwrok::ACT_SB_TIME+4,627);
+    check(app.sidebar_details==11 && kwrok::sidebar_menu.page==kwrok::ACT_SB_SHOW,"branch display toggle");
+    check(kwrok::handle_action(app,kwrok::ACT_SB_TIME+4,628) && app.sidebar_details==3,"disable branch display");
+    check(kwrok::handle_action(app,kwrok::ACT_SB_SORT,629) && kwrok::workspace_rows.len==2 &&
+        kwrok::workspace_rows[0]==kwrok::ACT_SB_NEWEST && kwrok::workspace_rows[1]==kwrok::ACT_SB_SORT_STATUS,
+        "sort menu choices");
+    check(kwrok::handle_action(app,kwrok::ACT_SB_ENV,645) && !kwrok::ui_action(app,kwrok::ACT_SB_SORT_STATUS,646),
         "switch from an open flyout and reject its old controls");
     check(kwrok::handle_action(app, kwrok::ACT_GROK_FILTER_WT, 650) && app.sidebar_chat_filter == 1 && !kwrok::grok_pop_open(), "filter current worktree");
     check(kwrok::apply_state_json(restored,kwrok::serialize_state_json(app)) && restored.sidebar_chat_filter==1,"filter lost");
@@ -571,7 +647,9 @@ fn main() {
     check(kwrok::handle_action(app, kwrok::ACT_GROK_SIDEBAR, 685), "reopen for unread filter");
     let _=kwrok::grok_pop_tick(app, 689);
     check(kwrok::handle_action(app,kwrok::ACT_SB_STATUS,689),"open status submenu");
-    check(kwrok::handle_action(app, kwrok::ACT_GROK_FILTER_UNREAD, 690) && app.sidebar_chat_filter == 2, "filter unread");
+    check(kwrok::handle_action(app,kwrok::ACT_SB_STATE+4,690) && kwrok::handle_action(app,kwrok::ACT_SB_STATE+1,690) &&
+        app.sidebar_statuses==45 && kwrok::grok_pop_open(),"toggle multiple statuses without dismissing the menu");
+    check(kwrok::handle_action(app,kwrok::ACT_GROK_DISMISS,691),"close status filter");
     mount(app, tree, els, state, scene, book);
     check(kwrok::element_rect(tree, kwrok::SIDEBAR_SESSION_NODE+20).h > 0 &&
         kwrok::element_rect(tree, kwrok::SIDEBAR_SESSION_NODE+21).h == 0, "unread filter hid idle archived chat");
@@ -614,7 +692,15 @@ fn main() {
     check(!kwrok::sidebar_filtered(app) && kwrok::grok_pop_open() && kwrok::workspace_rows.len==9 &&
         kwrok::element_rect(tree,clear_id).w==0 && !kwrok::ui_action(app,kwrok::ACT_SB_CLEAR,697),
         "clear filters left a stale action or closed the menu");
-    check(kwrok::handle_action(app,kwrok::ACT_GROK_DISMISS,698),"dismiss after clearing filters");
+    click(app,tree,els,state,kwrok::WORKSPACE_ROW+kwrok::ACT_SB_GROUP,697);
+    mount(app,tree,els,state,scene,book);
+    click(app,tree,els,state,kwrok::WORKSPACE_ROW+kwrok::ACT_SB_GROUP_BY+kwrok::SB_GROUP_SOURCE,698);
+    check(!kwrok::grok_pop_open() && app.sidebar_group==kwrok::SB_GROUP_SOURCE,"group choice did not apply by mouse");
+    check(kwrok::handle_action(app,kwrok::ACT_GROK_SIDEBAR,699) &&
+        kwrok::workspace_menu_events(app,tree,[next_row,next_row,open_help,next_row,enter],699) &&
+        app.sidebar_sort_status && !kwrok::grok_pop_open(),"status sort via keyboard");
+    app.sidebar_group=kwrok::SB_GROUP_RECENT;
+    app.sidebar_sort_status=false;
     app.reduced_motion=old_motion;
     app.sessions[1].archived=false;
     mount(app, tree, els, state, scene, book);

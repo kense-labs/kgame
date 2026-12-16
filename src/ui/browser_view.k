@@ -67,6 +67,8 @@ fn design_toolbar(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,p:WebTab
         let help=if d.resume_until>0 { tr(zh,"正在等待网页加载…","Waiting for the page…") }
             else if d.interact { tr(zh,"松开空格键继续批注","Release Space to annotate") }
             else if d.queue { tr(zh,"勾选要加入的批注","Choose notes") }
+            else if d.editing && width<425 { tr(zh,"按 Esc 取消","Esc to cancel") }
+            else if d.editing { tr(zh,"按住空格键以使用页面 · 按 Esc 取消","Hold Space to use the page · Esc to cancel") }
             else if width<425 { tr(zh,"点击或拖动以选择","Click or drag to select") }
             else { tr(zh,"点击或拖动以选择 · 按住空格键以使用页面 · 按↑↓调整","Click or drag to select · Hold Space to use the page · ↑↓ to adjust") };
         let _=el_label_grow(u,row,help,14,blue.with_alpha(design_progress(d.motion.mode,true,app.reduced_motion)),500);
@@ -89,6 +91,18 @@ fn design_toolbar(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,p:WebTab
     };
 }
 
+fn design_editor_top(top:f32,bottom:f32,bounds:kgpui::Rect) -> f32 {
+    // Keep the note below the selection until it would clip. If neither
+    // side fits, use the side with more room and keep the input reachable.
+    let upper=bounds.y+5;
+    let lower=max(upper,bounds.y+bounds.h-47);
+    let above=top-42-16;
+    let below=bottom+12;
+    if below<=lower { return max(upper,below); }
+    if above>=upper || upper-above<below-lower { return clamp(above,upper,lower); }
+    lower
+}
+
 fn design_floating_editor(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,p:WebTab,g:i64,image:kgpui::Rect,w:f32,h:f32) {
     let d=p.design;
     let a=d.draft.area;
@@ -102,9 +116,7 @@ fn design_floating_editor(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,
     let bounds=if image.w>=332 && image.h>=100 { image } else { kgpui::Rect {0,0,w,h} };
     let width=min(320.0,max(1.0,bounds.w-12));
     let x=clamp(image.x+(a.x+a.w)*image.w-width,bounds.x+6,max(bounds.x+6,bounds.x+bounds.w-width-6));
-    let above=image.y+a.y*image.h-59;
-    let below=image.y+(a.y+a.h)*image.h+12;
-    let y=clamp(if above>=bounds.y+5 { above } else { below },bounds.y+5,max(bounds.y+5,bounds.y+bounds.h-47));
+    let y=design_editor_top(image.y+a.y*image.h,image.y+(a.y+a.h)*image.h,bounds);
     let bg=if th.dark { c_rgb(0x1d1d1d) } else { th.popover };
     let reveal=design_progress(d.motion.editor,true,app.reduced_motion);
     let card=kgpui::div(design_button(g,60)).absolute().left(x).top(y).w(width).h(42)
@@ -418,11 +430,6 @@ fn build_web_pane(ui:kgpui::Elements&, parent:i64, app:AppState&, th:Theme, tab:
                                     let _=el_icon(v4,row,ICON_ARROW_RIGHT,13,th.ink_muted);
                                 };
                             }
-                            let _=v3.container(list,kgpui::div(uid()).flex_row().items_center().w_full().h(32).gap(10).px(8).rounded(8)
-                                .hover(th.bg_hover).pressed(th.bg_active).on_click(ACT_WEB_REFRESH_PORTS),"Refresh ports") { z,row =>
-                                let _=el_icon(z,row,ICON_PORTS,14,th.ink_muted);
-                                let _=el_label_grow(z,row,tr(zh,"刷新本地端口","Refresh local ports"),14,th.ink_muted);
-                            };
                         };
                     } else if page.snapshot>0 {
                         let id=WEB_NODE+tab.id;

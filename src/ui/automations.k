@@ -25,7 +25,7 @@ fn flow_segments(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,kind:bool
         for i in count {
             let label=if kind { flow_label(app.zh_locale,i) } else { flow_repeat(app.zh_locale,i) };
             let _=u.container(strip,kgpui::div(9520+base-FLOW_KIND+i).flex_row().items_center().justify_center().flex_1().min_w(0).h_full().rounded(6)
-                .hover(th.bg_hover).pressed(th.bg_active).accessible(kgpui::Role.Tab).aria_selected(i==cur)
+                .hover(th.bg_hover).pressed(th.bg_active).focus_visible(th.focus_ring).accessible(kgpui::Role.Tab).aria_selected(i==cur)
                 .on_click(base+i),label) { v,btn =>
                 let _=el_nowrap(v,btn,label,13,if cur==i { th.ink_primary } else { th.ink_muted },500);
             };
@@ -33,20 +33,132 @@ fn flow_segments(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,kind:bool
     };
     paint_reg_segment_pill(seg,count,pos,6,th.bg_tab_active,th.border_subtle);
 }
-fn flow_form(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
+fn flow_editor_header(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,eff:EffectiveLayout) {
     let zh=app.zh_locale;
     let a=app.flow.draft;
-    let add=a.id==0;
     let confirm=app.flow.deleting>=0;
-    let _=ui.container(parent,kgpui::div(uid()).flex_row().items_center().w_full().gap(8)) { u,row =>
-        let _=el_icon_btn(u,row,ICON_ARROW_LEFT,th,if confirm { FLOW_CANCEL } else { FLOW_BACK },false,28,16,"Back to Automations");
-        let title=if confirm { tr(zh,"删除自动化？","Delete automation?") } else if add { tr(zh,"新建自动化","New automation") } else { tr(zh,"编辑自动化","Edit automation") };
-        let _=el_label_grow(u,row,title,17,th.ink_primary,500);
-        if !add && !confirm {
-            let _=el_icon_btn(u,row,ICON_TRASH,th,if flow_busy(app,a.id) { 0 } else { FLOW_DELETE },false,28,15,"Delete automation",9519);
+    let left=max(8.0,title_content_left(app,eff));
+    let _=ui.container(parent,kgpui::div(if eff.traffic_in_center { ID_TITLE_DRAG } else { uid() })
+        .flex_row().items_center().w_full().h(HEADER_H).pl(left).pr(12).gap(6).flex_shrink_0().overflow_hidden()) { u,row =>
+        let _=u.container(row,kgpui::div(9541).flex_row().items_center().h(28).px(4).rounded(6)
+            .hover(th.bg_hover).pressed(th.bg_active).focus_visible(th.focus_ring).on_click(if confirm { FLOW_CANCEL } else { FLOW_BACK }),
+            "Back to Automations") { v,link =>
+            let _=el_nowrap(v,link,tr(zh,"自动化","Automations"),13,th.ink_secondary,500);
+        };
+        let _=el_icon(u,row,ICON_CHEVRON_RIGHT,13,th.ink_muted);
+        let title=trim_slice(ed_flow_name.text);
+        let _=el_label_grow(u,row,if title.len>0 { title } else { "Untitled" },13,th.ink_primary,500);
+        if !confirm {
+            let _=el_pill_btn(u,row,tr(zh,"完成","Done"),0,th,FLOW_SAVE,false,false,28,"Save automation",9514);
+            let _=el_pill_btn(u,row,tr(zh,"取消","Cancel"),0,th,FLOW_BACK,false,false,28,"Cancel automation",9516);
+            if a.id>0 {
+                let _=el_icon_btn(u,row,ICON_TRASH,th,if flow_busy(app,a.id) { 0 } else { FLOW_DELETE },false,28,15,"Delete automation",9519);
+            }
         }
     };
-    if confirm {
+}
+fn flow_identity(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,compact:bool) {
+    let zh=app.zh_locale;
+    let a=app.flow.draft;
+    if !compact {
+        let _=ui.container(parent,kgpui::div(uid()).flex_row().h(32).items_center().pl(10).mb(8)) { u,logo =>
+            let _=el_icon(u,logo,ICON_AUTOMATION,26,th.ink_muted);
+        };
+    }
+    var title_theme=th;
+    title_theme.ink_faint=th.ink_primary;
+    let _=el_editor_box(ui,parent,ED_FLOW_NAME,app,title_theme,"Untitled",32,16,rgba(0,0,0,0),false);
+    if app.flow.invalid==ED_FLOW_NAME { let _=el_nowrap(ui,parent,tr(zh,"请输入简短的名称","Enter a short name"),13,th.danger); }
+    let _=ui.container(parent,kgpui::div(uid()).flex_row().items_center().w_full().min_w(0).pl(8).mt(if compact { 0 } else { 6 }).gap(8).h(28)) { u,row =>
+        let _=el_switch(u,row,a.enabled,th,FLOW_ENABLE,"Enable schedule",app.motion.flow_enabled,9513);
+        let _=el_nowrap(u,row,if a.enabled { tr(zh,"已启用","Enabled") } else { tr(zh,"未启用","Disabled") },14,th.ink_secondary);
+        let _=u.child(row,kgpui::div(uid()).w(1).h(14).bg(th.border_strong));
+        let ws=flow_workspace(app,a);
+        let dir=app.txt(a.dir);
+        let target=if ws<0 { tr(zh,"选择工作区","Choose workspace") } else { path_basename(dir) };
+        let _=u.container(row,kgpui::div(9510).flex_row().items_center().min_w(0).max_w(300).gap(6).px(6).h(28).rounded(6)
+            .hover(th.bg_hover).pressed(th.bg_active).focus_visible(th.focus_ring).on_click(FLOW_TARGET),"Automation target") { v,btn =>
+            let _=v.aria_description(btn,dir);
+            let _=v.child(btn,kgpui::div(uid()).min_w(0).text_left().text_size(14).text_color(th.ink_secondary).truncate(),target);
+            let _=el_icon(v,btn,ICON_CHEVRON_DOWN,12,th.ink_muted);
+        };
+    };
+    let _=ui.container(parent,kgpui::div(uid()).flex_row().w_full().items_center().h(28).gap(4).mt(if compact { 6 } else { 24 })) { u,row =>
+        for i in 0..2 {
+            let selected=app.flow.history==(i==1);
+            let _=u.container(row,kgpui::div(9542+i).flex_row().items_center().justify_center().h(28).px(9).rounded_full()
+                .bg(if !selected { rgba(0,0,0,0) } else if th.dark { c_rgb(0x2a2a2a) } else { th.bg_tab_active })
+                .hover(th.bg_hover).pressed(th.pill_pressed).focus_visible(th.focus_ring)
+                .accessible(kgpui::Role.Tab).aria_selected(selected).on_click(FLOW_SETTINGS+i),
+                if i==0 { "Automation settings" } else { "Automation run history" }) { v,tab =>
+                let _=el_nowrap(v,tab,if i==0 { tr(zh,"设置","Settings") } else { tr(zh,"运行历史","Run history") },
+                    14,if selected { th.ink_primary } else { th.ink_secondary },if selected { 500 } else { 400 });
+            };
+        }
+    };
+}
+fn flow_form_label(ui:kgpui::Elements&,parent:i64,th:Theme,label:const u8[:],compact:bool,first:bool=false) {
+    let _=ui.child(parent,kgpui::div(uid()).w_full().pl(8).mt(if compact { 8 } else if first { 20 } else { 48 })
+        .mb(if compact { 4 } else { 10 }).text_left().line_height(20).text_size(14).text_color(th.ink_secondary).font_weight(500),label);
+}
+fn flow_trigger(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,compact:bool) {
+    let zh=app.zh_locale;
+    let a=app.flow.draft;
+    flow_form_label(ui,parent,th,tr(zh,"触发器","Triggers"),compact,true);
+    if !app.flow.schedule_open {
+        let _=ui.container(parent,kgpui::div(flow_anchor_id(FLOW_TRIGGER)).flex_row().items_center().w_full().min_w(0)
+            .h(if compact { 40 } else { 48 }).px(14).gap(10).rounded(12).bg(th.bg_surface).border_1().border_color(th.border_subtle)
+            .hover(th.bg_elevated).pressed(th.bg_active).focus_visible(th.focus_ring).on_click(FLOW_TRIGGER),"Add automation trigger") { u,btn =>
+            let _=el_icon(u,btn,ICON_PLUS,16,th.ink_secondary);
+            let _=el_label_grow(u,btn,tr(zh,"添加触发器","Add trigger"),14,th.ink_secondary);
+        };
+        return;
+    }
+    let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().min_w(0).p(5).rounded(12).bg(th.bg_surface).border_1().border_color(th.border_subtle)) { u,box =>
+        flow_segments(u,box,app,th,false);
+        let _=u.container(box,kgpui::div(uid()).flex_row().items_center().w_full().min_w(0).px(8).gap(8).h(40)) { v,row =>
+            let _=el_icon(v,row,ICON_CALENDAR_CLOCK,16,th.ink_muted);
+            let _=el_label_grow(v,row,if a.cadence==0 { tr(zh,"每小时按分钟运行","Minutes past each hour") } else { tr(zh,"本地时间","Local time") },13,th.ink_secondary);
+            if a.cadence==3 { let _=el_pill_btn(v,row,flow_day(zh,a.weekday),ICON_CHEVRON_DOWN,th,FLOW_DAY,false,false,30,"Schedule day",9512); }
+            let _=v.container(row,kgpui::div(uid()).w(76).flex_shrink_0()) { w,input =>
+                let _=el_editor_box(w,input,ED_FLOW_TIME,app,th,if a.cadence==0 { ":00" } else { "09:00" },32,14,th.bg_composer,true);
+            };
+        };
+    };
+    if app.flow.invalid==ED_FLOW_TIME {
+        let time_err=if a.cadence==0 { tr(zh,"请输入 0–59 分钟（如 :15）或 00:00–23:59","Use minute 0–59 (e.g. :15) or 00:00–23:59") }
+            else { tr(zh,"请输入 00:00 至 23:59 之间的时间","Use a time from 00:00 to 23:59") };
+        let _=el_text(ui,parent,time_err,13,th.danger,400,false);
+    }
+}
+fn flow_instructions(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,compact:bool) {
+    let zh=app.zh_locale;
+    let a=app.flow.draft;
+    flow_form_label(ui,parent,th,tr(zh,"智能体指令","Agent instructions"),compact);
+    let _=ui.container(parent,kgpui::div(9544).flex_col().w_full().min_w(0).px(10).pt(10).pb(8).rounded(8)
+        .bg(th.bg_composer).border_1().border_color(if app.active_editor_id==ED_FLOW_PROMPT { th.border_strong } else { th.border_subtle })) { u,card =>
+        let _=el_editor_box(u,card,ED_FLOW_PROMPT,app,th,tr(zh,"描述要在此工作区中完成的任务…","Describe the task for this workspace…"),
+            if compact { 54 } else { 94 },14,rgba(0,0,0,0),false);
+        let model=if flow_model_ready(app,a) { str(model_label(app,a.backend,app.txt(a.model))) } else { str(tr(zh,"选择模型","Choose model")) };
+        let _=u.container(card,kgpui::div(uid()).flex_row().w_full().min_w(0)) { v,bar =>
+            let _=v.container(bar,kgpui::div(9511).flex_row().items_center().min_w(0).h(28).gap(6).px(8).rounded(6)
+                .hover(th.bg_hover).pressed(th.bg_active).focus_visible(th.focus_ring).on_click(FLOW_PROVIDER),"Automation model") { w,btn =>
+                let _=w.aria_description(btn,if flow_model_ready(app,a) { backend_name(a.backend) } else { flow_model_error(app) });
+                let _=w.child(btn,kgpui::div(uid()).min_w(0).text_left().text_size(14).text_color(th.ink_muted).truncate(),model);
+                let _=el_icon(w,btn,ICON_CHEVRON_DOWN,12,th.ink_muted);
+            };
+        };
+    };
+    if app.flow.invalid==ED_FLOW_PROMPT {
+        let _=el_text(ui,parent,tr(zh,"请输入任务描述，不能以 / 开头","Enter a prompt without a leading slash"),13,th.danger,400,false);
+    } else if app.flow.invalid==FLOW_PROVIDER { let _=el_text(ui,parent,flow_model_error(app),13,th.danger,400,false); }
+}
+fn flow_form(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32) {
+    let zh=app.zh_locale;
+    let a=app.flow.draft;
+    let compact=app.viewport_h<660;
+    if app.flow.deleting>=0 {
+        let _=el_nowrap(ui,parent,tr(zh,"删除自动化？","Delete automation?"),17,th.ink_primary,500);
         let _=el_text(ui,parent,str(app.txt(a.name),tr(zh," 的计划将被删除，已有运行记录会保留。"," will be removed. Existing runs will remain available.")),14,th.ink_secondary,400,false);
         let _=ui.container(parent,kgpui::div(uid()).flex_row().w_full().justify_end().gap(8)) { u,row =>
             let _=el_pill_btn(u,row,tr(zh,"取消","Cancel"),0,th,FLOW_CANCEL,false,false,30,"Cancel deletion",9518);
@@ -54,47 +166,21 @@ fn flow_form(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
         };
         return;
     }
-    let _=el_editor_box(ui,parent,ED_FLOW_NAME,app,th,tr(zh,"自动化名称","Automation name"),36,17,th.bg_composer,true);
-    if app.flow.invalid==ED_FLOW_NAME { let _=el_nowrap(ui,parent,tr(zh,"请输入简短的名称","Enter a short name"),13,th.danger); }
-    flow_segments(ui,parent,app,th,true);
-    let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().min_w(0).p(3).rounded(12).bg(th.bg_surface).border_1().border_color(th.border_subtle)) { u,box =>
-        let target=if flow_workspace(app,a)<0 { tr(zh,"选择工作树","Choose worktree") } else { app.txt(a.dir) };
-        tree_selector(u,box,th,tr(zh,"工作树","Worktree"),target,ICON_BRANCH,if app.worktrees.len>1 || flow_workspace(app,a)<0 { FLOW_TARGET } else { 0 },"Automation target",9510);
-        if a.kind==FLOW_AGENT {
-            let model=if flow_model_ready(app,a) { str(backend_name(a.backend),"  ·  ",model_label(app,a.backend,app.txt(a.model))) }
-                else { str(tr(zh,"选择模型","Choose model")) };
-            tree_selector(u,box,th,tr(zh,"模型","Model"),model,ICON_BOT,FLOW_PROVIDER,"Automation model",9511);
-        }
-    };
-    if a.kind==FLOW_AGENT && app.flow.invalid==FLOW_PROVIDER {
-        let _=el_text(ui,parent,flow_model_error(app),13,th.danger,400,false);
+    flow_identity(ui,parent,app,th,compact);
+    if app.flow.history {
+        flow_history(ui,parent,app,th,width);
+        return;
     }
-    if a.kind==FLOW_AGENT {
-        let _=el_editor_box(ui,parent,ED_FLOW_PROMPT,app,th,tr(zh,"描述要在此工作树中完成的任务…","Describe the task for this worktree…"),96,13,if app.active_editor_id==ED_FLOW_PROMPT { th.bg_active } else { th.bg_composer },true);
-    }
-    flow_segments(ui,parent,app,th,false);
-    let _=ui.container(parent,kgpui::div(uid()).flex_row().items_center().w_full().gap(8).min_w(0)) { u,row =>
-        let _=el_icon(u,row,ICON_CALENDAR_CLOCK,16,th.ink_muted);
-        let _=el_label_grow(u,row,if a.cadence==0 { tr(zh,"每小时按分钟运行","Minutes past each hour") } else { tr(zh,"本地时间","Local time") },13,th.ink_secondary);
-        if a.cadence==3 { let _=el_pill_btn(u,row,flow_day(zh,a.weekday),ICON_CHEVRON_DOWN,th,FLOW_DAY,false,false,30,"Schedule day",9512); }
-        let _=u.container(row,kgpui::div(uid()).w(76).flex_shrink_0()) { v,box =>
-            let _=el_editor_box(v,box,ED_FLOW_TIME,app,th,if a.cadence==0 { ":00" } else { "09:00" },32,14,th.bg_composer,true);
-        };
-        let _=el_nowrap(u,row,tr(zh,"启用","Enable"),13,th.ink_secondary);
-        let _=el_switch(u,row,a.enabled,th,FLOW_ENABLE,"Enable schedule",app.motion.flow_enabled,9513);
-    };
-    let hint=if a.kind==FLOW_AGENT { tr(zh,"运行时会向所选模型发送任务，并新建对话。定时运行需要保持应用打开。","Runs send this prompt to the selected model in a new chat. Leave the app open for schedules.") }
-        else { tr(zh,"在本机只读检查 Git。定时运行需要保持应用打开。","Read-only local Git check. Leave the app open for schedules.") };
-    if app.flow.invalid==ED_FLOW_TIME {
-        let time_err=if a.cadence==0 { tr(zh,"请输入 0–59 分钟（如 :15）或 00:00–23:59","Use minute 0–59 (e.g. :15) or 00:00–23:59") }
-            else { tr(zh,"请输入 00:00 至 23:59 之间的时间","Use a time from 00:00 to 23:59") };
-        let _=el_nowrap(ui,parent,time_err,13,th.danger);
-    } else if app.flow.invalid==ED_FLOW_PROMPT {
-        let _=el_text(ui,parent,tr(zh,"请输入任务描述，不能以 / 开头","Enter a prompt without a leading slash"),13,th.danger,400,false);
-    } else { let _=el_text(ui,parent,hint,13,th.ink_muted,400,false); }
-    let _=ui.container(parent,kgpui::div(uid()).flex_row().items_center().justify_end().w_full().gap(8)) { u,row =>
-        let _=el_pill_btn(u,row,tr(zh,"取消","Cancel"),0,th,FLOW_BACK,false,false,30,"Cancel automation",9516);
-        let _=el_pill_btn(u,row,if add { tr(zh,"创建","Create") } else { tr(zh,"保存","Save") },0,th,FLOW_SAVE,true,false,30,"Save automation",9514);
+    flow_trigger(ui,parent,app,th,compact);
+    if a.kind==FLOW_AGENT { flow_instructions(ui,parent,app,th,compact); }
+    flow_form_label(ui,parent,th,tr(zh,"运行类型","Task type"),compact);
+    let _=ui.container(parent,kgpui::div(9545).flex_col().w_full().min_w(0).p(if compact { 4 } else { 10 }).gap(6)
+        .rounded(12).bg(th.bg_surface).border_1().border_color(th.border_subtle)) { u,box =>
+        flow_segments(u,box,app,th,true);
+        let hint=if a.kind==FLOW_AGENT { tr(zh,"运行时会向所选模型发送任务，并新建对话。定时运行需要保持应用打开。","Runs send these instructions to the selected model in a new chat. Leave Kwork open for schedules.") }
+            else { tr(zh,"在本机只读检查 Git。定时运行需要保持应用打开。","Read-only local Git check. Leave Kwork open for schedules.") };
+        let _=u.child(box,kgpui::div(uid()).w_full().min_w(0).px(8).pb(4).text_size(13).line_height(20).text_left()
+            .text_color(th.ink_muted).whitespace_normal(),hint);
     };
 }
 fn flow_heading(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32) {
@@ -325,7 +411,7 @@ fn flow_rows(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32) {
                     if width>=420 {
                         let _=w.container(item,kgpui::div(uid()).size(24).flex_row().items_center().justify_center().flex_shrink_0()) { x,icon =>
                             if busy { let _=el_spinner(x,icon,14,th.codex_accent); }
-                            else { let _=el_icon(x,icon,ICON_AGENT_TASK,16,th.ink_muted); }
+                            else { let _=el_icon(x,icon,ICON_AUTOMATION,16,th.ink_muted); }
                         };
                     }
                     let _=w.container(item,kgpui::div(uid()).flex_col().flex_1().min_w(0).gap(2)) { x,info =>
@@ -364,20 +450,31 @@ fn flow_rows(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32) {
 }
 fn flow_history(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32) {
     let zh=app.zh_locale;
-    if app.flow_runs.len==0 { return; }
+    var has_runs=false;
+    for r in app.flow_runs { if flow_run_visible(app,r) { has_runs=true; break; } }
+    if app.flow.editing {
+        flow_form_label(ui,parent,th,tr(zh,"运行历史","Run history"),app.viewport_h<660,true);
+    } else if !has_runs { return; }
+    else { flow_section(ui,parent,th,tr(zh,"最近运行","Recent runs"),9559); }
     let tiny=width<380;
-    flow_section(ui,parent,th,tr(zh,"最近运行","Recent runs"),9559);
     let _=ui.container(parent,flow_table(th,8)) { u,list =>
-        let _=u.container(list,kgpui::div(uid()).flex_row().items_center().h(42).w_full().min_w(0).gap(12).px(8)) { v,row =>
-            let _=v.child(row,kgpui::div(uid()).w(14));
-            flow_text(v,row,tr(zh,"名称","Name"),th.ink_muted,0,true);
-            if !tiny { flow_text(v,row,tr(zh,"开始时间","Started"),th.ink_muted,110,true); }
-            flow_text(v,row,tr(zh,"状态","Status"),th.ink_muted,if tiny { 64 } else { 92 },true);
-        };
+        if !has_runs {
+            let _=u.container(list,kgpui::div(uid()).flex_row().items_center().justify_center().h(88).w_full()) { v,row =>
+                let _=el_nowrap(v,row,tr(zh,"暂无运行记录","No runs yet"),14,th.ink_muted);
+            };
+        } else {
+            let _=u.container(list,kgpui::div(uid()).flex_row().items_center().h(42).w_full().min_w(0).gap(12).px(8)) { v,row =>
+                let _=v.child(row,kgpui::div(uid()).w(14));
+                flow_text(v,row,tr(zh,"名称","Name"),th.ink_muted,0,true);
+                if !tiny { flow_text(v,row,tr(zh,"开始时间","Started"),th.ink_muted,110,true); }
+                flow_text(v,row,tr(zh,"状态","Status"),th.ink_muted,if tiny { 64 } else { 92 },true);
+            };
+        }
         var i=app.flow_runs.len;
         while i>0 {
             i--;
             let r=app.flow_runs[i];
+            if !flow_run_visible(app,r) { continue; }
             let open=app.flow.detail==i;
             let stamp=str(digits2(r.stamp/1000000%100),"/",digits2(r.stamp/10000%100),"  ",flow_time(r.stamp));
             flow_rule(u,list,th);
@@ -462,18 +559,18 @@ fn flow_list(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32) {
 }
 fn build_automations_page(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,eff:EffectiveLayout) {
     let edit=app.flow.editing;
-    let inset:f32=if eff.center_w<480 { 16 } else if eff.center_w<840 { 24 } else if edit { 48 } else { 36 };
+    let inset:f32=if eff.center_w<480 { 16 } else if eff.center_w<840 { 24 } else { 36 };
     let width=min(1056.0,eff.center_w-2*inset);
     let short=app.viewport_h<660;
-    let top:f32=if edit || short { 12 } else if app.viewport_w<=639 { 24 } else { 64 };
+    let top:f32=if short { 12 } else if app.viewport_w<=639 { 24 } else { 64 };
     let fade=app.motion.cur_view_fade;
     let _=ui.container(parent,kgpui::div(uid()).flex_col().flex_1().w_full().h_full().min_w(0).min_h(0).overflow_hidden().bg(th.bg_canvas)) { u,root =>
-        build_page_header(u,root,app,th,eff,if edit { tr(app.zh_locale,"自动化","Automations") } else { "" },"");
+        if edit { flow_editor_header(u,root,app,th,eff); } else { build_page_header(u,root,app,th,eff,"",""); }
         let _=u.container(root,kgpui::div(9006).track_scroll(app.page_scroll).flex_col().items_center().flex_1().w_full().min_w(0).min_h(0)
             .px(inset).pt(top).pb(if short { 24 } else { 64 }).overflow_hidden()) { v,scroll =>
-            let _=v.container(scroll,kgpui::div(9555).flex_col().w_full().max_w(if edit { 760 } else { 1056 }).min_w(0)
-                .opacity(0.78+0.22*fade).flex_shrink_0().gap(if edit { if short { 10 } else { 16 } } else if short { 12 } else { 28 })) { w,body =>
-                if edit { flow_form(w,body,app,th); } else { flow_list(w,body,app,th,width); }
+            let _=v.container(scroll,kgpui::div(9555).flex_col().w_full().max_w(1056).min_w(0)
+                .opacity(0.78+0.22*fade).flex_shrink_0().gap(if edit { if app.flow.deleting>=0 { 16 } else { 0 } } else if short { 12 } else { 28 })) { w,body =>
+                if edit { flow_form(w,body,app,th,width); } else { flow_list(w,body,app,th,width); }
             };
         };
     };
@@ -520,7 +617,15 @@ fn flow_menu(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
     let height:f32=14+(if setup { 1 } else { end-start })*row_h+(if count>cap { 34 } else { 0 });
     // Keep the menu on the same side of its trigger on shorter pages.
     let extra_height:f32=if count>cap { (cap-end+start)*row_h } else { 0 };
-    let pop=chat_popup(9515,app.flow.anchor,height+extra_height,app,th,app.motion.cur_flow_pop,if actions { 180 } else if kind==FLOW_DAY { 200 } else { 320 },open);
+    let trigger=kind==FLOW_TRIGGER;
+    let menu_width:f32=if actions { 180 } else if kind==FLOW_DAY { 200 } else if trigger { 280 } else { 320 };
+    var pop=chat_popup(9515,app.flow.anchor,height+extra_height,app,th,app.motion.cur_flow_pop,menu_width,open);
+    if trigger || kind==FLOW_PROVIDER || kind==FLOW_TARGET {
+        pop=pop.left(clamp(app.flow.anchor.x,10.0,max(10.0,app.viewport_w-menu_width-10.0)));
+        if trigger && app.flow.anchor.y+app.flow.anchor.h+height+extra_height+8<=app.viewport_h {
+            pop=pop.top(app.flow.anchor.y+app.flow.anchor.h);
+        }
+    }
     let _=ui.container(parent,pop,"Automation choices") { u,box =>
         if setup {
             let _=u.container(box,kgpui::div(uid()).flex_row().items_center().w_full().h(row_h).min_w(0).gap(9).px(8).rounded(8)
@@ -540,12 +645,13 @@ fn flow_menu(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
             let slot=if model { flow_provider_at(app,i) } else { i };
             if slot<0 { continue; }
             let act=if model { FLOW_MODEL_CHOOSE+slot } else { FLOW_CHOOSE+i-start };
-            let title=if day { flow_day(app.zh_locale,i) } else if model { backend_name(slot) } else { app.txt(app.worktrees[i].name) };
-            let ax=str(if day { "Schedule: " } else if model { "Provider: " } else { "Target: " },title);
+            let title=if trigger { flow_repeat(app.zh_locale,i) } else if day { flow_day(app.zh_locale,i) } else if model { backend_name(slot) } else { app.txt(app.worktrees[i].name) };
+            let ax=str(if trigger { "" } else if day { "Schedule: " } else if model { "Provider: " } else { "Target: " },title);
             let _=u.container(box,kgpui::div(flow_option_id(kind,slot)).flex_row().items_center().w_full().h(row_h).min_w(0).gap(9).px(8).rounded(8)
                 .bg(if app.flow.cursor==i { th.bg_active } else { rgba(0,0,0,0) }).pressed(th.bg_active)
                 .accessible(kgpui::Role.MenuItem).aria_selected(selected==i).on_click(act),ax) { v,row =>
-                if day {
+                if trigger || day {
+                    if trigger { let _=el_icon(v,row,ICON_CALENDAR_CLOCK,15,th.ink_muted); }
                     let _=el_label_grow(v,row,title,14,th.ink_primary,500);
                     if selected==i { let _=el_icon(v,row,ICON_CHECK,14,th.ink_primary); }
                 } else {

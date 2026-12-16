@@ -36,16 +36,46 @@ fn installed_active(app:AppState&) -> bool {
 fn installed_matches(scope:i64) -> bool {
     market.panel.scope==0 || (if scope==1 { 1 } else { 2 })==market.panel.scope
 }
+
+// A local skill or a custom MCP can use any name. Show the marketplace
+// logo only for a matching receipt and component, or a known endpoint.
+fn installed_package(app:AppState&,s:SkillEntry) -> i64 {
+    if !s.from_market || s.market_origin.len==0 { return -1; }
+    let name=app.txt(s.name);
+    for i in market.packages {
+        let item=market.items[i];
+        if !str_contains_ci(market_text(item.skills),name) || market_source(item)!=app.txt(s.market_origin) { continue; }
+        for j in 100 {
+            let component=market_skill(item,j);
+            if component.len==0 { break; }
+            if component==name { return i; }
+        }
+    }
+    -1
+}
+fn installed_preset(app:AppState&,srv:McpServerCfg) -> i64 {
+    for i in mcp_presets.len {
+        let p=mcp_presets[i];
+        if p.slug==app.txt(srv.name) && p.url==app.txt(srv.url) { return i; }
+    }
+    -1
+}
 fn installed_visible(app:AppState&,slot:i64) -> bool {
     if slot<0 { return false; }
     if slot<SKILL_MAX_COUNT {
         if slot>=app.skills.len { return false; }
         let s=app.skills[slot];
-        return installed_matches(s.scope) && customize_matches(app.txt(s.name),app.txt(s.desc));
+        if !installed_matches(s.scope) { return false; }
+        if customize_matches(app.txt(s.name),app.txt(s.desc)) { return true; }
+        let package=installed_package(app,s);
+        return package>=0 && customize_matches(market_title(market.items[package]),"");
     }
     let mi=slot-SKILL_MAX_COUNT;
-    mi<app.mcp_servers.len && installed_matches(app.mcp_servers[mi].scope) &&
-        customize_matches(app.txt(app.mcp_servers[mi].name),"MCP")
+    if mi>=app.mcp_servers.len || !installed_matches(app.mcp_servers[mi].scope) { return false; }
+    let srv=app.mcp_servers[mi];
+    if customize_matches(app.txt(srv.name),"MCP") { return true; }
+    let preset=installed_preset(app,srv);
+    preset>=0 && customize_matches(mcp_presets[preset].title,"")
 }
 fn installed_label(app:AppState&,i:i64) -> const u8[:] {
     if i==0 { return tr(app.zh_locale,"全部","All"); }

@@ -99,6 +99,9 @@ fn fixture_market_apply(app:kwrok::AppState&,home:const u8[:]) {
     let clean=kwrok::market_installed_index(app,next,home);
     check(changed>=0 && clean>=0 && !app.skills[changed].from_market && app.skills[clean].from_market &&
           kwrok::handle_action(app,kwrok::INSTALLED_EDIT,42),"only unmodified installations have a valid receipt");
+    let brand=kwrok::installed_package(app,app.skills[clean]);
+    check(brand>=0 && kwrok::market_title(kwrok::market.items[brand])=="Datadog" &&
+          kwrok::installed_package(app,app.skills[changed])<0,"only matching package receipts inherit branding");
     mount(app,els,tree,state);
     let prepare=kwrok::INSTALLED_REMOVE+clean;
     let confirm=kwrok::INSTALLED_CONFIRM+clean;
@@ -506,6 +509,15 @@ fn imported_catalog() {
     check(market_hit(els,tree,kwrok::MARKET_DETAIL+idx) && !market_hit(els,tree,kwrok::MARKET_DETAIL) &&
           kwrok::market_raw_url(kwrok::market.items[idx+1],0)==url &&
           kwrok::market_related(kwrok::market.items[2])>=0,"source filter, pinned remote and official associations");
+    kwrok::editor_set(kwrok::ED_SEARCH,"Team docs");
+    check(kwrok::handle_action(app,kwrok::MARKET_FILTER,12),"include imported packages in all markets");
+    mount(app,els,tree,state);
+    check(market_hit(els,tree,kwrok::MARKET_DETAIL+idx) && kwrok::handle_action(app,kwrok::MARKET_FILTER+2,12),
+          "all markets includes matching imported packages");
+    mount(app,els,tree,state);
+    check(!market_hit(els,tree,kwrok::MARKET_DETAIL+idx) && kwrok::ed_search.text=="Team docs" &&
+          kwrok::handle_action(app,kwrok::MARKET_FILTER+3,12) && kwrok::handle_action(app,kwrok::MARKET_CLEAR,12),
+          "built-in filter excludes imported packages without clearing search");
     check(kwrok::handle_action(app,kwrok::MARKET_DETAIL+idx,13) &&
           !kwrok::handle_action(app,kwrok::MARKET_INSTALL,14) &&
           kwrok::handle_action(app,kwrok::MARKET_PREVIEW,15) && kwrok::market.preview_ready &&
@@ -633,13 +645,58 @@ fn main() {
     app.zh_locale=initial_locale;
     mount(app,els,tree,state);
     kwrok::market_matches(kwrok::MARKET_GROUPS,"",hits);
-    check(hits.len>=34 && market_hit(els,tree,kwrok::MARKET_DETAIL+hits[0]) && market_hit(els,tree,kwrok::MCP_OPEN) &&
+    check(hits.len>=34 && market_hit(els,tree,kwrok::MCP_OPEN) &&
           kwrok::element_rect(tree,kwrok::MARKET_ITEM_NODE).w==0,"default market offers installable packages and MCP");
+    var section:i64[>..<]=[];
     for i in hits {
         let item=kwrok::market.items[i];
         check(kwrok::market_document(item,0) || kwrok::mcp_install_available(kwrok::market_text(item.title)),
               "every Kwork card has a supported component");
+        kwrok::market_section_matches(kwrok::market_category(item),"",section);
+        var found=0;
+        for j in section { if j==i { found++; } }
+        check(found==1 && kwrok::market_summary(item,true)!=kwrok::market_summary(item,false),
+              "each supported package has a localized description and one card in its category");
     }
+    kwrok::market_section_matches(0,"",section);
+    check(section.len==9 && market_hit(els,tree,kwrok::MARKET_MORE) &&
+          market_hit(els,tree,kwrok::MARKET_MORE+1),"featured and developer sections expand independently");
+    let featured=["Datadog","Figma","Sentry","Supabase"];
+    for j in featured.len {
+        let item=kwrok::market.items[section[j]];
+        check(kwrok::market_title(item)==featured[j] && item.icon>0 && market_hit(els,tree,kwrok::MARKET_DETAIL+section[j]),
+              "featured cards use real package icons, display names and installation actions");
+    }
+    let first_id=kwrok::MARKET_ITEM_NODE+section[0];
+    let fifth_id=kwrok::MARKET_ITEM_NODE+section[4];
+    let first_rect=kwrok::element_rect(tree,first_id);
+    check(kwrok::element_rect(tree,kwrok::MARKET_ITEM_NODE+section[1]).y==first_rect.y &&
+          kwrok::element_rect(tree,kwrok::MARKET_ITEM_NODE+section[2]).y-first_rect.y==61 &&
+          kwrok::element_rect(tree,fifth_id).w==0 && kwrok::handle_action(app,kwrok::MARKET_MORE,10),
+          "initial installable section shows two rows of two");
+    mount(app,els,tree,state);
+    check(kwrok::element_rect(tree,fifth_id).w>0 && kwrok::handle_action(app,kwrok::MARKET_MORE,10),
+          "expanded installable section reveals the next package");
+    mount(app,els,tree,state);
+    check(kwrok::element_rect(tree,fifth_id).w==0 && kwrok::handle_action(app,kwrok::MARKET_FILTER+2,10),
+          "collapse restores the first four packages");
+    kwrok::market_section_matches(1,"Chrome DevTools",section);
+    check(section.len==1 && kwrok::market_text(kwrok::market.items[section[0]].title)=="chrome-devtools",
+          "search a display title with spaces while preserving the installation slug");
+    kwrok::editor_set(kwrok::ED_SEARCH,"  内存占用  ");
+    mount(app,els,tree,state);
+    check(market_hit(els,tree,kwrok::MARKET_DETAIL+section[0]) && kwrok::element_rect(tree,first_id).w==0 &&
+          kwrok::handle_action(app,kwrok::MARKET_CLEAR,10),"Chinese description search filters the selected market");
+    kwrok::editor_set(kwrok::ED_SEARCH,"figma-design-to-code");
+    mount(app,els,tree,state);
+    kwrok::market_section_matches(0,"figma-design-to-code",section);
+    check(section.len==1 && market_hit(els,tree,kwrok::MARKET_DETAIL+section[0]) &&
+          kwrok::handle_action(app,kwrok::MARKET_DETAIL+section[0],10),"search by component opens its original package");
+    mount(app,els,tree,state);
+    check(market_hit(els,tree,kwrok::MARKET_PACKAGE) && market_hit(els,tree,kwrok::MCP_PRESET+3) &&
+          kwrok::market.pid<0 && kwrok::handle_action(app,kwrok::MARKET_BACK,10) &&
+          kwrok::ed_search.text=="figma-design-to-code" && kwrok::handle_action(app,kwrok::MARKET_CLEAR,10),
+          "Figma provides package review and independent MCP installation before returning to search");
     check(kwrok::handle_action(app,kwrok::MARKET_ADD,11) && kwrok::handle_action(app,kwrok::MARKET_FILTER+1,12),
           "external directory is opt-in");
     mount(app,els,tree,state);

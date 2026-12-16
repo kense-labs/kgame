@@ -8,6 +8,12 @@ let COMPOSER_FOOTER_GAP:f32=8;
 let COMPOSER_FOOTER_ROW:f32=28;
 let COMPOSER_FOOTER_BOTTOM:f32=8;
 
+// The entry card always starts at 608 pt. Only the reading column and
+// follow-up controls expand when full-width chat is enabled.
+fn chat_column_limit(app:AppState&) -> f32 {
+    if app.full_width_chat { 1184.0 } else { 764.0 }
+}
+
 fn composer_inset(width:f32) -> f32 {
     // Distribute the four extra points across the compact-width range.
     round(clamp(12.0+(width-440.0)*0.1,12.0,16.0)*2.0)/2.0
@@ -92,7 +98,8 @@ fn build_composer(ui:kgpui::Elements&,root:i64,app:AppState&,th:Theme,group:i64,
     let running=session_running(app,sid);
     let compact=pane_w<460;
     let inset=composer_inset(pane_w);
-    let w=if entry { 608.0 } else { 764.0-156.0*phase };
+    let limit=chat_column_limit(app);
+    let w=if entry { 608.0 } else { limit-(limit-608.0)*phase };
     let available=min(w,pane_w-inset*2);
     let multi=si>=0 && app.sessions[si].multitask;
     let plan=si>=0 && active_plan(app.sessions[si]);

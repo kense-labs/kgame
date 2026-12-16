@@ -77,7 +77,7 @@ struct FlowState {
     menu_models:Span[BACKEND_COUNT]=[Span {0,-1};BACKEND_COUNT],
     explore:bool=false, filters:bool=false, template_visibility:i64=0,
     live_agent:bool=false, invalid:i64=0, editing:bool=false, deleting:i64= -1, detail:i64= -1,
-    delete_focus:i64=0,
+    delete_focus:i64=0, history:bool=false, schedule_open:bool=true,
     draft:Automation=Automation {..},
 }
 fn flow_due(a:Automation,c:FlowClock) -> bool {
@@ -671,6 +671,9 @@ let FLOW_TARGET:i64=2507;
 let FLOW_PROVIDER:i64=2508;
 let FLOW_DAY:i64=2509;
 let FLOW_KIND:i64=2510;
+let FLOW_TRIGGER:i64=2513;
+let FLOW_SETTINGS:i64=2514;
+let FLOW_HISTORY:i64=2515;
 let FLOW_CADENCE:i64=2520;
 let FLOW_FOCUS:i64=2530;
 let FLOW_FILTER:i64=2560;
@@ -723,6 +726,8 @@ fn flow_reset(app:AppState&) {
     app.flow.last_menu=0;
     app.flow.menu_id=0;
     app.flow.editing=false;
+    app.flow.history=false;
+    app.flow.schedule_open=true;
     app.flow.deleting= -1;
     app.flow.delete_focus=ED_NONE;
     app.flow.detail= -1;
@@ -750,6 +755,9 @@ fn flow_edit(app:AppState&,index:i64) {
     app.active_editor_id=ED_FLOW_NAME;
 }
 fn flow_commit(app:AppState&,now:i64) -> bool {
+    // A validation error must reveal the field even when Done was pressed
+    // from the history tab. The editors retain their text across tabs.
+    app.flow.history=false;
     var a=app.flow.draft;
     let zh=app.zh_locale;
     let name=trim_slice(ed_flow_name.text);
@@ -757,6 +765,14 @@ fn flow_commit(app:AppState&,now:i64) -> bool {
     if name.len==0 || name.len>192 || str_contains_ci(name,"\n") {
         app.active_editor_id=ED_FLOW_NAME;
         app.flow.invalid=ED_FLOW_NAME;
+        app.flow_reveal=9200+app.active_editor_id;
+        return true;
+    }
+    a.hm=flow_parse_schedule_time(trim_slice(ed_flow_time.text), a.cadence==0);
+    if a.hm<0 {
+        app.flow.schedule_open=true;
+        app.active_editor_id=ED_FLOW_TIME;
+        app.flow.invalid=ED_FLOW_TIME;
         app.flow_reveal=9200+app.active_editor_id;
         return true;
     }
@@ -772,14 +788,8 @@ fn flow_commit(app:AppState&,now:i64) -> bool {
         show_toast(app,flow_model_error(app),true,now);
         return true;
     }
-    a.hm=flow_parse_schedule_time(trim_slice(ed_flow_time.text), a.cadence==0);
-    if a.hm<0 {
-        app.active_editor_id=ED_FLOW_TIME;
-        app.flow.invalid=ED_FLOW_TIME;
-        app.flow_reveal=9200+app.active_editor_id;
-        return true;
-    }
     if flow_workspace(app,a)<0 || !is_dir(app.txt(a.dir)) {
+        app.flow_reveal=9510;
         show_toast(app,tr(zh,"请选择可用工作树","Choose an available worktree"),true,now);
         return true;
     }
@@ -806,6 +816,10 @@ fn flow_action(app:AppState&,act:i64,now:i64) -> bool {
     if app.top_view!=TopView.Automations { return false; }
     if app.flow.menu!=0 { return flow_pick(app,act); }
     flow_dispatch(app,act,now)
+}
+fn flow_run_visible(app:AppState&,r:FlowRun) -> bool {
+    if !app.flow.editing { return !app.flow.explore; }
+    app.flow.history && app.flow.draft.id>0 && app.flow.draft.id==r.id
 }
 fn flow_dispatch(app:AppState&,act:i64,now:i64) -> bool {
     if act==FLOW_BACK { flow_reset(app); return true; }
@@ -841,10 +855,27 @@ fn flow_dispatch(app:AppState&,act:i64,now:i64) -> bool {
         if app.flows.len==0 { flow_clear_filter(app); }
         return true;
     }
+    if act>=FLOW_DETAIL && act<FLOW_DETAIL+app.flow_runs.len {
+        let i=act-FLOW_DETAIL;
+        if !flow_run_visible(app,app.flow_runs[i]) { return false; }
+        app.flow.detail=if app.flow.detail==i { -1 } else { i };
+        app.flow_reveal=if app.flow.detail==i { 70805000+i } else { 0 };
+        return true;
+    }
     if app.flow.editing {
+        if act==FLOW_SETTINGS || act==FLOW_HISTORY {
+            app.flow.history=act==FLOW_HISTORY;
+            app.flow.detail= -1;
+            app.active_editor_id=ED_NONE;
+            app.text_drag.id=ED_NONE;
+            app.flow_reveal=0;
+            app.reset_changes_scroll=true;
+            return true;
+        }
+        if app.flow.history && act!=FLOW_SAVE && act!=FLOW_DELETE && act!=FLOW_FOCUS && act!=FLOW_ENABLE && act!=FLOW_TARGET { return false; }
         if act>=FLOW_FOCUS && act<=FLOW_FOCUS+2 {
             let id=ED_FLOW_NAME+act-FLOW_FOCUS;
-            if !tree_field_visible(app,id) { return false; }
+            if !tree_field_visible(app,id) || (id==ED_FLOW_TIME && !app.flow.schedule_open) { return false; }
             app.active_editor_id=id;
         } else if act==FLOW_SAVE { return flow_commit(app,now); }
         else if act==FLOW_DELETE {
@@ -855,13 +886,21 @@ fn flow_dispatch(app:AppState&,act:i64,now:i64) -> bool {
                     app.active_editor_id=ED_NONE;
                 }
             }
-        } else if act==FLOW_ENABLE { app.flow.draft.enabled=!app.flow.draft.enabled; }
+        } else if act==FLOW_ENABLE {
+            app.flow.draft.enabled=!app.flow.draft.enabled;
+            if app.flow.draft.enabled && !app.flow.schedule_open {
+                app.flow.history=false;
+                app.flow.schedule_open=true;
+                app.flow_reveal=9200+ED_FLOW_TIME;
+            }
+        }
         else if act>=FLOW_KIND && act<FLOW_KIND+3 {
             app.flow.draft.kind=act-FLOW_KIND;
             if app.flow.invalid==ED_FLOW_PROMPT || app.flow.invalid==FLOW_PROVIDER { app.flow.invalid=ED_NONE; }
             if app.active_editor_id==ED_FLOW_PROMPT && app.flow.draft.kind!=FLOW_AGENT { app.active_editor_id=ED_FLOW_NAME; }
         } else if act>=FLOW_CADENCE && act<FLOW_CADENCE+4 { app.flow.draft.cadence=act-FLOW_CADENCE; }
-        else if act>=FLOW_TARGET && act<=FLOW_DAY {
+        else if (act>=FLOW_TARGET && act<=FLOW_DAY) || act==FLOW_TRIGGER {
+            if act==FLOW_TRIGGER && app.flow.schedule_open { return false; }
             if act==FLOW_PROVIDER {
                 if app.flow.draft.kind!=FLOW_AGENT { return false; }
                 // A rescan can change the compact row order while the menu is open.
@@ -891,7 +930,12 @@ fn flow_dispatch(app:AppState&,act:i64,now:i64) -> bool {
         flow_open_template(app,act-FLOW_TEMPLATE);
         return true;
     }
-    if act==FLOW_NEW && app.flows.len<FLOW_LIMIT { flow_edit(app,-1); return true; }
+    if act==FLOW_NEW && app.flows.len<FLOW_LIMIT {
+        flow_edit(app,-1);
+        app.flow.draft.kind=FLOW_AGENT;
+        app.flow.schedule_open=false;
+        return true;
+    }
     if app.flow.explore { return false; }
     if act==FLOW_SHOW_FILTERS && app.flows.len>0 {
         app.flow.filters=!app.flow.filters;
@@ -953,15 +997,9 @@ fn flow_dispatch(app:AppState&,act:i64,now:i64) -> bool {
         if !save_automations(app) { app.flows[i]=old; flow_error(app,now); }
         return true;
     }
-    if act>=FLOW_DETAIL && act<FLOW_DETAIL+app.flow_runs.len {
-        let i=act-FLOW_DETAIL;
-        app.flow.detail=if app.flow.detail==i { -1 } else { i };
-        app.flow_reveal=if app.flow.detail==i { 70805000+i } else { 0 };
-        return true;
-    }
     false
 }
-fn flow_events(app:AppState&,tree:kgpui::Tree&,events:const gfx::Event[:],now:i64) -> bool {
+fn flow_events(app:AppState&,tree:kgpui::Tree&,events:const gfx::Event[:],now:i64,focus:i64=0) -> bool {
     for e in events {
         let id=app.active_editor_id;
         let composing=app.flow.editing && (ed_flow_name.composing || ed_flow_time.composing || ed_flow_prompt.composing);
@@ -1009,9 +1047,20 @@ fn flow_events(app:AppState&,tree:kgpui::Tree&,events:const gfx::Event[:],now:i6
         if e.kind==gfx::EVENT_MOUSE_MOTION && app.text_drag.id!=ED_NONE { let _=drag_text(app,tree,e.x,e.y); }
         if (e.kind==gfx::EVENT_MOUSE_BUTTON && !e.down) || e.kind==gfx::EVENT_FOCUS_LOST { app.text_drag.id=ED_NONE; }
         if down && sc==gfx::scancode("Tab") {
+            // The desktop host has already traversed the rendered controls.
+            // Let switches, tabs and buttons retain focus between text fields.
+            if focus>0 {
+                let field=focus-9200;
+                app.active_editor_id=if field>=ED_FLOW_NAME && field<=ED_FLOW_TIME && tree_field_visible(app,field) { field } else { ED_NONE };
+                if app.active_editor_id!=ED_NONE { app.flow_reveal=focus; }
+                continue;
+            }
             let d=if (e.mods & gfx::MOD_SHIFT)!=0 { 2 } else { 1 };
             var next=(max(0,id-ED_FLOW_NAME)+d)%3;
-            if next==1 && app.flow.draft.kind!=FLOW_AGENT { next=(next+d)%3; }
+            for k in 0..3 {
+                if tree_field_visible(app,ED_FLOW_NAME+next) { break; }
+                next=(next+d)%3;
+            }
             app.active_editor_id=ED_FLOW_NAME+next;
             app.flow_reveal=9200+app.active_editor_id;
             continue;
@@ -1032,9 +1081,11 @@ let FLOW_MODEL_CHOOSE:i64=2580; // + backend, independent of sorting or paginati
 let FLOW_MODEL_SETUP:i64=FLOW_MODEL_CHOOSE+BACKEND_COUNT;
 fn flow_option_id(kind:i64,slot:i64) -> i64 {
     if kind>=FLOW_MORE { return 70806000+(kind-FLOW_MORE)*3+slot; }
+    if kind==FLOW_TRIGGER { return 70807000+slot; }
     71000000+(kind-FLOW_TARGET)*1000000+slot
 }
 fn flow_anchor_id(kind:i64) -> i64 {
+    if kind==FLOW_TRIGGER { return 9540; }
     if kind>=FLOW_MORE { 70801000+kind-FLOW_MORE } else { 9510+kind-FLOW_TARGET }
 }
 fn flow_row_current(app:AppState&,kind:i64) -> bool {
@@ -1081,12 +1132,13 @@ fn flow_menu_kind(app:AppState&) -> i64 {
 }
 fn flow_options(app:AppState&) -> i64 {
     if flow_menu_kind(app)>=FLOW_MORE { return 3; }
+    if flow_menu_kind(app)==FLOW_TRIGGER { return 4; }
     if flow_menu_kind(app)==FLOW_DAY { return 7; }
     if flow_menu_kind(app)==FLOW_PROVIDER { return flow_provider_index(app,BACKEND_COUNT); }
     app.worktrees.len
 }
 fn flow_selected(app:AppState&) -> i64 {
-    if flow_menu_kind(app)>=FLOW_MORE { return -1; }
+    if flow_menu_kind(app)>=FLOW_MORE || flow_menu_kind(app)==FLOW_TRIGGER { return -1; }
     let a=app.flow.draft;
     if flow_menu_kind(app)==FLOW_DAY { return a.weekday; }
     if flow_menu_kind(app)==FLOW_PROVIDER {
@@ -1141,14 +1193,19 @@ fn flow_pick(app:AppState&,act:i64) -> bool {
         let actions=[FLOW_EDIT,FLOW_RUN,FLOW_TOGGLE];
         return flow_dispatch(app,actions[i]+row,app.motion.now_ms);
     }
-    if app.flow.menu==FLOW_DAY { app.flow.draft.weekday=i; }
+    if app.flow.menu==FLOW_TRIGGER {
+        app.flow.draft.cadence=i;
+        app.flow.schedule_open=true;
+        app.active_editor_id=ED_FLOW_TIME;
+        app.flow_reveal=9200+ED_FLOW_TIME;
+    } else if app.flow.menu==FLOW_DAY { app.flow.draft.weekday=i; }
     else { app.flow.draft.dir=app.worktrees[i].path; }
     app.flow.menu=0;
     return true;
 }
 
 fn flow_option_height(app:AppState&) -> f32 {
-    if flow_menu_kind(app)==FLOW_DAY || flow_menu_kind(app)>=FLOW_MORE { 32.0 } else { 52.0 }
+    if flow_menu_kind(app)==FLOW_DAY || flow_menu_kind(app)==FLOW_TRIGGER || flow_menu_kind(app)>=FLOW_MORE { 32.0 } else { 52.0 }
 }
 fn flow_clear_filter(app:AppState&) {
     editor_set(ED_FLOW_FILTER,"");

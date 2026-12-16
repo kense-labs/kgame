@@ -338,7 +338,10 @@ fn mcp_install_action(app:AppState&,act:i64,now:i64) -> bool {
 }
 
 fn mcp_install_link(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
-    let _=el_pill_btn(ui,parent,tr(app.zh_locale,"安装 MCP","Install MCP"),ICON_MCP,th,MCP_OPEN,false,false,28,"Install MCP");
+    let _=ui.container(parent,market_chip(MCP_OPEN,th,false,MCP_OPEN).gap(4).accessible(kgpui::Role.Button),"Install MCP") { u,pill =>
+        let _=el_icon(u,pill,ICON_MCP,14,th.ink_muted);
+        let _=el_nowrap(u,pill,tr(app.zh_locale,"安装 MCP","Install MCP"),14,th.ink_secondary);
+    };
 }
 
 fn mcp_install_button(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,slug:const u8[:]) {

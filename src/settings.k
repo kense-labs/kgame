@@ -20,6 +20,7 @@ let SET_LOCAL_LINKS:i64 = 95000910;
 let SET_WEB_LINKS:i64 = 95000911;
 let SET_PR_LINKS:i64 = 95000912;
 let SET_RESTORE_LAYOUT:i64 = 95000913;
+let SET_FULL_WIDTH_CHAT:i64 = 95000914;
 
 struct BrowserLinks {
     local:bool=true,
@@ -79,7 +80,7 @@ struct SettingRow {
     cn:const u8[:], en:const u8[:], cn_hint:const u8[:], en_hint:const u8[:], aliases:const u8[:],
 }
 
-// Ordered to match motion.k's `prefs` array 1:1 (indices 0..11) plus Voice controls.
+// Switch rows match motion.k's `prefs` array in order, followed by Voice controls.
 let settings_rows = [
     SettingRow { SET_APPEARANCE+1, ACT_TOGGLE_THEME, "Dark Theme", "深色模式", "Dark Mode",
         "在浅色和深色外观之间切换。", "Switch between light and dark appearance.", "theme dark mode light mode 主题 浅色 黑暗模式" },
@@ -117,6 +118,8 @@ let settings_rows = [
         "", "", "GitHub release new version 更新 新版本" },
     SettingRow { SET_GENERAL+9, SET_CLI_UPDATES, "Automatically update managed CLIs", "自动更新 Kwork 管理的 CLI", "Automatically Update Kwork-managed CLIs",
         "", "", "Codex Claude Grok CLI update 自动更新" },
+    SettingRow { SET_APPEARANCE+4, SET_FULL_WIDTH_CHAT, "Full Width Chat", "全宽聊天", "Full Width Chat",
+        "", "", "wide chat layout 聊天宽度 宽屏" },
     SettingRow { SET_VOICE+1, ACT_VOICE_PICKER, "Choose installed voice", "智能体音色", "Agent Voice",
         "选择这台 Mac 上安装的音色。", "Choose a voice installed on this Mac.", "voice picker dictation speech 语音与听写 朗读 声音" },
     SettingRow { SET_VOICE+2, ACT_VOICE_SPEED, "Speech rate", "语速", "Voice Speed",
@@ -135,6 +138,7 @@ fn setting_enabled(app:AppState&, action:i64) -> bool {
     if action==ACT_TOGGLE_THEME { return app.dark_mode; }
     if action==ACT_TOGGLE_LANG { return app.zh_locale; }
     if action==ACT_TOGGLE_REDUCED_MOTION { return app.reduced_motion; }
+    if action==SET_FULL_WIDTH_CHAT { return app.full_width_chat; }
     if action==ACT_AUTO_SAVE { return app.auto_save; }
     if action==ACT_FINAL_NEWLINE { return app.final_newline; }
     if action==REVIEW_WRAP { return app.review.wrap; }
@@ -305,6 +309,16 @@ fn settings_action(app:AppState&, act:i64, now:i64) -> bool {
                 update_stop();
                 updates.stage=if updates.available.len>0 { UpdateStage.Available } else { UpdateStage.Idle };
             }
+        }
+        return true;
+    }
+    if act==SET_FULL_WIDTH_CHAT {
+        if !here || settings_location.menu || settings_current_page(app).id!=SET_APPEARANCE { return false; }
+        let old=app.full_width_chat;
+        app.full_width_chat=!old;
+        if !save_default_state(app) {
+            app.full_width_chat=old;
+            show_toast(app,tr(app.zh_locale,"设置保存失败","Could not save setting"),true,now);
         }
         return true;
     }

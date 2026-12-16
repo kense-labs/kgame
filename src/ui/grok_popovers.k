@@ -33,7 +33,6 @@ let ACT_GROK_ENV: i64 = 4103;
 let ACT_GROK_DISMISS: i64 = 4104;
 let ACT_GROK_FILTER_ALL: i64 = 4105;
 let ACT_GROK_FILTER_WT: i64 = 4106;
-let ACT_GROK_FILTER_UNREAD: i64 = 4107;
 let ACT_GROK_TOGGLE_PROJECTS: i64 = 4108;
 let ACT_GROK_MARK_ALL_READ: i64 = 4109;
 let ACT_GROK_ENV_PERM_BASE: i64 = 4110; // + 0..2
@@ -296,6 +295,9 @@ fn grok_pop_dispatch(app: AppState&, act: i64, now: i64) -> i64 {
         if !grok_pop_open() { return -1; }
         grok_pop_hide(app,now);
         return 0;
+    }
+    if act==ACT_GROK_TOGGLE_PROJECTS && !grok_pop_open() && app.sidebar_open {
+        return sidebar_apply(app,act,now);
     }
     let clear_filter=act==ACT_GROK_FILTER_ALL && !grok_pop_open() && sidebar_filtered(app);
     if !clear_filter {
@@ -758,14 +760,18 @@ fn account_popover(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,p:f32,o
 
 let SIDEBAR_MENU_W:f32=220;
 let SIDEBAR_MENU_H:f32=354;
-let SIDEBAR_CHILD_W:f32=212;
+let SIDEBAR_CHILD_W:f32=200;
 fn sidebar_flyout_fits(app:AppState&) -> bool {
     let a=grok_pop.anchor;
     max(8.0,a.x+a.w-SIDEBAR_MENU_W)+SIDEBAR_MENU_W-4+SIDEBAR_CHILD_W+8<=app.viewport_w
 }
 fn sidebar_group_label(zh:bool,i:i64) -> const u8[:] {
-    let labels=[tr(zh,"最近更新","Last updated"),tr(zh,"项目","Project"),tr(zh,"工作树","Worktree"),tr(zh,"不分组","None")];
-    labels[i]
+    if i==SB_GROUP_REPO { return tr(zh,"仓库","Repository"); }
+    if i==SB_GROUP_WORKSPACE { return tr(zh,"工作区","Workspace"); }
+    if i==SB_GROUP_STATUS { return tr(zh,"状态","Status"); }
+    if i==SB_GROUP_ENV { return tr(zh,"环境","Environment"); }
+    if i==SB_GROUP_SOURCE { return tr(zh,"来源","Source"); }
+    tr(zh,"最近更新","Last updated")
 }
 fn sidebar_main_rows(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
     let zh=app.zh_locale;
@@ -788,7 +794,7 @@ fn sidebar_main_rows(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
         }
         let act=ACT_SB_GROUP+i;
         let active=act==sidebar_menu.page;
-        let filtered=(act==ACT_SB_STATUS && app.sidebar_chat_filter>=2 && app.sidebar_chat_filter!=3) ||
+        let filtered=(act==ACT_SB_STATUS && sidebar_status_mask(app)!=63) ||
             (act==ACT_SB_PULL && app.sidebar_pull_filter!=0) || (act==ACT_SB_ENV && sidebar_environment_filter(app)!=0) ||
             (act==ACT_SB_SOURCE && app.sidebar_source!=0);
         var el=workspace_line(th,act).aria_expanded(active).gap(6);
@@ -804,47 +810,56 @@ fn sidebar_main_rows(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
     grok_pop_divider(ui,parent,th);
     grok_pop_row(ui,parent,th,0,tr(zh,"全部标为已读","Mark all as read"),"",false,ACT_GROK_MARK_ALL_READ,"Sidebar Mark All Read");
 }
+fn sidebar_option(ui:kgpui::Elements&,parent:i64,th:Theme,act:i64,label:const u8[:],ax:const u8[:],checked:bool,icon:i64=0) {
+    let _=ui.container(parent,workspace_line(th,act).gap(8).aria_selected(checked),ax) { u,row =>
+        if icon>0 { let _=el_icon(u,row,icon,16,th.ink_muted); }
+        let _=el_label_grow(u,row,label,14,th.ink_primary,418);
+        if checked { let _=el_icon(u,row,ICON_CHECK,15,th.ink_primary); }
+    };
+}
 fn sidebar_sub_rows(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
     let zh=app.zh_locale;
     for act in workspace_rows {
         if act==ACT_SB_BACK {
             grok_pop_row(ui,parent,th,ICON_ARROW_LEFT,tr(zh,"返回","Back"),"",false,act,"Back to sidebar menu");
-        } else if act>=ACT_SB_GROUP_BY && act<ACT_SB_GROUP_BY+4 {
+        } else if act>=ACT_SB_GROUP_BY && act<=ACT_SB_GROUP_BY+SB_GROUP_SOURCE {
             let i=act-ACT_SB_GROUP_BY;
-            let names=["Sidebar Group Recent","Sidebar Group Project","Sidebar Group Worktree","Sidebar Group None"];
-            grok_pop_row(ui,parent,th,0,sidebar_group_label(zh,i),"",app.sidebar_group==i,act,names[i]);
-        } else if act==ACT_SB_NEWEST || act==ACT_SB_OLDEST {
-            let old=act==ACT_SB_OLDEST;
-            grok_pop_row(ui,parent,th,0,if old { tr(zh,"最早更新优先","Oldest first") } else { tr(zh,"最近更新优先","Newest first") },
-                "",old==app.sidebar_oldest_first,act,if old { "Sidebar Sort Oldest" } else { "Sidebar Sort Newest" });
-        } else if act==ACT_GROK_TOGGLE_PROJECTS {
-            grok_pop_row(ui,parent,th,0,tr(zh,"项目","Projects"),"",app.sidebar_show_projects,act,"Sidebar Toggle Projects");
-        } else if act==ACT_SB_TIME {
-            grok_pop_row(ui,parent,th,0,tr(zh,"更新时间","Update time"),"",app.sidebar_show_time,act,"Sidebar Toggle Time");
-        } else if act==ACT_GROK_FILTER_ALL {
-            grok_pop_row(ui,parent,th,0,tr(zh,"全部状态","All statuses"),"",app.sidebar_chat_filter<=1,act,"Sidebar Filter All");
-        } else if act==ACT_GROK_FILTER_UNREAD {
-            grok_pop_row(ui,parent,th,0,tr(zh,"未读与运行中","Active & unread"),"",app.sidebar_chat_filter==2,act,"Sidebar Filter Active");
-        } else if act>=ACT_SB_STATE+4 && act<=ACT_SB_STATE+7 {
-            let i=act-ACT_SB_STATE-4;
-            let labels=[tr(zh,"未读","Unread"),tr(zh,"运行中","Running"),tr(zh,"需要处理","Needs you"),tr(zh,"出错","Failed")];
-            let names=["Sidebar Filter Unread","Sidebar Filter Running","Sidebar Filter Needs You","Sidebar Filter Failed"];
-            grok_pop_row(ui,parent,th,0,labels[i],"",app.sidebar_chat_filter==i+4,act,names[i]);
+            let names=["Sidebar Group Recent","Sidebar Group Repository","Sidebar Group Workspace","",
+                "Sidebar Group Status","Sidebar Group Environment","Sidebar Group Source"];
+            sidebar_option(ui,parent,th,act,sidebar_group_label(zh,i),names[i],app.sidebar_group==i);
+        } else if act==ACT_SB_NEWEST || act==ACT_SB_SORT_STATUS {
+            let by_status=act==ACT_SB_SORT_STATUS;
+            sidebar_option(ui,parent,th,act,sidebar_group_label(zh,if by_status { SB_GROUP_STATUS } else { SB_GROUP_RECENT }),
+                if by_status { "Sidebar Sort Status" } else { "Sidebar Sort Recent" },app.sidebar_sort_status==by_status);
+        } else if act>=ACT_SB_TIME && act<ACT_SB_TIME+7 {
+            let i=act-ACT_SB_TIME;
+            if i==3 { grok_pop_divider(ui,parent,th); }
+            let labels=[tr(zh,"最近更新","Last updated"),tr(zh,"环境","Environment"),tr(zh,"拉取请求","Pull requests"),
+                tr(zh,"工作区","Workspace"),tr(zh,"分支","Branch"),tr(zh,"机器","Machine"),tr(zh,"来源","Source")];
+            let names=["Sidebar Toggle Time","Sidebar Toggle Environment","Sidebar Toggle Pull Requests","Sidebar Toggle Workspace",
+                "Sidebar Toggle Branch","Sidebar Toggle Machine","Sidebar Toggle Source"];
+            let checked=if i==0 { app.sidebar_show_time } else { (app.sidebar_details & (1<<(i-1)))!=0 };
+            sidebar_option(ui,parent,th,act,labels[i],names[i],checked);
+        } else if act>=ACT_SB_STATE && act<ACT_SB_STATE+6 {
+            let i=act-ACT_SB_STATE;
+            let names=["Sidebar Filter Needs Attention","Sidebar Filter Failed","Sidebar Filter Unread",
+                "Sidebar Filter Running","Sidebar Filter Draft","Sidebar Filter Completed"];
+            let icons=[ICON_STATUS_ATTENTION,ICON_STATUS_ERROR,ICON_BELL_OUTLINE,ICON_STATUS_RUNNING,ICON_STATUS_DRAFT,ICON_CHECKS];
+            sidebar_option(ui,parent,th,act,sidebar_status_label(zh,i),names[i],(sidebar_status_mask(app) & (1<<i))!=0,icons[i]);
         } else if act>=ACT_SB_PR && act<=ACT_SB_PR+2 {
             let i=act-ACT_SB_PR;
             let labels=[tr(zh,"全部分支","All branches"),tr(zh,"本地 PR 分支","Local PR branches"),tr(zh,"其他分支","Other branches")];
             let names=["Sidebar PR All","Sidebar PR Local","Sidebar PR Other"];
-            grok_pop_row(ui,parent,th,0,labels[i],"",app.sidebar_pull_filter==i,act,names[i]);
+            sidebar_option(ui,parent,th,act,labels[i],names[i],app.sidebar_pull_filter==i,if i==1 { ICON_PR } else { ICON_BRANCH });
         } else if act==ACT_GROK_FILTER_WT || (act>=ACT_SB_TREE && act<=ACT_SB_TREE+3) {
             let i=if act==ACT_GROK_FILTER_WT { 1 } else { act-ACT_SB_TREE };
-            let labels=[tr(zh,"全部工作树","All worktrees"),tr(zh,"仅当前工作树","Current worktree"),tr(zh,"主工作树","Primary worktrees"),tr(zh,"关联工作树","Linked worktrees")];
             let names=["Sidebar Environment All","Sidebar Filter Worktree","Sidebar Environment Primary","Sidebar Environment Linked"];
-            grok_pop_row(ui,parent,th,0,labels[i],"",sidebar_environment_filter(app)==i,act,names[i]);
+            sidebar_option(ui,parent,th,act,sidebar_env_label(zh,i),names[i],sidebar_environment_filter(app)==i,if i==3 { ICON_BRANCH } else { ICON_LAPTOP });
         } else if act>=ACT_SB_FROM && act<=ACT_SB_FROM+3 {
             let i=act-ACT_SB_FROM;
-            let labels=[tr(zh,"全部来源","All sources"),tr(zh,"自动化运行记录","Automation runs"),tr(zh,"多任务","Multitask"),tr(zh,"其他聊天","Other chats")];
             let names=["Sidebar Source All","Sidebar Source Automation","Sidebar Source Multitask","Sidebar Source Other"];
-            grok_pop_row(ui,parent,th,0,labels[i],"",app.sidebar_source==i,act,names[i]);
+            let icons=[ICON_HOST,ICON_AGENT_TASK,ICON_MULTI_DRAFT,ICON_CHAT];
+            sidebar_option(ui,parent,th,act,sidebar_source_label(zh,i),names[i],app.sidebar_source==i,icons[i]);
         }
     }
 }
@@ -864,7 +879,8 @@ fn sidebar_popover(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,p:f32,o
     let width=min(SIDEBAR_MENU_W,app.viewport_w-16.0);
     let x=clamp(a.x+a.w-width,8.0,max(8.0,app.viewport_w-8.0-width));
     let bottom=if a.h>0 { a.y-4 } else { app.viewport_h-8 };
-    let child_h=min(12.0+32*workspace_rows.len,app.viewport_h-16.0);
+    let divider=if sidebar_menu.page==ACT_SB_SHOW { 13 } else { 0 };
+    let child_h=min(12.0+32*workspace_rows.len+divider,app.viewport_h-16.0);
     let height=min(if sidebar_menu.stacked { child_h } else { SIDEBAR_MENU_H },max(32.0,bottom-8));
     let dy=if app.reduced_motion { 0.0 } else { (1.0-p)*2 };
     let y=max(8.0,bottom-height)+dy;

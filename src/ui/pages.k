@@ -215,7 +215,7 @@ fn settings_general(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:
                     settings_link(w,row,th,tr(zh,"设置","Settings"),SET_EDITOR,"Settings: Editor & Terminal");
                 };
                 settings_divider(v,card,th);
-                settings_quick_switch(v,card,app,th,0);
+                settings_quick_switch(v,card,app,th,16);
             };
         };
         settings_card_rows(u,sec,th) { v,card =>
@@ -231,8 +231,6 @@ fn settings_general(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:
             }
         };
         settings_card_rows(u,sec,th) { v,card =>
-            settings_quick_switch(v,card,app,th,16);
-            settings_divider(v,card,th);
             settings_quick_switch(v,card,app,th,17);
         };
         settings_caption(u,sec,tr(zh,"本地环境","Local environment"),th);

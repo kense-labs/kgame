@@ -65,6 +65,12 @@ fn sweep(apps_open:bool,count:i64) {
     for i in 0..141 {
         let w=900+i;
         mount(app,tree,els,st,sem,w,100+i*8);
+        var toggles=0;
+        for n in sem.nodes {
+            let label=sem.bytes[n.name..n.value];
+            if label=="Hide Apps" || label=="Show Apps" { toggles++; }
+        }
+        check(toggles==1,"apps toggle must appear once across both header strips");
         for j in controls.len {
             let name=controls[j];
             let node=find(sem,name);

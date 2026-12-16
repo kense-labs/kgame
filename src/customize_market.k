@@ -39,10 +39,12 @@ struct MarketItem {
     components:Span=Span {0,0},
     icon:i64=0,
     related:i64= -1,
+    description:i64= -1,
 }
 root struct CustomizeMarket {
     panel:InstalledPanel=InstalledPanel {..},
     items:MarketItem[>..<],
+    packages:i64[>..<],
     libraries:MarketLibrary[>..<],
     sources_hash:u64=0,
     sources_invalid:bool=false,
@@ -96,7 +98,7 @@ fn market_rows(group:i64,raw:const u8[:]) {
         if col==2 && group<MARKET_GROUPS {
             market.items.push(MarketItem {group:group,title:fields[0],path:fields[1],icon:icon,..});
         } else if col==6 && group>=MARKET_GROUPS {
-            market.items.push(MarketItem {group,fields[0],fields[1],fields[2],fields[3],fields[4],fields[5],icon,-1});
+            market.items.push(MarketItem {group,fields[0],fields[1],fields[2],fields[3],fields[4],fields[5],icon,-1,-1});
         }
         col=0;
     }
@@ -105,7 +107,22 @@ fn market_rows(group:i64,raw:const u8[:]) {
 fn load_market_catalog() {
     if market.items.len>0 { return; }
     for i in MARKET_GROUPS { market_rows(i,cursor_group_data(i)); }
+    let first=market.items.len;
     market_rows(MARKET_GROUPS,xai_market_data());
+    // Preserve source indices for installation, receipts and detail actions.
+    // Imported catalogs never acquire the built-in package's name or icon.
+    market.packages.clear();
+    for d in market_descriptions.len {
+        for i in first..market.items.len {
+            if market_text(market.items[i].title)!=market_descriptions[d].slug { continue; }
+            market.items[i].description=d;
+            market.packages.push(i);
+            break;
+        }
+    }
+    for i in first..market.items.len {
+        if market.items[i].description<0 { market.packages.push(i); }
+    }
     // Keep source matching and URL validation off the render path.
     for i in market.items.len {
         if market.items[i].group>=MARKET_GROUPS { break; }
@@ -124,9 +141,21 @@ fn market_group_name(i:i64,zh:bool) -> const u8[:] {
     tr(zh,cn[i],en[i])
 }
 
-// Concise descriptions written for Kwork. Unannotated entries show their
-// actual directory and category, never a fabricated integration status.
+fn market_title(item:MarketItem) -> const u8[:] {
+    if item.description>=0 { return market_descriptions[item.description].title; }
+    market_text(item.title)
+}
+fn market_category(item:MarketItem) -> i64 {
+    if item.description>=0 { return market_descriptions[item.description].category; }
+    if item.group==MARKET_GROUPS { return MARKET_GROUPS-1; }
+    item.group
+}
+
 fn market_summary(item:MarketItem,zh:bool) -> const u8[:] {
+    if item.description>=0 {
+        let d=market_descriptions[item.description];
+        return tr(zh,d.zh,d.en);
+    }
     if item.group==MARKET_GROUPS {
         let text=market_text(item.components);
         if item.skills.len==0 { return tr(zh,"MCP 服务器","MCP server"); }
@@ -171,12 +200,19 @@ fn market_match(item:MarketItem,q:const u8[:]) -> bool {
     if item.group<MARKET_GROUPS && str_contains_ci(market_text(item.title),"Cursor") { return false; }
     if item.group>=MARKET_GROUPS && item.skills.len==0 &&
        !(item.group==MARKET_GROUPS && mcp_install_available(market_text(item.title))) { return false; }
+    // A manifest may mention MCP while requiring the user to provide a
+    // server configuration. Only a preset offers an installation action.
+    if item.group==MARKET_GROUPS && q.len==3 && str_contains_ci(q,"MCP") {
+        return mcp_install_available(market_text(item.title));
+    }
     let path=market_text(item.path);
     let searchable=if str_starts_with(path,"cursor/") { path[7..] } else { path };
-    q.len==0 || str_contains_ci(market_text(item.title),q) ||
+    q.len==0 || str_contains_ci(market_text(item.title),q) || str_contains_ci(market_title(item),q) ||
         ((item.group>MARKET_GROUPS || !str_contains_ci(searchable,"cursor")) && str_contains_ci(searchable,q)) ||
         str_contains_ci(market_text(item.skills),q) || str_contains_ci(market_text(item.components),q) ||
-        str_contains_ci(market_group_name(item.group,true),q) || str_contains_ci(market_group_name(item.group,false),q) ||
+        (item.group==MARKET_GROUPS && (str_contains_ci(market_group_name(item.group,true),q) ||
+            str_contains_ci(market_group_name(item.group,false),q))) ||
+        str_contains_ci(market_group_name(market_category(item),true),q) || str_contains_ci(market_group_name(market_category(item),false),q) ||
         str_contains_ci(market_summary(item,true),q) || str_contains_ci(market_summary(item,false),q)
 }
 fn market_matches(group:i64,q:const u8[:],out:i64[>..<]&) {
@@ -185,6 +221,21 @@ fn market_matches(group:i64,q:const u8[:],out:i64[>..<]&) {
         let item=market.items[i];
         if item.group>group { break; }
         if item.group==group && market_match(item,q) { out.push(i); }
+    }
+}
+// Sections belong to the selected source. Only the explicit external
+// directory view can include entries that cannot be installed in Kwork.
+fn market_section_matches(group:i64,q:const u8[:],out:i64[>..<]&) {
+    out.clear();
+    if market.filter==1 {
+        if group<MARKET_GROUPS { market_matches(group,q,out); }
+    } else if group>MARKET_GROUPS {
+        if market.filter==0 || market.filter==group-MARKET_GROUPS+2 { market_matches(group,q,out); }
+    } else if group<MARKET_GROUPS && (market.filter==0 || market.filter==2) {
+        for i in market.packages {
+            let item=market.items[i];
+            if market_category(item)==group && market_match(item,q) { out.push(i); }
+        }
     }
 }
 
@@ -642,6 +693,7 @@ fn market_sync_search(app:AppState&) {
     } else if !str_eq(ed_search.text,market.query) {
         market.query.clear();
         market.query.append(ed_search.text);
+        market.expanded=0;
         market.restore_list=false;
         app.reset_changes_scroll=true;
     }
@@ -680,6 +732,7 @@ fn market_action(app:AppState&,act:i64,now:i64) -> bool {
     if act==MARKET_CLEAR {
         editor_set(ED_SEARCH,"");
         market.query.clear();
+        market.expanded=0;
         app.active_editor_id=ED_SEARCH;
         app.reset_changes_scroll=true;
         return true;
@@ -768,11 +821,12 @@ fn market_chip(id:i64,th:Theme,active:bool,act:i64) -> kgpui::Element {
     kgpui::div(id).flex_row().items_center().justify_center().h(28).px(10).gap(5).rounded(14)
         .flex_shrink_0().border_1().border_color(market_stroke(th,active))
         .bg(if active { if th.dark { c_rgb(0x292929) } else { th.bg_active } } else { rgba(0,0,0,0) })
-        .hover(th.bg_hover).pressed(th.bg_active).on_click(act)
+        .hover(if active { th.bg_active_hover } else { th.bg_hover }).pressed(th.bg_active)
+        .focus_visible(th.focus_ring).on_click(act)
 }
 fn market_button(ui:kgpui::Elements&,parent:i64,th:Theme,id:i64,act:i64,label:const u8[:],ax:const u8[:]) {
     let _=ui.container(parent,kgpui::div(id).h(28).px(if id==MARKET_MANAGE_NODE { 11.5 } else { 13 }).flex_shrink_0().rounded(14).flex_row().items_center()
-        .justify_center().bg(th.ink_primary).hover(th.ink_secondary).pressed(th.ink_muted)
+        .justify_center().bg(th.ink_primary).hover(th.ink_secondary).pressed(th.ink_muted).focus_visible(th.focus_ring)
         .accessible(kgpui::Role.Button).on_click(act),ax) { u,b =>
         let _=el_nowrap(u,b,label,14,th.bg_canvas,500);
     };
@@ -782,7 +836,8 @@ fn market_toolbar(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,manage:b
     let _=ui.container(parent,kgpui::div(uid()).flex_row().items_center().w_full().gap(8).min_w(0).h(28).flex_shrink_0()) { u,row =>
         let _=u.container(row,kgpui::div(MARKET_SEARCH_NODE).flex_row().items_center().flex_1().min_w(0).h(28).px(8).gap(5)
             .rounded(14).border_1().border_color(market_stroke(th,app.active_editor_id==ED_SEARCH))
-            .bg(settings_surface(th)).overflow_hidden()) { v,box =>
+            .bg(settings_surface(th)).overflow_hidden().accessible(kgpui::Role.Group)
+            .on_click(ACT_FOCUS_ED_BASE+ED_SEARCH,false)) { v,box =>
             let _=el_icon(v,box,ICON_SEARCH,14,th.ink_muted);
             let _=v.container(box,kgpui::div(uid()).flex_1().min_w(0).overflow_hidden()) { w,input =>
                 if !shared_search_busy(app) {
@@ -830,28 +885,28 @@ fn market_filters(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
 }
 
 fn market_monogram(ui:kgpui::Elements&,parent:i64,item:MarketItem) {
-    market_badge(ui,parent,market_text(item.title),item.icon);
+    market_badge(ui,parent,market_title(item),item.icon);
 }
-fn market_badge(ui:kgpui::Elements&,parent:i64,title:const u8[:],icon:i64) {
+fn market_badge(ui:kgpui::Elements&,parent:i64,title:const u8[:],icon:i64,edge:f32=32) {
     let colors=[0x1459c7,0x6224a5,0xdc422a,0x198354,0x483ad8,0x202020,0x3b5375,0x8e2381];
     let bg=if icon>=ICON_COUNT { market_logos[icon-ICON_COUNT].background }
         else if icon==119 { 0x003dff } else if icon==ICON_AGENT_MAIL { 0x2b2c30 }
         else if icon==120 { 0x29292f } else { 0xffffff };
-    let _=ui.container(parent,kgpui::div(uid()).w(32).h(32).flex_shrink_0().rounded(6)
+    let _=ui.container(parent,kgpui::div(uid()).w(edge).h(edge).flex_shrink_0().rounded(6)
         .flex_row().items_center().justify_center().bg(c_rgb(bg))) { v,mark =>
         if title=="Microsoft Learn" {
             let squares=[0xf25022,0x7fba00,0x00a4ef,0xffb900];
             let _=v.container(mark,kgpui::div(uid()).flex_col().gap(1)) { w,grid =>
                 for r in 2 {
                     let _=w.container(grid,kgpui::div(uid()).flex_row().gap(1)) { x,line =>
-                        for c in 2 { let _=x.child(line,kgpui::div(uid()).size(10).bg(c_rgb(squares[r*2+c]))); }
+                        for c in 2 { let _=x.child(line,kgpui::div(uid()).size(edge*10/32).bg(c_rgb(squares[r*2+c]))); }
                     };
                 }
             };
         } else if icon>0 {
             let size=if icon>=ICON_COUNT && market_logos[icon-ICON_COUNT].png { 28 }
                 else if icon==ICON_MARKET_FIGMA || icon==ICON_AGENT_MAIL || icon==ICON_COUNT { 23 } else { 20 };
-            let _=el_icon(v,mark,icon,size,
+            let _=el_icon(v,mark,icon,edge*size/32,
                 c_rgb(if icon==ICON_AGENT_MAIL { 0xffffff } else { 0x181818 }));
         } else {
             var end=if title.len>0 { 1 } else { 0 };
@@ -894,24 +949,21 @@ fn market_card_label(zh:bool,item:MarketItem,total:i64,installed:i64,conflicts:i
 fn market_card(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,i:i64) {
     let zh=app.zh_locale;
     let item=market.items[i];
-    let title=market_text(item.title);
+    let title=market_title(item);
     let total,installed,conflicts=market_skill_counts(app,item);
-    var summary=str(market_summary(item,zh));
-    if item.group==MARKET_GROUPS && total>0 {
-        summary.append(str(" · ",total,if zh { " 个技能" } else if total==1 { " skill" } else { " skills" }));
-        if mcp_install_available(title) { summary.append(" · MCP"); }
-    }
-    let _=ui.container(parent,kgpui::div(MARKET_ITEM_NODE+i).flex_row().flex_1().items_center().min_w(0)
+    let id=MARKET_ITEM_NODE+i;
+    let hot=live_host.state.hover==id || live_host.state.focus==id;
+    let _=ui.container(parent,kgpui::div(id).flex_row().flex_1().items_center().min_w(0)
         .h(53).px(8).gap(12).rounded(10).hover(th.bg_hover).pressed(th.bg_active)
-        .accessible(kgpui::Role.Button).on_click(MARKET_DETAIL+i),
-        str(if item.group>MARKET_GROUPS { "Imported plugin: " } else if item.group==MARKET_GROUPS { "Kwork Marketplace plugin: " } else { "External listing: " },title)) { v,row =>
+        .focus_visible(th.focus_ring).accessible(kgpui::Role.Button).on_click(MARKET_DETAIL+i),
+        str(if item.group>MARKET_GROUPS { "Imported plugin: " } else if item.group==MARKET_GROUPS { "Kwork Marketplace plugin: " } else { "External listing: " },market_text(item.title))) { v,row =>
         market_monogram(v,row,item);
         let _=v.container(row,kgpui::div(uid()).flex_col().flex_1().min_w(0).pt(3).gap(2).overflow_hidden()) { w,col =>
-            let _=el_text(w,col,title,14,th.ink_primary,450);
-            let _=el_text(w,col,summary,13,if th.dark { c_rgb(0xbbbbbb) } else { th.ink_muted });
+            let _=el_text(w,col,title,14,th.ink_primary,500);
+            let _=el_text(w,col,market_summary(item,zh),14,if th.dark { c_rgb(0xbbbbbb) } else { th.ink_muted });
         };
         let _=v.container(row,kgpui::div(uid()).flex_row().items_center().justify_center().px(10).h(24).rounded(12)
-            .flex_shrink_0().bg(if th.dark { c_rgb(0x2a2a2a) } else { th.bg_active })) { w,b =>
+            .flex_shrink_0().bg(if hot { th.pill_hover } else if th.dark { c_rgb(0x2a2a2a) } else { th.bg_active })) { w,b =>
             let _=el_nowrap(w,b,market_card_label(zh,item,total,installed,conflicts),14,th.ink_primary,450);
         };
     };
@@ -924,16 +976,14 @@ fn build_market_entries(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,wi
     var hits:i64[>..<]=[];
     var groups:i64=0;
     for group in 0..MARKET_GROUPS+1+market.libraries.len {
-        if (market.filter==1)!=(group<MARKET_GROUPS) || (market.filter==2 && group!=MARKET_GROUPS) ||
-            (market.filter>2 && group!=MARKET_GROUPS+market.filter-2) { continue; }
-        market_matches(group,query,hits);
+        market_section_matches(group,query,hits);
         if hits.len==0 { continue; }
         let expanded=(market.expanded & (1 << group))!=0;
-        let limit=if group==MARKET_GROUPS { hits.len } else { 4 };
+        let limit=4;
         let visible=if expanded { hits.len } else { min(hits.len,limit) };
         let _=ui.container(parent,kgpui::div(MARKET_SECTION_NODE+group).flex_col().w_full().min_w(0)
             .pt(if groups==0 { 0 } else { 55 }).flex_shrink_0()) { u,section =>
-            let _=u.child(section,kgpui::div(uid()).w_full().h(24).pl(8).text_left().text_size(14).font_weight(500)
+            let _=u.child(section,kgpui::div(uid()).w_full().h(24).pl(8).text_left().text_size(16).font_weight(500)
                 .text_color(th.ink_primary).accessible(kgpui::Role.Heading).aria_level(2),market_group_name(group,zh));
             let _=u.container(section,kgpui::div(uid()).flex_col().w_full().min_w(0).pt(12).gap(8).flex_shrink_0()) { v,list =>
                 var start:i64=0;
@@ -952,8 +1002,9 @@ fn build_market_entries(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,wi
                 let text=if expanded { str(tr(zh,"收起","Show less")) }
                     else if zh { str("再显示 ",hits.len-limit," 个") } else { str("Show ",hits.len-limit," more") };
                 let _=u.container(section,kgpui::div(uid()).w_full().flex_row().pt(15).flex_shrink_0()) { v,footer =>
-                    let _=v.container(footer,kgpui::div(uid()).px(8).h(28).rounded(7).flex_row().items_center()
-                        .hover(th.bg_hover).pressed(th.bg_active).on_click(MARKET_MORE+group),
+                    let _=v.container(footer,kgpui::div(MARKET_MORE+group).px(8).h(28).rounded(7).flex_row().items_center()
+                        .hover(th.bg_hover).pressed(th.bg_active).focus_visible(th.focus_ring)
+                        .accessible(kgpui::Role.Button).aria_expanded(expanded).on_click(MARKET_MORE+group),
                         str(if expanded { "Collapse " } else { "Show more " },market_group_name(group,false))) { w,button =>
                         let _=el_nowrap(w,button,text,14,if th.dark { c_rgb(0xbbbbbb) } else { th.ink_muted });
                     };
@@ -1023,7 +1074,7 @@ fn build_market_detail(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
     };
     let _=ui.container(parent,kgpui::div(uid()).w_full().min_w(0).flex_row().items_center().gap(12)) { u,r =>
         market_monogram(u,r,item);
-        let _=el_label_grow(u,r,market_text(item.title),19,th.ink_primary,500);
+        let _=el_label_grow(u,r,market_title(item),19,th.ink_primary,500);
     };
     let _=el_text(ui,parent,market_summary(item,zh),14,th.ink_secondary,400,false);
     if !package {

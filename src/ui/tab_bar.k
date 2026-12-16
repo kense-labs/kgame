@@ -104,9 +104,10 @@ fn build_tab_bar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, e
                 let _ = el_icon_btn(u2, ctrls, ICON_CLOSE, th, ACT_CLOSE_SIDE_CHAT+group, false, 28, 14,
                     tr(zh,"关闭侧边对话","Close side chat"), HEADER_CLOSE_SIDE_NODE+group);
             }
-            if show_global_controls && app.viewport_w >= 760.0 {
-                let _ = el_icon_btn(u2, ctrls, ICON_SIDEBAR_RIGHT, th, ACT_APPS_TOGGLE, app.apps_panel_open, 28, 14,
-                    if app.apps_panel_open { "Hide Apps" } else { "Show Apps" }, TAB_TOOLS + 1);
+            // The panel owns the single toggle in the open layout.
+            if show_global_controls && !app.apps_panel_open && app.viewport_w >= 760.0 {
+                let _ = el_icon_btn(u2, ctrls, ICON_SIDEBAR_RIGHT, th, ACT_APPS_TOGGLE, false, 28, 14,
+                    "Show Apps", TAB_TOOLS + 1);
             }
         };
     };

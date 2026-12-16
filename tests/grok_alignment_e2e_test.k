@@ -86,7 +86,7 @@ fn main() {
         kwrok::market_brand_icon("AgentMail")==kwrok::ICON_AGENT_MAIL &&
         kwrok::icon_svg_path(kwrok::ICON_ADAPTION)!=kwrok::icon_svg_path(kwrok::ICON_AGENT_MAIL),
         "marketplace marks must have separate glyphs");
-    check(kwrok::ICON_COUNT == 163 && kwrok::ICON_MARKDOWN==156 &&
+    check(kwrok::ICON_COUNT == 167 && kwrok::ICON_MARKDOWN==156 &&
         kwrok::ICON_PANE_EXPAND==157 && kwrok::ICON_PANE_COLLAPSE==158 && kwrok::ICON_PANE_RIGHT==159 &&
         kwrok::ICON_CANVAS_LIST_SHOW==160 && kwrok::ICON_CANVAS_LIST_HIDE==161 && kwrok::ICON_REPLY_COPY==162 &&
         kwrok::icon_svg_path(kwrok::ICON_CANVAS_LIST_SHOW)!=kwrok::icon_svg_path(kwrok::ICON_CANVAS_LIST_HIDE) &&
@@ -95,6 +95,13 @@ fn main() {
         kwrok::ICON_WEB_ADJUST==149 && kwrok::icon_stroke(kwrok::ICON_WEB_ADJUST)>0 &&
         kwrok::icon_svg_path(kwrok::ICON_WEB_ADJUST)!=kwrok::icon_svg_path(kwrok::ICON_SLIDERS),
         "annotation adjust icon missing or prior atlas slots shifted");
+    let statuses=[kwrok::ICON_STATUS_ATTENTION,kwrok::ICON_STATUS_ERROR,kwrok::ICON_STATUS_RUNNING,kwrok::ICON_STATUS_DRAFT];
+    for i in statuses.len {
+        check(statuses[i]==163+i && kwrok::icon_stroke(statuses[i])>0,"sidebar status icon lost its atlas slot or stroke");
+        for j in 0..i {
+            check(kwrok::icon_svg_path(statuses[i])!=kwrok::icon_svg_path(statuses[j]),"duplicate sidebar status icon");
+        }
+    }
     // A one-sample vertical line must cover each neighbouring texel by
     // one third, independently of traversal order. Tint isn't premultiplied.
     var stroke=kgpui::StrokeMask {..};
@@ -164,6 +171,11 @@ fn main() {
     let hero=kwrok::element_rect(tree,kwrok::COMPOSER_BOX);
     check(abs(hero.w-608)<1 && abs(hero.h-108)<1 &&
         abs(hero.x+hero.w*0.5-(app.viewport_w+sb_rect.w)*0.5)<1.5,"entry composer geometry");
+    app.full_width_chat=true;
+    render_pass(host,tree,els,scene,images,book,app,100);
+    check(kwrok::element_rect(tree,kwrok::COMPOSER_BOX)==hero && kwrok::chat_column_limit(app)==1184,
+        "wide reading preference changed the new chat card");
+    app.full_width_chat=false;
     let hdr_menu = kwrok::element_rect(tree, kwrok::HEADER_MENU_NODE);
     check(hdr_menu.w >= 26 && hdr_menu.y < 44.0, "Grok Build header `...` menu present");
 
@@ -324,10 +336,11 @@ fn main() {
     let slash_first=kwrok::element_rect(tree,kwrok::SLASH_ROW+11);
     let slash_second=kwrok::element_rect(tree,kwrok::SLASH_ROW+19);
     let slash_menu=kwrok::element_rect(tree,kwrok::SLASH_MENU);
-    // The 608 pt composer reference has a 600 pt row with 4 pt insets.
+    // The scrollable list reserves an additional 8 pt beside the highlight.
     check(kwrok::slash_menu.rows[0]==11 && slash_first.h==32 && slash_second.y==slash_first.y+32 &&
-        slash_first.w==slash_menu.w-8 && slash_first.x==slash_menu.x+4 && slash_first.y==slash_menu.y+4 &&
-        kwrok::slash_hit(tree,slash_first.x+16,slash_first.y+16)==0,"command row size, order or hit target");
+        slash_first.w==slash_menu.w-16 && slash_first.x==slash_menu.x+4 && slash_first.y==slash_menu.y+4 &&
+        kwrok::slash_hit(tree,slash_first.x+16,slash_first.y+16)==0 &&
+        kwrok::slash_hit(tree,slash_menu.x+slash_menu.w-6,slash_first.y+16)==-1,"command row size, order or hit target");
     kwrok::slash_close(app,645);
     kwrok::editor_set(kwrok::ED_COMPOSER, "/re");
     app.active_editor_id = kwrok::ED_COMPOSER;
@@ -460,6 +473,14 @@ fn main() {
     let rail=kwrok::element_rect(tree,kwrok::CHAT_SHORTCUTS);
     let bar=kwrok::element_rect(tree,kwrok::COMPOSER_BOX);
     check(abs(rail.w-260)<1 && abs(bar.w-764)<1 && bar.x+bar.w<=rail.x,"shortcut rail encroached on chat");
+    app.full_width_chat=true;
+    render_pass(host,tree,els,scene,images,book,app,1292);
+    let wide_bar=kwrok::element_rect(tree,kwrok::COMPOSER_BOX);
+    check(wide_bar.w>bar.w && wide_bar.w<=1184 && wide_bar.x+wide_bar.w<=rail.x &&
+        kwrok::element_rect(tree,kwrok::CHAT_SHORTCUTS)==rail &&
+        kwrok::ed_composer.text=="draft on the left","wide follow-up must keep rail and draft");
+    app.full_width_chat=false;
+    render_pass(host,tree,els,scene,images,book,app,1292);
     let chat_bounds=kwrok::element_rect(tree,kwrok::PANE_NODE);
     var edge_count=0;
     for cmd in scene.commands {

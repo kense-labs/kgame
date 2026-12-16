@@ -353,6 +353,7 @@ fn serialize_state_json(app: AppState&) -> u8[>..] {
     out.append("  \"check_updates\": "); json::format_bool(out,app.check_updates); out.append(",\n");
     out.append("  \"auto_cli_updates\": "); json::format_bool(out,app.auto_cli_updates); out.append(",\n");
     out.append("  \"reduced_motion\": "); json::format_bool(out, app.reduced_motion); out.append(",\n");
+    out.append("  \"full_width_chat\": "); json::format_bool(out, app.full_width_chat); out.append(",\n");
     out.append("  \"sidebar_open\": "); json::format_bool(out, app.sidebar_open); out.append(",\n");
     // Preserve the integer fields for existing readers and the half-point
     // position of a divider on a Retina display for current readers.
@@ -364,6 +365,9 @@ fn serialize_state_json(app: AppState&) -> u8[>..] {
     out.append("  \"sidebar_show_time\": "); json::format_bool(out,app.sidebar_show_time); out.append(",\n");
     out.append("  \"sidebar_group\": "); json::format_int(out,app.sidebar_group); out.append(",\n");
     out.append("  \"sidebar_oldest_first\": "); json::format_bool(out,app.sidebar_oldest_first); out.append(",\n");
+    out.append("  \"sidebar_sort_status\": "); json::format_bool(out,app.sidebar_sort_status); out.append(",\n");
+    out.append("  \"sidebar_details\": "); json::format_int(out,app.sidebar_details); out.append(",\n");
+    out.append("  \"sidebar_statuses\": "); json::format_int(out,app.sidebar_statuses); out.append(",\n");
     out.append("  \"sidebar_pull_filter\": "); json::format_int(out,app.sidebar_pull_filter); out.append(",\n");
     out.append("  \"sidebar_environment\": "); json::format_int(out,app.sidebar_environment); out.append(",\n");
     out.append("  \"sidebar_source\": "); json::format_int(out,app.sidebar_source); out.append(",\n");
@@ -436,6 +440,8 @@ fn apply_state_json(app: AppState&, raw: const u8[:]) -> bool {
     restore_chat_voice(app,kar_json_field(root,"voice_id"));
     let rm, ok_rm = json::as_bool(json::member(root, "reduced_motion"));
     if ok_rm { app.reduced_motion = rm; }
+    let full_width, has_full_width = json::as_bool(json::member(root, "full_width_chat"));
+    if has_full_width { app.full_width_chat = full_width; }
     let lo, ok_lo = json::as_bool(json::member(root, "sidebar_open"));
     if ok_lo { app.sidebar_open = lo; }
     let lw, ok_lw = json::as_i64(json::member(root, "sidebar_width"));
@@ -450,9 +456,19 @@ fn apply_state_json(app: AppState&, raw: const u8[:]) -> bool {
     let ages,has_ages=json::as_bool(json::member(root,"sidebar_show_time"));
     if has_ages { app.sidebar_show_time=ages; }
     let grouping,has_grouping=json::as_i64(json::member(root,"sidebar_group"));
-    if has_grouping && grouping>=0 && grouping<=3 { app.sidebar_group=grouping; }
+    // Project and worktree keep their original IDs. Retired flat lists
+    // become recent lists, never a newly introduced status group.
+    if has_grouping && grouping>=0 && grouping<=SB_GROUP_SOURCE {
+        app.sidebar_group=if grouping==3 { SB_GROUP_RECENT } else { grouping };
+    }
     let oldest,has_oldest=json::as_bool(json::member(root,"sidebar_oldest_first"));
     if has_oldest { app.sidebar_oldest_first=oldest; }
+    let by_status,has_by_status=json::as_bool(json::member(root,"sidebar_sort_status"));
+    if has_by_status { app.sidebar_sort_status=by_status; }
+    let details,has_details=json::as_i64(json::member(root,"sidebar_details"));
+    if has_details && details>=0 && details<64 { app.sidebar_details=details; }
+    let statuses,has_statuses=json::as_i64(json::member(root,"sidebar_statuses"));
+    if has_statuses && statuses>=0 && statuses<64 { app.sidebar_statuses=statuses; }
     let pull,has_pull=json::as_i64(json::member(root,"sidebar_pull_filter"));
     if has_pull && pull>=0 && pull<=2 { app.sidebar_pull_filter=pull; }
     let environment,has_environment=json::as_i64(json::member(root,"sidebar_environment"));

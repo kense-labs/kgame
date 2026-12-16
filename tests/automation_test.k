@@ -25,6 +25,7 @@ fn main() {
     let repo=str(root,"/repo");
     let file=str(root,"/automations.json");
     check_flow(make_dir(root) && make_dir(repo),"fixture");
+    test_flow_editor(root,repo);
     var out:u8[>..]=[];
     var err:u8[>..]=[];
     check_flow(kwrok::run_cmd_sync(["/usr/bin/git","init","-b","main"],repo,out,err)==0 && write_file(str(repo,"/report.txt"),"data\n"),"git fixture");
@@ -535,6 +536,69 @@ fn layout_flow_list(app:kwrok::AppState&,tree:kgpui::Tree&,els:kgpui::Elements&,
         kwrok::flow_menu(u,root,app,kwrok::dark_theme());
         let _=u.measure_elements() { text,size => kgpui::Size { text.len*4,20 } };
     },"automation library layout");
+}
+fn test_flow_editor(root:const u8[:],repo:const u8[:]) {
+    var app=kwrok::AppState {zh_locale:true,reduced_motion:true,top_view:kwrok::TopView.Automations,viewport_w:1600,viewport_h:900,..};
+    var tree=kgpui::Tree {..};
+    var els=kgpui::Elements {..};
+    var state=kgpui::State {..};
+    let file=str(root,"/editor.json");
+    app.worktrees.push(kwrok::WorktreeInfo {id:1,name:app.put_txt("Project"),path:app.put_txt(repo),..});
+    app.active_worktree_id=1;
+    check_flow(kwrok::load_automations(app,file) && kwrok::handle_action(app,kwrok::FLOW_NEW,1) &&
+        app.flow.draft.kind==kwrok::FLOW_AGENT && !app.flow.draft.enabled && !app.flow.schedule_open,"new paused agent draft");
+    layout_flow_list(app,tree,els,state,1600);
+    let body=kwrok::element_rect(tree,9555);
+    let add=kwrok::flow_anchor_id(kwrok::FLOW_TRIGGER);
+    let trigger=kwrok::element_rect(tree,add);
+    let prompt=kwrok::element_rect(tree,9544);
+    check_flow(body.w==1056 && body.y==108 && trigger.x==body.x && trigger.w==body.w && trigger.h==48 &&
+        prompt.w==body.w && prompt.y>trigger.y+trigger.h+60 && prompt.h>=140 &&
+        kwrok::element_rect(tree,9514).y<44 && els.element_action(tree,9514)==kwrok::FLOW_SAVE &&
+        els.element_action(tree,9541)==kwrok::FLOW_BACK && els.element_action(tree,add)==kwrok::FLOW_TRIGGER,
+        "breadcrumb, fixed Done button and full-width instructions");
+    let tab=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Tab") as i32,down:true,..};
+    let down=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Down") as i32,down:true,..};
+    let enter=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Return") as i32,down:true,..};
+    check_flow(kwrok::flow_events(app,tree,[tab],2,add) && app.active_editor_id==kwrok::ED_NONE &&
+        !kwrok::flow_action(app,kwrok::FLOW_FOCUS+2,2),"trigger focus must not route to a hidden time input");
+    app.flow.anchor=trigger;
+    app.motion.cur_flow_pop=1;
+    check_flow(kwrok::handle_action(app,kwrok::FLOW_TRIGGER,3) && kwrok::flow_options(app)==4,"local schedule choices");
+    layout_flow_list(app,tree,els,state,1600);
+    let menu=kwrok::element_rect(tree,9515);
+    check_flow(menu.x==trigger.x && menu.y>=trigger.y+trigger.h &&
+        kwrok::flow_events(app,tree,[down,down,down,enter],4) && app.flow.schedule_open &&
+        app.flow.draft.cadence==3 && !app.flow.draft.enabled && app.active_editor_id==kwrok::ED_FLOW_TIME,
+        "weekly trigger chosen from the keyboard without enabling");
+    app.motion.cur_flow_pop=0;
+    app.viewport_w=820;
+    app.viewport_h=540;
+    kwrok::editor_set(kwrok::ED_FLOW_NAME,"巡检");
+    kwrok::editor_set(kwrok::ED_FLOW_TIME,"10:25");
+    kwrok::editor_set(kwrok::ED_FLOW_PROMPT,"检查项目");
+    layout_flow_list(app,tree,els,state,606);
+    check_flow(kwrok::element_rect(tree,9512).w>0 && kwrok::element_rect(tree,9511).h>0 &&
+        kwrok::element_rect(tree,9520).h>0 && kwrok::element_rect(tree,9514).w>0 &&
+        kwrok::handle_action(app,els.element_action(tree,9543),5),"compact controls and history tab");
+    layout_flow_list(app,tree,els,state,606);
+    check_flow(kwrok::str_contains_ci(els.bytes,"暂无运行记录") && kwrok::element_rect(tree,9544).w==0 &&
+        !kwrok::flow_action(app,kwrok::FLOW_TRIGGER,6) && !kwrok::flow_action(app,kwrok::FLOW_PROVIDER,6) &&
+        kwrok::handle_action(app,els.element_action(tree,9542),6) && kwrok::ed_flow_prompt.text=="检查项目" &&
+        kwrok::ed_flow_time.text=="10:25","empty run history leaves the draft intact");
+    check_flow(kwrok::handle_action(app,kwrok::FLOW_KIND+kwrok::FLOW_DIFF,7) &&
+        kwrok::handle_action(app,kwrok::FLOW_SAVE,8) && !app.flow.editing && kwrok::load_automations(app,file) &&
+        app.flows.len==1 && app.flows[0].kind==kwrok::FLOW_DIFF && app.flows[0].prompt.len==0 &&
+        app.flows[0].cadence==3 && app.flows[0].hm==1025 && !app.flows[0].enabled,"Done writes a paused schedule to disk");
+    let a=app.flows[0];
+    app.flow_runs.push(kwrok::FlowRun {id:a.id,stamp:202612150905,name:a.name,dir:a.dir,ok:true,..});
+    app.flow_runs.push(kwrok::FlowRun {id:a.id+1,stamp:202612151005,name:a.name,dir:a.dir,ok:true,..});
+    check_flow(kwrok::handle_action(app,kwrok::FLOW_EDIT,9) && kwrok::handle_action(app,kwrok::FLOW_HISTORY,10),"existing task history");
+    layout_flow_list(app,tree,els,state,606);
+    check_flow(kwrok::element_rect(tree,70803000).w>0 && kwrok::element_rect(tree,70803001).w==0 &&
+        !kwrok::handle_action(app,kwrok::FLOW_DETAIL+1,11) && kwrok::handle_action(app,kwrok::FLOW_DETAIL,11) &&
+        app.flow.detail==0,"same name must not expose another automation's runs");
+    write_stdout("PASS automation editor, keyboard trigger, compact layout, saved settings and per-task history\n");
 }
 fn test_flow_library() {
     var app=kwrok::AppState {..};

@@ -137,7 +137,7 @@ fn chat_plan_preview(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,g:i64
     let frame=kgpui::div(uid()).absolute().bottom(overlap+38).left(0).w_full().h(128)
         .px(composer_inset(pane_w)).flex_row().items_center().justify_center();
     let _=ui.container(parent,frame) { u,outer =>
-        let box=kgpui::div(PLAN_PREVIEW_CARD+g).w_full().max_w(764).min_w(0).h(128).flex_col()
+        let box=kgpui::div(PLAN_PREVIEW_CARD+g).w_full().max_w(chat_column_limit(app)).min_w(0).h(128).flex_col()
             .px(11).pt(5).pb(11).rounded(12).border_1().border_color(if th.dark { c_rgb(0x393939) } else { th.border })
             .bg(th.bg_composer).track_pointer();
         let _=u.container(outer,box,"Plan preview") { v,col =>
@@ -181,7 +181,7 @@ fn chat_dock_row(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,g:i64,pan
     let row=kgpui::div(CHAT_FLOAT_ROW+g).absolute().bottom(overlap+2).left(0).w_full().h(28)
         .px(composer_inset(pane_w)).flex_row().items_center().justify_center();
     let _=ui.container(parent,row) { u,wrap =>
-        let _=u.container(wrap,kgpui::div(uid()).w_full().max_w(764).min_w(0).h(28).flex_row().items_center().gap(4)) { v,line =>
+        let _=u.container(wrap,kgpui::div(uid()).w_full().max_w(chat_column_limit(app)).min_w(0).h(28).flex_row().items_center().gap(4)) { v,line =>
             if toggle>0 {
                 let chip=kgpui::div(PLAN_TOGGLE+g).flex_row().items_center().h(28).px(10).rounded_full()
                     .bg(if expanded { th.pill_bg } else { bg }).border_1().border_color(if expanded { th.border_strong } else { border })

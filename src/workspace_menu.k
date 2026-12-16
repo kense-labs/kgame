@@ -48,14 +48,14 @@ let ACT_SB_ENV:i64=4845;
 let ACT_SB_SOURCE:i64=4846;
 let ACT_SB_BACK:i64=4847;
 let ACT_SB_CLEAR:i64=4848;
-let ACT_SB_GROUP_BY:i64=4850; // recent, project, worktree, flat
 let ACT_SB_NEWEST:i64=4854;
-let ACT_SB_OLDEST:i64=4855;
-let ACT_SB_TIME:i64=4856;
-let ACT_SB_STATE:i64=4860; // + 4..7 individual statuses
+let ACT_SB_SORT_STATUS:i64=4855;
+let ACT_SB_TIME:i64=4856; // + 1..6 detail visibility
+let ACT_SB_STATE:i64=4864; // + 0..5 individual statuses
 let ACT_SB_PR:i64=4870; // + 0..2
 let ACT_SB_TREE:i64=4873; // + 0, 2, 3. Current worktree keeps its original action.
 let ACT_SB_FROM:i64=4880; // + 0..3
+let ACT_SB_GROUP_BY:i64=4884; // + SB_GROUP_* preference IDs
 let SIDEBAR_FLYOUT_NODE:i64=9788;
 struct SidebarMenu {
     page:i64=0, pending:i64=0, hover_at:i64= -1, row_y:f32= -1, stacked:bool=false,
@@ -98,7 +98,7 @@ fn workspace_menu_action(act:i64) -> bool {
     (act>=ACT_CHAT_GIT_MENU && act<ACT_CHAT_GIT_MENU+PANE_LIMIT) ||
     (act>=ACT_CHAT_GIT_PRIMARY && act<ACT_CHAT_GIT_PRIMARY+PANE_LIMIT) ||
     (act>=ACT_GROK_ACCOUNT && act<=ACT_GROK_NEXT) || act==ACT_HEADER_CHAT_MENU ||
-    (act>=ACT_SB_GROUP && act<ACT_SB_FROM+4) ||
+    (act>=ACT_SB_GROUP && act<=ACT_SB_GROUP_BY+SB_GROUP_SOURCE) ||
     (act>=ACT_BRANCH_PANE && act<ACT_COMPOSER_PANE) || (act>=ACT_PICK_BRANCH && act<ACT_PICK_BRANCH_END) ||
     (act>=ACT_GROK_WT_SELECT_BASE && act<ACT_CHAT_OPTIONS+1000000)
 }
@@ -161,12 +161,14 @@ fn sidebar_choices(app:AppState&) {
         workspace_rows.append([ACT_SB_STATUS,ACT_SB_PULL,ACT_SB_ENV,ACT_SB_SOURCE,
             ACT_GROK_ARCHIVED,ACT_GROK_MARK_ALL_READ]);
     }
-    else if page==ACT_SB_GROUP { for i in 0..4 { workspace_rows.push(ACT_SB_GROUP_BY+i); } }
-    else if page==ACT_SB_SORT { workspace_rows.append([ACT_SB_NEWEST,ACT_SB_OLDEST]); }
-    else if page==ACT_SB_SHOW { workspace_rows.append([ACT_GROK_TOGGLE_PROJECTS,ACT_SB_TIME]); }
-    else if page==ACT_SB_STATUS {
-        workspace_rows.append([ACT_GROK_FILTER_ALL,ACT_GROK_FILTER_UNREAD,ACT_SB_STATE+4,ACT_SB_STATE+5,ACT_SB_STATE+6,ACT_SB_STATE+7]);
+    else if page==ACT_SB_GROUP {
+        for id in [SB_GROUP_REPO,SB_GROUP_WORKSPACE,SB_GROUP_RECENT,SB_GROUP_STATUS,SB_GROUP_ENV,SB_GROUP_SOURCE] {
+            workspace_rows.push(ACT_SB_GROUP_BY+id);
+        }
     }
+    else if page==ACT_SB_SORT { workspace_rows.append([ACT_SB_NEWEST,ACT_SB_SORT_STATUS]); }
+    else if page==ACT_SB_SHOW { for i in 0..7 { workspace_rows.push(ACT_SB_TIME+i); } }
+    else if page==ACT_SB_STATUS { for i in 0..6 { workspace_rows.push(ACT_SB_STATE+i); } }
     else if page==ACT_SB_PULL { for i in 0..3 { workspace_rows.push(ACT_SB_PR+i); } }
     else if page==ACT_SB_ENV { workspace_rows.append([ACT_SB_TREE,ACT_GROK_FILTER_WT,ACT_SB_TREE+2,ACT_SB_TREE+3]); }
     else if page==ACT_SB_SOURCE { for i in 0..4 { workspace_rows.push(ACT_SB_FROM+i); } }
@@ -200,31 +202,35 @@ fn sidebar_set_status(app:AppState&,status:i64,env:i64) {
     app.sidebar_environment=if app.sidebar_chat_filter==1 { 0 } else { env };
 }
 fn sidebar_apply(app:AppState&,act:i64,now:i64) -> i64 {
+    let show=act>=ACT_SB_TIME && act<ACT_SB_TIME+7;
+    let status_toggle=act>=ACT_SB_STATE && act<ACT_SB_STATE+6;
     if act==ACT_GROK_ARCHIVED {
         sidebar_set_status(app,if app.sidebar_chat_filter==3 { 0 } else { 3 },sidebar_environment_filter(app));
+        app.sidebar_statuses=63;
     } else if act==ACT_GROK_FILTER_ALL || act==ACT_SB_CLEAR {
         if act==ACT_SB_CLEAR && !sidebar_filtered(app) { return -1; }
-        if act==ACT_GROK_FILTER_ALL && grok_pop.kind==GROK_POP_SIDEBAR && sidebar_menu.page==ACT_SB_STATUS {
-            sidebar_set_status(app,0,sidebar_environment_filter(app));
-        } else {
-            sidebar_set_status(app,0,0);
-            app.sidebar_pull_filter=0;
-            app.sidebar_source=0;
-        }
-    } else if act>=ACT_SB_GROUP_BY && act<ACT_SB_GROUP_BY+4 { app.sidebar_group=act-ACT_SB_GROUP_BY; }
-    else if act==ACT_SB_NEWEST || act==ACT_SB_OLDEST { app.sidebar_oldest_first=act==ACT_SB_OLDEST; }
-    else if act==ACT_GROK_TOGGLE_PROJECTS { app.sidebar_show_projects=!app.sidebar_show_projects; }
+        sidebar_set_status(app,0,0);
+        app.sidebar_statuses=63;
+        app.sidebar_pull_filter=0;
+        app.sidebar_source=0;
+    } else if act>=ACT_SB_GROUP_BY && act<=ACT_SB_GROUP_BY+SB_GROUP_SOURCE && act!=ACT_SB_GROUP_BY+3 {
+        app.sidebar_group=act-ACT_SB_GROUP_BY;
+    } else if act==ACT_SB_NEWEST || act==ACT_SB_SORT_STATUS {
+        app.sidebar_sort_status=act==ACT_SB_SORT_STATUS;
+        app.sidebar_oldest_first=false;
+    } else if act==ACT_GROK_TOGGLE_PROJECTS { app.sidebar_show_projects=!app.sidebar_show_projects; }
     else if act==ACT_SB_TIME { app.sidebar_show_time=!app.sidebar_show_time; }
-    else if act==ACT_GROK_FILTER_UNREAD || (act>=ACT_SB_STATE+4 && act<=ACT_SB_STATE+7) {
-        let status=if act==ACT_GROK_FILTER_UNREAD { 2 } else { act-ACT_SB_STATE };
-        sidebar_set_status(app,if app.sidebar_chat_filter==status { 0 } else { status },sidebar_environment_filter(app));
+    else if show { app.sidebar_details ^= 1<<(act-ACT_SB_TIME-1); }
+    else if status_toggle {
+        app.sidebar_statuses=sidebar_status_mask(app) ^ (1<<(act-ACT_SB_STATE));
+        sidebar_set_status(app,if app.sidebar_chat_filter==3 { 3 } else { 0 },sidebar_environment_filter(app));
     } else if act>=ACT_SB_PR && act<=ACT_SB_PR+2 { app.sidebar_pull_filter=act-ACT_SB_PR; }
     else if act==ACT_GROK_FILTER_WT || (act>=ACT_SB_TREE && act<=ACT_SB_TREE+3) {
         let env=if act==ACT_GROK_FILTER_WT { 1 } else { act-ACT_SB_TREE };
         sidebar_set_status(app,if app.sidebar_chat_filter==1 { 0 } else { app.sidebar_chat_filter },env);
     } else if act>=ACT_SB_FROM && act<=ACT_SB_FROM+3 { app.sidebar_source=act-ACT_SB_FROM; }
     else { return -1; }
-    if act!=ACT_GROK_TOGGLE_PROJECTS && act!=ACT_SB_TIME { app.sidebar_scroll_reset=true; }
+    if act!=ACT_GROK_TOGGLE_PROJECTS && !show { app.sidebar_scroll_reset=true; }
     let _=save_default_state(app);
     if grok_pop.kind==GROK_POP_SIDEBAR && (act==ACT_GROK_ARCHIVED || act==ACT_SB_CLEAR) {
         // Inserting or removing Clear changes the keyboard row indices.
@@ -233,7 +239,7 @@ fn sidebar_apply(app:AppState&,act:i64,now:i64) -> i64 {
         grok_pop.pointer_cursor=pointer;
         grok_pop.cursor=workspace_row_index(if act==ACT_SB_CLEAR { ACT_SB_STATUS } else { act });
         grok_pop.reveal=!pointer;
-    } else if act!=ACT_GROK_TOGGLE_PROJECTS && act!=ACT_SB_TIME { grok_pop_hide(app,now); }
+    } else if act!=ACT_GROK_TOGGLE_PROJECTS && !show && !status_toggle { grok_pop_hide(app,now); }
     0
 }
 fn project_page_action(act:i64) -> bool {

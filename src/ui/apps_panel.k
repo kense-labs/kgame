@@ -206,6 +206,17 @@ fn apps_close_tab(app: AppState&, slot: i64, now: i64) {
     app.apps_open_mask &= ~(1 << slot);
     apps_sync_order(app);
     if active != slot { return; }
+    // Closing the final tab dismisses the split. The plus button can still
+    // explicitly open the launcher alongside existing tabs.
+    if app.apps_open_mask==0 {
+        apps_leave_input(app);
+        app.apps_tab=AppsTab.Empty;
+        app.apps_panel_open=false;
+        app.apps_fullscreen=false;
+        app.apps_compact_list=false;
+        apps_focus_chat(app);
+        return;
+    }
     // Prefer the next item in the strip, then the closest one on the left.
     let next = if app.apps_tab_order[index]>0 { app.apps_tab_order[index] } else { app.apps_tab_order[max(0,index-1)] };
     apps_open_tab(app, apps_slot_tab(next), now);
@@ -346,9 +357,9 @@ fn apps_tab_title(app: AppState&, slot: i64) -> u8[>..] {
 }
 
 fn apps_tab_icon(slot: i64) -> i64 {
-    if slot == 1 { return ICON_DIFF; }
+    if slot == 1 { return ICON_RAIL_CHANGES; }
     if slot == 2 { return ICON_FILE; }
-    if slot == 3 { return ICON_TERMINAL; }
+    if slot == 3 { return ICON_RAIL_TERMINAL; }
     if slot == 5 { return ICON_MODEL_CUBE; }
     if slot == 6 { return ICON_CANVAS; }
     ICON_BROWSER
@@ -360,7 +371,7 @@ fn apps_launcher_tile(ui: kgpui::Elements&, parent: i64, th: Theme, slot: i64, t
         .accessible(kgpui::Role.Button).on_click(ACT_APPS_SELECT_BASE + slot)
         .hover(th.bg_hover).pressed(th.bg_active).focus_visible(th.focus_ring);
     let _ = ui.container(parent, card, ax) { u, box =>
-        let _ = el_icon(u, box, apps_tab_icon(slot), 18, th.ink_muted);
+        let _ = el_icon(u, box, apps_tab_icon(slot), 16, th.ink_muted);
         let _ = u.child(box, kgpui::div(uid()).w_full().h(20).line_height(20).text_size(14).font_weight(500)
             .text_color(th.ink_primary).text_center().whitespace_nowrap(), title);
     };
@@ -643,7 +654,6 @@ fn build_apps_panel(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme
                         .focus_visible(th.focus_ring).accessible(kgpui::Role.Tab).aria_selected(on).on_click(ACT_APPS_SELECT_BASE + slot);
                     let _ = u3.container(strip, tab_el, str("App Tab: ", title)) { a, pill =>
                         let _ = el_icon(a,pill,if slot==2 && md { ICON_MARKDOWN }
-                            else if slot==3 { ICON_RAIL_TERMINAL }
                             else if slot==6 && canvas_plan_index(app)>=0 { ICON_PLAN_DRAFT } else { apps_tab_icon(slot) },
                             16,if slot==2 && md { th.ink_muted } else { ink });
                         if !icon_only {

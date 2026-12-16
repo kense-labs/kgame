@@ -23,12 +23,14 @@ struct ComposerMenu {
     open:bool=false, highlight:bool=false, owner:i64= -1, anchor:kgpui::Rect,
     previous:i64=ED_NONE, pty:bool=false, above:bool=false,
     motion:MenuMotion=MenuMotion {..},
-    cursor:i64=0, revision:i64= -1, count:i64=0, rows:i64[COMPOSER_ROW_LIMIT]=[0;COMPOSER_ROW_LIMIT],
+    pointer:kgpui::Point=kgpui::Point {-1,-1},
+    cursor:i64=0, first:i64=0, revision:i64= -1, count:i64=0, rows:i64[COMPOSER_ROW_LIMIT]=[0;COMPOSER_ROW_LIMIT],
     worktree:i64= -1, draft_revision:i64= -1,
     mcp:bool=false, manage:bool=false, parent_anchor:i64=0, parent_cursor:i64=0,
 }
 var composer_menu=ComposerMenu {..};
 var composer_parent_query:u8[>..]=[];
+var composer_server_motion:ToggleMotion[MCP_MAX_SERVERS]=[ToggleMotion {..};MCP_MAX_SERVERS];
 
 // Dynamic actions belong to one search. Preserve the exact name shown even
 // if an index is rebuilt, and recheck its identity before changing a draft.
@@ -38,6 +40,7 @@ struct ComposerMatch {
 }
 root struct ComposerResults {
     items:ComposerMatch[>..<], names:u8[>..], base:i64=ACT_COMPOSER_MATCH,
+    servers:McpServerCfg[>..<],
     next_file:i64=0, next_chat:i64=0, files:i64=0, chats:i64=0, active:bool=false,
 }
 var composer_results=ComposerResults {..};
@@ -45,10 +48,16 @@ fn composer_match_action(act:i64) -> bool { act>=ACT_COMPOSER_MATCH && act<ACT_C
 fn composer_match_name(item:ComposerMatch) -> const u8[:] {
     composer_results.names[item.name.start..item.name.start+item.name.len]
 }
-fn composer_match_reset() {
-    composer_results.base+=composer_results.items.len+1;
+// Search results and MCP switches occupy separate pages. Invalidate the
+// displayed actions when the query, server bindings or switch state change.
+fn composer_actions_advance() {
+    composer_results.base+=max(composer_results.items.len,composer_results.servers.len)+1;
     if composer_results.base+COMPOSER_ROW_LIMIT>=ACT_COMPOSER_MATCH_END { composer_results.base=ACT_COMPOSER_MATCH; }
+}
+fn composer_match_reset() {
+    composer_actions_advance();
     composer_results.items.clear();
+    composer_results.servers.clear();
     composer_results.names.clear();
     composer_results.next_file=0;
     composer_results.next_chat=0;
@@ -182,26 +191,35 @@ fn composer_item_ax(slot:i64) -> const u8[:] {
     if slot==5 { return "Chat Settings"; }
     composer_item_name(slot,false)
 }
+fn composer_menu_dirty(app:AppState&) -> bool {
+    if composer_menu.revision!=ed_search.revision { return true; }
+    if !composer_menu.mcp { return false; }
+    if composer_results.servers.len!=min(app.mcp_servers.len,MCP_MAX_SERVERS) { return true; }
+    for i in composer_results.servers.len {
+        if composer_results.servers[i]!=app.mcp_servers[i] { return true; }
+    }
+    false
+}
 fn composer_menu_filter(app:AppState&) {
-    let changed=composer_menu.revision!=ed_search.revision;
-    if !changed && !composer_menu.mcp { return; }
+    if !composer_menu_dirty(app) { return; }
     composer_menu.revision=ed_search.revision;
     composer_menu.count=0;
-    if changed {
-        composer_match_reset();
-        composer_menu.cursor=0;
-        composer_menu.highlight=false;
-        composer_menu.manage=false;
-    }
+    composer_match_reset();
+    composer_menu.cursor=0;
+    composer_menu.first=0;
+    composer_menu.manage=false;
     let q=trim_slice(ed_search.text);
+    composer_menu.highlight=!composer_menu.mcp && q.len>0;
     if composer_menu.mcp {
         // Only inspect the currently loaded config. Never probe a server on menu open.
         for i in min(app.mcp_servers.len,MCP_MAX_SERVERS) {
-            if q.len>0 && !str_contains_ci(app.txt(app.mcp_servers[i].name),q) { continue; }
+            let srv=app.mcp_servers[i];
+            composer_results.servers.push(srv);
+            let _=toggle_step(composer_server_motion[i],srv.enabled,0,true);
+            if q.len>0 && !str_contains_ci(app.txt(srv.name),q) { continue; }
             composer_menu.rows[composer_menu.count]=i;
             composer_menu.count++;
         }
-        composer_menu.cursor=min(composer_menu.cursor,max(0,composer_menu.count-1));
         return;
     }
     let aliases=["plan mode 计划 仅规划","multi task parallel 并行任务","mention file context 引用文件 上下文 @",
@@ -249,8 +267,15 @@ fn composer_menu_tick(app:AppState&,now:i64) -> bool {
     if composer_menu.open {
         if !composer_menu_valid(app) { composer_menu_hide(app,now); changed=true; }
         else {
-            if composer_menu.revision!=ed_search.revision { composer_menu_filter(app); changed=true; }
+            if composer_menu_dirty(app) { composer_menu_filter(app); changed=true; }
             if composer_results.active && composer_match_more(app,trim_slice(ed_search.text),true) { changed=true; }
+            if composer_menu.mcp {
+                for i in composer_results.servers.len {
+                    let old=composer_server_motion[i].thumb;
+                    if toggle_step(composer_server_motion[i],composer_results.servers[i].enabled,now,app.reduced_motion) ||
+                        old!=composer_server_motion[i].thumb { changed=true; }
+                }
+            }
         }
     }
     let old=composer_menu.motion.value;
@@ -260,7 +285,10 @@ fn composer_menu_tick(app:AppState&,now:i64) -> bool {
 fn composer_menu_move(delta:i64) {
     let n=composer_menu.count;
     composer_menu.manage=false;
-    if n>0 { composer_menu.highlight=true; composer_menu.cursor=(composer_menu.cursor+n+delta)%n; }
+    if n==0 { return; }
+    if composer_menu.highlight { composer_menu.cursor=(composer_menu.cursor+n+delta)%n; }
+    else { composer_menu.cursor=if delta<0 { n-1 } else { 0 }; }
+    composer_menu.highlight=true;
 }
 fn composer_mcp_page(app:AppState&,open:bool) {
     app.active_editor_id=ED_SEARCH;
@@ -281,9 +309,32 @@ fn composer_mcp_page(app:AppState&,open:bool) {
     composer_menu_filter(app);
     if !open {
         for i in composer_menu.count {
-            if composer_menu.rows[i]==9 { composer_menu.cursor=i; composer_menu.highlight=true; break; }
+            if composer_menu.rows[i]==9 { composer_menu.cursor=i; break; }
         }
     }
+}
+fn composer_server_editable(app:AppState&,srv:McpServerCfg) -> bool {
+    app.integration_tree==composer_menu.worktree && srv.configured && srv.preference.len>0
+}
+fn composer_server_toggle(app:AppState&,act:i64,now:i64) -> i64 {
+    let index=act-composer_results.base;
+    if index<0 || index>=composer_results.servers.len || mcp_probe.index>=0 { return -1; }
+    let srv=composer_results.servers[index];
+    if !composer_server_editable(app,srv) || index>=app.mcp_servers.len || app.mcp_servers[index]!=srv { return -1; }
+    let place=composer_menu_placement(app);
+    for i in place.first..place.end {
+        if composer_menu.rows[i]!=index { continue; }
+        // The installed-plugins action persists the preference, protects
+        // running turns and removes disabled tools from every bound tree.
+        if !installed_change(app,SKILL_MAX_COUNT+index,srv.preference,now) { return -1; }
+        if srv.enabled!=app.mcp_servers[index].enabled {
+            composer_actions_advance();
+            composer_results.servers[index]=app.mcp_servers[index];
+            let _=toggle_step(composer_server_motion[index],app.mcp_servers[index].enabled,now,app.reduced_motion);
+        }
+        return 0;
+    }
+    -1
 }
 fn composer_match_pick(app:AppState&,act:i64,now:i64) -> i64 {
     let row=act-composer_results.base;
@@ -337,6 +388,7 @@ fn composer_menu_dispatch(app:AppState&,act:i64,now:i64) -> i64 {
         close_popovers(app);
         composer_menu.open=true;
         composer_menu.mcp=false;
+        composer_menu.pointer=kgpui::Point {-1,-1};
         composer_menu.owner=sid;
         composer_menu.worktree=app.active_worktree_id;
         composer_menu.draft_revision=ed_composer.revision;
@@ -375,6 +427,7 @@ fn composer_menu_dispatch(app:AppState&,act:i64,now:i64) -> i64 {
     if ed_search.composing { return -1; }
     if composer_menu.mcp {
         if act==ACT_COMPOSER_BACK { composer_mcp_page(app,false); return 0; }
+        if composer_match_action(act) { return composer_server_toggle(app,act,now); }
         if act!=ACT_COMPOSER_MANAGE_MCP { return -1; }
         composer_menu_hide(app,now);
         return ACT_NAV_CUSTOMIZE;
@@ -407,11 +460,18 @@ fn composer_menu_events(app:AppState&,tree:kgpui::Tree&,events:const gfx::Event[
             } else if app.text_drag.id==ED_SEARCH { app.text_drag.id=ED_NONE; }
         }
         if e.kind==gfx::EVENT_MOUSE_MOTION {
-            if app.text_drag.id==ED_SEARCH { let _=drag_text(app,tree,e.x,e.y); }
-            else if !composer_menu.mcp {
+            if app.text_drag.id==ED_SEARCH { let _=drag_text(app,tree,e.x,e.y); continue; }
+            // A stationary pointer can be reported again after an arrow key.
+            if e.x==composer_menu.pointer.x && e.y==composer_menu.pointer.y { continue; }
+            composer_menu.pointer=kgpui::Point {e.x,e.y};
+            if composer_menu.mcp && hit_element_bounds(tree,9757,e.x,e.y) {
+                composer_menu.manage=true;
+            } else {
+                composer_menu.manage=false;
                 for i in 0..composer_menu.count {
                     let slot=composer_menu.rows[i];
-                    let id=if composer_match_action(slot) { slot } else { COMPOSER_ITEM+slot };
+                    let id=if composer_menu.mcp { COMPOSER_SERVER+slot }
+                        else if composer_match_action(slot) { slot } else { COMPOSER_ITEM+slot };
                     if hit_element_bounds(tree,id,e.x,e.y) { composer_menu.highlight=true; composer_menu.cursor=i; break; }
                 }
             }
@@ -436,9 +496,15 @@ fn composer_menu_events(app:AppState&,tree:kgpui::Tree&,events:const gfx::Event[
             if sc==gfx::scancode("Return") || sc==gfx::scancode("KP Enter") {
                 if composer_menu.mcp {
                     if composer_menu.manage && !e.repeat { return handle_action(app,ACT_COMPOSER_MANAGE_MCP,now); }
+                    if !e.repeat && composer_menu.highlight && composer_menu.count>0 {
+                        let index=composer_menu.rows[composer_menu.cursor];
+                        if composer_server_editable(app,app.mcp_servers[index]) {
+                            return handle_action(app,composer_results.base+index,now);
+                        }
+                    }
                     continue;
                 }
-                if composer_menu.count>0 {
+                if composer_menu.highlight && composer_menu.count>0 {
                     let slot=composer_menu.rows[composer_menu.cursor];
                     return handle_action(app,if composer_match_action(slot) { slot } else { ACT_COMPOSER_ITEM+slot },now);
                 }
@@ -468,7 +534,9 @@ fn composer_menu_placement(app:AppState&) -> ComposerPlacement {
     let width=min(a.w,app.viewport_w-16.0);
     let x=clamp(a.x,8.0,max(8.0,app.viewport_w-width-8));
     let cap=clamp(((room-71.0)/32.0) as! i64,1,composer_menu.rows.len);
-    let start=clamp(m.cursor-cap+1,0,max(0,m.count-cap));
+    // Keep a hovered row under the pointer. Scroll only to reveal a cursor
+    // outside the displayed rows or to fill space after a resize.
+    let start=clamp(m.first,max(0,m.cursor-cap+1),min(m.cursor,max(0,m.count-cap)));
     let end=min(m.count,start+cap);
     var split= -1;
     for i in start+1..end {
@@ -478,6 +546,14 @@ fn composer_menu_placement(app:AppState&) -> ComposerPlacement {
     let y=clamp(if up { a.y-8-height } else { a.y+a.h+8 },8.0,max(8.0,app.viewport_h-height-8));
     ComposerPlacement {kgpui::Rect {x,y,width,height},start,end,split}
 }
+// The pointer and keyboard share one cursor. Native hover would keep a
+// second row lit while the mouse rests over the previous selection.
+fn composer_row_box(id:i64,i:i64,w:f32,th:Theme) -> kgpui::Element {
+    let selected=composer_menu.highlight && !composer_menu.manage && i==composer_menu.cursor;
+    kgpui::div(id).flex_row().items_center().w(max(0.0,w-12.0)).mx(5).min_w(0).h(32)
+        .gap(8).px(8).rounded(8).bg(if selected { th.bg_hover } else { rgba(0,0,0,0) })
+        .aria_selected(selected).aria_size_of_set(composer_menu.count).aria_position_in_set(i+1)
+}
 fn composer_menu_row(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,i:i64,si:i64,w:f32) {
     let s=app.sessions[si];
     let slot=composer_menu.rows[i];
@@ -486,11 +562,8 @@ fn composer_menu_row(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,i:i64
     let hint=composer_item_hint(slot,app.zh_locale);
     let icons=[ICON_PLAN_DRAFT,ICON_MULTI_DRAFT,ICON_FILES,ICON_SHIELD,ICON_BRANCH,ICON_SETTINGS,ICON_ATTACH_FILE,ICON_BUG,ICON_ASK_DRAFT,ICON_MCP,ICON_FILES];
     let icon_ink=composer_action_ink(th,slot);
-    let selected=i==composer_menu.cursor && (i!=0 || ed_search.text.len>0 || composer_menu.highlight);
-    var item=kgpui::div(COMPOSER_ITEM+slot).flex_row().items_center().w(max(0.0,w-14.0)).mx(6).min_w(0).h(32)
-        .gap(8).px(7).rounded(8).bg(if selected { th.bg_hover } else { rgba(0,0,0,0) })
-        .hover(th.bg_hover).pressed(th.bg_active).accessible(kgpui::Role.MenuItem)
-        .aria_selected(selected).aria_size_of_set(composer_menu.count).aria_position_in_set(i+1).on_click(ACT_COMPOSER_ITEM+slot);
+    var item=composer_row_box(COMPOSER_ITEM+slot,i,w,th).pressed(th.bg_active)
+        .accessible(kgpui::Role.MenuItem).on_click(ACT_COMPOSER_ITEM+slot);
     if hint.len>0 { item=item.aria_toggled(current); }
     let _=ui.container(parent,item,composer_item_ax(slot)) { u,row =>
         let _=el_icon(u,row,icons[slot],16,icon_ink);
@@ -521,11 +594,7 @@ fn composer_match_row(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,i:i6
     let label=if file { tr(app.zh_locale,"文件","File") } else if skill { tr(app.zh_locale,"技能","Skill") }
         else { tr(app.zh_locale,"聊天","Chat") };
     let ax=composer_results.names[hit.ax_start..hit.name.start+hit.name.len];
-    let selected=i==composer_menu.cursor;
-    let item=kgpui::div(act).flex_row().items_center().w(max(0.0,w-14.0)).mx(6).min_w(0).h(32)
-        .gap(8).px(7).rounded(8).bg(if selected { th.bg_hover } else { rgba(0,0,0,0) })
-        .hover(th.bg_hover).pressed(th.bg_active).accessible(kgpui::Role.MenuItem)
-        .aria_selected(selected).aria_size_of_set(composer_menu.count).aria_position_in_set(i+1).on_click(act);
+    let item=composer_row_box(act,i,w,th).pressed(th.bg_active).accessible(kgpui::Role.MenuItem).on_click(act);
     let _=ui.container(parent,item,ax) { u,row =>
         let _=el_icon(u,row,icon,16,th.ink_muted);
         if file && path_basename(name).len<name.len && w>=320 {
@@ -540,24 +609,36 @@ fn composer_match_row(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,i:i6
 }
 fn composer_server_row(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,i:i64,w:f32) {
     let index=composer_menu.rows[i];
-    if index>=app.mcp_servers.len { return; }
+    if index>=app.mcp_servers.len || index>=composer_results.servers.len { return; }
     let srv=app.mcp_servers[index];
+    if srv!=composer_results.servers[index] { return; }
     let zh=app.zh_locale;
     let name=app.txt(srv.name);
-    let status=if !srv.enabled { str(tr(zh,"已停用","Disabled")) }
+    let editable=composer_server_editable(app,srv);
+    let status=if !srv.configured { str(tr(zh,"配置已停用","Disabled in config")) }
+        else if !srv.enabled { str(tr(zh,"已停用","Disabled")) }
         else if srv.connected { str(srv.tool_count,tr(zh," 个工具"," tools")) }
         else if srv.last_error.len>0 { str(tr(zh,"连接失败","Failed")) }
         else { str(tr(zh,"未连接","Not connected")) };
-    let selected=composer_menu.highlight && !composer_menu.manage && i==composer_menu.cursor;
-    // Server state is owned by the local MCP configuration. Present it as
-    // status, never as a toggle for unrelated built-in integrations.
-    let item=kgpui::div(COMPOSER_SERVER+index).flex_row().items_center().w(max(0.0,w-14.0)).mx(6)
-        .min_w(0).h(32).gap(8).px(7).rounded(8).bg(if selected { th.bg_hover } else { rgba(0,0,0,0) })
-        .accessible(kgpui::Role.ListItem).aria_size_of_set(composer_menu.count).aria_position_in_set(i+1);
+    let item=composer_row_box(COMPOSER_SERVER+index,i,w,th).accessible(kgpui::Role.ListItem);
     let _=ui.container(parent,item,str("MCP ",name," · ",status)) { u,row =>
-        let _=el_icon(u,row,ICON_PLUG,14,th.ink_muted);
-        let _=el_label_grow(u,row,name,14,th.ink_primary,418);
-        let _=el_nowrap(u,row,status,13,if srv.enabled && srv.connected { th.ready } else { th.ink_muted },500);
+        let _=u.container(row,kgpui::div(uid()).w(16).flex_shrink_0().items_center().justify_center()) { v,icon =>
+            let _=el_icon(v,icon,ICON_MCP,12,composer_action_ink(th,9));
+        };
+        if !editable || (srv.enabled && !srv.connected) {
+            let _=u.child(row,kgpui::div(uid()).max_w(w*0.50).min_w(0).text_size(14).font_weight(418)
+                .text_color(th.ink_primary).whitespace_nowrap().truncate(),name);
+            let _=el_label_grow(u,row,status,14,th.ink_muted,418);
+        } else { let _=el_label_grow(u,row,name,14,th.ink_primary,418); }
+        if editable {
+            let act=composer_results.base+index;
+            let toggle=kgpui::div(act).w(26).h(16).rounded_full().flex_shrink_0().focus_visible(th.focus_ring)
+                .accessible(kgpui::Role.Switch,if srv.enabled { 1 } else { 0 }).on_click(act);
+            let _=u.child(row,toggle,"",str("Enable MCP ",name));
+            let motion=composer_server_motion[index];
+            paint_reg_switch(act,motion.thumb,motion.track,th.cta_blue,
+                if th.dark { c_rgb(0x313131) } else { c_rgba(0x101010,0.15) });
+        }
     };
 }
 fn build_composer_menu(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
@@ -567,6 +648,7 @@ fn build_composer_menu(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
     // only borrows the cached names and must not reallocate them.
     let si=find_session_idx(app,composer_menu.owner);
     let place=composer_menu_placement(app);
+    composer_menu.first=place.first;
     let b=place.box;
     let m=composer_menu;
     let p=m.motion.value;
@@ -601,7 +683,7 @@ fn build_composer_menu(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
             }
             if m.mcp {
                 let _=v.container(bar,kgpui::div(9757).flex_row().items_center().gap(4).h(28).px(4).rounded(7)
-                    .bg(if m.manage { th.bg_hover } else { rgba(0,0,0,0) }).hover(th.bg_hover).pressed(th.bg_active)
+                    .bg(if m.manage { th.bg_hover } else { rgba(0,0,0,0) }).pressed(th.bg_active)
                     .accessible(kgpui::Role.Button).on_click(ACT_COMPOSER_MANAGE_MCP),"Manage MCP servers") { x,button =>
                     if b.w>=240 { let _=el_nowrap(x,button,tr(app.zh_locale,"管理","Manage"),14,th.ink_secondary,500); }
                     let _=el_icon(x,button,ICON_EXTERNAL_LINK,12,th.ink_secondary);

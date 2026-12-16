@@ -48,6 +48,58 @@ fn cursor_group_data(group:i64) -> const u8[:] {
     ""
 }
 
+// Kwork's display order and localized summaries, keyed by the immutable
+// catalog's slug. This table cannot add installable components or sources.
+struct MarketDescription {
+    category:i64,
+    slug:const u8[:],
+    title:const u8[:],
+    zh:const u8[:],
+    en:const u8[:],
+}
+let market_descriptions=[
+    MarketDescription {0,"datadog","Datadog","配置 Datadog 应用与监控","Configure Datadog apps and monitoring"},
+    MarketDescription {0,"figma","Figma","将设计转为代码，制作原型与动效","Turn designs into code, prototypes and motion"},
+    MarketDescription {0,"sentry","Sentry","排查应用异常，配置告警与版本发布","Debug issues, configure alerts and track releases"},
+    MarketDescription {0,"supabase","Supabase","搭建 Supabase 项目，优化 Postgres 查询","Set up Supabase and optimize Postgres queries"},
+    MarketDescription {0,"calcom","Cal.com","管理日程与会议预约","Manage availability and meeting bookings"},
+    MarketDescription {0,"exa","Exa","使用 Exa 搜索网页与资料","Search the web with Exa"},
+    MarketDescription {0,"firecrawl","Firecrawl","搜索网站、提取网页内容并跟踪更新","Search sites, extract pages and monitor changes"},
+    MarketDescription {0,"stripe","Stripe","集成支付功能与 Stripe Connect","Integrate payments and Stripe Connect"},
+    MarketDescription {0,"tavily","Tavily","搜索网络资料并跟踪研究主题","Search the web and monitor research topics"},
+
+    MarketDescription {1,"base44","Base44","使用 CLI 和 SDK 开发 Base44 应用","Build Base44 apps with the CLI and SDK"},
+    MarketDescription {1,"chrome-devtools","Chrome DevTools","调试网页，分析性能与内存占用","Debug pages and profile performance and memory"},
+    MarketDescription {1,"expo","Expo","开发、测试和发布跨平台应用","Develop, test and release cross-platform apps"},
+    MarketDescription {1,"modern-web-guidance","Modern Web Guidance","开发现代网页与 Chrome 扩展程序","Build modern websites and Chrome extensions"},
+    MarketDescription {1,"unity","Unity","使用 Unity 开发游戏和交互应用","Develop games and interactive apps in Unity"},
+
+    MarketDescription {2,"cloudflare","Cloudflare","部署 Workers，配置网络和边缘服务","Deploy Workers and configure edge services"},
+    MarketDescription {2,"netlify","Netlify","部署网站，配置函数与域名","Deploy sites and configure functions and domains"},
+    MarketDescription {2,"railway","Railway","在 Railway 上部署和管理服务","Deploy and manage services on Railway"},
+    MarketDescription {2,"vercel","Vercel","部署应用，管理环境变量和域名","Deploy apps and manage environment variables and domains"},
+    MarketDescription {2,"wix","Wix","搭建 Wix 网站与无头站点","Build Wix sites and headless storefronts"},
+
+    MarketDescription {3,"clerk","Clerk","为应用添加登录功能和用户管理","Add sign-in and user management to apps"},
+    MarketDescription {3,"pi-security","Pi Security","审阅安全报告和修复建议","Review security reports and remediation guidance"},
+
+    MarketDescription {4,"browser-use","Browser Use","使用智能体自动执行浏览器任务","Automate browser tasks with an agent"},
+    MarketDescription {4,"octen","Octen","使用 Octen 处理网页任务","Work with web pages using Octen"},
+    MarketDescription {4,"skyvern","Skyvern","自动执行浏览器操作流程","Automate browser workflows with Skyvern"},
+    MarketDescription {4,"tinyfish","TinyFish","搜索网页、提取数据并跟踪变化","Search pages, extract data and monitor changes"},
+    MarketDescription {4,"pstack","pstack","规划架构、检查性能并回顾开发过程","Plan architecture, benchmark and reflect on development"},
+    MarketDescription {4,"superpowers","Superpowers","制定计划、编写测试并审查代码","Plan changes, write tests and review code"},
+
+    MarketDescription {11,"html-css-to-image","HTML/CSS to Image","将网页样式转换为图片和分享卡片","Render HTML and CSS as images and social cards"},
+    MarketDescription {11,"videogen","VideoGen","使用 VideoGen 制作视频","Create videos with VideoGen"},
+
+    MarketDescription {13,"axiom","Axiom","分析日志、创建仪表板与告警","Analyze logs, build dashboards and create alerts"},
+    MarketDescription {13,"mongodb","MongoDB","设计数据结构，优化 MongoDB 查询","Design schemas and optimize MongoDB queries"},
+    MarketDescription {13,"mongodb-atlas","MongoDB Atlas","管理流式数据、查询和搜索索引","Work with streams, queries and search indexes"},
+    MarketDescription {13,"neon","Neon","创建和管理 Postgres 数据库分支","Create and manage Postgres database branches"},
+    MarketDescription {13,"tableau","Tableau","制作工作簿，分析数据与仪表板","Build workbooks and analyze data and dashboards"},
+];
+
 // xai-org/plugin-marketplace public marketplace.json and plugin-index.json
 // Sources local to that index are pinned to its own revision.
 // name | repo | matching source SHA | subdirectory | skill IDs | component types

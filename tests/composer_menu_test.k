@@ -32,6 +32,82 @@ fn layout(app:kwrok::AppState&,els:kgpui::Elements&,tree:kgpui::Tree&,state:kgpu
 fn route(app:kwrok::AppState&,tree:kgpui::Tree&,events:const gfx::Event[:],now:i64) {
     check(kwrok::composer_menu_events(app,tree,events,now),"route menu events");
 }
+fn check_highlight(els:kgpui::Elements&,tree:kgpui::Tree&,id:i64,selected:bool) {
+    let found=tree.ids.get(id);
+    guard found else { abort("missing composer row"); }
+    let row=els.records[found].element;
+    check(!row.has_hover && (row.aria.selected==1)==selected && (row.background.first.alpha>0)==selected,
+        "pointer and keyboard must use a single highlight");
+}
+fn check_mcp_switches(app:kwrok::AppState&,els:kgpui::Elements&,tree:kgpui::Tree&,state:kgpui::State&) {
+    let home=kwrok::turn_private_dir();
+    var previous:u8[>..]=[];
+    check(home.len>0 && env("HOME",previous) && setenv("HOME",home),"isolated MCP preferences");
+    let dir=str(home,"/.kwrok");
+    let path=str(dir,"/mcp.json");
+    let old_tree=app.integration_tree;
+    defer {
+        app.mcp_servers.clear();
+        app.integration_tree=old_tree;
+        let _=setenv("HOME",previous);
+        let _=delete_file(str(dir,"/state.json"));
+        let _=delete_file(path);
+        let _=delete_dir(dir);
+        let _=delete_dir(home);
+    }
+    let raw="{\"mcpServers\":{\"ready\":{\"command\":\"/never/run\",\"args\":[\"not-for-display\"]},\"locked\":{\"command\":\"/never/start\",\"disabled\":true},\"next\":{\"command\":\"/missing\"}}}";
+    check(make_dir(dir) && write_file(path,raw),"MCP config fixture");
+    app.integration_tree=app.active_worktree_id;
+    kwrok::load_mcp_configs(app,"");
+    check(app.mcp_servers.len==3,"load local servers");
+    app.mcp_servers[0].connected=true;
+    app.mcp_servers[0].tool_count=1;
+    app.mcp_tools.push(kwrok::McpToolInfo {server_idx:0,server_name:app.mcp_servers[0].name,name:app.put_txt("read"),..});
+    check(kwrok::handle_action(app,kwrok::ACT_COMPOSER_ITEM+9,438),"open MCP with local servers");
+    layout(app,els,tree,state);
+    let act=kwrok::composer_results.base;
+    let box=kwrok::element_rect(tree,kwrok::COMPOSER_MENU);
+    let thumb=kwrok::element_rect(tree,act);
+    let target=tree.hit_target(kgpui::Point {thumb.x+13,thumb.y+8});
+    check(thumb.w==26 && thumb.h==16 && thumb.x+thumb.w==box.x+box.w-14 &&
+        els.element_action(tree,target)==act && !kwrok::str_contains_ci(els.bytes,"not-for-display"),
+        "right-aligned MCP switch and private arguments");
+    check(kwrok::element_rect(tree,act+1).w==0 && !kwrok::handle_action(app,act+1,438),"configuration forbids enabling a server");
+    let enter=shortcut("Return");
+    let row=kwrok::element_rect(tree,kwrok::COMPOSER_SERVER+1);
+    route(app,tree,[enter,gfx::Event {kind:gfx::EVENT_MOUSE_MOTION,x:row.x+30,y:row.y+10,..}],438);
+    check(kwrok::composer_menu.cursor==1 && app.mcp_servers[0].enabled,"Enter before selection or hover toggled a server");
+    route(app,tree,[shortcut("Up")],438);
+    layout(app,els,tree,state);
+    check_highlight(els,tree,kwrok::COMPOSER_SERVER,true);
+    check_highlight(els,tree,kwrok::COMPOSER_SERVER+1,false);
+    app.agent_loops.push(kwrok::LiveAgentLoop {session_id:7,active:true,waiting_approval:true,..});
+    check(kwrok::handle_action(app,act,438) && app.mcp_servers[0].connected && app.mcp_tools.len==1,"preserve running tool bindings");
+    app.agent_loops.clear();
+    check(kwrok::handle_action(app,act,438) && !app.mcp_servers[0].enabled && !app.mcp_servers[0].connected &&
+        app.mcp_tools.len==0 && !kwrok::handle_action(app,act,438),"disable tools once and reject the previous switch");
+    var restored=kwrok::AppState {..};
+    check(kwrok::load_default_state(restored),"restore MCP preferences");
+    kwrok::load_mcp_configs(restored,"");
+    check(restored.mcp_servers.len==3 && !restored.mcp_servers[0].enabled && restored.mcp_servers[2].enabled,
+        "only the chosen MCP server stays disabled");
+    var repeated=enter;
+    repeated.repeat=true;
+    route(app,tree,[repeated],438);
+    check(!app.mcp_servers[0].enabled,"held Enter must not toggle repeatedly");
+    route(app,tree,[enter],438);
+    var original:u8[>..]=[];
+    check(app.mcp_servers[0].enabled && !app.mcp_servers[0].connected && app.mcp_tools.len==0 &&
+        kwrok::mcp_probe.index<0 && app.disabled_integrations.len==0 && read_file(path,original) && original==raw,
+        "keyboard enable must not launch a server or rewrite mcp.json");
+    let old=kwrok::composer_results.base;
+    kwrok::editor_set(kwrok::ED_SEARCH,"next");
+    check(!kwrok::handle_action(app,old,438),"filtered switch still active");
+    let stale=kwrok::composer_results.base+2;
+    app.mcp_servers[2].preference=app.put_txt("replacement");
+    check(!kwrok::handle_action(app,stale,438) && app.mcp_servers[2].enabled,"stale switch changed a different server");
+    route(app,tree,[shortcut("Escape")],438);
+}
 fn check_mcp_page(app:kwrok::AppState&,els:kgpui::Elements&,tree:kgpui::Tree&,state:kgpui::State&) {
     let mcp=kwrok::ACT_COMPOSER_ITEM+9;
     let enter=shortcut("Return");
@@ -44,8 +120,9 @@ fn check_mcp_page(app:kwrok::AppState&,els:kgpui::Elements&,tree:kgpui::Tree&,st
         els.element_action(tree,9756)==kwrok::ACT_COMPOSER_BACK &&
         els.element_action(tree,9757)==kwrok::ACT_COMPOSER_MANAGE_MCP,"empty MCP menu controls and guidance");
     route(app,tree,[shortcut("Escape")],438);
-    check(kwrok::composer_menu.open && !kwrok::composer_menu.mcp && kwrok::composer_menu.cursor==5 &&
+    check(kwrok::composer_menu.open && !kwrok::composer_menu.mcp && kwrok::composer_menu.cursor==5 && !kwrok::composer_menu.highlight &&
         !kwrok::handle_action(app,kwrok::ACT_COMPOSER_MANAGE_MCP,438),"Escape or stale Manage action");
+    check_mcp_switches(app,els,tree,state);
     for i in 0..4 {
         app.mcp_servers.push(kwrok::McpServerCfg {name:app.put_txt(str("Local ",i)),enabled:i!=1,
             connected:i==0,tool_count:if i==0 { 2 } else { 0 },last_error:if i==2 { app.put_txt("sensitive error") } else { kwrok::arena_empty() },..});
@@ -75,6 +152,10 @@ fn check_mcp_page(app:kwrok::AppState&,els:kgpui::Elements&,tree:kgpui::Tree&,st
         app.active_editor_id==kwrok::ED_SEARCH,"return to parent query and selection");
     route(app,tree,[enter],438);
     let anchor=kwrok::composer_menu.anchor;
+    let old_tree=app.integration_tree;
+    app.integration_tree=app.active_worktree_id;
+    app.mcp_servers[2].configured=true;
+    app.mcp_servers[2].preference=app.put_txt("local-2");
     kwrok::composer_menu.anchor=kgpui::Rect {8,164,260,44};
     app.viewport_w=276;
     app.viewport_h=360;
@@ -84,6 +165,15 @@ fn check_mcp_page(app:kwrok::AppState&,els:kgpui::Elements&,tree:kgpui::Tree&,st
     let manage=kwrok::element_rect(tree,9757);
     check(small.x>=8 && small.x+small.w<=268 && manage.w>0 && manage.x+manage.w<=small.x+small.w &&
         kwrok::element_rect(tree,kwrok::COMPOSER_SERVER+3).h==32,"reachable final server and Manage on narrow window");
+    let act=kwrok::composer_results.base+2;
+    let thumb=kwrok::element_rect(tree,act);
+    let point=kgpui::Point {thumb.x+13,thumb.y+8};
+    check(els.element_action(tree,tree.hit_target(point))==act,"third server switch visible after scrolling");
+    route(app,tree,[gfx::Event {kind:gfx::EVENT_MOUSE_MOTION,x:point.x,y:point.y,..}],438);
+    layout(app,els,tree,state);
+    check(kwrok::composer_menu.cursor==2 && els.element_action(tree,tree.hit_target(point))==act,
+        "hover must keep the same MCP switch under the pointer");
+    app.integration_tree=old_tree;
     app.viewport_w=1240;
     app.viewport_h=820;
     kwrok::composer_menu.anchor=anchor;
@@ -252,17 +342,32 @@ fn main() {
         check(kwrok::composer_menu.rows[i]==slots[i],"mode order");
         let id=kwrok::COMPOSER_ITEM+slots[i];
         let r=kwrok::element_rect(tree,id);
-        check(r.w>=590 && r.h==32 && r.y>box.y && r.y+r.h<=box.y+box.h,"visible menu item");
-        check(r.x==box.x+7 && r.y==box.y+52+32*i+(if i>=4 { 13 } else { 0 }),"row or separator offset");
+        check(r.w==596 && r.h==32 && r.y>box.y && r.y+r.h<=box.y+box.h,"visible menu item");
+        check(r.x==box.x+6 && r.y==box.y+52+32*i+(if i>=4 { 13 } else { 0 }),"row or separator offset");
         var found=false;
         for slot in kwrok::paint_slots {
             if slot.kind!=kwrok::PAINT_ICON || slot.a!=icons[i] { continue; }
             let icon=kwrok::element_rect(tree,slot.node_id);
-            if icon.x==r.x+7 && icon.y==r.y+8 && icon.w==16 && icon.h==16 { found=true; }
+            if icon.x==r.x+8 && icon.y==r.y+8 && icon.w==16 && icon.h==16 { found=true; }
         }
         check(found,"missing or misplaced composer action icon");
         check(els.element_action(tree,id)==kwrok::ACT_COMPOSER_ITEM+slots[i],"action binding");
+        check_highlight(els,tree,id,false);
     }
+    route(app,tree,[enter],160);
+    check(kwrok::composer_menu.open && !kwrok::active_plan(app.sessions[0]),"Enter without selection launched Plan");
+    route(app,tree,[down],170);
+    check(kwrok::composer_menu.highlight && kwrok::composer_menu.cursor==0,"first Down skips Plan");
+    let mcp=kwrok::element_rect(tree,kwrok::COMPOSER_ITEM+9);
+    let hover=gfx::Event {kind:gfx::EVENT_MOUSE_MOTION,x:mcp.x+10,y:mcp.y+10,..};
+    route(app,tree,[hover],180);
+    check(kwrok::composer_menu.cursor==5 && !kwrok::composer_menu.mcp,"hover should only highlight MCP");
+    state.hover=kwrok::COMPOSER_ITEM+9;
+    route(app,tree,[up,hover],190);
+    layout(app,els,tree,state);
+    check_highlight(els,tree,kwrok::COMPOSER_ITEM+6,true);
+    check_highlight(els,tree,kwrok::COMPOSER_ITEM+9,false);
+    state.hover=0;
     let item=kwrok::element_rect(tree,kwrok::COMPOSER_ITEM+8);
     route(app,tree,[gfx::Event {kind:gfx::EVENT_MOUSE_MOTION,x:item.x+10,y:item.y+10,..}],215);
     check(kwrok::composer_menu.cursor==3,"pointer follows displayed row");

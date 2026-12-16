@@ -450,7 +450,7 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
             };
         } else {
             let inset=if pane_w<320 { pad_x } else { 16.0 };
-            let transcript_w=max(40.0,min(764.0,pane_w-inset*2));
+            let transcript_w=max(40.0,min(chat_column_limit(app),pane_w-inset*2));
             chat_begin(group);
             var order:i64[>..<]=[];
             chat_message_order(app,session_id,order);
@@ -475,7 +475,7 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                 .flex_col().items_center().flex_1().w_full().min_w(0).min_h(0).px(inset).overflow_hidden()
                 .accessible(kgpui::Role.Region).on_click(ACT_FOCUS_GROUP_BASE + group), "Chat Transcript") { u2, sc_wrap =>
                 let _ = u2.container(sc_wrap, kgpui::div(uid())
-                    .flex_col().w_full().max_w(764).min_w(0).gap(16).pt(16).pb(16+overlap+plan_space+(if git || proposal>=0 { 30.0 } else { 0.0 })).flex_shrink_0()) { u3, feed =>
+                    .flex_col().w_full().max_w(chat_column_limit(app)).min_w(0).gap(16).pt(16).pb(16+overlap+plan_space+(if git || proposal>=0 { 30.0 } else { 0.0 })).flex_shrink_0()) { u3, feed =>
                     var work=ChatWork {..};
                     for pos in order.len {
                         let m=app.messages[order[pos]];
@@ -678,7 +678,7 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
             } else if wi>=0 && app.worktrees[wi].name.len>0 { app.txt(app.worktrees[wi].name) }
                 else { tr(zh,"打开项目","Open project") };
             let _=u.container(root,kgpui::div(uid()).flex_row().justify_center().w_full().px(comp_px).pb(COMPOSER_FOOTER_BOTTOM).flex_shrink_0()) { v,wrap =>
-                let _=v.container(wrap,kgpui::div(uid()).flex_row().items_center().w_full().min_w(0).max_w(764).h(COMPOSER_FOOTER_ROW).px(6).pr(12).gap(8)
+                let _=v.container(wrap,kgpui::div(uid()).flex_row().items_center().w_full().min_w(0).max_w(chat_column_limit(app)).h(COMPOSER_FOOTER_ROW).px(6).pr(12).gap(8)
                     .overflow_hidden()) { z,bar =>
                     let narrow=pane_w<445;
                     let button=if git { COMPOSER_BRANCH_BTN+group } else { COMPOSER_PROJECT_BTN+group };

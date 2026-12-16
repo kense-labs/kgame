@@ -873,6 +873,12 @@ fn check_zoom_snapshot() {
     kwrok::out_line("PASS coalesced page zoom and fresh WebKit overlay image");
 }
 fn main() {
+    let viewport=kgpui::Rect {0,50,600,400};
+    check(kwrok::design_editor_top(190,240,viewport)==252 &&
+        kwrok::design_editor_top(368,430,viewport)==310 &&
+        kwrok::design_editor_top(120,460,viewport)==62 &&
+        kwrok::design_editor_top(51,110,kgpui::Rect {0,50,320,80})==83,
+        "annotation editor must prefer below, flip at the edge and stay inside short captures");
     check_annotation_motion();
     check_geometry();
     check(host.open("Browser design test",1120,720,false,true),"hidden Metal host");

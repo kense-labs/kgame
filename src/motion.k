@@ -102,7 +102,7 @@ struct MotionState {
     cur_customize_tab_pos: f32 = 0.0,
     flow_filter_pos: kgpui::AnimatedValue = kgpui::AnimatedValue { .. },
     cur_flow_filter_pos: f32 = 0.0,
-    preferences:ToggleMotion[18]=[ToggleMotion {..};18],
+    preferences:ToggleMotion[19]=[ToggleMotion {..};19],
     customize_switches:ToggleMotion[24]=[ToggleMotion {..};24],
     task_policy_pos: kgpui::AnimatedValue = kgpui::AnimatedValue { .. },
     cur_task_policy_pos: f32 = 0.0,
@@ -170,7 +170,7 @@ fn init_motion(m: MotionState&, sidebar_open: bool, sidebar_target: f32, right_o
     let _ = m.customize_tab_pos.follow(0.0, 0.0, 0, true);
     let _ = m.flow_filter_pos.follow(0.0, 0.0, 0, true);
     let _ = m.task_policy_pos.follow(0.0, 0.0, 0, true);
-    let initial=[true,true,false,true,false,false,false,true,false,false,true,false,true,false,true,true,true,true];
+    let initial=[true,true,false,true,false,false,false,true,false,false,true,false,true,false,true,true,true,true,false];
     for i in initial.len { let _=toggle_step(m.preferences[i],initial[i],0,true); }
     let _=toggle_step(m.sw_create_more,false,0,true);
     let _ = m.view_fade.follow(1.0, 0.0, 0, true);
@@ -215,6 +215,7 @@ struct MotionTargets {
     floating_open: bool,
     toast_open: bool,
     reduced_motion: bool,
+    full_width_chat: bool = false,
     composer_height: f32 = 64.0,
     composer_focused: bool = true,
     composer_has_text: bool = false,
@@ -337,7 +338,8 @@ fn step_motion(m: MotionState&, t: MotionTargets, now_ms: i64) -> bool {
 
     let prefs=[t.dark_mode,t.zh_locale,t.reduced_motion,t.auto_save,t.final_newline,t.diff_wrap,
         t.diff_side_by_side,t.diff_numbers,t.diff_spaces,t.diff_collapse,t.diff_tree,t.submit_with_mod,
-        t.browser_links.local,t.browser_links.web,t.browser_links.pull_request,t.restore_workspace,t.check_updates,t.auto_cli_updates];
+        t.browser_links.local,t.browser_links.web,t.browser_links.pull_request,t.restore_workspace,t.check_updates,t.auto_cli_updates,
+        t.full_width_chat];
     for i in prefs.len {
         if toggle_step(m.preferences[i],prefs[i],now_ms,red) { active=true; }
     }

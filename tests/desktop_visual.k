@@ -151,6 +151,8 @@ fn observed(raw:const u8[:],name:const u8[:],step:i64) -> bool {
     if step==66 { return find_control(raw,"Apply model",true).len==0 && find_control(raw,"Apply model",false).len>0; }
     if step==67 { return find_control(raw,"Apply model",true).len>0; }
     if step==61 || step==69 { return find_control(raw,"Model Menu",false).len==0; }
+    // The launcher button also exists on other tabs. Check the terminal itself.
+    if step==32 { return find_control(raw,"zsh",false).len>0 && find_control(raw,"显示终端列表",true).len>0; }
     if step==50 { return find_control(raw,"Edit model: Anthropic",false).len==0; }
     if step==51 || step==59 { return find_control(raw,"Edit model: Codex CLI",false).len==0; }
     if step==37 { return find_control(raw,"Hide Apps",false).len==0; }
@@ -394,6 +396,40 @@ fn flow_value(raw:const u8[:],name:const u8[:],value:const u8[:]) -> bool {
 fn flow_observed(raw:const u8[:],idx:i64,expect:const u8[:],name:const u8[:],value:const u8[:]) -> bool {
     if find_control(raw,expect,false).len==0 { return false; }
     if value.len>0 && !flow_value(raw,name,value) { return false; }
+    if idx==8 || idx==47 {
+        return flow_value(raw,"Automation name","") && flow_value(raw,"Automation settings","1") &&
+            flow_value(raw,"模型任务","1") && flow_value(raw,"Enable schedule","0") &&
+            find_control(raw,"Automation prompt",true).len>0 && find_control(raw,"Add automation trigger",true).len>0 &&
+            find_control(raw,"Automation time",false).len==0;
+    }
+    if idx==77 {
+        if find_control(raw,"Automation choices",false).len==0 { return false; }
+        for cadence in ["每小时","每天","工作日","每周"] {
+            if find_control(raw,cadence,true).len==0 { return false; }
+        }
+        return true;
+    }
+    if idx==11 {
+        return flow_value(raw,name,"1") && find_control(raw,"Automation choices",false).len==0 &&
+            find_control(raw,"Automation time",true).len>0 && flow_value(raw,"Enable schedule","0");
+    }
+    if idx==78 || idx==83 {
+        return flow_value(raw,name,"1") && find_control(raw,"Run details 1",false).len==0 &&
+            find_control(raw,"Run details 2",false).len==0;
+    }
+    if idx==79 || idx==81 {
+        return flow_value(raw,name,"1") && flow_value(raw,"Automation name",if idx==79 { "每日巡检" } else { "变更巡检" }) &&
+            find_control(raw,"Run details 2",false).len==0;
+    }
+    if idx==80 {
+        return flow_value(raw,name,"1") && find_control(raw,"Run details 1",true).len>0 &&
+            find_control(raw,"Run details 2",true).len>0 && !kwrok::str_contains_ci(raw,"notes.txt");
+    }
+    if idx==82 { return flow_value(raw,name,"1") && find_control(raw,"Automation prompt",false).len==0; }
+    if idx==50 || idx==115 || idx==117 {
+        let menu=if idx==50 { "Automation choices" } else { "Environment Picker Menu" };
+        return find_control(raw,menu,false).len>0 && find_control(raw,expect,true).len>0;
+    }
     if idx==114 || idx==116 || idx==118 {
         return flow_value(raw,"Chat Composer","读代码\n检查测试") && find_control(raw,"Model Menu",false).len==0 &&
             find_control(raw,"Permission Menu",false).len==0 && find_control(raw,"Environment Picker Menu",false).len==0 &&
@@ -413,27 +449,21 @@ fn flow_observed(raw:const u8[:],idx:i64,expect:const u8[:],name:const u8[:],val
     }
     if idx==57 || idx==59 || idx==60 { return flow_value(raw,name,"1"); }
     if idx==33 { return flow_value(raw,"Enable schedule","1"); }
-    if idx==31 || idx==12 || idx==11 || idx==15 || idx==13 || idx==19 || idx==23 { return flow_value(raw,name,"1"); }
-    if idx==26 || idx==37 || idx==43 { return kwrok::str_contains_ci(raw,"notes.txt"); }
+    if idx==31 || idx==12 || idx==15 || idx==13 || idx==19 || idx==23 { return flow_value(raw,name,"1"); }
+    if idx==26 || idx==37 || idx==43 || idx==84 { return kwrok::str_contains_ci(raw,"notes.txt"); }
     if idx==27 { return !kwrok::str_contains_ci(raw,"notes.txt"); }
     if idx==24 || idx==28 || idx==29 || idx==34 || idx==35 || idx==42 {
         return find_control(raw,"Automation choices",false).len==0 &&
             kwrok::str_contains_ci(raw,if idx==28 || idx==34 { "09:37  ·  已启用" } else { "09:37  ·  已暂停" });
     }
-    if idx==52 || idx==22 || idx==14 { return find_control(raw,"Automation choices",false).len==0; }
+    if idx==52 || idx==54 || idx==22 || idx==14 { return find_control(raw,"Automation choices",false).len==0; }
     return true;
 }
 fn flow_step(tool:const u8[:],win:const u8[:],dir:const u8[:],idx:i64,
                  name:const u8[:],expect:const u8[:],value:const u8[:]="") {
-    var initial:u8[>..]=[];
-    // macOS can briefly report only the native window buttons during relayout.
-    // Wait for a complete fixture tree before obtaining a new semantic reference.
-    for attempt in 0..10 {
-        let snapshot=run([tool,"snapshot","--window-id",win,"--app","KworkReview"]);
-        initial.clear(); initial.append(snapshot);
-        if find_control(initial,"Project: FlowFixture",false).len>0 { break; }
-        sleep_ms(180);
-    }
+    let key=str(dir,"/",idx);
+    let menu_trigger=name=="Run environment" || name=="Schedule day" || name=="Add automation trigger";
+    var initial=visual_ready(tool,win,if menu_trigger { name } else { "Project: FlowFixture" },menu_trigger);
     if find_control(initial,"Project: FlowFixture",false).len==0 { abort("Expected disposable FlowFixture"); }
     if name.len>0 {
         if idx==107 { permission_entry(tool,win,initial); }
@@ -448,9 +478,9 @@ fn flow_step(tool:const u8[:],win:const u8[:],dir:const u8[:],idx:i64,
         // Keep one delivery. flow_observed verifies the exact field value
         // after accessibility catches up, even on delivered_unverified.
         if value.len>0 { set_field_once(tool,ref,value); }
+        else if menu_trigger { fixture_control_click(tool,win,initial,name,ref,str(key,".click")); }
         else { let _=run([tool,"click",ref]); }
     }
-    let key=str(dir,"/",idx);
     var raw:u8[>..]=[];
     for attempt in 0..10 {
         sleep_ms(200);
@@ -458,9 +488,11 @@ fn flow_step(tool:const u8[:],win:const u8[:],dir:const u8[:],idx:i64,
         raw.clear(); raw.append(fresh);
         if visual_window(raw,win) && flow_observed(raw,idx,expect,name,value) { break; }
     }
-    let _=write_file(str(key,".json"),raw);
+    if !write_file(str(key,".json"),raw) { abort("Could not save flow AX state"); }
     let _=run([tool,"screenshot","--window-id",win,"--app","KworkReview",str(key,".png")]);
-    if !visual_window(raw,win) || !flow_observed(raw,idx,expect,name,value) { write_stdout(str("Missing ",expect,"\n")); abort("Wrong automation state"); }
+    if !visual_window(raw,win) || !flow_observed(raw,idx,expect,name,value) || stat_size(str(key,".png"),false)<4096 {
+        abort(str("Unexpected flow state ",idx," ",name," -> ",expect));
+    }
     if (idx==26 || idx==37 || idx==43) && !kwrok::str_contains_ci(raw,"notes.txt") { abort("Missing Git result"); }
     if idx==62 && !flow_value(raw,"Automation name","每日工作树检查") { abort("Incorrect status template"); }
     if idx==64 && !flow_value(raw,"Automation name","每周变更摘要") { abort("Incorrect diff template"); }
@@ -479,6 +511,8 @@ fn automation_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:],restart:
         flow_step(tool,win,dir,45,"Delete automation","Confirm deletion");
         flow_step(tool,win,dir,46,"Confirm deletion","New automation");
         flow_step(tool,win,dir,47,"New automation","Automation name");
+        // Deleted schedules retain their global runs, but a new draft owns none.
+        flow_step(tool,win,dir,83,"Automation run history","暂无运行记录");
         flow_step(tool,win,dir,48,"Cancel automation","Run details 2");
         let _=run([tool,"move-window","--window-id",win,"--app","KworkReview","--x","40","--y","40"]);
         let _=run([tool,"resize-window","--window-id",win,"--app","KworkReview","--width","1806","--height","1188"]);
@@ -499,7 +533,10 @@ fn automation_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:],restart:
         flow_step(tool,win,dir,7,"Automations","New automation");
         flow_step(tool,win,dir,8,"New automation","Automation name");
         flow_step(tool,win,dir,9,"Save automation","请输入简短的名称");
-        flow_step(tool,win,dir,10,"Automation name","Automation time","每日巡检");
+        flow_step(tool,win,dir,10,"Automation name","Add automation trigger","每日巡检");
+        flow_step(tool,win,dir,78,"Automation run history","暂无运行记录");
+        flow_step(tool,win,dir,79,"Automation settings","Add automation trigger");
+        flow_step(tool,win,dir,77,"Add automation trigger","每小时");
         flow_step(tool,win,dir,11,"每小时","每小时按分钟运行");
         flow_step(tool,win,dir,12,"工作日","本地时间");
         flow_step(tool,win,dir,13,"每周","Schedule day");
@@ -509,6 +546,7 @@ fn automation_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:],restart:
         flow_step(tool,win,dir,16,"Automation time","Save automation","25:79");
         flow_step(tool,win,dir,17,"Save automation","请输入 00:00 至 23:59 之间的时间");
         flow_step(tool,win,dir,18,"Automation time","Save automation","09:37");
+        flow_step(tool,win,dir,82,"Git 状态","Enable schedule");
         flow_step(tool,win,dir,19,"模型任务","Automation prompt");
         flow_step(tool,win,dir,20,"Automation prompt","Automation model","/sh test");
         flow_step(tool,win,dir,21,"Save automation","请输入任务描述，不能以 / 开头");
@@ -547,6 +585,9 @@ fn automation_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:],restart:
         flow_step(tool,win,dir,37,"Run details 2","Run details 2");
         flow_step(tool,win,dir,75,"Automation actions: 变更巡检","Edit: 变更巡检");
         flow_step(tool,win,dir,38,"Edit: 变更巡检","Delete automation");
+        flow_step(tool,win,dir,80,"Automation run history","Run details 2");
+        flow_step(tool,win,dir,84,"Run details 2","Run details 2");
+        flow_step(tool,win,dir,81,"Automation settings","Delete automation");
         flow_step(tool,win,dir,39,"Delete automation","Confirm deletion");
         flow_step(tool,win,dir,40,"Cancel deletion","Save automation");
         flow_step(tool,win,dir,41,"Cancel automation","New automation");
@@ -709,15 +750,26 @@ fn fixture_control_id(raw:const u8[:],name:const u8[:],ref:const u8[:]) -> u8[>.
     }
     id
 }
-fn fixture_control_click(tool:const u8[:],win:const u8[:],raw:const u8[:],name:const u8[:],ref:const u8[:]) {
+// Keep the AXPress receipt separate from the post-action snapshot. A delivered
+// press can be unverified even when the menu opens on the following frame.
+fn fixture_press(tool:const u8[:],ref:const u8[:],receipt:const u8[:]) -> bool {
+    let result=run([tool,"click",ref],true);
+    if result.len==0 { return false; }
+    if receipt.len>0 && !write_file(receipt,result) { abort("Could not save AXPress receipt"); }
+    true
+}
+fn fixture_control_click(tool:const u8[:],win:const u8[:],raw:const u8[:],name:const u8[:],ref:const u8[:],
+                         receipt:const u8[:]="") {
     let context=if name=="Choose model" { "Project: Studio" }
         else if find_control(raw,"Settings Navigation",false).len>0 { "Settings Navigation" } else { "Project: FlowFixture" };
     if !visual_window(raw,win) || find_control(raw,context,false).len==0 || ref.len==0 ||
        name=="Send Message" || name=="Start tasks" || name=="Approve & Run" { abort("Unexpected fixture control"); }
     let id=fixture_control_id(raw,name,ref);
     if id.len==0 { abort("Expected a unique clickable fixture control"); }
-    if run([tool,"click",ref],true).len>0 { return; }
-    let opening=kwrok::str_eq(name,"Composer actions");
+    let opening=if name=="Composer actions" { "Composer menu" } else if name=="Run environment" { "Environment Picker Menu" }
+        else if name=="Schedule day" || name=="Add automation trigger" { "Automation choices" } else { "" };
+    if opening.len>0 && find_control(raw,opening,false).len>0 { abort("Fixture menu is already open"); }
+    if fixture_press(tool,ref,receipt) { return; }
     let voice=find_control(raw,"Voice Settings Menu",false).len>0;
     var last_ref=str(ref);
     for _ in 0..2 {
@@ -725,12 +777,12 @@ fn fixture_control_click(tool:const u8[:],win:const u8[:],raw:const u8[:],name:c
         let fresh=visual_ready(tool,win,name,true);
         let next=find_control(fresh,name,true);
         if next==ref || next==last_ref || find_control(fresh,context,false).len==0 ||
-           (opening && find_control(fresh,"Composer menu",false).len>0) ||
+           (opening.len>0 && find_control(fresh,opening,false).len>0) ||
            voice!=(find_control(fresh,"Voice Settings Menu",false).len>0) ||
            fixture_control_id(fresh,name,next)!=id {
             abort("Control changed while refreshing a stale reference");
         }
-        if run([tool,"click",next],true).len>0 { return; }
+        if fixture_press(tool,next,receipt) { return; }
         last_ref.clear(); last_ref.append(next);
     }
     abort("Could not resolve the fixture control");
@@ -861,7 +913,10 @@ fn attachment_expected(raw:const u8[:],idx:i64,expect:const u8[:],draft:const u8
         }
         return true;
     }
-    if idx==301 || idx==308 || idx==330 { return find_control(raw,"Command Search",true).len>0; }
+    if idx==301 || idx==308 || idx==330 {
+        return find_control(raw,"Command Search",true).len>0 && flow_value(raw,"Command Search","") &&
+            find_control(raw,"Dismiss composer actions",true).len>0;
+    }
     let palette=idx==302 || idx==303 || idx==309 || idx==310 || idx==331 || idx==332;
     if (find_control(raw,"Command Palette Dialog",false).len>0)!=palette { return false; }
     if palette {
@@ -914,10 +969,16 @@ fn attachment_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:]) {
     let draft="保留短稿，核对附件。";
     for j in steps.len {
         let idx=300+j;
+        let key=str(dir,"/",idx);
         let name=if idx==320 && find_control(raw,"New chat",true).len==0 { "New session" } else { steps[j] };
         let expect=expected[j];
         if name.len>0 {
-            if kwrok::str_eq(name,"Attach project file") {
+            if name=="Composer actions" {
+                // Clearing a mention can republish the editor during capture.
+                let before=visual_ready(tool,win,name,true);
+                if !attachment_expected(before,idx-1,expected[j-1],draft) { abort("Attachment state changed before opening the menu"); }
+                raw.clear(); raw.append(before);
+            } else if kwrok::str_eq(name,"Attach project file") {
                 let menu=composer_item_snapshot(tool,win,name,"project file");
                 raw.clear(); raw.append(menu);
             }
@@ -933,7 +994,8 @@ fn attachment_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:]) {
                 if !flow_value(raw,name,prior) { abort("Unexpected attachment draft"); }
                 let value=if idx==307 { draft } else if idx==325 { "@not" } else if idx==327 { "查看 @not" } else { "" };
                 set_field_once(tool,ref,value);
-            } else { let _=run([tool,"click",ref]); }
+            } else if name=="Composer actions" { fixture_control_click(tool,win,raw,name,ref,str(key,".click")); }
+            else { let _=run([tool,"click",ref]); }
         }
         var ok=false;
         for attempt in 0..14 {
@@ -942,7 +1004,6 @@ fn attachment_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:]) {
             raw.clear(); raw.append(fresh);
             if visual_window(raw,win) && attachment_expected(raw,idx,expect,draft) { ok=true; break; }
         }
-        let key=str(dir,"/",idx);
         if !write_file(str(key,".json"),raw) { abort("Could not save attachment AX state"); }
         let _=run([tool,"screenshot","--window-id",win,"--app","KworkReview",str(key,".png")]);
         if !ok || stat_size(str(key,".png"),false)<4096 {

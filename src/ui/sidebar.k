@@ -66,11 +66,58 @@ fn sidebar_project(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
     }
 }
 
-// Use the last turn's modification time, never the directory timestamp:
-// renaming, pinning and read receipts must not reorder the conversation.
-struct SidebarEntry { index:i64, bucket:i64, activity:i64, group_id:i64 }
+let SB_GROUP_RECENT:i64=0;
+let SB_GROUP_REPO:i64=1;
+let SB_GROUP_WORKSPACE:i64=2;
+// ID 3 was the old flat list.
+let SB_GROUP_STATUS:i64=4;
+let SB_GROUP_ENV:i64=5;
+let SB_GROUP_SOURCE:i64=6;
+let SB_DETAIL_ENV:i64=1;
+let SB_DETAIL_PR:i64=2;
+let SB_DETAIL_WORKSPACE:i64=4;
+let SB_DETAIL_BRANCH:i64=8;
+let SB_DETAIL_MACHINE:i64=16;
+let SB_DETAIL_SOURCE:i64=32;
+
+// The same live state drives the filter, group heading and sort order.
+fn sidebar_status(app:AppState&,s:SessionInfo) -> i64 {
+    let badge=jump_chat_badge(app,s);
+    if badge==JumpBadge.Question { return 0; }
+    if badge==JumpBadge.Failed { return 1; }
+    if badge==JumpBadge.Unread { return 2; }
+    if badge==JumpBadge.Busy { return 3; }
+    if badge==JumpBadge.Idle || chat_has_draft(app,s) { 4 } else { 5 }
+}
+fn sidebar_status_label(zh:bool,i:i64) -> const u8[:] {
+    let labels=[tr(zh,"需要关注","Needs attention"),tr(zh,"出错","Failed"),tr(zh,"未读","Unread"),
+        tr(zh,"运行中","Running"),tr(zh,"草稿","Draft"),tr(zh,"已完成","Completed")];
+    labels[i]
+}
+fn sidebar_status_mask(app:AppState&) -> i64 {
+    // Translate the original mutually exclusive filters on first edit.
+    let legacy=app.sidebar_chat_filter;
+    if legacy==2 { return 13; } // Needs attention, unread or running.
+    if legacy>=4 && legacy<=7 {
+        let single=[4,8,1,2];
+        return single[legacy-4];
+    }
+    app.sidebar_statuses
+}
+fn sidebar_source_label(zh:bool,i:i64) -> const u8[:] {
+    let labels=[tr(zh,"全部来源","All sources"),tr(zh,"自动化","Automation"),
+        tr(zh,"多任务","Multitask"),tr(zh,"其他聊天","Other chats")];
+    labels[i]
+}
+fn sidebar_env_label(zh:bool,i:i64) -> const u8[:] {
+    let labels=[tr(zh,"全部工作树","All worktrees"),tr(zh,"仅当前工作树","Current worktree"),
+        tr(zh,"主工作树","Primary worktrees"),tr(zh,"关联工作树","Linked worktrees")];
+    labels[i]
+}
+struct SidebarEntry { index:i64, bucket:i64, activity:i64, group_id:i64, priority:i64 }
 fn sidebar_filtered(app:AppState&) -> bool {
-    app.sidebar_chat_filter!=0 || app.sidebar_pull_filter!=0 || app.sidebar_environment!=0 || app.sidebar_source!=0
+    app.sidebar_chat_filter!=0 || app.sidebar_statuses!=63 || app.sidebar_pull_filter!=0 ||
+        app.sidebar_environment!=0 || app.sidebar_source!=0
 }
 fn sidebar_environment_filter(app:AppState&) -> i64 {
     if app.sidebar_chat_filter==1 { 1 } else { app.sidebar_environment }
@@ -95,6 +142,7 @@ fn sidebar_chat_source(app:AppState&,s:SessionInfo) -> i64 {
 fn sidebar_matches(app:AppState&,s:SessionInfo,wi:i64) -> bool {
     let status=app.sidebar_chat_filter;
     if s.archived!=(status==3) { return false; }
+    if app.sidebar_statuses!=63 && (app.sidebar_statuses & (1<<sidebar_status(app,s)))==0 { return false; }
     if status==2 && !s.unread && s.status!=AgentStatus.NeedsYou && jump_chat_badge(app,s)!=JumpBadge.Busy { return false; }
     if (status==4 && !s.unread) || (status==5 && jump_chat_badge(app,s)!=JumpBadge.Busy) ||
        (status==6 && s.status!=AgentStatus.NeedsYou) || (status==7 && s.status!=AgentStatus.Error) { return false; }
@@ -109,6 +157,12 @@ fn sidebar_matches(app:AppState&,s:SessionInfo,wi:i64) -> bool {
 fn sidebar_entries(app:AppState&,current:i64,rows:SidebarEntry[>..<]&) -> bool {
     rows.clear();
     var current_listed=false;
+    let grouping=app.sidebar_group;
+    let recent=grouping==SB_GROUP_RECENT;
+    let now=time_ns()/1000000000;
+    let today=if recent { sidebar_midnight(now,0) } else { 0 };
+    let yesterday=if recent { sidebar_midnight(now,1) } else { 0 };
+    let week=if recent { sidebar_midnight(now,6) } else { 0 };
     for i in app.sessions.len {
         let s=app.sessions[i];
         let wi=find_worktree_idx(app,s.worktree_id);
@@ -122,15 +176,25 @@ fn sidebar_entries(app:AppState&,current:i64,rows:SidebarEntry[>..<]&) -> bool {
             if !draft { continue; }
         }
         if s.id==current { current_listed=true; }
-        let bucket=if s.pinned { 0 } else if app.sidebar_group==0 && s.worktree_id!=app.active_worktree_id { 2 } else { 1 };
-        let group_id=if s.pinned { 0 } else if app.sidebar_group==1 { app.worktrees[wi].project_id }
-            else if app.sidebar_group==2 { s.worktree_id } else { 0 };
-        rows.push(SidebarEntry {i,bucket,s.last_activity_s,group_id});
+        let bucket=if s.pinned { 0 } else if recent && s.worktree_id!=app.active_worktree_id { 2 } else { 1 };
+        let status=if app.sidebar_sort_status || grouping==SB_GROUP_STATUS { sidebar_status(app,s) } else { 0 };
+        // Keep date sections contiguous even when sorting by status within each one.
+        let activity=s.last_activity_s;
+        let group_id=if bucket!=1 { 0 }
+            else if grouping==SB_GROUP_REPO { app.worktrees[wi].project_id }
+            else if grouping==SB_GROUP_WORKSPACE { s.worktree_id }
+            else if grouping==SB_GROUP_STATUS { status }
+            else if grouping==SB_GROUP_ENV { if app.worktrees[wi].is_primary { 2 } else { 3 } }
+            else if grouping==SB_GROUP_SOURCE { sidebar_chat_source(app,s) }
+            else if activity<=0 { 4 } else if activity>=today { 0 } else if activity>=yesterday { 1 }
+            else if activity>=week { 2 } else { 3 };
+        rows.push(SidebarEntry {i,bucket,activity,group_id,if app.sidebar_sort_status { status } else { 0 }});
     }
     let oldest=app.sidebar_oldest_first;
     sort(rows) { a,b =>
         if a.bucket!=b.bucket { a.bucket<b.bucket }
-        else if a.group_id!=b.group_id { a.group_id<b.group_id }
+        else if a.group_id!=b.group_id { if recent && oldest { a.group_id>b.group_id } else { a.group_id<b.group_id } }
+        else if a.priority!=b.priority { a.priority<b.priority }
         else if a.activity!=b.activity { if oldest { a.activity<b.activity } else { a.activity>b.activity } }
         else if oldest { a.index<b.index } else { a.index>b.index }
     };
@@ -155,27 +219,52 @@ fn sidebar_midnight(now:i64,days_ago:i32) -> i64 {
     tm[0]=0; tm[1]=0; tm[2]=0; tm[3]-=days_ago; tm[8]= -1;
     sidebar_mktime(tm[0])
 }
-fn sidebar_section(app:AppState&,entry:SidebarEntry,today:i64,yesterday:i64,week:i64,zh:bool) -> const u8[:] {
+fn sidebar_section(app:AppState&,entry:SidebarEntry,zh:bool) -> const u8[:] {
     if entry.bucket==0 { return tr(zh,"置顶","Pinned"); }
-    if app.sidebar_group==1 {
+    if app.sidebar_group==SB_GROUP_REPO {
         let pi=find_project_idx(app,entry.group_id);
         if pi>=0 { return app.txt(app.projects[pi].name); }
-        return tr(zh,"其他项目","Other projects");
+        return tr(zh,"其他仓库","Other repositories");
     }
-    if app.sidebar_group==2 {
+    if app.sidebar_group==SB_GROUP_WORKSPACE {
         let wi=find_worktree_idx(app,entry.group_id);
         if wi>=0 { return app.txt(app.worktrees[wi].name); }
-        return tr(zh,"其他工作树","Other worktrees");
+        return tr(zh,"其他工作区","Other workspaces");
     }
-    if app.sidebar_group==3 { return tr(zh,"聊天","Chats"); }
+    if app.sidebar_group==SB_GROUP_STATUS { return sidebar_status_label(zh,entry.group_id); }
+    if app.sidebar_group==SB_GROUP_ENV { return sidebar_env_label(zh,entry.group_id); }
+    if app.sidebar_group==SB_GROUP_SOURCE { return sidebar_source_label(zh,entry.group_id); }
     if entry.bucket==2 { return tr(zh,"其他工作区","Other workspaces"); }
-    if entry.activity<=0 { return tr(zh,"聊天","Chats"); }
-    if entry.activity>=today { return tr(zh,"今天","Today"); }
-    if entry.activity>=yesterday { return tr(zh,"昨天","Yesterday"); }
-    if entry.activity>=week { return tr(zh,"过去 7 天","Previous 7 days"); }
-    tr(zh,"更早","Earlier")
+    let labels=[tr(zh,"今天","Today"),tr(zh,"昨天","Yesterday"),tr(zh,"过去 7 天","Previous 7 days"),
+        tr(zh,"更早","Earlier"),tr(zh,"聊天","Chats")];
+    labels[entry.group_id]
 }
 
+fn sidebar_detail(out:u8[>..]&,value:const u8[:]) {
+    if value.len==0 { return; }
+    if out.len>0 { out.append(" · "); }
+    out.append(value);
+}
+fn sidebar_chat_details(app:AppState&,s:SessionInfo,wt:WorktreeInfo) -> u8[>..] {
+    let zh=app.zh_locale;
+    let enabled=app.sidebar_details;
+    let branch=app.txt(wt.branch);
+    var out:u8[>..]=[];
+    // A lone local checkout is implicit. Distinguish additional environments
+    // without repeating the same label on every row of a new workspace.
+    if (enabled & SB_DETAIL_ENV)!=0 && (!wt.is_primary || app.worktrees.len>1) {
+        sidebar_detail(out,sidebar_env_label(zh,if wt.is_primary { 2 } else { 3 }));
+    }
+    if (enabled & SB_DETAIL_PR)!=0 && sidebar_local_pr(branch) {
+        let prefix="review/pr-";
+        sidebar_detail(out,str("PR #",branch[prefix.len..]));
+    }
+    if (enabled & SB_DETAIL_WORKSPACE)!=0 { sidebar_detail(out,app.txt(wt.name)); }
+    if (enabled & SB_DETAIL_BRANCH)!=0 { sidebar_detail(out,branch); }
+    if (enabled & SB_DETAIL_MACHINE)!=0 { sidebar_detail(out,tr(zh,"这台 Mac","This Mac")); }
+    if (enabled & SB_DETAIL_SOURCE)!=0 { sidebar_detail(out,sidebar_source_label(zh,sidebar_chat_source(app,s))); }
+    out
+}
 fn sidebar_chat(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, s: SessionInfo, current: i64, empty: bool, now:i64) {
     let wi = find_worktree_idx(app, s.worktree_id);
     if wi < 0 { return; }
@@ -187,7 +276,8 @@ fn sidebar_chat(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, s:
         name == str(path_basename(app.txt(wt.path)), " session"));
     let title = if generated { tr(app.zh_locale, "新聊天", "New chat") } else { name };
     let menu = (grok_pop.kind == GROK_POP_CHAT || grok_pop.kind == GROK_POP_RENAME) && grok_pop.owner == s.id;
-    let _ = ui.container(parent, sidebar_row(SIDEBAR_SESSION_NODE + s.id, th, active || menu)
+    let details=sidebar_chat_details(app,s,wt);
+    let _ = ui.container(parent, sidebar_row(SIDEBAR_SESSION_NODE + s.id, th, active || menu).h(if details.len>0 { 46 } else { 32 })
         .aria_selected(active).on_click(ACT_SELECT_SESS_BASE + s.id), str("Session: ", name)) { u, row =>
         let _ = u.container(row, kgpui::div(uid()).w(20).h(20).items_center().justify_center().flex_shrink_0()) { a, slot =>
             if jump_chat_badge(app,s)==JumpBadge.Busy { let _ = el_spinner(a, slot, 13, th.working, true); }
@@ -199,7 +289,14 @@ fn sidebar_chat(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, s:
                 let _ = a.child(slot, kgpui::div(uid()).w(6).h(6).rounded_full().bg(th.border_strong));
             }
         };
-        let _ = el_label_grow(u, row, title, 14, if active { th.ink_primary } else { th.ink_secondary }, if s.unread { 500 } else { 418 });
+        let ink=if active { th.ink_primary } else { th.ink_secondary };
+        let weight=if s.unread { 500 } else { 418 };
+        if details.len>0 {
+            let _=u.container(row,kgpui::div(uid()).flex_col().flex_1().min_w(0).gap(1)) { v,labels =>
+                let _=el_text(v,labels,title,14,ink,weight);
+                let _=el_text(v,labels,details,12,th.ink_muted,418);
+            };
+        } else { let _ = el_label_grow(u,row,title,14,ink,weight); }
         if menu || app.sidebar_hover_session == s.id || (current == s.id && empty) {
             let _ = el_icon_btn(u, row, ICON_MORE_H, th, ACT_CHAT_OPTIONS + s.id, menu, 22, 13,
                 str("Chat options: ", name), CHAT_OPTIONS_NODE + s.id);
@@ -210,7 +307,8 @@ fn sidebar_chat(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, s:
         } else if app.sidebar_show_time && s.age.len>0 && app.txt(s.age)!="new" && app.txt(s.age)!="now" {
             let _ = el_nowrap(u,row,app.txt(s.age),13,th.ink_muted,418);
         }
-        let _ = u.aria_description(row, str(app.txt(wt.name), " · ", model_label(app,provider_to_backend(s.provider),app.txt(s.model))));
+        let _ = u.aria_description(row, str(app.txt(wt.name), " · ", model_label(app,provider_to_backend(s.provider),app.txt(s.model)),
+            if details.len>0 { " · " } else { "" },details));
     };
 }
 
@@ -218,7 +316,7 @@ fn sidebar_footer(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme) 
     let acc_open = grok_pop.kind == GROK_POP_ACCOUNT;
     let filt_open = grok_pop.kind == GROK_POP_SIDEBAR;
     let filt_active = sidebar_filtered(app) || !app.sidebar_show_projects || !app.sidebar_show_time ||
-        app.sidebar_group!=0 || app.sidebar_oldest_first;
+        app.sidebar_group!=SB_GROUP_RECENT || app.sidebar_oldest_first || app.sidebar_sort_status || app.sidebar_details!=3;
     let bar_col = if filt_active { th.codex_accent } else if filt_open { th.ink_primary } else if th.dark { c_rgb(0xacacac) } else { th.ink_muted };
     let gh_on = app.github_account.signed_in;
     var av_init: u8[>..] = [];
@@ -309,10 +407,13 @@ fn build_left_sidebar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: The
         // Scrollable Projects + Chats lists
         let _ = u.container(sb, kgpui::div(9001).track_scroll(app.sidebar_scroll)
             .flex_col().flex_1().min_h(0).w_full().px(8).pb(12).overflow_hidden()) { v, sc =>
+            let _ = v.container(sc, kgpui::div(SIDEBAR_TOOLS+9).flex_row().items_center().w_full().h(32).pl(10).pr(8).flex_shrink_0()
+                .rounded(8).hover(th.bg_hover).aria_expanded(app.sidebar_show_projects).on_click(ACT_GROK_TOGGLE_PROJECTS),
+                "Sidebar Toggle Projects") { a, head =>
+                let _ = el_label_grow(a, head, tr(app.zh_locale, "项目", "Projects"), 13, th.ink_muted, 418);
+                if !app.sidebar_show_projects { let _=el_icon(a,head,ICON_CHEVRON_RIGHT,12,th.ink_muted); }
+            };
             if app.sidebar_show_projects {
-                let _ = v.container(sc, kgpui::div(uid()).flex_row().items_center().w_full().h(32).pl(10).pr(4).flex_shrink_0()) { a, head =>
-                    let _ = el_label_grow(a, head, tr(app.zh_locale, "项目", "Projects"), 13, th.ink_muted, 418);
-                };
                 let _ = v.container(sc, kgpui::div(uid()).flex_col().gap(1).w_full().flex_shrink_0()) { a, projects =>
                     let _ = a.container(projects, sidebar_row(SIDEBAR_TOOLS + 8, th).on_click(PROJECT_NEW), "New project") { b, row =>
                         sidebar_icon(b, row, ICON_PLUS, th.ink_muted, 16);
@@ -324,10 +425,7 @@ fn build_left_sidebar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: The
             }
 
             let now=time_ns()/1000000000;
-            let today=sidebar_midnight(now,0);
-            let yesterday=sidebar_midnight(now,1);
-            let week=sidebar_midnight(now,6);
-            let heading=if rows.len>0 { sidebar_section(app,rows[0],today,yesterday,week,app.zh_locale) } else { tr(app.zh_locale,"聊天","Chats") };
+            let heading=if rows.len>0 { sidebar_section(app,rows[0],app.zh_locale) } else { tr(app.zh_locale,"聊天","Chats") };
             let _ = v.container(sc, kgpui::div(uid()).flex_row().items_center().w_full().h(32).mt(if app.sidebar_show_projects { 12 } else { 0 }).pl(10).pr(4).gap(4).flex_shrink_0()) { a, head =>
                 let _ = el_label_grow(a, head, heading, 13, th.ink_muted, 418);
                 if sidebar_filtered(app) {
@@ -348,10 +446,8 @@ fn build_left_sidebar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: The
             };
             let _ = v.container(sc, kgpui::div(uid()).flex_col().gap(1).w_full().min_w(0).flex_shrink_0()) { a, chats =>
                 for i in rows.len {
-                    if i>0 && (rows[i].bucket!=rows[i-1].bucket || rows[i].group_id!=rows[i-1].group_id ||
-                        (app.sidebar_group==0 && sidebar_section(app,rows[i],today,yesterday,week,app.zh_locale)!=
-                            sidebar_section(app,rows[i-1],today,yesterday,week,app.zh_locale))) {
-                        let title=sidebar_section(app,rows[i],today,yesterday,week,app.zh_locale);
+                    if i>0 && (rows[i].bucket!=rows[i-1].bucket || rows[i].group_id!=rows[i-1].group_id) {
+                        let title=sidebar_section(app,rows[i],app.zh_locale);
                         let _=a.container(chats,kgpui::div(uid()).flex_row().items_center().w_full().pl(10).h(32).mt(10).flex_shrink_0()) { b,section =>
                             let _=el_label_grow(b,section,title,13,th.ink_muted,418);
                         };
@@ -361,7 +457,8 @@ fn build_left_sidebar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: The
                 if rows.len == 0 && sidebar_filtered(app) {
                     let _ = a.container(chats, kgpui::div(uid()).flex_row().items_center().w_full().h(30).pl(11).pr(8)) { b, row =>
                         let _ = el_nowrap(b, row,
-                            if app.sidebar_chat_filter==3 && app.sidebar_environment==0 && app.sidebar_pull_filter==0 && app.sidebar_source==0 {
+                            if app.sidebar_chat_filter==3 && app.sidebar_statuses==63 && app.sidebar_environment==0 &&
+                                app.sidebar_pull_filter==0 && app.sidebar_source==0 {
                                 tr(app.zh_locale, "暂无已归档对话", "No archived chats")
                             }
                             else { tr(app.zh_locale, "没有匹配的对话", "No matching chats") },

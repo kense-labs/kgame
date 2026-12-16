@@ -157,6 +157,7 @@ fn build_motion_targets(app: AppState&, now_ms: i64) -> MotionTargets {
         floating_open: app.floating_terminal_open,
         toast_open: app.toast_text.len > 0 && now_ms < app.toast_until_ms,
         reduced_motion: app.reduced_motion,
+        full_width_chat: app.full_width_chat,
         composer_height: composer_height_target(app),
         composer_focused: app.window_focused && app.active_editor_id == ED_COMPOSER && !app.pty_focused,
         composer_has_text: !session_running(app,app.composer_session) && trim_slice(ed_composer.text).len > 0,
@@ -915,7 +916,7 @@ fn handle_workspace_events(app:AppState&,host:desktop::Host&,tree:kgpui::Tree&,
     if talk.settings || talk_input_locked() { return false; }
     var dirty = false;
     if app.top_view==TopView.Automations && !app.palette_open {
-        if app.flow.editing || app.flow.menu!=0 { return flow_events(app,tree,events,now_ms); }
+        if app.flow.editing || app.flow.menu!=0 { return flow_events(app,tree,events,now_ms,host.state.focus); }
         for event in events {
             if event.kind==gfx::EVENT_MOUSE_BUTTON && event.button==gfx::MOUSE_LEFT && event.down {
                 if hit_element_bounds(tree,9200+ED_FLOW_FILTER,event.x,event.y) {

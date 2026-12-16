@@ -51,7 +51,8 @@ fn tree_field_visible(app:AppState&,id:i64) -> bool {
     }
     if id>=ED_FLOW_NAME && id<=ED_FLOW_TIME {
         return app.top_view==TopView.Automations && app.flow.editing && app.flow.deleting<0 && app.flow.menu==0 && !app.create_modal_open &&
-            !app.palette_open && (id!=ED_FLOW_PROMPT || app.flow.draft.kind==FLOW_AGENT);
+            !app.palette_open && (!app.flow.history || id==ED_FLOW_NAME) &&
+            (id!=ED_FLOW_TIME || app.flow.schedule_open) && (id!=ED_FLOW_PROMPT || app.flow.draft.kind==FLOW_AGENT);
     }
     if id==ED_CUSTOMIZE_RULES {
         return app.top_view==TopView.Customize && app.customize_tab==4 && !app.create_modal_open && !app.palette_open;

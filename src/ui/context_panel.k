@@ -96,7 +96,7 @@ fn context_available(app:AppState&,sid:i64) -> bool {
     si>=0 && app.sessions[si].worktree_id==app.active_worktree_id
 }
 fn context_space(app:AppState&,group:i64,sid:i64,pane_w:f32) -> f32 {
-    app.plan.frames[group].h-app.motion.cur_composer_height-140-welcome_extra_height(app,sid,group,pane_w,764)
+    app.plan.frames[group].h-app.motion.cur_composer_height-140-welcome_extra_height(app,sid,group,pane_w,chat_column_limit(app))
 }
 fn context_open_report(app:AppState&,sid:i64,category:i64,now:i64) {
     app.context_panel.preview= -1;
@@ -261,11 +261,11 @@ fn context_preview(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,pane_w:
     let zh=app.zh_locale;
     let usage=app.context_panel.data;
     let inset=composer_inset(pane_w);
-    let width=min(764.0,pane_w-2*inset);
+    let width=min(chat_column_limit(app),pane_w-2*inset);
     let h=if height<125 { 34.0 } else { min(275.0,height) };
     let border=if th.dark { c_rgb(0x393939) } else { th.border };
     let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().px(inset).items_center().pt(6).pb(2).flex_shrink_0()) { u,wrap =>
-        let _=u.container(wrap,kgpui::div(CONTEXT_CARD).flex_col().w_full().max_w(764).min_w(0).h(h).flex_shrink_0()
+        let _=u.container(wrap,kgpui::div(CONTEXT_CARD).flex_col().w_full().max_w(chat_column_limit(app)).min_w(0).h(h).flex_shrink_0()
             .rounded(12).border_1().border_color(border).bg(th.popover).overflow_hidden().accessible(kgpui::Role.Region),"Context usage preview") { v,box =>
             let _=v.container(box,kgpui::div(uid()).flex_row().w_full().h(32).pt(2).pl(11).pr(3).gap(6).items_center().flex_shrink_0()) { a,row =>
                 let _=el_nowrap(a,row,tr(zh,"上下文用量","Context usage"),14,th.ink_secondary,418);

@@ -99,6 +99,11 @@ fn web_more_action(app:AppState&,i:i64,cmd:i64,now:i64) -> bool {
         return web_option_action(app,i,page.clear_choice,now);
     }
     if page.clear_choice!=0 { return false; }
+    if cmd==WEB_REFRESH_PORTS {
+        if page.url.len!=0 { return false; }
+        web_more_close(app.web_tabs[i]);
+        return web_refresh_ports(app,now);
+    }
     if cmd>=WEB_CLEAR_HISTORY && cmd<=WEB_CLEAR_CACHE {
         app.web_tabs[i].clear_choice=cmd;
         app.web_tabs[i].more_index=0;
@@ -109,6 +114,7 @@ fn web_more_action(app:AppState&,i:i64,cmd:i64,now:i64) -> bool {
 }
 
 fn web_menu_label(zh:bool,cmd:i64) -> const u8[:] {
+    if cmd==WEB_REFRESH_PORTS { return tr(zh,"刷新本地端口","Refresh local ports"); }
     if cmd==WEB_COPY_URL { return tr(zh,"复制 URL","Copy URL"); }
     if cmd==WEB_CAPTURE { return tr(zh,"截取屏幕截图","Take screenshot"); }
     if cmd==WEB_HARD { return tr(zh,"强制重新加载","Hard reload"); }
@@ -132,6 +138,7 @@ fn web_menu_rows(page:WebTab,compact:bool) -> i64[>..] {
         rows.push(WEB_COPY_URL); rows.push(WEB_CAPTURE); rows.push(WEB_HARD);
     } else {
         rows.push(WEB_ZOOM_IN); rows.push(WEB_RESET); rows.push(WEB_ZOOM_OUT);
+        rows.push(WEB_REFRESH_PORTS);
     }
     rows.push(WEB_CLEAR_HISTORY); rows.push(WEB_CLEAR_COOKIES); rows.push(WEB_CLEAR_CACHE);
     rows

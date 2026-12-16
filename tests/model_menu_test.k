@@ -572,9 +572,41 @@ fn controls() {
     check(!kwrok::model_action(app,kwrok::MODEL_FAST,2010) && kwrok::model_badge(app,90,7,id).len==0,"stale options survived");
     kwrok::close_popovers(app);
 }
+fn slash_model_selection() {
+    var a=kwrok::AppState {..};
+    a.active_worktree_id=23;
+    a.composer_session=91;
+    a.active_editor_id=kwrok::ED_COMPOSER;
+    a.worktrees.push(kwrok::WorktreeInfo {id:23,..});
+    a.sessions.push(kwrok::SessionInfo {id:91,worktree_id:23,..});
+    let _=kwrok::ensure_pane_tab(a,0,kwrok::PaneKind.Chat,"Chat",kwrok::ProviderKind.Anthropic,91,-1);
+    a.provider_cfg.models[7]=a.put_txt("gpt-5.2-codex");
+    a.runtimes.push(kwrok::DetectedRuntime {backend_id:7,available:true,cli_status:kwrok::CliStatus.SignedOut,..});
+    kwrok::editor_set(kwrok::ED_COMPOSER,"/gpT");
+    check(kwrok::slash_show(a,1) && kwrok::slash_menu.count==0,"signed out model in command menu");
+    kwrok::slash_close(a,2);
+    a.runtimes[0].cli_status=kwrok::CliStatus.SignedIn;
+    check(kwrok::slash_show(a,3) && kwrok::slash_menu.count==1 &&
+        kwrok::slash_menu.rows[0]>=kwrok::SLASH_MODEL_FIRST,"configured model missing from slash filter");
+    let old=kwrok::slash_menu.package_action+kwrok::SKILL_MAX_COUNT;
+    a.provider_cfg.models[7]=a.put_txt("gpt-replacement");
+    check(!kwrok::handle_action(a,old,4) && kwrok::ed_composer.text=="/gpT","stale model changed draft");
+    check(kwrok::settings_toggle_model(a,7) && kwrok::slash_show(a,5) &&
+        kwrok::slash_menu.count==0,"hidden model in slash results");
+    kwrok::slash_close(a,6);
+    kwrok::editor_set(kwrok::ED_COMPOSER,"/g");
+    check(kwrok::settings_toggle_model(a,7) && kwrok::slash_show(a,7) &&
+        kwrok::slash_menu.rows[0]==11 && kwrok::slash_match_at("Grok","g")==0 &&
+        kwrok::slash_match_at("搜索 Chat","chat")==7,"goal precedence or UTF-8 match offset");
+    check(!kwrok::handle_action(a,old,8) &&
+        kwrok::handle_action(a,kwrok::slash_menu.package_action+kwrok::SKILL_MAX_COUNT,9) &&
+        a.txt(a.sessions[0].model)=="gpt-replacement" && kwrok::ed_composer.text.len==0 &&
+        !kwrok::slash_menu.open && a.messages.len==0 && a.streams.len==0,"model shortcut must select without sending");
+}
 fn main() {
     kwrok::load_system_fonts(book);
     kwrok::init_editors();
+    slash_model_selection();
     blank_chat_defaults();
     grok_models_fixture::test_grok_models();
     app.viewport_w=820;

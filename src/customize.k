@@ -381,7 +381,12 @@ fn build_customize_plugins(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme
                 let _=el_nowrap(v,b,if edit { tr(zh,"完成","Done") } else { tr(zh,"编辑","Edit") },14,th.ink_secondary,450);
             };
         }
-        let _=el_pill_btn(u,hdr,tr(zh,"添加","Add"),ICON_PLUS,th,MARKET_BROWSE,false,false,24,"Add from marketplace");
+        let _=u.container(hdr,kgpui::div(uid()).flex_row().items_center().h(24).px(8).gap(4)
+            .rounded(6).border_1().border_color(market_stroke(th,false)).hover(th.bg_hover)
+            .pressed(th.bg_active).focus_visible(th.focus_ring).on_click(MARKET_BROWSE),"Add from marketplace") { v,b =>
+            let _=el_icon(v,b,ICON_PLUS,13,th.ink_primary);
+            let _=el_nowrap(v,b,tr(zh,"添加","Add"),13,th.ink_primary,500);
+        };
     };
     settings_card_rows(ui,parent,th) { u,card =>
         if rows.len==0 { installed_empty(u,card,th,zh); }
@@ -389,7 +394,10 @@ fn build_customize_plugins(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme
             let i=rows[j];
             let skill=i<SKILL_MAX_COUNT;
             let mi=i-SKILL_MAX_COUNT;
-            let title=if skill { app.txt(app.skills[i].name) } else { app.txt(app.mcp_servers[mi].name) };
+            let package=if skill { installed_package(app,app.skills[i]) } else { -1 };
+            let preset=if skill { -1 } else { installed_preset(app,app.mcp_servers[mi]) };
+            let title=if skill { app.txt(app.skills[i].name) } else if preset>=0 { mcp_presets[preset].title }
+                else { app.txt(app.mcp_servers[mi].name) };
             let scope=if skill { app.skills[i].scope } else { app.mcp_servers[mi].scope };
             let enabled=if skill { app.skills[i].enabled } else { app.mcp_servers[mi].enabled };
             let key=if skill { app.skills[i].path } else { app.mcp_servers[mi].preference };
@@ -406,13 +414,21 @@ fn build_customize_plugins(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme
                 .gap(12).flex_shrink_0().hover(th.bg_hover);
             if !edit { row=row.pressed(th.bg_active).on_click(INSTALLED_OPEN+i); }
             let _=u.container(card,row,str(subtitle," ",title)) { v,r =>
-                let _=v.container(r,kgpui::div(uid()).flex_row().items_center().justify_center().w(28).h(28).rounded(6)
-                    .flex_shrink_0().bg(th.bg_active)) { w,b =>
-                    let _=el_icon(w,b,if skill { ICON_BOOK } else { ICON_PLUG },16,th.ink_primary);
-                };
+                if package>=0 {
+                    let item=market.items[package];
+                    market_badge(v,r,market_title(item),item.icon,28);
+                } else if preset>=0 {
+                    market_badge(v,r,title,market_brand_icon(mcp_presets[preset].slug),28);
+                } else {
+                    let _=v.container(r,kgpui::div(uid()).flex_row().items_center().justify_center().w(28).h(28).rounded(6)
+                        .flex_shrink_0().bg(th.bg_active)) { w,b =>
+                        let _=el_icon(w,b,if skill { ICON_BOOK } else { ICON_PLUG },16,th.ink_primary);
+                    };
+                }
                 let _=v.container(r,kgpui::div(uid()).flex_col().min_w(0).flex_1().gap(3)) { w,col =>
                     let _=el_text(w,col,title,14,th.ink_primary,450);
-                    let _=el_text(w,col,subtitle,13,th.ink_muted);
+                    let source=if package>=0 { str(market_title(market.items[package])," · ",subtitle) } else { str(subtitle) };
+                    let _=el_text(w,col,source,13,th.ink_muted);
                 };
                 let removable=edit && skill && app.skills[i].from_market && scope==1;
                 let confirming=removable && market.panel.removing==key;
@@ -457,10 +473,9 @@ fn build_customize_mcps(ui: kgpui::Elements&, parent: i64, app: AppState&, th: T
                 let probing=mcp_probe.index==si && mcp_probe.tree==app.active_worktree_id && mcp_probe.server.preference==srv.preference;
                 market.panel.keys[SKILL_MAX_COUNT+si]=srv.preference;
                 let _ = u.container(card, kgpui::div(INSTALLED_DETAIL+SKILL_MAX_COUNT+si).flex_row().items_center().w_full().min_w(0).px(14).py(11).gap(8)) { v, row =>
-                    for preset in mcp_presets {
-                        if preset.slug==app.txt(srv.name) && preset.url==app.txt(srv.url) {
-                            market_badge(v,row,preset.title,market_brand_icon(preset.slug));
-                        }
+                    let preset=installed_preset(app,srv);
+                    if preset>=0 {
+                        market_badge(v,row,mcp_presets[preset].title,market_brand_icon(mcp_presets[preset].slug));
                     }
                     let _ = v.container(row, kgpui::div(uid()).flex_col().flex_1().min_w(0).gap(3)) { w, col =>
                         let _=el_text(w,col,app.txt(srv.name),14,th.ink_primary,500,false);

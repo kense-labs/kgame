@@ -252,6 +252,7 @@ root struct AppState {
     dark_mode: bool = true,
     zh_locale: bool = true,
     reduced_motion: bool = false,
+    full_width_chat: bool = false,
     window_focused: bool = true,
     submit_with_mod: bool = false,
     browser_links: BrowserLinks = BrowserLinks {..},
@@ -264,8 +265,11 @@ root struct AppState {
     sidebar_chat_filter: i64 = 0, // 0 all, 1 current tree (legacy), 2 active or unread, 3 archived, 4..7 individual statuses
     sidebar_show_projects: bool = true,
     sidebar_show_time: bool = true,
-    sidebar_group: i64 = 0, // recent, project, worktree, flat
-    sidebar_oldest_first: bool = false,
+    sidebar_group: i64 = 0, // Stable preference IDs, independent of menu order.
+    sidebar_oldest_first: bool = false, // Honour older ascending lists until the user picks a sort.
+    sidebar_sort_status: bool = false,
+    sidebar_details: i64 = 3, // Environment, PR, workspace, branch, machine, source.
+    sidebar_statuses: i64 = 63, // All six chat statuses visible.
     sidebar_pull_filter: i64 = 0, // all, local PR branch, other branches
     sidebar_environment: i64 = 0, // all, current, primary, linked worktree
     sidebar_source: i64 = 0, // all, recorded automation, multitask, other

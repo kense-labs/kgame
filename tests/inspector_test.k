@@ -125,14 +125,17 @@ fn exercise(width: f32, zh: bool) {
         }
     }
 
-    // 3. Fullscreen toggle & close all tabs back to Launcher
+    // 3. Fullscreen toggle, close the last tab, then reopen the launcher.
     check(kwrok::apps_panel_dispatch(app, kwrok::ACT_APPS_FULLSCREEN, 200) && app.apps_fullscreen, "fullscreen toggle on");
     mount(app, els, tree, state, scene);
     check(kwrok::apps_panel_dispatch(app, kwrok::ACT_APPS_FULLSCREEN, 210) && !app.apps_fullscreen, "fullscreen toggle off");
     for slot in 1..5 {
         check(kwrok::apps_panel_dispatch(app, kwrok::ACT_APPS_CLOSE_BASE + slot, 220 + slot), "close app tab");
     }
-    check(app.apps_open_mask == 0 && app.apps_tab == kwrok::AppsTab.Empty, "closing all app tabs returns to Empty launcher");
+    check(app.apps_open_mask == 0 && app.apps_tab == kwrok::AppsTab.Empty && !app.apps_panel_open &&
+        !app.apps_fullscreen, "closing the final app tab must dismiss the split");
+    check(kwrok::apps_panel_dispatch(app,kwrok::ACT_APPS_TOGGLE,230) && app.apps_panel_open &&
+        app.apps_tab==kwrok::AppsTab.Empty,"reopening after last close must show the launcher");
     mount(app, els, tree, state, scene);
 }
 

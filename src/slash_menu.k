@@ -10,11 +10,13 @@ let SLASH_ROW: i64 = 85500000;
 let SLASH_CANVAS:i64=21;
 let SLASH_RULE:i64=22;
 let SLASH_TOTAL:i64=23;
-let SLASH_CAPACITY:i64=SLASH_TOTAL+SKILL_MAX_COUNT;
+let SLASH_MODEL_FIRST:i64=SLASH_TOTAL+SKILL_MAX_COUNT;
+let SLASH_CAPACITY:i64=SLASH_MODEL_FIRST+MODEL_SLOT_COUNT;
 // Reserve a separate action range. Extending 4720 through all packages
 // would overlap the right-hand panel actions starting at 4800.
 let ACT_SLASH_SKILL:i64=85501000;
-let ACT_SLASH_SKILL_END:i64=ACT_SLASH_SKILL+1024*SKILL_MAX_COUNT;
+let SLASH_DYNAMIC_COUNT:i64=SKILL_MAX_COUNT+MODEL_SLOT_COUNT;
+let ACT_SLASH_SKILL_END:i64=ACT_SLASH_SKILL+1024*SLASH_DYNAMIC_COUNT;
 let SLASH_LINE:f32=32;
 let SLASH_INSET:f32=4;
 
@@ -37,6 +39,43 @@ struct SlashMenu {
 }
 
 var slash_menu = SlashMenu { .. };
+
+// A CLI refresh can reorder slots while the user is navigating. Retain the
+// exact ID and display label together until this menu closes.
+struct SlashModel {
+    slot:i64, id:Span, title:Span,
+}
+var slash_models:SlashModel[>..<]=[];
+var slash_strings:u8[>..]=[];
+
+fn slash_text(span:Span) -> const u8[:] {
+    slash_strings[span.start..span.start+span.len]
+}
+
+fn slash_snapshot_models(app:AppState&) {
+    slash_models.clear();
+    slash_strings.clear();
+    if session_running(app,slash_menu.owner) { return; }
+    for slot in MODEL_SLOT_COUNT {
+        let id=settings_model_id(app,slot);
+        if id.len==0 { continue; }
+        let b=model_slot_backend(slot);
+        if !usable_model_id(app,b,id) { continue; }
+        let title=model_label(app,b,id);
+        let source=Span {slash_strings.len,id.len};
+        slash_strings.append(id);
+        slash_models.push(SlashModel {slot,source,Span {slash_strings.len,title.len}});
+        slash_strings.append(title);
+    }
+}
+
+fn slash_match_at(label:const u8[:],q:const u8[:]) -> i64 {
+    if q.len==0 || q.len>label.len { return -1; }
+    for i in 0..(label.len-q.len+1) {
+        if str_contains_ci(label[i..i+q.len],q) { return i; }
+    }
+    -1
+}
 
 fn slash_cmd_name(slot: i64) -> const u8[:] {
     if slot == 0 { return "/plan"; }
@@ -148,7 +187,7 @@ fn slash_token_ok() -> bool {
 fn slash_snapshot_skills(app:AppState&) {
     // A delayed accessibility press from another menu must not select
     // the package that now happens to occupy that row.
-    slash_menu.package_action+=SKILL_MAX_COUNT;
+    slash_menu.package_action+=SLASH_DYNAMIC_COUNT;
     if slash_menu.package_action>=ACT_SLASH_SKILL_END { slash_menu.package_action=ACT_SLASH_SKILL; }
     slash_menu.package_count=0;
     for i in min(app.skills.len,SKILL_MAX_COUNT) {
@@ -197,7 +236,10 @@ fn slash_filter(app:AppState&) {
     // Prefer exact names, then prefixes before substring and translated
     // aliases. A partial match from a previous query must not steal Enter.
     for rank in 0..3 {
-        for slot in 0..SLASH_TOTAL+slash_menu.package_count {
+        for index in 0..SLASH_TOTAL+slash_menu.package_count {
+            // Keep Goal pinned for /g as well as /, without renumbering
+            // command actions or moving an exact match behind a prefix.
+            let slot=if index==0 { 11 } else if index<=11 { index-1 } else { index };
             let installed=slot>=SLASH_TOTAL;
             let name=if installed { app.txt(slash_menu.packages[slot-SLASH_TOTAL].name) } else { slash_cmd_name(slot)[1..] };
             let prefix=name.len>=q.len && str_contains_ci(name[..q.len],q);
@@ -205,9 +247,22 @@ fn slash_filter(app:AppState&) {
             if rank!=tier { continue; }
             if !prefix && !str_contains_ci(name,q) {
                 let alias=if installed { app.txt(slash_menu.packages[slot-SLASH_TOTAL].desc) } else { aliases[slot] };
-                if !str_contains_ci(alias,q) { continue; }
+                if !str_contains_ci(alias,q) && (installed || !str_contains_ci(slash_title(slot),q)) { continue; }
             }
             slash_menu.rows[slash_menu.count]=slot;
+            slash_menu.count++;
+        }
+        for i in slash_models.len {
+            let model=slash_models[i];
+            let title=slash_text(model.title);
+            let id=slash_text(model.id);
+            let at=slash_match_at(title,q);
+            let raw=slash_match_at(id,q);
+            if at<0 && raw<0 { continue; }
+            let tier=if (at==0 && title.len==q.len) || (raw==0 && id.len==q.len) { 0 }
+                else if at==0 || raw==0 { 1 } else { 2 };
+            if rank!=tier { continue; }
+            slash_menu.rows[slash_menu.count]=SLASH_MODEL_FIRST+i;
             slash_menu.count++;
         }
     }
@@ -266,6 +321,7 @@ fn slash_show(app: AppState&, now: i64) -> bool {
     slash_menu.scroll = 0;
     slash_menu.count = 0;
     slash_snapshot_skills(app);
+    slash_snapshot_models(app);
     slash_filter(app);
     let _ = menu_step(slash_menu.motion, true, now, app.reduced_motion);
     true
@@ -296,6 +352,18 @@ fn slash_choose_dispatch(app: AppState&, row: i64, autocomplete_only: bool, now:
         return -1;
     }
     let slot = slash_menu.rows[row];
+    if slot>=SLASH_MODEL_FIRST {
+        let model=slash_models[slot-SLASH_MODEL_FIRST];
+        let b=model_slot_backend(model.slot);
+        let id=slash_text(model.id);
+        if settings_model_id(app,model.slot)!=id || !usable_model_id(app,b,id) || session_running(app,slash_menu.owner) {
+            slash_close(app,now);
+            return -1;
+        }
+        if !choose_model(app,slash_menu.owner,b,id,now) { return -1; }
+        editor_set(ED_COMPOSER,"");
+        return 0;
+    }
     if slot>=SLASH_TOTAL {
         let skill=slash_menu.packages[slot-SLASH_TOTAL];
         slash_close(app,now);
@@ -363,7 +431,9 @@ fn slash_choose(app: AppState&, row: i64, autocomplete_only: bool, now: i64) -> 
 }
 
 fn slash_dispatch(app: AppState&, act: i64, now: i64) -> i64 {
-    let slot=if act>=slash_menu.package_action && act<slash_menu.package_action+slash_menu.package_count { SLASH_TOTAL+(act-slash_menu.package_action) }
+    let model_action=slash_menu.package_action+SKILL_MAX_COUNT;
+    let slot=if act>=model_action && act<model_action+slash_models.len { SLASH_MODEL_FIRST+(act-model_action) }
+        else if act>=slash_menu.package_action && act<slash_menu.package_action+slash_menu.package_count { SLASH_TOTAL+(act-slash_menu.package_action) }
         else if act>=ACT_SLASH_ITEM && act<ACT_SLASH_ITEM+SLASH_TOTAL { act-ACT_SLASH_ITEM } else { return -1; };
     for i in 0..slash_menu.count {
         if slash_menu.rows[i] == slot { return slash_choose_dispatch(app, i, false, now); }
@@ -458,13 +528,27 @@ fn slash_events(app: AppState&, tree: kgpui::Tree&, events: const gfx::Event[:],
     slash_consume(app,tree,events,now)>0
 }
 
+fn slash_label(ui:kgpui::Elements&,row:i64,title:const u8[:],th:Theme) {
+    let text=ed_composer.text[..];
+    let q=if text.len>1 && text[0]=='/' { text[1..] } else { "" };
+    let at=slash_match_at(title,q);
+    if at<0 {
+        let _=el_label_grow(ui,row,title,14,th.ink_primary,418);
+        return;
+    }
+    let _=ui.container(row,kgpui::div(uid()).flex_row().items_center().flex_1().min_w(0).overflow_hidden()) { u,parts =>
+        if at>0 { let _=el_nowrap(u,parts,title[..at],14,th.ink_primary,418); }
+        let _=el_nowrap(u,parts,title[at..at+q.len],14,goal_token_color(th),418);
+        if at+q.len<title.len { let _=el_label_grow(u,parts,title[at+q.len..],14,th.ink_primary,418); }
+    };
+}
+
 fn build_slash_menu(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme) {
     if (!slash_menu.open && slash_menu.motion.value <= 0.001) || !slash_valid(app) { return; }
     if slash_menu.open { let _ = slash_sync(app, app.motion.now_ms); }
     let b = slash_bounds(app);
     if b.w < 120.0 || b.h < 40.0 { return; }
     let p = slash_menu.motion.value;
-    let zh = app.zh_locale;
     let focus = if th.dark { c_rgb(0x303030) } else { th.bg_hover };
     var menu = kgpui::div(SLASH_MENU).absolute().left(b.x).top(b.y).w(b.w).h(b.h)
         .flex_col().rounded(12).bg(th.popover).border_1().border_color(if th.dark { c_rgb(0x393939) } else { th.border })
@@ -473,13 +557,14 @@ fn build_slash_menu(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme
     menu.paint_only = !slash_menu.open;
     let _ = ui.container(parent, menu, "Skills & Commands") { u, box =>
         picker_shadow(u,box,th);
-        let list_w = b.w - 2*SLASH_INSET;
+        // Keep the scroll gutter clear of both the highlight and hit area.
+        let list_w = b.w - 2*SLASH_INSET - (if slash_menu.count*SLASH_LINE>b.h-2*SLASH_INSET { 8.0 } else { 0.0 });
         let list_h = max(12.0, b.h - 2*SLASH_INSET);
         slash_menu.scroll=clamp(slash_menu.scroll,0.0,max(0.0,slash_menu.count*SLASH_LINE-list_h));
         let _ = u.container(box, kgpui::div(uid()).absolute().left(SLASH_INSET).top(SLASH_INSET).w(list_w).h(list_h).overflow_hidden()) { v, list =>
             if slash_menu.count == 0 {
                 let _ = v.container(list, kgpui::div(uid()).flex_row().items_center().w_full().h(SLASH_LINE).px(8)) { a, line =>
-                    let _ = el_label_grow(a, line, tr(zh, "没有匹配的技能或命令", "No matching skills or commands"), 13, th.ink_muted);
+                    let _ = el_label_grow(a, line, tr(app.zh_locale, "没有匹配的技能、命令或模型", "No matching skills, commands or models"), 13, th.ink_muted);
                 };
             } else {
                 for i in 0..slash_menu.count {
@@ -487,24 +572,25 @@ fn build_slash_menu(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme
                     if y + SLASH_LINE <= 0 || y >= list_h { continue; }
                     let slot = slash_menu.rows[i];
                     let sel = i == slash_menu.cursor;
-                    let installed=slot>=SLASH_TOTAL;
+                    let model=slot>=SLASH_MODEL_FIRST;
+                    let installed=slot>=SLASH_TOTAL && !model;
                     let item=if installed { slash_menu.packages[slot-SLASH_TOTAL] } else { SkillEntry {..} };
-                    let title=if installed { app.txt(item.name) } else { slash_title(slot) };
-                    let desc=if installed { app.txt(item.desc) } else { slash_cmd_desc(slot,zh) };
-                    let cmd=if installed { str("/skill ",title) } else { str(slash_cmd_name(slot)) };
-                    let action=if installed { slash_menu.package_action+(slot-SLASH_TOTAL) } else { ACT_SLASH_ITEM+slot };
+                    let title=if model { slash_text(slash_models[slot-SLASH_MODEL_FIRST].title) }
+                        else if installed { app.txt(item.name) } else { slash_title(slot) };
+                    let ax=if model { str("Select model: ",title," · ",backend_name(model_slot_backend(slash_models[slot-SLASH_MODEL_FIRST].slot))) }
+                        else if installed { str("Skill: /skill ",title) } else { str("Skill: ",slash_cmd_name(slot)) };
+                    let action=if installed || model { slash_menu.package_action+(slot-SLASH_TOTAL) } else { ACT_SLASH_ITEM+slot };
                     var row_el = kgpui::div(SLASH_ROW + slot).absolute().left(0).top(y).w(list_w).h(SLASH_LINE)
-                        .flex_row().items_center().min_w(0).gap(8).px(8).rounded(6).overflow_hidden()
+                        .flex_row().items_center().min_w(0).gap(7).px(7).rounded(6).overflow_hidden()
                         .bg(if sel { focus } else { rgba(0, 0, 0, 0) }).pressed(th.bg_active)
                         .accessible(kgpui::Role.ListBoxOption).aria_selected(sel)
                         .aria_position_in_set(i + 1).aria_size_of_set(slash_menu.count);
                     if slash_menu.open { row_el = row_el.on_click(action,false); }
-                    let _ = v.container(list, row_el, str("Skill: ", cmd)) { a, row =>
-                        let _=el_icon(a,row,if slot==19 || installed { ICON_MODEL_CUBE } else { ICON_PROJECT_BOX },12,
-                            if slot==19 || installed { th.ink_muted } else { th.ink_primary });
-                        let _=a.child(row,kgpui::div(uid()).max_w(max(18.0,list_w*0.58)).min_w(0).flex_shrink_0()
-                            .text_size(14).font_weight(418).text_color(if slot==11 { goal_token_color(th) } else { th.ink_primary }).text_left().truncate(),title);
-                        if slot!=11 { let _=el_label_grow(a,row,desc,14,th.ink_muted,400); }
+                    let _ = v.container(list, row_el, ax) { a, row =>
+                        let icon=if model { provider_icon(backend_to_provider(model_slot_backend(slash_models[slot-SLASH_MODEL_FIRST].slot))) }
+                            else if slot==19 || installed { ICON_MODEL_CUBE } else { ICON_PROJECT_BOX };
+                        let _=el_icon(a,row,icon,14,if slot==19 || installed { th.ink_faint } else { th.ink_primary });
+                        slash_label(a,row,title,th);
                     };
                 }
             }

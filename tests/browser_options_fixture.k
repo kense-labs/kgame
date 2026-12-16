@@ -15,6 +15,9 @@ fn test_web_options() {
     app.worktrees.push(kwrok::WorktreeInfo {id:11,..});
     app.worktrees.push(kwrok::WorktreeInfo {id:12,..});
     require(kwrok::apps_create_browser(app,0)>=0,"create offline tab");
+    let blank=kwrok::web_menu_rows(app.web_tabs[0],false);
+    require(blank.len>3 && blank[3]==kwrok::WEB_REFRESH_PORTS &&
+        !kwrok::web_more_action(app,0,kwrok::WEB_REFRESH_PORTS,9),"refresh ports belongs to the blank tab menu");
     let url=app.put_txt("https://example.invalid/a");
     let other=app.put_txt("https://example.invalid/b");
     app.web_tabs[0].url=url;

@@ -893,7 +893,7 @@ fn composer_height_target(app: AppState&) -> f32 {
     let limit=if follow { 200.0 } else { min(app.viewport_h*0.75,420.0)-7.0 };
     let voice=if talk.call { if talk.transcript { 150.0+clamp(app.viewport_h*0.16,108.0,160.0) } else { 150.0 } } else { 0.0 };
     let pw=app.plan.frames[app.focused_group].w;
-    let available=min(if follow { 764.0 } else { 608.0 },pw-composer_inset(pw)*2);
+    let available=min(if follow { chat_column_limit(app) } else { 608.0 },pw-composer_inset(pw)*2);
     let files=attachment_height(app,sid,available,app.focused_group);
     clamp(lines*24.0+8.0,46.0,max(46.0,min(limit,h-TABBAR_H-112.0-voice-files)))
 }

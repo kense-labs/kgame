@@ -533,6 +533,6 @@ fn web_action(app:AppState&, action:i64, now:i64) -> bool {
     if app.web_tabs[i].failed && (cmd==WEB_RELOAD || cmd==WEB_HARD) {
         return web_navigate(app,i,app.txt(app.web_tabs[i].url),now);
     }
-    web_native_action(app.web_tabs[i],cmd);
+    web_native_action(app.web_tabs[i],cmd,now);
     true
 }

@@ -198,10 +198,104 @@ fn kar_reserve_turn(store_base: const u8[:], chat_id: const u8[:], prompt: const
     next_n
 }
 
+// Optional transcript presentation only. Never persist tool input, output,
+// backend item IDs or absolute paths in this journal. The answer remains the
+// only assistant text used by the provider and by older Kar clients.
+struct KarActivityRow {
+    kind:Span, status:Span, subject:Span, path:Span, line:i64, last:i64, offset:i64, add:i64, del:i64,
+}
+root struct KarActivity {
+    rows:KarActivityRow[>..<], bytes:u8[>..], worked_ms:i64= -1,
+}
+fn activity_put(log:KarActivity&,value:const u8[:]) -> Span {
+    let start=log.bytes.len;
+    log.bytes.append(value);
+    Span {start,value.len}
+}
+fn activity_get(log:KarActivity&,field:Span) -> const u8[:] {
+    log.bytes[field.start..field.start+field.len]
+}
+
+fn activity_add(log:KarActivity&,answer:const u8[:],kind:const u8[:],status:const u8[:],
+                subject:const u8[:],path:const u8[:],line:i64,last:i64,offset:i64,add:i64=0,del:i64=0) -> bool {
+    if log.rows.len>=128 || kind.len>24 || status.len>10 || subject.len>255 || path.len>2048 ||
+       log.bytes.len+kind.len+status.len+subject.len+path.len>32768 { return false; }
+    if kind!="read_file" && kind!="command" && kind!="search" && kind!="mcp" && kind!="tool" &&
+       !tool_change_title(kind) && kind!="list_files" { return false; }
+    if status!="done" && status!="stopped" && status!="error" { return false; }
+    if offset<0 || offset>answer.len || utf8_limit(answer,offset)!=offset ||
+       (log.rows.len>0 && log.rows[log.rows.len-1].offset>offset) { return false; }
+    if line<0 || line>2147483647 || last<0 || last>2147483647 ||
+       (last>0 && (line==0 || last<line)) { return false; }
+    if kind!="read_file" && (line>0 || (!tool_change_title(kind) && (path.len>0 || subject.len>0))) { return false; }
+    if add<0 || del<0 || add>2097152 || del>2097152 || (kind=="create_file" && del!=0) ||
+       ((add>0 || del>0) && (!tool_change_title(kind) || status!="done" || subject.len==0)) { return false; }
+    if subject.len>0 && tool_filename(subject)!=subject { return false; }
+    if path.len>0 && (status!="done" || path[0]=='/' || path_basename(path)!=subject ||
+        str_contains_ci(str("/",path,"/"),"/../") || str_contains_ci(path,"//")) { return false; }
+    for c in path { if c<32 || c==127 { return false; } }
+    log.rows.push(KarActivityRow {activity_put(log,kind),activity_put(log,status),activity_put(log,subject),
+        activity_put(log,path),line,last,offset,add,del});
+    true
+}
+
+fn activity_field(log:KarActivity&,paths:bool=true) -> u8[>..] {
+    if log.rows.len==0 { return str(""); }
+    var data=str(",\"activity_v1\":{\"worked_ms\":",log.worked_ms,",\"items\":[");
+    for i in log.rows.len {
+        if i>0 { data.push(','); }
+        let row=log.rows[i];
+        data.append("{\"kind\":"); json::format_string(data,activity_get(log,row.kind));
+        data.append(",\"status\":"); json::format_string(data,activity_get(log,row.status));
+        data.append(str(",\"offset\":",row.offset,",\"line\":",row.line,",\"last\":",row.last));
+        if row.add!=0 || row.del!=0 { data.append(str(",\"add\":",row.add,",\"del\":",row.del)); }
+        data.append(",\"file\":"); json::format_string(data,activity_get(log,row.subject));
+        data.append(",\"path\":"); json::format_string(data,if paths { activity_get(log,row.path) } else { "" });
+        data.push('}');
+    }
+    data.append("]}");
+    data
+}
+
+fn activity_decode(log:KarActivity&,node:json::Node?,answer:const u8[:]) -> bool {
+    let ms,ok=json::as_i64(json::member(node,"worked_ms"));
+    if !ok || ms< -1 || ms>31536000000 { return false; }
+    let items=json::member(node,"items");
+    guard items else { return false; }
+    match items.val { Arr => {}, _ => { return false; }, }
+    var entry=items.first;
+    while entry {
+        let kind,k=json::as_string(json::member(entry,"kind"));
+        let status,s=json::as_string(json::member(entry,"status"));
+        let file,f=json::as_string(json::member(entry,"file"));
+        let path,p=json::as_string(json::member(entry,"path"));
+        let line,l=json::as_i64(json::member(entry,"line"));
+        let last,n=json::as_i64(json::member(entry,"last"));
+        let offset,o=json::as_i64(json::member(entry,"offset"));
+        let add,has_add=json::as_i64(json::member(entry,"add"));
+        let del,has_del=json::as_i64(json::member(entry,"del"));
+        if !k || !s || !f || !p || !l || !n || !o || has_add!=has_del ||
+           (json::member(entry,"add") && !has_add) || (json::member(entry,"del") && !has_del) ||
+           !activity_add(log,answer,kind,status,file,path,line,last,offset,add,del) { return false; }
+        entry .= entry.next;
+    }
+    log.worked_ms=ms;
+    log.rows.len>0
+}
+
 fn kar_complete_turn(store_base: const u8[:], chat_id: const u8[:], turn_num: i64,
                      runtime: const u8[:], bin: const u8[:], cwd_path: const u8[:],
                      model: const u8[:], thread: const u8[:], prompt: const u8[:],
                      answer: const u8[:], tools_summary: const u8[:], tree_after: const u8[:] = "") -> bool {
+    var log=KarActivity {..};
+    kar_complete_turn_activity(store_base,chat_id,turn_num,runtime,bin,cwd_path,model,thread,prompt,
+        answer,tools_summary,tree_after,log)
+}
+
+fn kar_complete_turn_activity(store_base: const u8[:], chat_id: const u8[:], turn_num: i64,
+                     runtime: const u8[:], bin: const u8[:], cwd_path: const u8[:],
+                     model: const u8[:], thread: const u8[:], prompt: const u8[:],
+                     answer: const u8[:], tools_summary: const u8[:], tree_after: const u8[:], log:KarActivity&) -> bool {
     if store_base.len == 0 || !kar_valid_id(chat_id) { return false; }
     let chat_dir = str(store_base, "/", chat_id);
     let fd = kar_lock_reserved_turn(chat_dir);
@@ -231,6 +325,7 @@ fn kar_complete_turn(store_base: const u8[:], chat_id: const u8[:], turn_num: i6
         kar_tree_field("tree_after", tree_after),
         ",\"status\":\"completed\"",
         ",\"tools\":", kar_json_quote(tools_summary),
+        activity_field(log),
         ",\"answer\":", kar_json_quote(answer), "}\n"
     );
     let ok = write_file_atomic(str(chat_dir, "/", turn_num), rec);
@@ -288,6 +383,18 @@ fn kar_read_turn(chat_dir: const u8[:], turn_num: i64, out_prompt: u8[>..]&, out
 fn kar_read_turn_with_count(chat_dir: const u8[:], turn_num: i64, out_prompt: u8[>..]&, out_answer: u8[>..]&,
                             out_status: u8[>..]&, out_thread: u8[>..]&, out_model: u8[>..]&,
                             out_runtime: u8[>..]&, out_cwd: u8[>..]&, out_tools: u8[>..]&, attachment_total:i64&) -> bool {
+    var log=KarActivity {..};
+    kar_read_turn_activity(chat_dir,turn_num,out_prompt,out_answer,out_status,out_thread,out_model,
+                           out_runtime,out_cwd,out_tools,attachment_total,log,false)
+}
+
+fn kar_read_turn_activity(chat_dir: const u8[:], turn_num: i64, out_prompt: u8[>..]&, out_answer: u8[>..]&,
+                            out_status: u8[>..]&, out_thread: u8[>..]&, out_model: u8[>..]&,
+                            out_runtime: u8[>..]&, out_cwd: u8[>..]&, out_tools: u8[>..]&, attachment_total:i64&,
+                            log:KarActivity&,with_activity:bool=true) -> bool {
+    log.rows.clear();
+    log.bytes.clear();
+    log.worked_ms= -1;
     var data: u8[>..] = [];
     if !read_file(str(chat_dir, "/", turn_num), data) { return false; }
     var nodes: json::Node[>..] = [];
@@ -303,6 +410,18 @@ fn kar_read_turn_with_count(chat_dir: const u8[:], turn_num: i64, out_prompt: u8
     out_runtime.clear(); out_runtime.append(kar_json_field(root, "runtime"));
     out_cwd.clear(); out_cwd.append(kar_json_field(root, "cwd"));
     out_tools.clear(); out_tools.append(kar_json_field(root, "tools"));
+    if with_activity && out_status=="completed" && out_answer.len>0 {
+        let extra=json::member(root,"activity_v1");
+        if extra {
+            let t,ok=json::as_i64(json::member(root,"turn"));
+            if !ok || t!=turn_num || kar_json_field(root,"chat")!=path_basename(chat_dir) ||
+               !activity_decode(log,extra,out_answer) {
+                log.rows.clear();
+                log.bytes.clear();
+                log.worked_ms= -1;
+            }
+        }
+    }
     true
 }
 

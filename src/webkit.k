@@ -296,11 +296,12 @@ fn layout_web(app:AppState&, tree:kgpui::Tree&) {
             }
             let rp=app.web_tabs[i].responsive;
             let scale:f32=if rp.active { web_responsive_layout(app.web_tabs[i],rp.room_w,rp.room_h).scale } else { app.web_tabs[i].zoom/100.0 };
-            if scale>0 && scale!=app.web_tabs[i].applied_scale {
+            let zoomed=scale>0 && scale!=app.web_tabs[i].applied_scale;
+            if zoomed {
                 web_scale(macos::system.msg,view,macos::selector("setPageZoom:"),scale);
                 app.web_tabs[i].applied_scale=scale;
             }
-            if !app.web_tabs[i].visible || r.w!=app.web_tabs[i].frame_w || r.h!=app.web_tabs[i].frame_h {
+            if zoomed || !app.web_tabs[i].visible || r.w!=app.web_tabs[i].frame_w || r.h!=app.web_tabs[i].frame_h {
                 app.web_tabs[i].frame_w=r.w;
                 app.web_tabs[i].frame_h=r.h;
                 app.web_tabs[i].snapshot_due=app.motion.now_ms+200;
@@ -332,14 +333,18 @@ fn layout_web(app:AppState&, tree:kgpui::Tree&) {
     }
 }
 
-fn web_native_action(page:WebTab&, act:i64) {
+fn web_native_action(page:WebTab&, act:i64, now:i64) {
     let view=page.view;
     if act==WEB_ZOOM_IN || act==WEB_ZOOM_OUT || act==WEB_RESET {
         if page.responsive.active { return; }
         page.zoom=if act==WEB_RESET { 100 } else { clamp(page.zoom+(if act==WEB_ZOOM_IN { 10 } else { -10 }),50,200) };
-        if view!=0 {
-            web_scale(macos::system.msg,view,macos::selector("setPageZoom:"),page.zoom/100.0);
-            page.applied_scale=page.zoom/100.0;
+        let scale:f32=page.zoom/100.0;
+        if view!=0 && page.applied_scale!=scale {
+            web_scale(macos::system.msg,view,macos::selector("setPageZoom:"),scale);
+            page.applied_scale=scale;
+            // Page zoom changes the backing image without changing the
+            // native frame. Coalesce repeated shortcuts with live resize.
+            page.snapshot_due=now+200;
         }
         return;
     }
@@ -643,7 +648,7 @@ fn web_drain(app:AppState&, images:desktop::Images&) -> bool {
         if console { app.web_tabs[i].probe.console_serial=0; }
         let design_hit=i>=0 && result.serial>0 && result.serial==app.web_tabs[i].design.lookup;
         if design_hit && app.web_tabs[i].design.hover_pending { app.web_check=0; }
-        if design_hit && result.js_str==0 { app.web_tabs[i].design.lookup=0; }
+        if design_hit && result.js_str==0 && design_apply_hit(app,i,result.serial,"") { changed=true; }
         if result.js_str != 0 {
             let js_bytes = web_js_string(result.js_str);
             let _ = macos::get(result.js_str, "release");

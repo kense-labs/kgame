@@ -108,6 +108,11 @@ fn save_note(text:const u8[:]) {
     kwrok::editor_set(kwrok::ED_ADDRESS,text);
     mount();
     design(kwrok::DESIGN_SAVE);
+    if app.web_tabs[0].design.save_revision>=0 {
+        for j in 0..160 { tick(); if !app.web_tabs[0].design.editing { break; } }
+        mount();
+        check(!app.web_tabs[0].design.editing,"pending note did not finish saving");
+    }
 }
 fn await_element(tag:const u8[:]) {
     for i in 0..160 { tick(); if app.web_tabs[0].design.lookup==0 { break; } }
@@ -164,6 +169,47 @@ fn check_saved_parent(up:gfx::Event) {
     design(kwrok::DESIGN_OPTIONS);
     design(kwrok::DESIGN_DELETE);
 }
+fn check_fast_selection(up:gfx::Event) {
+    // Queue two keystrokes and Return before WebKit can send the first hit.
+    drag(0.50,0.50,0.50,0.50);
+    let first=app.web_tabs[0].design.lookup;
+    check(first>0 && kwrok::web_design_event(app,tree,up,now()) && kwrok::web_design_event(app,tree,up,now()) &&
+        app.web_tabs[0].design.lookup==first && app.web_tabs[0].design.adjust_steps==2,"rapid parent selection lost");
+    kwrok::editor_set(kwrok::ED_ADDRESS,"快速保存");
+    let enter=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Return") as i32,down:true,..};
+    check(kwrok::handle_shortcuts_and_events(app,host,tree,[enter],false,now()) &&
+        app.web_tabs[0].design.save_revision>=0 && app.web_tabs[0].design.count==0,"saved a temporary click crop");
+    for j in 0..160 { tick(); if !app.web_tabs[0].design.editing { break; } }
+    mount();
+    let d=app.web_tabs[0].design;
+    check(!d.editing && d.lookup==0 && d.count==1 && app.txt(d.notes[0].text)=="快速保存" &&
+        d.notes[0].hit_depth==2 && app.txt(d.notes[0].tag)=="main","saved the wrong ancestor");
+    design(kwrok::DESIGN_PICK);
+    design(kwrok::DESIGN_OPTIONS);
+    design(kwrok::DESIGN_DELETE);
+
+    // A cancelled or revised note must never be committed by a late reply.
+    drag(0.15,0.50,0.15,0.50);
+    kwrok::editor_set(kwrok::ED_ADDRESS,"旧草稿");
+    check(kwrok::web_design_save(app,0,now()),"defer save");
+    kwrok::editor_set(kwrok::ED_ADDRESS,"新草稿");
+    await_element("aside");
+    check(app.web_tabs[0].design.count==0 && kwrok::ed_address.text=="新草稿","late lookup saved over a changed draft");
+    design(kwrok::DESIGN_OPTIONS);
+    design(kwrok::DESIGN_CANCEL);
+    drag(0.50,0.50,0.50,0.50);
+    let pending=app.web_tabs[0].design.lookup;
+    kwrok::editor_set(kwrok::ED_ADDRESS,"待确认");
+    check(kwrok::web_design_save(app,0,now()),"defer pending save");
+    app.web_tabs[0].design.lookup_deadline=1;
+    check(kwrok::web_design_poll(app,0,now()) && app.web_tabs[0].design.editing &&
+        app.web_tabs[0].design.lookup==0 && app.web_tabs[0].design.save_revision<0 &&
+        app.web_tabs[0].design.count==0 && kwrok::ed_address.text=="待确认","timed-out lookup discarded a draft");
+    check(!kwrok::design_apply_hit(app,0,pending,"") && app.web_tabs[0].design.editing,"late timeout reply");
+    design(kwrok::DESIGN_OPTIONS);
+    design(kwrok::DESIGN_CANCEL);
+    kwrok::out_line("PASS queued DOM parents, deferred save, changed draft and lookup timeout");
+}
 fn check_design_interaction() {
     let initial=capture(0);
     check_hover();
@@ -218,6 +264,7 @@ fn check_design_interaction() {
         "{\"x\":10000,\"y\":10000,\"right\":90000,\"bottom\":90000,\"tag\":\"section\"}") &&
         !app.web_tabs[0].design.editing && app.web_tabs[0].design.hover.w==0,"cancelled inspection changed selection");
     check_saved_parent(up);
+    check_fast_selection(up);
     design(kwrok::DESIGN_EXIT);
     // layout_web unhides the native view after the toolbar is built. The
     // desktop loop consumes web_dirty and rebuilds the controls next frame.
@@ -548,6 +595,39 @@ fn check_sidebar_material() {
     check(macos::get(view,"isHidden")!=0 && app.sidebar_material.width==0,"collapsed material still active");
     kwrok::out_line(str("PASS native sidebar, light/dark alpha, resize, no hit capture and collapse. Reduced transparency ",reduced));
 }
+fn await_snapshot(previous:i64) -> i64 {
+    for j in 0..240 {
+        tick();
+        let p=app.web_tabs[0];
+        if p.snapshot>previous && p.shot_serial==0 && p.snapshot_due==0 { return p.snapshot; }
+    }
+    abort("browser background did not refresh");
+}
+fn check_zoom_snapshot() {
+    let original=await_snapshot(0);
+    let start=now();
+    let zoom_key=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("=") as i32,mods:gfx::MOD_GUI,down:true,..};
+    check(kwrok::handle_shortcuts_and_events(app,host,tree,[zoom_key],false,start) &&
+        app.web_tabs[0].zoom==110,"browser keyboard zoom before annotation");
+    check(kwrok::web_action(app,kwrok::web_button(0,kwrok::WEB_ZOOM_IN),start+1) &&
+        kwrok::web_action(app,kwrok::web_button(0,kwrok::WEB_ZOOM_OUT),start+2) &&
+        app.web_tabs[0].snapshot_due==start+202 && app.web_tabs[0].shot_serial==0,"zoom burst started extra snapshots");
+    mount();
+    let zoomed=await_snapshot(original);
+    press(kwrok::web_button(0,kwrok::WEB_MORE));
+    check(!app.web_tabs[0].visible && app.web_tabs[0].snapshot==zoomed && app.web_tabs[0].zoom==110,
+        "overlay used the old zoom level");
+    let esc=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Escape") as i32,down:true,..};
+    check(kwrok::handle_shortcuts_and_events(app,host,tree,[esc],false,now()),"close zoom overlay");
+    mount();
+    check(app.web_tabs[0].visible && abs(app.web_tabs[0].applied_scale-1.1)<0.001,"zoom changed after menu dismissal");
+    // The first layout restores WebKit after building the toolbar. Consume
+    // the invalidation exactly as the desktop loop does before the next click.
+    check(app.web_dirty && kwrok::web_design_ready(app.web_tabs[0]) && kwrok::poll_web(app,now()),
+        "menu dismissal did not schedule the restored annotation button");
+    mount();
+    kwrok::out_line("PASS coalesced page zoom and fresh WebKit overlay image");
+}
 fn main() {
     check_geometry();
     check(host.open("Browser design test",1120,720,false,true),"hidden Metal host");
@@ -562,7 +642,7 @@ fn main() {
     check(make_dir(root),"fixture directory");
     defer delete_dir(root);
     let one=str(root,"/one.html"); let two=str(root,"/two.html");
-    check(write_file(one,"<!doctype html><meta charset='utf-8'><title>Red</title><style>body{margin:0;background:#cf3227}body>div{margin-top:175vh;height:150vh;background:#249b43;display:grid;place-items:center}span{position:absolute;left:25vw;top:24vh;color:white}section{position:absolute;inset:10vh 10vw}section div{position:absolute;inset:15%}aside{position:absolute;left:0;top:30%;width:12%;height:40%}</style><span>Test region</span><section><aside></aside><div class='mx-auto'></div></section><div>LowerTarget</div>"),"fixture A");
+    check(write_file(one,"<!doctype html><meta charset='utf-8'><title>Red</title><style>body{margin:0;background:#cf3227}body>div{margin-top:175vh;height:150vh;background:#249b43;display:grid;place-items:center}span{position:absolute;left:25vw;top:24vh;color:white}section{position:absolute;inset:10vh 10vw}section div{position:absolute;inset:15%}aside{position:absolute;left:0;top:30%;width:12%;height:40%}</style><span>Test region</span><main style='position:absolute;inset:0'><section><aside></aside><div class='mx-auto'></div></section></main><div>LowerTarget</div>"),"fixture A");
     defer delete_file(one);
     check(write_file(two,"<!doctype html><title>Blue</title><body style='background:#2242d2'>"),"fixture B");
     defer delete_file(two);
@@ -593,11 +673,7 @@ fn main() {
     check(kwrok::web_new(app,0,"one.html",now()),"create browser");
     let tid=app.web_tabs[0].tab;
     wait_page("Red");
-    let zoom_key=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("=") as i32,mods:gfx::MOD_GUI,down:true,..};
-    check(kwrok::handle_shortcuts_and_events(app,host,tree,[zoom_key],false,now()) &&
-        app.web_tabs[0].zoom==110,"browser keyboard zoom before annotation");
-    mount();
-    for n in 0..8 { tick(); }
+    check_zoom_snapshot();
     check_design_interaction();
     check_phone_interaction();
     check_tiny_editor();

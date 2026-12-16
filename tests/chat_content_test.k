@@ -32,6 +32,7 @@ fn mount(app:kwrok::AppState&,width:f32=320,height:f32=2400,workspace:bool=false
         else {
             let root=u.child(-1,kgpui::div(1).size_full().flex_col());
             kwrok::build_chat_pane(u,root,app,th,0,sid,width,kwrok::chat_changes(app));
+            if kwrok::grok_pop_open() { kwrok::build_grok_popovers(u,root,app,th); }
         }
         check(u.measure_fonts(kwrok::live_book.ui_faces,14,kwrok::live_font_scale),"font measurement");
     },"chat pane layout");
@@ -155,11 +156,11 @@ fn check_layout(app:kwrok::AppState&,width:f32) {
         }
     }
 }
-fn mount_canvas(app:kwrok::AppState&) {
+fn mount_canvas(app:kwrok::AppState&,width:f32=360) {
     app.viewport_w=960;
     app.viewport_h=740;
-    let bounds=kgpui::Rect {0,0,360,740};
-    let eff=kwrok::EffectiveLayout {right_w:360,..};
+    let bounds=kgpui::Rect {0,0,width,740};
+    let eff=kwrok::EffectiveLayout {right_w:width,..};
     kwrok::reset_frame_uids();
     kwrok::paint_clear();
     check(elements.render_elements(tree,state,bounds) { u =>
@@ -233,8 +234,29 @@ fn exercise_canvas() {
     check(rows.len==10 && app.messages[rows[0].index].id==71 && canvas_hit(row+71)==row+71 &&
         kwrok::str_contains_ci(ax.bytes,"Open canvas: Launch plan") && !kwrok::str_contains_ci(ax.bytes,"Other tree") &&
         !kwrok::handle_action(app,row+80,14),"recent canvas ordering, heading or hidden entry");
+    mount_canvas(app,558);
+    let field=kwrok::element_rect(tree,kwrok::CANVAS_SEARCH);
+    let first=kwrok::element_rect(tree,row+71);
+    let create_box=kwrok::element_rect(tree,kwrok::CANVAS_CREATE);
+    check(field.w==472 && field.h==32 && field.x==43 && field.y==166 && create_box.x==44 &&
+        create_box.y==216 && create_box.w==470 && first.y==297 && first.h==32,"Retina canvas search and recent entries");
     check(kwrok::handle_action(app,kwrok::CANVAS_LIST,15) && app.canvas.library,"open all canvases");
-    kwrok::canvas_rows(app,rows);
+    mount_canvas(app,648);
+    let side=kwrok::element_rect(tree,kwrok::CANVAS_RAIL);
+    check(kwrok::str_contains_ci(ax.bytes,"Canvas list item: Launch plan") && app.canvas.library,
+        str("missing library, enabled=",app.canvas.library," owner=",app.canvas.owner," width=",app.canvas.width,
+            " x=",kwrok::element_rect(tree,kwrok::CANVAS_SEARCH).x," w=",kwrok::element_rect(tree,kwrok::CANVAS_SEARCH).w));
+    check(side.w==220 && side.x==428 && kwrok::element_rect(tree,kwrok::CANVAS_DIVIDER).w==4 &&
+        kwrok::element_rect(tree,kwrok::CANVAS_SEARCH).y==field.y &&
+        kwrok::element_rect(tree,kwrok::CANVAS_SIDE_OPEN+71).h==28,str("independent canvas list and resize handle: x=",side.x," w=",side.w,
+            " divider=",kwrok::element_rect(tree,kwrok::CANVAS_DIVIDER).w," search top=",kwrok::element_rect(tree,kwrok::CANVAS_SEARCH).y,
+            " item=",kwrok::element_rect(tree,kwrok::CANVAS_SIDE_OPEN+71).h));
+    check(kwrok::handle_action(app,kwrok::CANVAS_RECENT,15),"collapse recent");
+    mount_canvas(app,648);
+    check(kwrok::element_rect(tree,kwrok::CANVAS_SIDE_OPEN+71).w==0 && kwrok::element_rect(tree,row+71).w>0 &&
+        !kwrok::handle_action(app,kwrok::CANVAS_SIDE_OPEN+71,15) && kwrok::handle_action(app,kwrok::CANVAS_RECENT,15),
+        "collapsed library leaked targets or hid main entries");
+    kwrok::canvas_rows(app,rows,true);
     check(rows.len==11 && app.messages[rows[10].index].id==80 && !kwrok::handle_action(app,row+72,16) &&
         !kwrok::handle_action(app,row+73,17) && !kwrok::handle_action(app,row+74,18),"canvas list exposed an unrelated message");
     mount_canvas(app);
@@ -244,6 +266,10 @@ fn exercise_canvas() {
         app.active_editor_id==kwrok::ED_CANVAS,"canvas search focus");
     kwrok::editor_set(kwrok::ED_CANVAS,"no matching document");
     check(!kwrok::canvas_first(app) && !kwrok::handle_action(app,row+71,20),"stale search row still opened");
+    mount_canvas(app,558);
+    check(kwrok::element_rect(tree,kwrok::CANVAS_CREATE).w==0 &&
+        kwrok::element_rect(tree,kwrok::CANVAS_CAPTION).y==222 && kwrok::element_rect(tree,kwrok::CANVAS_SIDE_OPEN+71).w>0 &&
+        kwrok::handle_action(app,kwrok::CANVAS_CLEAR,20) && kwrok::ed_canvas.text.len==0,"clear search and independent results");
     kwrok::editor_set(kwrok::ED_CANVAS,"  UNIQUE DETAIL  ");
     mount_canvas(app);
     check(canvas_hit(row+71)==row+71 && !kwrok::handle_action(app,row+89,21) &&
@@ -254,7 +280,12 @@ fn exercise_canvas() {
         kwrok::handle_action(app,kwrok::CANVAS_CHAT,22) && kwrok::active_session_id(app)==12 &&
         app.composer_session==12 && kwrok::ed_composer.text=="second draft" && app.txt(app.sessions[0].draft)==draft,
         "opening a canvas conversation lost a draft or selected the wrong chat");
-    check(kwrok::handle_action(app,open,23) && kwrok::handle_action(app,kwrok::CANVAS_LIST,24),"return to the canvas list");
+    check(kwrok::handle_action(app,open,23) && kwrok::handle_action(app,kwrok::CANVAS_LIST,24) &&
+        !app.canvas.library && app.canvas.message==71 && kwrok::handle_action(app,kwrok::CANVAS_SOURCE,24) &&
+        app.canvas.source,"sidebar toggle replaced active canvas");
+    mount_canvas(app);
+    check(kwrok::element_rect(tree,kwrok::CANVAS_DOCUMENT).w>0 && kwrok::handle_action(app,kwrok::CANVAS_HOME,24) &&
+        !app.canvas.source && app.canvas.message<0,"canvas source and back");
     kwrok::editor_set(kwrok::ED_CANVAS,"launch plan");
     check(kwrok::handle_action(app,row+71,25),"open the filtered canvas by its exact ID");
     app.active_worktree_id=2;
@@ -289,6 +320,27 @@ fn exercise_web_note(app:kwrok::AppState&) {
         "note caption, prompt context or persistent send time");
     let hit=tree.hit_target(kgpui::Point {thumb.x+16,thumb.y+16});
     check(elements.element_action(tree,hit)==kwrok::ATTACHMENT_ACTION+44,"note crop cannot be previewed");
+    let chat=str(app.txt(app.sessions[0].kar_chat_id));
+    for op in [kwrok::PROMPT_COPY,kwrok::PROMPT_REQUEST,kwrok::PROMPT_AGENT] {
+        check(kwrok::chat_context(app,tree,thumb.x+16,thumb.y+16,100) && kwrok::workspace_rows.len==3 &&
+            kwrok::workspace_menu_valid(app),"right click on annotated prompt thumbnail");
+        mount(app,800,640);
+        let panel=kwrok::element_rect(tree,kwrok::GROK_POP_NODE);
+        check(panel.w==180 && panel.h==108 && panel.x+panel.w<=792 && kwrok::element_rect(tree,kwrok::WORKSPACE_ROW+op).h==32,
+            "prompt menu bounds");
+        copied.clear();
+        let ok=kwrok::copy_prompt_item(app,op,110) { bytes => copied.append(bytes); true };
+        let expected=if op==kwrok::PROMPT_COPY { str(raw) } else if op==kwrok::PROMPT_REQUEST { str(chat,"/1") } else { str(chat) };
+        check(ok && !kwrok::grok_pop_open() && copied==expected,"prompt clipboard payload");
+        mount(app,800,640);
+    }
+    check(kwrok::chat_context(app,tree,bubble.x+4,bubble.y+18,120),"open prompt context");
+    let old_body=app.messages[0].body;
+    app.messages[0].body=app.put_txt("replacement");
+    copied.clear();
+    let stale=kwrok::copy_prompt_item(app,kwrok::PROMPT_COPY,130) { bytes => copied.append(bytes); true };
+    check(!stale && copied.len==0 && !kwrok::grok_pop_open(),"stale menu survived message replacement");
+    app.messages[0].body=old_body;
     let mixed=str("before\n\n",raw,"\n\nafter");
     app.messages[0].body=app.put_txt(mixed);
     app.attachments[0].message= -1;
@@ -330,6 +382,52 @@ fn exercise_web_note(app:kwrok::AppState&) {
     app.attachments.clear();
     app.messages.clear();
 }
+fn exercise_activity(app:kwrok::AppState&) {
+    let guide=str(kwrok::active_worktree_dir(app),"/Guide.md");
+    check(write_file(guide,"# Guide\n\nSample text\n"),"tool link sample");
+    defer { let _=delete_file(guide); }
+    let progress="我先查看两个样例。";
+    let answer=str(progress,"\n\n完成\n\n```txt\nanswer-only\n```");
+    app.messages.push(kwrok::ChatMsg {id:88,session_id:11,kar_turn:1,kind:kwrok::MsgKind.AssistantText,
+        body:app.put_txt(answer),worked_ms:6300,..});
+    for j in 0..2 {
+        app.messages.push(kwrok::ChatMsg {id:89+j,session_id:11,kar_turn:1,kind:kwrok::MsgKind.ToolRow,
+            title:app.put_txt("read_file"),timestamp:app.put_txt("done"),tool_item:app.put_txt(str("item",j)),
+            tool_subject:app.put_txt(if j==0 { "Guide.md" } else { "Notes.md" }),
+            tool_path:app.put_txt(if j==0 { "Guide.md" } else { "" }),tool_line:1,tool_last:4,tool_offset:progress.len,..});
+    }
+    app.messages.push(kwrok::ChatMsg {id:91,session_id:11,kar_turn:1,kind:kwrok::MsgKind.ReasoningFold,reasoning_ms:1100,..});
+    mount(app,800,640);
+    check(!frame_contains("思考了") && frame_contains("已工作") && frame_contains("用时 6秒") && frame_contains(progress) &&
+        frame_contains("已探索") && frame_contains("2 个文件") && !frame_contains("Guide.md") && frame_contains("完成"),
+        "work summary, interleaved preface or grouped reads");
+    press(app,kwrok::ChatOp.ToggleReads,89);
+    mount(app,800,640);
+    check(frame_contains("1秒") && frame_contains("Guide.md L1-4") && frame_contains("Notes.md L1-4"),"read files missing from expansion");
+    press(app,kwrok::ChatOp.ToggleWork,88);
+    mount(app,800,640);
+    check(!frame_contains(progress) && !frame_contains("已探索") && !frame_contains("Notes.md") && frame_contains("完成"),
+        "folding work hid the final text or left activity visible");
+    // The newline directly before the closing fence belongs to the fence.
+    check(copy_to_memory(app,click(kwrok::ChatOp.CopyCode,88)) && copied=="answer-only",
+        "folding work broke final code offsets");
+    check(copy_to_memory(app,click(kwrok::ChatOp.CopyMessage,88)) && copied==answer[progress.len+2..],
+        "final answer copy included hidden activity");
+    press(app,kwrok::ChatOp.ToggleWork,88);
+    mount(app,800,640);
+    check(frame_contains("Notes.md L1-4"),"read expansion lost on parent fold");
+    press(app,kwrok::ChatOp.OpenToolFile,89);
+    check(app.apps_panel_open && app.apps_tab==kwrok::AppsTab.Files && kwrok::markdown_previewing(app) &&
+        kwrok::apps_tab_title(app,2)=="Guide.md","read row did not open the document");
+    app.apps_panel_open=false;
+    kwrok::park_document(app);
+    kwrok::release_documents(app);
+    app.markdown=kwrok::MarkdownPanel {..};
+    app.active_editor_id=kwrok::ED_COMPOSER;
+    app.messages.clear();
+    kwrok::out_line("PASS grouped file reads, timeline order, work disclosure and code offsets");
+}
+
 fn exercise_prompt_hover(app:kwrok::AppState&) {
     app.zh_locale=true;
     app.messages.push(kwrok::ChatMsg {id:31,session_id:11,kar_turn:1,kind:kwrok::MsgKind.UserPrompt,
@@ -356,6 +454,13 @@ fn exercise_prompt_hover(app:kwrok::AppState&) {
     }
     check(copy.w==24 && copy.h==24 && fork.x==copy.x+26 && abs(copy.y+12-last_line-40)<0.5,
         "reply controls or last-line spacing");
+    let ops=[kwrok::ChatOp.Upvote,kwrok::ChatOp.Downvote,kwrok::ChatOp.ToggleReactions,kwrok::ChatOp.CopyMessage,
+        kwrok::ChatOp.ForkTurn,kwrok::ChatOp.QuoteReply];
+    for k in ops.len {
+        let button_rect=kwrok::element_rect(tree,kwrok::CHAT_CONTROL+action(ops[k],32));
+        check(button_rect.w==24 && button_rect.h==24 && button_rect.y==copy.y && button_rect.x==copy.x+26*(k-3),
+            "reply button order or spacing");
+    }
     let hit=tree.hit_target(kgpui::Point {bubble.x+bubble.w/2,bubble.y+20});
     check(hit==kwrok::CHAT_PROMPT_NODE+cp,"message does not receive pointer hover");
     kwrok::live_host.state.hover=hit;
@@ -371,15 +476,61 @@ fn exercise_prompt_hover(app:kwrok::AppState&) {
     app.messages[1].sent_at_s=time_ns()/1000000000-7200;
     app.messages[1].timestamp=app.put_txt("88s");
     mount(app,800,640);
-    check(frame_contains("2h") && !frame_contains("88s"),"latest answer must use completion time");
+    check(frame_contains("2小时前") && !frame_contains("88s"),"latest answer must use completion time");
     app.messages.push(kwrok::ChatMsg {id:33,session_id:11,kar_turn:2,kind:kwrok::MsgKind.AssistantText,
         body:app.put_txt("next answer"),timestamp:app.put_txt("stopped"),..});
     mount(app,800,640);
-    check(!frame_contains("2h") && frame_contains("已停止"),"older age persisted or status disappeared");
+    check(!frame_contains("2小时前") && frame_contains("已停止"),"older age persisted or status disappeared");
     kwrok::live_host.state.hover=kwrok::CHAT_REPLY_NODE+action(kwrok::ChatOp.CopyMessage,32);
     mount(app,800,640);
-    check(frame_contains("2h") && frame_contains("已停止"),"hover did not reveal earlier completion time");
+    check(frame_contains("2小时前") && frame_contains("已停止"),"hover did not reveal earlier completion time");
     kwrok::live_host.state.hover=0;
+    press(app,kwrok::ChatOp.Upvote,32);
+    check(app.messages[1].feedback==1 && app.messages[2].feedback==0,"feedback leaked to sibling reply");
+    press(app,kwrok::ChatOp.Downvote,32);
+    check(app.messages[1].feedback== -1,"downvote did not replace upvote");
+    press(app,kwrok::ChatOp.Downvote,32);
+    check(app.messages[1].feedback==0,"downvote did not toggle off");
+    for j in 0..2 {
+        press(app,kwrok::ChatOp.ToggleReactions,32);
+        check(kwrok::sync_grok_pop_anchor(app,tree),"reaction trigger must be visible");
+        mount(app,800,640);
+        let heart=kwrok::REACTION_ACTION+kwrok::reaction_quick[2];
+        let item=kwrok::element_rect(tree,kwrok::WORKSPACE_ROW+heart);
+        let anchor=kwrok::grok_pop.anchor;
+        let strip=kwrok::element_rect(tree,kwrok::GROK_POP_NODE);
+        check(kwrok::workspace_rows.len==6 && kwrok::reaction_symbol(kwrok::reaction_quick[2])=="❤️" &&
+            strip.w==190 && strip.h==40 && item.w==28 && item.h==28 && abs(strip.x-max(8.0,anchor.x+12-95))<0.1 &&
+            abs(strip.y+20-anchor.y-12+38)<0.1,"reaction geometry and options");
+        check(kwrok::handle_action(app,heart,101) && !kwrok::grok_pop_open() &&
+            app.messages[1].reaction==(if j==0 { kwrok::reaction_quick[2] } else { 0 }),"reaction toggle or dismissal");
+        mount(app,800,640);
+    }
+    press(app,kwrok::ChatOp.ToggleReactions,32);
+    check(kwrok::sync_grok_pop_anchor(app,tree) && kwrok::handle_action(app,kwrok::REACTION_ACTION,102),"more emoji");
+    mount(app,800,640);
+    let grid=kwrok::element_rect(tree,kwrok::REACTION_GRID);
+    check(kwrok::reaction_catalog.len==1923 && kwrok::workspace_rows.len==1923 &&
+        kwrok::reaction_symbol(1)=="😀" && kwrok::reaction_symbol(9)=="🙂" && grid.h==328 &&
+        kwrok::element_rect(tree,kwrok::GROK_POP_NODE).w==288,"emoji order, count or grid height");
+    kwrok::reaction_pan(-0.25);
+    check(kwrok::reaction_menu.offset==7.5,"fractional wheel movement");
+    kwrok::editor_set(kwrok::ED_SEARCH,"笑脸");
+    mount(app,800,640);
+    check(kwrok::workspace_rows.len>0 && kwrok::workspace_rows.len<1923 && kwrok::reaction_menu.offset==0,"emoji filtering");
+    kwrok::editor_set(kwrok::ED_SEARCH,"no-such-face-928");
+    mount(app,800,640);
+    check(kwrok::workspace_rows.len==0 && !kwrok::handle_action(app,kwrok::REACTION_ACTION+1,103),"stale emoji action");
+    check(kwrok::handle_action(app,kwrok::ACT_GROK_DISMISS,104) && kwrok::ed_search.text.len==0,"reaction query not cleared");
+    mount(app,800,640);
+    kwrok::editor_set(kwrok::ED_COMPOSER,"unsent");
+    check(kwrok::ed_composer.select_range(0,3),"select draft");
+    press(app,kwrok::ChatOp.QuoteReply,32);
+    check(kwrok::inline_runs.len==1 && kwrok::inline_label(kwrok::inline_runs[0])=="\"short answer\"" &&
+        kwrok::inline_path(kwrok::inline_runs[0]).len==0,"reply lost its label or became a file");
+    check(kwrok::ed_composer.text=="unsent \"short answer\" " && kwrok::ed_composer.undo() &&
+        kwrok::ed_composer.text=="unsent" && app.streams.len==0,"quote replaced selection, sent or failed undo");
+    kwrok::editor_set(kwrok::ED_COMPOSER,"");
     app.messages.clear();
 }
 
@@ -481,7 +632,7 @@ fn exercise_reasoning_clock(app:kwrok::AppState&) {
             app.messages[0].reasoning_ms==(if ms>0 { ms } else { -1 }),"wrong reasoning content or duration");
         mount(app,800,640);
         if ms>0 {
-            let duration=if ms<1000 { "片刻" } else { "2 秒" };
+            let duration=if ms<1000 { "片刻" } else { "2秒" };
             check(frame_contains("思考了") && frame_contains(duration) && !frame_contains("Thought for"),"localized reasoning time");
         } else { check(frame_contains("思考过程") && !frame_contains("思考了"),"unmeasured reasoning duration displayed"); }
         if ms==2500 {
@@ -492,6 +643,219 @@ fn exercise_reasoning_clock(app:kwrok::AppState&) {
         }
         app.messages.clear();
     }
+}
+
+fn tool_card_control(op:kwrok::ChatOp) -> i64 {
+    for t in tree.targets {
+        let act=elements.element_action(tree,t.id);
+        if !t.enabled || t.bounds.w<=0 || t.bounds.h<=0 || kwrok::chat_command(act).op!=op { continue; }
+        let x=t.bounds.x+t.bounds.w/2;
+        let y=t.bounds.y+t.bounds.h/2;
+        if tree.hit_target(kgpui::Point {x,y})!=t.id { continue; }
+        let _=kgpui::dispatch(state,tree.targets,kgpui::Input {x:x,y:y,down:true,..});
+        let hit=kgpui::dispatch(state,tree.targets,kgpui::Input {x:x,y:y,up:true,..});
+        check(hit==t.id,"wrong tool artifact control");
+        return act;
+    }
+    abort("missing or obscured tool artifact control");
+}
+
+fn exercise_tool_card(root:const u8[:]) {
+    var app=kwrok::AppState {..};
+    let dir=str(root,"/turn-card");
+    let file=str(dir,"/Guide.md");
+    check(make_dir(dir) && write_file(file,"# Guide\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n"),"tool preview fixture");
+    defer { kwrok::release_documents(app); let _=delete_file(file); let _=delete_dir(dir); }
+    app.active_worktree_id=1;
+    app.zh_locale=true;
+    app.dark_mode=true;
+    app.reduced_motion=true;
+    app.worktrees.push(kwrok::WorktreeInfo {id:1,path:app.put_txt(dir),..});
+    app.sessions.push(kwrok::SessionInfo {id:11,worktree_id:1,kar_turns:2,..});
+    let _=kwrok::ensure_pane_tab(app,0,kwrok::PaneKind.Chat,"Artifact",kwrok::ProviderKind.OpenAI,11,-1);
+    app.messages.push(kwrok::ChatMsg {id:780,session_id:11,kar_turn:2,kind:kwrok::MsgKind.ToolRow,
+        title:app.put_txt("create_file"),delta_add:13,timestamp:app.put_txt("done"),tool_item:app.put_txt("create-1"),
+        tool_subject:app.put_txt("Guide.md"),tool_path:app.put_txt("Guide.md"),tool_offset:0,..});
+    app.messages.push(kwrok::ChatMsg {id:781,session_id:11,kar_turn:2,kind:kwrok::MsgKind.AssistantText,
+        body:app.put_txt("已写成 [Guide.md](Guide.md)。"),worked_ms:13000,..});
+    // Same basename, different worktree and pre-existing edits to Guide.md
+    // must not change this turn's filenames or its line counts.
+    app.diff_files.push(kwrok::DiffFile {worktree_id:1,path:app.put_txt("other/Guide.md"),additions:88,..});
+    app.diff_files.push(kwrok::DiffFile {worktree_id:99,path:app.put_txt("Guide.md"),deletions:77,..});
+    app.diff_files.push(kwrok::DiffFile {worktree_id:1,path:app.put_txt("unrelated.k"),additions:4,..});
+    app.diff_files.push(kwrok::DiffFile {worktree_id:1,path:app.put_txt("Guide.md"),status_code:'?',
+        additions:101,deletions:22,working:true,..});
+    mount(app,922,760);
+    let card=kwrok::element_rect(tree,kwrok::CHAT_REVIEW_CARD);
+    let header=kwrok::element_rect(tree,kwrok::CHAT_REVIEW_HEADER);
+    let row=kwrok::element_rect(tree,kwrok::CHAT_REVIEW_ROW);
+    let reply=kwrok::element_rect(tree,kwrok::CHAT_REPLY_NODE+action(kwrok::ChatOp.CopyMessage,781));
+    check(card.w==738 && card.h==68 && card.x==reply.x+12 && card.y==reply.y+reply.h+24 &&
+        header.y==card.y+5 && row.y==header.y+28 && row.h==28,"artifact card geometry");
+    check(frame_contains("1 个文件已更改") && frame_contains("审核") && kwrok::element_rect(tree,kwrok::CHAT_REVIEW_ROW+1).w==0,
+        "mixed unrelated files into a turn card");
+    var icon=false;
+    var name=false;
+    var count=false;
+    for i in elements.records.len {
+        let rec=elements.records[i];
+        if rec.parent<0 || elements.records[rec.parent].element.id!=kwrok::CHAT_REVIEW_ROW { continue; }
+        let painted_icon=kwrok::paint_index.get(rec.element.id);
+        if painted_icon { icon=kwrok::paint_slots[painted_icon].a==kwrok::ICON_MARKDOWN; continue; }
+        let value=elements.bytes[rec.text..rec.name];
+        if value=="Guide.md" { name=tree.nodes[i].bounds.x==card.x+36.5; }
+        else if value=="+13" { count=rec.element.font_size==14; }
+        else { check(value.len==0,"unexpected artifact count or filename"); }
+    }
+    check(icon && name && count,"missing Markdown icon, label or tool-specific +13");
+    check(action(kwrok::ChatOp.OpenToolFile,780)==0 && action(kwrok::ChatOp.ChangeDiff,780)==0,
+        "collapsed write exposed its detail actions");
+    press(app,kwrok::ChatOp.OpenGenerated,781);
+    check(app.apps_panel_open && app.apps_tab==kwrok::AppsTab.Files && kwrok::markdown_previewing(app) &&
+        kwrok::apps_tab_title(app,2)=="Guide.md","generated link did not open Markdown preview");
+    app.apps_panel_open=false;
+    let saved_body=app.messages[1].body;
+    let reply_texts=["文件\n- [Guide.md](Guide.md)","1. `Guide.md`","> [Guide.md](./Guide.md)",
+                       "## [Guide.md](Guide.md)","| 文件 | 状态 |\n| --- | --- |\n| [Guide.md](Guide.md) | OK |"];
+    for j in reply_texts.len {
+        app.messages[1].body=app.put_txt(reply_texts[j]);
+        mount(app,922,760);
+        press(app,kwrok::ChatOp.OpenGenerated,781);
+        check(app.apps_panel_open && app.apps_tab==kwrok::AppsTab.Files && kwrok::markdown_previewing(app) &&
+            kwrok::apps_tab_title(app,2)=="Guide.md","generated file in Markdown block did not open preview");
+        app.apps_panel_open=false;
+    }
+    app.messages[1].body=app.put_txt("- [Guide.md](other/Guide.md)");
+    mount(app,922,760);
+    check(action(kwrok::ChatOp.OpenGenerated,781)==0 && action(kwrok::ChatOp.PreviewLink,781)>0,
+        "unrelated basename in list became a generated link");
+    app.messages[1].body=saved_body;
+    mount(app,922,760);
+    press(app,kwrok::ChatOp.ToggleWrite,780);
+    mount(app,922,760);
+    press(app,kwrok::ChatOp.OpenToolFile,780);
+    check(app.apps_panel_open && app.apps_tab==kwrok::AppsTab.Files && kwrok::markdown_previewing(app) &&
+        kwrok::apps_tab_title(app,2)=="Guide.md","expanded write did not open Markdown preview");
+    app.apps_panel_open=false;
+    mount(app,922,760);
+    press(app,kwrok::ChatOp.ChangeDiff,780);
+    check(app.apps_panel_open && app.apps_tab==kwrok::AppsTab.Changes && app.active_diff_file==3 &&
+        !app.review.all && app.diff_lines.len==14,"expanded write did not open its own diff");
+    app.apps_panel_open=false;
+    mount(app,922,760);
+    press(app,kwrok::ChatOp.ToggleWrite,780);
+    mount(app,922,760);
+    let file_action=tool_card_control(kwrok::ChatOp.ReviewFile);
+    let review_action=tool_card_control(kwrok::ChatOp.ReviewChanges);
+    let guide=app.diff_files[3];
+    app.diff_files[3]=app.diff_files[0];
+    app.diff_files[0]=guide;
+    for act in [file_action,review_action] {
+        app.apps_panel_open=false;
+        check(kwrok::ui_action(app,act,100) && app.apps_panel_open && app.apps_tab==kwrok::AppsTab.Changes &&
+            !app.review.all && app.active_diff_file==0 && app.diff_lines.len==14,"artifact did not review the exact file after refresh");
+    }
+    app.apps_panel_open=false;
+    app.diff_files[0].path=app.put_txt("replacement.md");
+    check(!kwrok::ui_action(app,file_action,101) && !kwrok::ui_action(app,review_action,101) && !app.apps_panel_open,
+        "stale review widened to unrelated changes");
+    app.diff_files[0]=guide;
+    app.messages[0].timestamp=app.put_txt("error");
+    mount(app,922,760);
+    check(kwrok::element_rect(tree,kwrok::CHAT_REVIEW_CARD).w==0 && action(kwrok::ChatOp.OpenGenerated,781)==0 &&
+        action(kwrok::ChatOp.ToggleWrite,780)==0,"failed edit exposed a working-tree card or tool control");
+    app.messages[0].timestamp=app.put_txt("done");
+    app.messages.push(kwrok::ChatMsg {id:782,session_id:11,kar_turn:2,kind:kwrok::MsgKind.ToolRow,
+        title:app.put_txt("edit_file"),meta:app.put_txt("ok"),delta_add:2,delta_del:1,
+        timestamp:app.put_txt("tool"),tool_path:app.put_txt("Guide.md"),..});
+    app.messages.push(kwrok::ChatMsg {id:783,session_id:11,kar_turn:2,kind:kwrok::MsgKind.ToolRow,
+        title:app.put_txt("edit_file"),meta:app.put_txt("ok"),delta_add:5,delta_del:2,
+        timestamp:app.put_txt("tool"),tool_path:app.put_txt("unrelated.k"),..});
+    app.messages.push(kwrok::ChatMsg {id:784,session_id:11,kar_turn:1,kind:kwrok::MsgKind.ToolRow,
+        title:app.put_txt("edit_file"),meta:app.put_txt("ok"),delta_add:19,tool_path:app.put_txt("other/Guide.md"),..});
+    let owner=kwrok::chat_owner(app,0,app.messages[1],-1);
+    let files=kwrok::chat_review_files(app,owner,kwrok::chat_changes(app));
+    check(files.scoped && files.count==2 && files.rows[0].index==0 && files.rows[0].added==14 &&
+        files.rows[0].removed==0 && files.rows[1].index==2 && files.rows[1].added==5 && files.rows[1].removed==2,
+        "duplicate paths, earlier turns or API tool counts mixed into a change card");
+    kwrok::out_line("PASS generated file links, tool detail, Markdown change card, operation counts and targeted review");
+}
+
+fn exercise_chat_dock() {
+    var app=kwrok::AppState {..};
+    app.active_worktree_id=1;
+    app.reduced_motion=true;
+    app.sidebar_open=false;
+    app.worktrees.push(kwrok::WorktreeInfo {id:1,..});
+    app.sessions.push(kwrok::SessionInfo {id:601,worktree_id:1,..});
+    app.sessions.push(kwrok::SessionInfo {id:602,worktree_id:1,..});
+    let _=kwrok::ensure_pane_tab(app,0,kwrok::PaneKind.Chat,"First",kwrok::ProviderKind.OpenAI,601,-1);
+    var text:u8[>..]=[];
+    for i in 0..42 { text.append("Transcript line\n"); }
+    let body=app.put_txt(text);
+    app.messages.push(kwrok::ChatMsg {id:700,session_id:601,kind:kwrok::MsgKind.AssistantText,body:body,..});
+    app.messages.push(kwrok::ChatMsg {id:701,session_id:601,kind:kwrok::MsgKind.AssistantText,
+        body:app.put_txt("1\n2\n3\n4\nLast line"),..});
+    app.messages.push(kwrok::ChatMsg {id:702,session_id:602,kind:kwrok::MsgKind.AssistantText,body:body,..});
+    app.chat_scroll_owner[0]=601;
+    let sc=app.chat0_scroll;
+    app.motion.cur_composer_height=46;
+    mount(app,720,640,false,601);
+    check(sc.scroll_to_bottom(tree),"queue dock tail");
+    mount(app,720,640,false,601);
+    var tail=kwrok::chat_tail_layout(app,tree);
+    app.sessions[0].composer_card=true;
+    app.motion.cur_composer_height=170;
+    mount(app,720,640,false,601);
+    check(kwrok::retain_chat_tail(app,tree,tail) && sc.is_scrolled_to_end(tree),"growing the composer lost the tail");
+    let guard_box=kwrok::element_rect(tree,kwrok::CHAT_DOCK_GUARD);
+    let last=kwrok::element_rect(tree,kwrok::CHAT_CONTROL+action(kwrok::ChatOp.CopyMessage,701));
+    check(guard_box.h>0 && last.h==24 && last.y+last.h<=guard_box.y-15,"final actions hidden by the composer");
+
+    // Position an earlier Copy button behind the composer. A pointer must
+    // miss it, but Tab must reveal it above the floating controls.
+    let id=kwrok::CHAT_CONTROL+action(kwrok::ChatOp.CopyMessage,700);
+    let button=kwrok::element_rect(tree,id);
+    let y=sc.offset(tree).y+guard_box.y+10-button.y;
+    check(button.h==24 && sc.set_offset(tree,kgpui::Point {0,y}),"position covered reply action");
+    app.chat_off_bottom_mask=kwrok::chat_scroll_mask(app,tree);
+    mount(app,720,640,false,601);
+    let covered=kwrok::element_rect(tree,id);
+    let row=kwrok::element_rect(tree,kwrok::CHAT_FLOAT_ROW);
+    let hit=tree.hit_target(kgpui::Point {covered.x+12,covered.y+12});
+    check(row.h>0 && covered.y>guard_box.y && !tree.contains_target(sc.id,hit),"pointer crossed the floating dock");
+    var keys=kgpui::State {focus:id,..};
+    check(!kwrok::reveal_chat_focus(app,tree,keys) && sc.offset(tree).y==y,"pointer focus moved the transcript");
+    check(tree.focus_prev(keys) && tree.focus_next(keys) && keys.focus==id && kwrok::reveal_chat_focus(app,tree,keys),
+        "Tab did not scroll the reply action above the dock");
+    let shown=kwrok::element_rect(tree,id);
+    check(shown.y+shown.h<=row.y-7 && tree.hit_target(kgpui::Point {shown.x+12,shown.y+12})==id,
+        "keyboard focus still covered");
+
+    check(sc.set_offset(tree,kgpui::Point {0,-75}),"read previous messages");
+    tail=kwrok::chat_tail_layout(app,tree);
+    mount(app,620,560,false,601);
+    check(!kwrok::retain_chat_tail(app,tree,tail) && sc.offset(tree).y== -75,"resize overrode manual scrolling");
+    check(sc.scroll_to_bottom(tree),"tail before switch");
+    mount(app,620,560,false,601);
+    tail=kwrok::chat_tail_layout(app,tree);
+    app.sessions[1].reading_offset= -44;
+    let _=kwrok::ensure_pane_tab(app,0,kwrok::PaneKind.Chat,"Second",kwrok::ProviderKind.OpenAI,602,-1);
+    kwrok::prepare_chat_scroll(app,tree);
+    mount(app,720,610,false,602);
+    check(!kwrok::retain_chat_tail(app,tree,tail) && sc.offset(tree).y== -44,"previous tab overrode reading position");
+    app.split_layout=kwrok::SplitLayout.SplitHorizontal;
+    let _=kwrok::ensure_pane_tab(app,1,kwrok::PaneKind.Chat,"First",kwrok::ProviderKind.OpenAI,601,-1);
+    app.chat_scroll_owner[1]=601;
+    mount(app,1320,720,true);
+    check(app.chat1_scroll.scroll_to_bottom(tree),"pin second split");
+    mount(app,1320,720,true);
+    tail=kwrok::chat_tail_layout(app,tree);
+    mount(app,1200,540,true);
+    check(kwrok::retain_chat_tail(app,tree,tail) && sc.offset(tree).y== -44 && app.chat1_scroll.is_scrolled_to_end(tree),
+        "resizing one pinned split changed the other reader");
+    let _=sc.set_offset(tree,kgpui::Point {0,0});
+    kwrok::out_line("PASS dock overlap, Tab reveal, composer growth, session restore and independent split scroll");
 }
 
 fn exercise_messages(app:kwrok::AppState&,prompt:const u8[:],answer:const u8[:],code:const u8[:]) {
@@ -853,6 +1217,8 @@ fn main() {
     kwrok::live_font_scale=2;
     exercise_canvas();
     exercise_attachment_replay(root);
+    exercise_chat_dock();
+    exercise_tool_card(root);
     var app=kwrok::AppState {..};
     app.reduced_motion=true;
     app.active_worktree_id=1;
@@ -865,6 +1231,22 @@ fn main() {
     exercise_prompt_hover(app);
     exercise_pending(app);
     exercise_reasoning_clock(app);
+    app.zh_locale=true;
+    let subject=kwrok::kar_read_subject("{\"path\":\"drafts/文稿.md\"}");
+    check(subject=="文稿.md" && kwrok::kar_read_subject("{\"path\":\"doc?key=private\"}").len==0,"read title exposed arguments");
+    app.messages.push(kwrok::ChatMsg {id:87,session_id:11,kar_turn:1,kind:kwrok::MsgKind.ToolRow,
+        title:app.put_txt("read_file"),body:app.put_txt("body-marker"),meta:app.put_txt("ok"),tool_subject:app.put_txt(subject),..});
+    mount(app,800,640);
+    check(frame_contains("已读取") && frame_contains("文稿.md") && !frame_contains("body-marker") &&
+        !kwrok::str_contains_ci(ax.bytes,"body-marker"),"collapsed read exposed file contents");
+    press(app,kwrok::ChatOp.ToggleDetail,87);
+    mount(app,800,640);
+    check(frame_contains("body-marker"),"read detail missing");
+    press(app,kwrok::ChatOp.ToggleDetail,87);
+    mount(app,800,640);
+    check(!frame_contains("body-marker"),"read detail did not collapse");
+    app.messages.clear();
+    exercise_activity(app);
     app.messages.push(kwrok::ChatMsg {id:21,session_id:11,kar_turn:1,kind:kwrok::MsgKind.UserPrompt,body:app.put_txt(prompt),expanded:true,..});
     app.messages.push(kwrok::ChatMsg {id:22,session_id:11,kar_turn:1,kind:kwrok::MsgKind.AssistantText,body:app.put_txt(answer),..});
     app.messages.push(kwrok::ChatMsg {id:25,session_id:12,kar_turn:1,body:app.put_txt("other-session"),..});

@@ -46,7 +46,49 @@ fn attach_after_resize(app:kwrok::AppState&,root:const u8[:]) {
     kwrok::out_line("PASS project attachment selection and draft after palette resize");
 }
 
+fn restart_apps_split(viewport:f32,width:f32) {
+    var original=kwrok::AppState {..};
+    original.viewport_w=viewport;
+    original.sidebar_width=248.5;
+    original.apps_panel_open=true;
+    original.apps_tab=kwrok::AppsTab.Browser;
+    original.apps_panel_width=width;
+    original.web_split_width=width;
+    original.web_split_ratio=width/(viewport-original.sidebar_width);
+    kwrok::init_motion(original.motion,true,original.sidebar_width,true,width);
+    check(kwrok::compute_effective_layout(original).right_w==width,"initial divider");
+    original.viewport_w=820;
+    let narrow=kwrok::compute_effective_layout(original).right_w;
+    check(narrow<width,"expected a constrained split before saving");
+    let state=kwrok::serialize_state_json(original);
+    var restored=kwrok::AppState {..};
+    check(kwrok::apply_state_json(restored,state) && restored.sidebar_width==248.5 &&
+        restored.apps_panel_width==width,"lost half-point or wide divider");
+    kwrok::init_motion(restored.motion,true,restored.sidebar_width,true,restored.apps_panel_width);
+    restored.viewport_w=820;
+    check(kwrok::compute_effective_layout(restored).right_w==narrow,"cold narrow divider");
+    restored.viewport_w=viewport;
+    check(kwrok::compute_effective_layout(restored).right_w==width,"restored launcher's divider moved");
+    restored.apps_tab=kwrok::AppsTab.Browser;
+    check(kwrok::compute_effective_layout(restored).right_w==width,"opening browser changed the restored width");
+    restored.viewport_w=viewport+320;
+    let expected=round((restored.viewport_w-restored.sidebar_width)*original.web_split_ratio*2)/2;
+    check(kwrok::compute_effective_layout(restored).right_w==expected,"lost proportional resize across restart");
+}
+
 fn restart_layout(root: const u8[:]) {
+    restart_apps_split(1600,540);
+    restart_apps_split(1600,540.5);
+    restart_apps_split(2400,1700);
+    var legacy=kwrok::AppState {..};
+    check(kwrok::apply_state_json(legacy,"{\"sidebar_width\":248,\"apps_panel_width\":540,\"apps_panel_open\":true}") &&
+        legacy.web_split_ratio==0,"invented split ratio for legacy state");
+    legacy.viewport_w=1600;
+    kwrok::init_motion(legacy.motion,true,248,true,540);
+    check(kwrok::compute_effective_layout(legacy).right_w==676,"legacy default is no longer half the room");
+    check(kwrok::apply_state_json(legacy,"{\"apps_panel_width\":560,\"apps_panel_ratio_ppm\":1000001}") &&
+        legacy.web_split_ratio==0 && legacy.web_split_width==0,"invalid split ratio survived reload");
+    kwrok::out_line("PASS retained 540 pt, Retina half-point and wide browser splits through narrow restart");
     var original = kwrok::AppState { .. };
     original.active_worktree_id = 320;
     original.worktrees.push(kwrok::WorktreeInfo { id: 320, path: original.put_txt(root), .. });
@@ -564,9 +606,15 @@ fn command_palette_and_apps_panel(root:const u8[:]) {
     check(kwrok::handle_action(state,kwrok::ACT_APPS_TOGGLE,2060) && !state.apps_panel_open && !state.apps_fullscreen,"hide apps panel");
     check(state.active_editor_id==kwrok::ED_COMPOSER && kwrok::str_eq(kwrok::ed_composer.text,"pending"),"hidden file kept keyboard");
     check(kwrok::handle_action(state,kwrok::ACT_APPS_TOGGLE,2061) && state.active_editor_id==kwrok::ED_CODE,"reopen files focus");
-    check(kwrok::handle_action(state,kwrok::ACT_CLOSE_CURRENT_TAB,2062) && state.apps_tab==kwrok::AppsTab.Browser &&
+    // Files was opened first. The visible neighbor is Changes, followed by Browser.
+    check(state.apps_tab_order[0]==2 && state.apps_tab_order[1]==1 && state.apps_tab_order[2]==4,
+        "switching app tabs silently reordered them");
+    check(kwrok::handle_action(state,kwrok::ACT_CLOSE_CURRENT_TAB,2062) && state.apps_tab==kwrok::AppsTab.Changes &&
+        state.active_editor_id==kwrok::ED_NONE && state.apps_tab_order[0]==1 && state.apps_tab_order[1]==4 &&
+        kwrok::active_session_id(state)==43,"Cmd+W must select the adjacent visible tab in open order");
+    check(kwrok::handle_action(state,kwrok::ACT_APPS_SELECT_BASE+4,2062) && state.apps_tab==kwrok::AppsTab.Browser &&
         state.active_editor_id==kwrok::ED_ADDRESS && kwrok::str_eq(kwrok::ed_address.text,"unsubmitted query") &&
-        kwrok::active_session_id(state)==43,"Cmd+W failed to focus adjacent app or preserve browser draft");
+        kwrok::active_session_id(state)==43,"browser draft or session lost on returning to its open tab");
     check(kwrok::handle_action(state,kwrok::ACT_APPS_SELECT_BASE+3,2063) && state.pty_focused,"open terminal");
     check(kwrok::handle_action(state,kwrok::ACT_APPS_CLOSE_BASE+1,2064) && state.pty_focused,"closing inactive tab lost terminal focus");
     check(kwrok::handle_action(state,kwrok::ACT_APPS_TOGGLE,2065) && !state.pty_focused &&

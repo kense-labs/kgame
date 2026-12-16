@@ -23,7 +23,7 @@ enum CreateFromTab { Smart, GitHub, Branch, Name }
 enum DiffLineKind { Context, Added, Removed, Image, HunkHeader }
 enum SettingsSection { General, Appearance, Chat, Providers, Voice, Source, Terminal, Shortcuts }
 enum MsgKind { UserPrompt, ReasoningFold, AssistantText, ToolRow, ToolApproval, SetupHint, SystemNote }
-enum DragTarget { None, LeftSidebar, RightSidebar, PaneCut, TerminalCut, Picture, ReviewTree, WebConsole }
+enum DragTarget { None, LeftSidebar, RightSidebar, PaneCut, TerminalCut, Picture, ReviewTree, WebConsole, CanvasList }
 
 struct BranchSelection {
     project_id: i64 = -1,
@@ -122,6 +122,14 @@ struct ChatMsg {
     delta_del: i64,
     timestamp: Span,
     expanded: bool,
+    tool_item:Span=Span {0,0}, // CLI event identity within the turn, never rendered.
+    tool_subject:Span=Span {0,0}, // Public filename only, independent of the expandable result.
+    tool_path:Span=Span {0,0}, // Completed worktree-relative file target. Revalidate on open.
+    tool_candidate:Span=Span {0,0}, // Pending CLI path, never linked, persisted or copied.
+    tool_part:i64=0, // One structured patch event may cover several files.
+    tool_line:i64=0, tool_last:i64=0, // Inclusive one-based lines, zero when unknown.
+    tool_offset:i64= -1, // UTF-8 byte boundary within this CLI turn's combined answer.
+    worked_ms:i64= -1, // Wall time for the completed turn, including tool continuations.
     approval_cmd: Span,
     approval_state: i64, // 0=pending, 1=approved, 2=rejected
     slash_approval_dir: Span = Span { 0, 0 }, // bound worktree; body holds the exact approved slash command
@@ -129,6 +137,9 @@ struct ChatMsg {
     canvas:bool=false,
     attachment_total:i64=0, // User prompt only. -1 means a legacy turn without attachment metadata.
     attachment_caption:Span=Span {0,0}, // Derived in memory for browser notes when the crop is no longer available.
+    // Private to this message in the current window. Never sent to providers.
+    feedback:i64=0,
+    reaction:i64=0,
 }
 
 struct TabItem {
@@ -256,8 +267,10 @@ root struct AppState {
     context_panel:ContextPanel=ContextPanel {..},
     canvas:CanvasState=CanvasState {..},
     apps_open_mask: i64 = 0, // Changes, Files, Terminal, Browser, Context, Canvas (bits 1–6)
+    apps_tab_order: i64[6] = [0; 6], // Open order, independent of the currently selected app.
     apps_files_tree_open: bool = true,
     apps_changes_list_open: bool = true,
+    chat_git:ChatGitForm=ChatGitForm {..},
     apps_compact_list: bool = false, // Temporary list-only view in a narrow Apps panel.
     palette_tab: i64 = 0, // 0=All, 1=Chats, 2=Files
     split_ratio: f32 = 0.54,
@@ -386,6 +399,7 @@ root struct AppState {
     index_bytes: u8[>..],
     editor_dir: Span = Span { 0, 0 },
     editor_doc: i64 = -1,
+    markdown: MarkdownPanel = MarkdownPanel {..},
     watch_fds: i32[>..<],
     watch_queue: i32 = -1,
     watch_next: i64 = 0,
@@ -428,6 +442,8 @@ root struct AppState {
     last_pop_kind: i64 = 0,
     last_removing: bool = false,
     chat_off_bottom_mask: i64 = 0,
+    chat_above:f32[PANE_LIMIT]=[0.0;PANE_LIMIT],
+    chat_below:f32[PANE_LIMIT]=[0.0;PANE_LIMIT],
     chat_scroll_owner:i64[PANE_LIMIT]=[-1;PANE_LIMIT],
     chat_scroll_to_end_mask: i64 = 0,
     speaking_msg_id: i64 = -1,

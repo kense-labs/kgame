@@ -14,6 +14,7 @@ struct CodexConnection {
     pending:StreamBuffer, sent:i64=0,
     input:StreamBuffer,
     stage:i64=0, message_start:i64=0, deltas:i64=0,
+    turn_id:Span,
 }
 fn codex_close(c:CodexConnection&) {
     if c.fd>=0 { let _=kar_c_close(c.fd); c.fd= -1; }
@@ -69,6 +70,129 @@ fn codex_fail(job:LiveAiStream&,msg:const u8[:]) -> bool {
     true
 }
 
+fn codex_turn_matches(app:AppState&,job:LiveAiStream,params:json::Node?) -> bool {
+    if job.codex.turn_id.len==0 { return true; }
+    let id=kar_json_field(params,"turnId");
+    if id.len>0 && id!=app.txt(job.codex.turn_id) { return false; }
+    let nested=kar_json_field(json::member(params,"turn"),"id");
+    nested.len==0 || nested==app.txt(job.codex.turn_id)
+}
+
+fn codex_activity_state(item:json::Node?,done:bool) -> const u8[:] {
+    let status=kar_json_field(item,"status");
+    if status=="interrupted" || status=="cancelled" || status=="canceled" { return "stopped"; }
+    let code,has_code=json::as_i64(json::member(item,"exitCode"));
+    let legacy,has_legacy=json::as_i64(json::member(item,"exit_code"));
+    let ok,has_ok=json::as_bool(json::member(item,"success"));
+    let err=json::member(item,"error");
+    if err {
+        match err.val { Null => {}, _ => { return "error"; }, }
+    }
+    if (has_code && code!=0) || (has_legacy && legacy!=0) || (has_ok && !ok) ||
+       status=="failed" || status=="declined" || status=="error" { return "error"; }
+    if !done { return "running"; }
+    if status=="completed" || status=="success" || status=="succeeded" || status=="" { return "done"; }
+    "stopped"
+}
+
+// Only consume structured actions. In particular never infer file reads by
+// parsing shell source, or copy item.command, arguments or output into chat.
+fn codex_activity(app:AppState&,job:LiveAiStream&,item:json::Node?,kind:const u8[:],done:bool,now:i64) -> bool {
+    let id=kar_json_field(item,"id");
+    let state=codex_activity_state(item,done);
+    var title=str("tool");
+    var file=str("");
+    var first:i64=0;
+    var last:i64=0;
+    if kind=="commandExecution" || kind=="command_execution" {
+        title=str("command");
+        let actions=json::member(item,if kind=="command_execution" { "command_actions" } else { "commandActions" });
+        if actions {
+            let action=actions.first;
+            // A composite command must not be described as a single read.
+            if action && !action.next {
+                let op=kar_json_field(action,"type");
+                if op=="read" {
+                    title=str("read_file");
+                    let path=kar_json_field(action,"path");
+                    let cwd=kar_json_field(item,"cwd");
+                    if path.len>0 && path[0]!='/' && cwd.len>0 {
+                        file=str(cwd,"/",path);
+                    } else { file=str(path); }
+                    let begin,end=cli_read_lines(action);
+                    first=begin;
+                    last=end;
+                } else if op=="search" { title=str("search"); }
+                else if op=="listFiles" || op=="list_files" { title=str("list_files"); }
+            }
+        }
+    } else if kind=="webSearch" || kind=="web_search" { title=str("search"); }
+    else if kind=="fileChange" || kind=="file_change" {
+        let changes=json::member(item,"changes");
+        var count=0;
+        var updated=false;
+        if changes {
+            var entry=changes.first;
+            while entry && count<128 {
+                let spec=json::member(entry,"kind");
+                let explicit=kar_json_field(spec,"type");
+                let simple=kar_json_field(entry,"kind");
+                let op=if explicit.len>0 { explicit[..] } else { simple[..] };
+                let moved=kar_json_field(spec,"movePath");
+                let dest=kar_json_field(spec,"move_path");
+                let path=kar_json_field(entry,"path");
+                let target=if moved.len>0 { moved[..] } else if dest.len>0 { dest[..] } else { path[..] };
+                let title=if op=="add" || op=="create" { "create_file" } else { "edit_file" };
+                let diff,_=json::as_string(json::member(entry,"diff"));
+                // An add can arrive after a later edit already reached disk.
+                // Trust only a creation hunk, not arbitrary raw file contents.
+                let creation=op=="add" || op=="create";
+                var counts=if state=="done" && (op=="update" || creation) { tool_patch_delta(diff) } else { ToolChange {..} };
+                if creation && (counts.del!=0 || counts.add==0 ||
+                    !(str_contains_ci(diff,str("@@ -0,0 +1,",counts.add," @@")) ||
+                      (counts.add==1 && str_contains_ci(diff,"@@ -0,0 +1 @@")))) { counts=ToolChange {..}; }
+                let file=if op=="add" || op=="create" || op=="update" { target } else { "" };
+                if cli_activity(app,job,id,title,file,state,now,0,0, -1,count,counts) { updated=true; }
+                count++;
+                entry .= entry.next;
+            }
+        }
+        // The final packet may omit a list that appeared only at start.
+        if state!="running" && count<128 {
+            for part in count..128 {
+                if !cli_activity(app,job,id,"","",state,now,0,0, -1,part) { break; }
+                updated=true;
+            }
+        }
+        if count>0 || updated { return updated; }
+        title=str("edit_file");
+    }
+    else if kind=="mcpToolCall" || kind=="mcp_tool_call" { title=str("mcp"); }
+    else if kind!="dynamicToolCall" && kind!="dynamic_tool_call" { return false; }
+    cli_activity(app,job,id,title,file,state,now,first,last)
+}
+
+// Older installations already stream exec --json over a dedicated pipe.
+fn codex_legacy_event(app:AppState&,job:LiveAiStream&,root:json::Node?,text:u8[>..]&,thread:u8[>..]&,now:i64) -> bool {
+    let event=kar_json_field(root,"type");
+    let tid=kar_json_field(root,"thread_id");
+    if job.failed || (tid.len>0 && job.thread_id.len>0 && tid!=app.txt(job.thread_id)) { return false; }
+    if event=="thread.started" {
+        if !model_id_ok(tid) { return false; }
+        thread.append(tid);
+        return true;
+    }
+    if event=="turn.failed" { job.failed=true; return true; }
+    if event!="item.started" && event!="item.updated" && event!="item.completed" { return false; }
+    let item=json::member(root,"item");
+    let kind=kar_json_field(item,"type");
+    if kind=="agent_message" && event=="item.completed" {
+        text.append(kar_json_field(item,"text"));
+        return text.len>0;
+    }
+    codex_activity(app,job,item,kind,event=="item.completed",now)
+}
+
 // Only render assistant text and public reasoning summaries. Never reflect
 // raw reasoning, command output or server diagnostics in the conversation.
 fn codex_event(app:AppState&,job:LiveAiStream&,root:json::Node?,text:u8[>..]&,thread:u8[>..]&,now:i64) -> bool {
@@ -92,6 +216,10 @@ fn codex_event(app:AppState&,job:LiveAiStream&,root:json::Node?,text:u8[>..]&,th
         if resume { line.append(str(",\"threadId\":",kar_json_quote(app.txt(job.thread_id)))); }
         if job.policy.permission!=PermissionMode.FullAccess || job.policy.mode==DraftMode.Ask || job.policy.planning {
             line.append(",\"sandbox\":\"read-only\",\"approvalPolicy\":\"never\"");
+        } else {
+            // New projects can default to read-only. Scope normal editing
+            // to this worktree and leave any additional approval to Codex.
+            line.append(",\"sandbox\":\"workspace-write\"");
         }
         line.append("}}");
         codex_queue(job.codex,line);
@@ -111,8 +239,18 @@ fn codex_event(app:AppState&,job:LiveAiStream&,root:json::Node?,text:u8[>..]&,th
         return true;
     }
     if job.codex.stage<2 { return false; }
+    if number && result && id==3 {
+        let turn=kar_json_field(json::member(result,"turn"),"id");
+        if model_id_ok(turn) { job.codex.turn_id=app.put_txt(turn); }
+        return false;
+    }
     let tid=kar_json_field(params,"threadId");
-    if tid.len==0 || tid!=app.txt(job.thread_id) { return false; }
+    if tid.len==0 || tid!=app.txt(job.thread_id) || !codex_turn_matches(app,job,params) { return false; }
+    if method=="turn/started" {
+        let turn=kar_json_field(json::member(params,"turn"),"id");
+        if job.codex.turn_id.len==0 && model_id_ok(turn) { job.codex.turn_id=app.put_txt(turn); }
+        return false;
+    }
     if method=="error" {
         let retry,_=json::as_bool(json::member(params,"willRetry"));
         if retry { return false; }
@@ -145,6 +283,9 @@ fn codex_event(app:AppState&,job:LiveAiStream&,root:json::Node?,text:u8[>..]&,th
     }
     let item=json::member(params,"item");
     let kind=kar_json_field(item,"type");
+    if (method=="item/started" || method=="item/completed") && kind!="reasoning" && kind!="agentMessage" {
+        return codex_activity(app,job,item,kind,method=="item/completed",now);
+    }
     if kind=="reasoning" {
         if method=="item/started" { stream_reasoning_start(app,job,now); }
         else if method=="item/completed" { stream_reasoning_end(job,now); }

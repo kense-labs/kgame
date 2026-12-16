@@ -137,7 +137,7 @@ var chat_pieces=slice_pool<ChatPiece> {..};
 struct ChatLine {
     source:u8[:]=chat_bytes.items[..0], shown:u8[:]=chat_bytes.items[..0],
     pieces:ChatPiece[:]=chat_pieces.items[..0],
-    style:ChatStyle, wrap:f32, width:f32, rows:i64, revision:i64, scale:i64, simple:bool,
+    style:ChatStyle, wrap:f32, width:f32, rows:i64, revision:i64, scale:i64, simple:bool, generated:bool=false,
 }
 var chat_storage=slice_pool<ChatLine> {..};
 struct ChatLayout {
@@ -218,7 +218,9 @@ fn chat_measure(s:const u8[:],run:ChatRun,index:i64,style:ChatStyle,flags:const 
         while at<stop {
             let next=kgpui::next_grapheme(s[..stop],at);
             var w=if ok && k<advances.len { advances[k] } else if s[at]<128 { size*0.66 } else { size };
-            if mono && style.flow!=ChatFlow.Code {
+            if (run.marks&CHAT_GENERATED)!=0 {
+                if at==run.first { w+=19; }
+            } else if mono && style.flow!=ChatFlow.Code {
                 if at==run.first { w+=4; }
                 if next==run.end { w+=4; }
             }
@@ -268,13 +270,13 @@ fn chat_wrap(s:const u8[:],style:ChatStyle,wrap:f32,runs:const ChatRun[:],pieces
 // Keep only one layout per displayed hard line. Appending a token rebuilds
 // the trailing line (or table cell) only. Recycle the replaced buffers and
 // never put intermediate Markdown, stream bytes or wrapped text in AppState.
-fn chat_layout_line(group:i64,raw:const u8[:],wrap:f32,style:ChatStyle) -> ChatLine {
+fn chat_layout_line(group:i64,raw:const u8[:],wrap:f32,style:ChatStyle,files:const GeneratedRun[:]=[]) -> ChatLine {
     var lane=chat_layouts[group];
     let i=lane.count;
     if i==lane.lines.len { lane.lines=chat_storage.realloc_slice(lane.lines,max(16,i*2)); }
     lane.count++;
     let prev=lane.lines[i];
-    let same=prev.rows>0 && prev.wrap==wrap && prev.style==style &&
+    let same=prev.rows>0 && !prev.generated && files.len==0 && prev.wrap==wrap && prev.style==style &&
         prev.revision==live_book.revision && prev.scale==live_font_scale;
     if same && str_eq(prev.source,raw) {
         chat_layouts[group]=lane;
@@ -288,7 +290,13 @@ fn chat_layout_line(group:i64,raw:const u8[:],wrap:f32,style:ChatStyle) -> ChatL
     let s=if expanded.len>0 { expanded[..] } else { raw };
     if style.flow==ChatFlow.Prose {
         var budget=raw.len*6+16;
-        chat_inline(s,0,s.len,0,arena_empty(),runs,budget);
+        var at=0;
+        for ref in files {
+            chat_inline(s,at,ref.start,0,arena_empty(),runs,budget);
+            runs.push(ChatRun {ref.label.start,ref.label.start+ref.label.len,CHAT_MONO|CHAT_GENERATED,ref.dest});
+            at=ref.end;
+        }
+        chat_inline(s,at,s.len,0,arena_empty(),runs,budget);
     } else if s.len>0 {
         runs.push(ChatRun {0,s.len,if code { CHAT_MONO } else { 0 },arena_empty()});
     }
@@ -309,7 +317,7 @@ fn chat_layout_line(group:i64,raw:const u8[:],wrap:f32,style:ChatStyle) -> ChatL
     }
     lane.shaped_bytes+=s.len-from;
     let rows,width=chat_wrap(s[from..],style,wrap,runs,pieces);
-    var line=ChatLine {style:style,wrap:wrap,width:width,rows:rows+keep,revision:live_book.revision,scale:live_font_scale,simple:simple,..};
+    var line=ChatLine {style:style,wrap:wrap,width:width,rows:rows+keep,revision:live_book.revision,scale:live_font_scale,simple:simple,generated:files.len>0,..};
     if extending {
         for k in keep { line.width=max(line.width,pieces[k].width); }
         for k in keep..pieces.len { pieces[k].first+=from; pieces[k].end+=from; pieces[k].row+=keep; }
@@ -354,7 +362,8 @@ fn paint_chat_code(scene:kgpui::Scene&,th:Theme,mask:kgpui::Rect,box:kgpui::Rect
                 let top=if inline_code { y } else { y+height*p.row };
                 if top>=mask.y+mask.h { break; }
                 if top+height<=mask.y { continue; }
-                let x=if !inline_code { p.x } else if j>0 && line.pieces[j-1].end==p.first { 0.0 } else { 4.0 };
+                let x=if !inline_code { p.x } else if j>0 && line.pieces[j-1].end==p.first { 0.0 }
+                    else if (p.marks&CHAT_GENERATED)!=0 { 19.0 } else { 4.0 };
                 let rect=kgpui::Rect {box.x+x,top,p.width+3,height};
                 scene.label(mask,rect,token_color(p.tone,th.dark,slot.color.ink),s[p.first..p.end],chat_size(line.style,p.marks),true);
                 scene.commands[scene.commands.len-1].monospace=true;

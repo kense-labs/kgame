@@ -33,7 +33,7 @@ fn composer_field(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,group:i6
                 .hover(th.bg_hover).pressed(th.bg_active).on_click(action)
                 .text_size(15).line_height(22).text_color(if th.dark { c_rgb(0x71aeff) } else { c_rgb(0x1268c4) }),"Canvas");
             let _=u.container(line,kgpui::div(uid()).flex_1().min_w(0).overflow_hidden()) { v,area =>
-                composer_input(v,area,app,th,group,si,h,tr(app.zh_locale,"描述画布内容","Describe your canvas"));
+                composer_input(v,area,app,th,group,si,h,"");
             };
         };
         return;

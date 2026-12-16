@@ -196,6 +196,22 @@ fn paint_custom_node(app: AppState&, book: FontBook&, th: Theme, scene: kgpui::S
     let mask = kgpui::intersection(node.mask, box);
     if mask.w <= 0 || mask.h <= 0 { return true; }
 
+    if slot.kind==PAINT_CHAT_SCROLL {
+        // Sample the actual scroll offset during paint so trackpad movement
+        // does not require another layout pass to update the two fades.
+        app.chat_above[slot.a]=max(0.0,node.offset);
+        app.chat_below[slot.a]=max(0.0,node.limit-node.offset);
+        return true;
+    }
+    if slot.kind==PAINT_CHAT_FADE {
+        let top=slot.b==0;
+        let distance=if top { app.chat_above[slot.a] } else { app.chat_below[slot.a] };
+        if distance<1 { return true; }
+        let i=scene.commands.len;
+        scene.draw(mask,box,slot.color.ink,kgpui::Paint.Asset {key:CHAT_FADE_ASSET+slot.b,version:1});
+        if scene.commands.len>i { scene.commands[i].opacity=clamp(distance/(if top { 16.0 } else { 84.0 }),0.0,1.0); }
+        return true;
+    }
     if slot.kind == PAINT_CHAT_EDGE {
         // Keep the subtle lift anchored to the right edge as panes resize.
         // The title and the conversation share this single GPU gradient.
@@ -204,6 +220,7 @@ fn paint_custom_node(app: AppState&, book: FontBook&, th: Theme, scene: kgpui::S
         scene.draw(mask, edge, slot.color.ink, kgpui::Paint.Gradient {slot.color2.ink, false});
         return true;
     }
+    if slot.kind==PAINT_REACTION { paint_reaction(scene,mask,box,slot.a); return true; }
     if slot.kind==PAINT_CONTEXT { paint_context_plot(app,th,scene,mask,box,slot); return true; }
     if slot.kind==PAINT_PICTURE { paint_picture(app,th,scene,mask,box,slot); return true; }
     if slot.kind==PAINT_GUTTER {

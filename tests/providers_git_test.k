@@ -11,6 +11,7 @@ import kwrok from "..";
 import grok_login_fixture;
 import messages_cli_fixture;
 import codex_stream_fixture;
+import chat_git_fixture;
 
 fn assert_true(cond: bool, msg: const u8[:]) {
     if !cond { abort(msg); }
@@ -342,6 +343,15 @@ fn finish_cli_check(app:kwrok::AppState&) {
 fn test_cli_login(store:const u8[:]) {
     let dir=str(store,"/CLI fixture 认证");
     assert_true(make_dir(dir),"CLI fixture directory");
+    assert_true(make_dir(str(dir,"/Helpers")),"CLI fixture helpers");
+    for b in [6,7,kwrok::GROK_BACKEND] {
+        let binary=str(dir,"/Helpers/",kwrok::provider_cli_name(b));
+        assert_true(kwrok::provider_packaged_cli(dir,b).len==0,"missing bundled CLI");
+        assert_true(write_file(binary,"#!/bin/sh\nexit 0\n") && chmod(binary,448) &&
+            kwrok::provider_packaged_cli(dir,b)==binary,"CLI bundle path with spaces");
+        assert_true(chmod(binary,384) && kwrok::provider_packaged_cli(dir,b).len==0,"non-executable helper");
+    }
+    assert_true(kwrok::provider_packaged_cli(dir,1).len==0,"API providers have no bundled CLI");
     defer kwrok::provider_login_stop();
     let fake=str("#!/bin/sh\n",
         "[ \"$PWD\" = / ] || exit 4\n",
@@ -450,6 +460,75 @@ fn test_cli_model_args(store:const u8[:]) {
             kwrok::str_eq(app.txt(app.messages[0].body),"checked"),"missing model or resume arguments");
     }
     kwrok::out_line("PASS offline Claude, Codex and Grok case-sensitive model and resume arguments");
+}
+
+fn test_tool_activity_store(store:const u8[:]) {
+    let path=str(store,"/activity-records");
+    let source=str(store,"/activity-project");
+    let other=str(store,"/unrelated-project");
+    assert_true(make_dir(path) && make_dir(source) && make_dir(other) &&
+        write_file(str(source,"/Guide.md"),"source-only") && write_file(str(other,"/Guide.md"),"other"),"activity fixtures");
+    var cid:u8[>..]=[];
+    let answer="先看文件。完成";
+    assert_true(kwrok::kar_create_chat(path,"Codex CLI","fixture",source,"model",cid) &&
+        kwrok::kar_reserve_turn(path,cid,"check","Codex CLI","fixture",source,"model","")==1,"activity reservation");
+    var live=kwrok::AppState {..};
+    live.messages.push(kwrok::ChatMsg {id:31,session_id:4,kar_turn:1,kind:kwrok::MsgKind.AssistantText,..});
+    for owner in [5,4] {
+        live.messages.push(kwrok::ChatMsg {id:40+owner,session_id:owner,kar_turn:1,kind:kwrok::MsgKind.ToolRow,
+            title:live.put_txt("read_file"),body:live.put_txt("private-output"),timestamp:live.put_txt("done"),
+            tool_item:live.put_txt("private-id"),tool_subject:live.put_txt("Guide.md"),tool_path:live.put_txt("Guide.md"),
+            tool_line:1,tool_last:4,tool_offset:15,..});
+    }
+    let job=kwrok::LiveAiStream {backend:7,session_id:4,msg_id:31,kar_turn:1,tool_rows:1,..};
+    var log=kwrok::KarActivity {..};
+    kwrok::capture_turn_activity(live,job,answer,6350,log);
+    assert_true(log.rows.len==1 && kwrok::kar_complete_turn_activity(path,cid,1,"Codex CLI","fixture",source,"model",
+        "thread","check",answer,"","",log),"capture cli activity");
+    var raw:u8[>..]=[];
+    assert_true(read_file(str(path,"/",cid,"/1"),raw) && kwrok::str_contains_ci(raw,"activity_v1") &&
+        !kwrok::str_contains_ci(raw,"private-") && !kwrok::str_contains_ci(raw,"source-only"),"activity persisted raw data or identifiers");
+    var restored=kwrok::AppState {..};
+    restored.kar_store_dir=restored.put_txt(path);
+    let _=kwrok::load_kar_chats_for_worktree(restored,20,source);
+    assert_true(restored.messages.len==3 && restored.messages[1].worked_ms==6350 &&
+        restored.txt(restored.messages[1].body)==answer && restored.messages[2].tool_offset==15 &&
+        restored.messages[2].tool_line==1 && restored.messages[2].tool_last==4 &&
+        restored.txt(restored.messages[2].tool_path)=="Guide.md" && restored.messages[2].body.len==0,
+        "restored answer, timing or read target differs from the completed turn");
+    var fork:u8[>..]=[];
+    var loose:u8[>..]=[];
+    assert_true(kwrok::kar_clone_chat_history(path,cid,1,source,"Codex CLI","fixture","model",fork) &&
+        kwrok::kar_clone_chat_history(path,cid,1,other,"Codex CLI","fixture","model",loose),"activity history clone");
+    var elsewhere=kwrok::AppState {..};
+    elsewhere.kar_store_dir=elsewhere.put_txt(path);
+    let _=kwrok::load_kar_chats_for_worktree(elsewhere,21,other);
+    assert_true(elsewhere.messages.len==3 && elsewhere.messages[2].tool_path.len==0 &&
+        elsewhere.messages[2].tool_offset==15,"unrelated project inherited a clickable path or lost the answer boundary");
+    var invalid=str("{\"chat\":",kwrok::kar_json_quote(cid),",\"turn\":1,\"cwd\":",kwrok::kar_json_quote(source),
+        ",\"status\":\"completed\",\"prompt\":\"check\",\"answer\":",kwrok::kar_json_quote(answer),
+        ",\"activity_v1\":{\"worked_ms\":3,\"items\":[{\"kind\":\"read_file\",\"status\":\"done\",\"file\":\"Guide.md\",",
+        "\"path\":\"Guide.md\",\"line\":1,\"last\":4,\"offset\":1}]}}");
+    assert_true(write_file(str(path,"/",cid,"/1"),invalid),"malformed activity fixture");
+    var again=kwrok::AppState {..};
+    again.kar_store_dir=again.put_txt(path);
+    let _=kwrok::load_kar_chats_for_worktree(again,20,source);
+    var good=0;
+    var plain=0;
+    var linked=0;
+    for msg in again.messages {
+        if msg.kind==kwrok::MsgKind.AssistantText && again.txt(msg.body)==answer {
+            if msg.worked_ms==6350 { good++; } else if msg.worked_ms<0 { plain++; }
+        }
+        if msg.kind==kwrok::MsgKind.ToolRow && again.txt(msg.tool_path)=="Guide.md" { linked++; }
+    }
+    assert_true(good==1 && plain==1 && linked==1,"malformed UTF-8 offset damaged a reply or same-project fork lost metadata");
+    var limited=kwrok::KarActivity {..};
+    for i in 0..129 {
+        let accepted=kwrok::activity_add(limited,answer,"tool","done","","",0,0,0);
+        assert_true(accepted==(i<128),"unbounded activity rows");
+    }
+    kwrok::out_line("PASS bounded CLI activity restore, private data exclusion, malformed offset, same and unrelated project forks");
 }
 
 fn test_model_restore(store:const u8[:]) {
@@ -819,9 +898,13 @@ fn main() {
 
     test_concurrent(kar_tmp);
     test_model_restore(kar_tmp);
+    test_tool_activity_store(kar_tmp);
+    test_kar_write_activity(kar_tmp);
+    chat_git_fixture::test_chat_git(kar_tmp);
     test_cli_login(kar_tmp);
     grok_login_fixture::test_grok_login(kar_tmp);
     messages_cli_fixture::test_messages_cli();
+    for backend in [6,kwrok::GROK_BACKEND] { messages_cli_fixture::exercise_writes(kar_tmp,backend); }
     messages_cli_fixture::test_cli_failures(kar_tmp);
     codex_stream_fixture::test_codex(kar_tmp);
     test_cli_model_args(kar_tmp);
@@ -829,4 +912,63 @@ fn main() {
     // Cleanup temp repo, kar dir & worktrees folder
     let _ = kwrok::run_cmd_sync(["/bin/rm", "-rf", repo, kar_tmp], "", out, err, 2000);
     kwrok::out_line("PASS providers_git_test: 6 SSE/CLI protocols + real Git diff/stage/commit/worktree + grep + editor save + Companion HTTP!");
+}
+
+fn test_kar_write_activity(store:const u8[:]) {
+    let path=str(store,"/write-activity");
+    let dir=str(store,"/write-source");
+    let other=str(store,"/write-other");
+    require_write_fixture_dirs(path,dir,other);
+    var cid:u8[>..]=[];
+    assert_true(kwrok::kar_create_chat(path,"OpenAI","fixture",dir,"model",cid) &&
+        kwrok::kar_reserve_turn(path,cid,"write","OpenAI","fixture",dir,"model","")==1,"write activity reservation");
+    var app=kwrok::AppState {..};
+    defer kwrok::cancel_git_monitor(app);
+    app.worktrees.push(kwrok::WorktreeInfo {id:1,path:app.put_txt(dir),..});
+    app.sessions.push(kwrok::SessionInfo {id:2,worktree_id:1,..});
+    app.agent_loops.push(kwrok::LiveAgentLoop {session_id:2,active:true,kar_turn:1,..});
+    app.messages.push(kwrok::ChatMsg {id:11,session_id:2,kar_turn:1,kind:kwrok::MsgKind.UserPrompt,..});
+    app.agent_loop_calls.push(kwrok::AgentToolCall {session_id:2,..});
+    app.agent_loop_calls.push(kwrok::AgentToolCall {session_id:2,..});
+    let create="{\"path\":\"Guide.md\",\"content\":\"private-old\\nsecond\\nthird\\n\"}";
+    let edit="{\"path\":\"Guide.md\",\"target\":\"private-old\",\"replacement\":\"private-new\\nextra\"}";
+    kwrok::agent_run_call(app,0,0,kwrok::ProviderKind.OpenAI,dir,"write_file",create,1);
+    kwrok::agent_run_call(app,0,1,kwrok::ProviderKind.OpenAI,dir,"edit_file",edit,2);
+    assert_true(app.messages.len==3 && app.txt(app.messages[1].title)=="create_file" &&
+        app.txt(app.messages[1].tool_subject)=="Guide.md" && app.messages[1].delta_add==3 &&
+        app.txt(app.messages[2].tool_path)=="Guide.md" && app.messages[2].delta_add==2 && app.messages[2].delta_del==1 &&
+        app.messages[1].body.len==0 && app.messages[2].body.len==0,"Kar operation delta or clickable target");
+    var log=kwrok::KarActivity {..};
+    kwrok::capture_kar_files(app,2,1,"done",13400,log);
+    assert_true(log.rows.len==2 && kwrok::kar_complete_turn_activity(path,cid,1,"OpenAI","fixture",dir,"model","","write",
+        "done","","",log),"write activity persistence");
+    var raw:u8[>..]=[];
+    assert_true(read_file(str(path,"/",cid,"/1"),raw) && !kwrok::str_contains_ci(raw,"private-"),"write content entered history");
+    var fork:u8[>..]=[];
+    var loose:u8[>..]=[];
+    assert_true(kwrok::kar_clone_chat_history(path,cid,1,dir,"OpenAI","fixture","model",fork) &&
+        kwrok::kar_clone_chat_history(path,cid,1,other,"OpenAI","fixture","model",loose),"fork write history");
+    var restored=kwrok::AppState {..};
+    restored.kar_store_dir=restored.put_txt(path);
+    let _=kwrok::load_kar_chats_for_worktree(restored,1,dir);
+    var count=0;
+    for m in restored.messages {
+        if m.kind!=kwrok::MsgKind.ToolRow { continue; }
+        assert_true(restored.txt(m.tool_path)=="Guide.md" && m.tool_offset==0 && restored.txt(m.timestamp)=="done" &&
+            ((restored.txt(m.title)=="create_file" && m.delta_add==3 && m.delta_del==0) ||
+             (restored.txt(m.title)=="edit_file" && m.delta_add==2 && m.delta_del==1)),"fork or restored write metadata");
+        count++;
+    }
+    assert_true(count==4,"saved changes missing from original or fork");
+    var elsewhere=kwrok::AppState {..};
+    elsewhere.kar_store_dir=elsewhere.put_txt(path);
+    let _=kwrok::load_kar_chats_for_worktree(elsewhere,2,other);
+    assert_true(elsewhere.messages.len==4 && elsewhere.messages[2].tool_path.len==0 && elsewhere.messages[3].tool_path.len==0,
+        "cross-project write activated unrelated file");
+    kwrok::out_line("PASS Kar create, edit, private output exclusion, same and unrelated project forks");
+}
+
+fn require_write_fixture_dirs(path:const u8[:],dir:const u8[:],other:const u8[:]) {
+    assert_true(make_dir(path) && make_dir(dir) && make_dir(other) &&
+        write_file(str(other,"/Guide.md"),"unrelated"),"write activity fixture directories");
 }

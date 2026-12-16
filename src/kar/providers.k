@@ -81,6 +81,7 @@ struct LiveAiStream {
     policy:TurnPolicy,
     codex:CodexConnection=CodexConnection {..},
     messages_cli:CliMessages=CliMessages {..},
+    tool_rows:i64=0, active_tools:i64=0,
 }
 
 fn stream_index(app: AppState&, sid: i64) -> i64 {
@@ -308,10 +309,9 @@ fn set_chat_backend(app: AppState&, sid: i64, b: i64) -> bool {
 }
 
 fn sync_provider_editors(app: AppState&) {
-    let b = app.provider_cfg.active_backend;
+    let b=settings_backend(app);
     editor_set(ED_API_KEY, provider_key_for_backend(app, b));
-    let mod_s = app.txt(app.provider_cfg.active_model);
-    editor_set(ED_MODEL, if mod_s.len > 0 { mod_s } else { backend_default_model(b) });
+    editor_set(ED_MODEL,configured_model(app,b));
     if b == 5 {
         editor_set(ED_BASE_URL, app.txt(app.provider_cfg.ollama_url));
     } else {
@@ -662,8 +662,60 @@ fn store_stream_reasoning(app:AppState&,job:LiveAiStream) {
     }
 }
 
+fn kar_file_activity(app:AppState&,m:ChatMsg) -> bool {
+    if m.kind!=MsgKind.ToolRow || m.tool_item.len>0 || m.tool_subject.len==0 ||
+       app.txt(m.meta)!="ok" || app.txt(m.timestamp)!="tool" { return false; }
+    let title=app.txt(m.title);
+    title=="read_file" || tool_change_title(title)
+}
+
+// Kar keeps a separate assistant message per step. Its saved answer contains
+// only the final step, so all earlier file activity precedes byte zero.
+fn capture_kar_files(app:AppState&,sid:i64,turn:i64,answer:const u8[:],worked:i64,log:KarActivity&) {
+    var at=app.messages.len;
+    while at>0 {
+        let m=app.messages[at-1];
+        if m.session_id==sid && m.kar_turn==turn && m.kind==MsgKind.UserPrompt { break; }
+        at--;
+    }
+    if at==0 { return; }
+    for i in at..app.messages.len {
+        let m=app.messages[i];
+        if m.session_id!=sid || m.kar_turn!=turn || !kar_file_activity(app,m) { continue; }
+        if !activity_add(log,answer,app.txt(m.title),"done",app.txt(m.tool_subject),
+            app.txt(m.tool_path),m.tool_line,m.tool_last,0,m.delta_add,m.delta_del) { break; }
+    }
+    log.worked_ms=worked;
+}
+
+fn capture_turn_activity(app:AppState&,job:LiveAiStream,answer:const u8[:],worked:i64,log:KarActivity&) {
+    if answer.len==0 { return; }
+    if job.tool_rows==0 {
+        if job.backend<6 { capture_kar_files(app,job.session_id,job.kar_turn,answer,worked,log); }
+        return;
+    }
+    // The placeholder is the lower bound, even if a failed reservation is
+    // retried with the same turn number. Other panes may append in parallel.
+    var at=app.messages.len;
+    while at>0 && app.messages[at-1].id!=job.msg_id { at--; }
+    if at==0 { return; }
+    for i in at..app.messages.len {
+        let m=app.messages[i];
+        if m.session_id!=job.session_id || m.kar_turn!=job.kar_turn || m.kind!=MsgKind.ToolRow ||
+           m.tool_item.len==0 || m.tool_offset<0 { continue; }
+        let offset=utf8_limit(answer,m.tool_offset);
+        if !activity_add(log,answer,app.txt(m.title),app.txt(m.timestamp),app.txt(m.tool_subject),
+                         app.txt(m.tool_path),m.tool_line,m.tool_last,offset,m.delta_add,m.delta_del) {
+            log.rows.clear();
+            return;
+        }
+    }
+    log.worked_ms=worked;
+}
+
 fn finish_stream(app: AppState&, index: i64, now_ms: i64, stopped: bool, exit_code: i64) {
     let job = app.streams[index];
+    cli_close_activity(app,job,stopped,job.failed || exit_code!=0 || job.messages_cli.stream_open);
     // Tool continuations also retire the stream buffers before returning.
     store_stream_reasoning(app,job);
     let elapsed = max(1,(now_ms-job.started_ms)/1000);
@@ -744,6 +796,9 @@ fn finish_stream(app: AppState&, index: i64, now_ms: i64, stopped: bool, exit_co
         tr(app.zh_locale,"CLI 输出中断，回复未完成，请重试。","CLI output ended before the response was complete. Please retry.")
     } else { "" };
     let li_done = agent_loop_idx(app, job.session_id);
+    let started=if li_done>=0 && app.agent_loops[li_done].kar_turn==job.kar_turn {
+        app.agent_loops[li_done].started_ms
+    } else { job.started_ms };
     var tools_meta: u8[>..] = [];
     if stopped { tools_meta.append("stopped_by_user"); }
     else if failed { tools_meta.append("provider_error"); }
@@ -752,9 +807,12 @@ fn finish_stream(app: AppState&, index: i64, now_ms: i64, stopped: bool, exit_co
     let store = app.txt(app.kar_store_dir);
     let cid = app.txt(job.chat_id);
     let tree_after = if answer.len > 0 && !stopped { capture_worktree_tree_sha(cwd_str, store) } else { str("") };
+    let worked=if !stopped && !failed && now_ms>=started { now_ms-started } else { -1 };
+    var activity=KarActivity {..};
+    capture_turn_activity(app,job,answer,worked,activity);
     let saved = if answer.len > 0 {
-        kar_complete_turn_with_tree(store, cid, job.kar_turn, app.txt(job.runtime_name), app.txt(job.bin_name),
-            cwd_str, model_str, app.txt(job.thread_id), app.txt(job.prompt_text), answer, tools_meta, tree_after)
+        kar_complete_turn_activity(store, cid, job.kar_turn, app.txt(job.runtime_name), app.txt(job.bin_name),
+            cwd_str, model_str, app.txt(job.thread_id), app.txt(job.prompt_text), answer, tools_meta, tree_after,activity)
     } else { kar_acknowledge_uncertain(store, cid, job.kar_turn) };
     agent_loop_clear(app, job.session_id);
 
@@ -786,7 +844,12 @@ fn finish_stream(app: AppState&, index: i64, now_ms: i64, stopped: bool, exit_co
     for i in app.messages.len {
         if app.messages[i].session_id == job.session_id && app.messages[i].kar_turn == job.kar_turn &&
            app.messages[i].kind == MsgKind.UserPrompt && (stopped || failed) { app.messages[i].timestamp = app.put_txt("error"); }
+        if app.messages[i].session_id!=job.session_id || app.messages[i].kar_turn!=job.kar_turn { continue; }
+        if app.messages[i].tool_offset>=0 {
+            app.messages[i].tool_offset=utf8_limit(answer,app.messages[i].tool_offset);
+        }
         if app.messages[i].id != job.msg_id { continue; }
+        app.messages[i].worked_ms=worked;
         app.messages[i].canvas=canvas_done;
         if answer.len > 0 { app.messages[i].body = app.put_txt(answer); }
         else if stopped { app.messages[i].body = app.put_txt(tr(app.zh_locale,"已停止生成","Stopped generating")); }
@@ -799,6 +862,11 @@ fn finish_stream(app: AppState&, index: i64, now_ms: i64, stopped: bool, exit_co
             // Provider diagnostics can echo request fields, including an
             // entire base64 image or CLI input. Never copy them into chat.
             app.messages[i].body=app.put_txt(tr(app.zh_locale,"模型未返回文本，请检查附件及模型支持。","No response. Check attachment and model support."));
+        } else if job.backend>=6 {
+            // CLI stderr and protocol errors can echo complete arguments.
+            app.messages[i].body=app.put_txt(if recheck {
+                tr(app.zh_locale,"命令行登录已失效，请重新登录。","Check your CLI sign-in and try again.")
+            } else { tr(app.zh_locale,"命令行请求失败，请检查模型和登录状态。","CLI request failed. Check your model and sign-in.") });
         } else {
             let detail = trim_slice(job.err_buf.data[..job.err_buf.len]);
             app.messages[i].body = if detail.len > 0 { app.put_txt(str("Provider error: ",detail)) }
@@ -1828,12 +1896,13 @@ fn process_stream_lines(app: AppState&, job: LiveAiStream&, chunk: const u8[:],n
         var parsed=false;
         let was_failed=job.failed;
         let reasoning=job.reasoning_since_ms;
-        if job.codex.active || job.backend==6 || job.backend==GROK_BACKEND {
+        if job.backend==7 || job.backend==6 || job.backend==GROK_BACKEND {
             var nodes:json::Node[>..]=[];
             var decoded:u8[>..]=[];
             let root,err=json::parse(line_slice,nodes,decoded);
             if err.len==0 && root {
                 parsed=if job.codex.active { codex_event(app,job,root,text,thread,now_ms) }
+                    else if job.backend==7 { codex_legacy_event(app,job,root,text,thread,now_ms) }
                     else { cli_message_line(app,job,root,text,thread,error_text,now_ms) };
                 if job.codex.active {
                     let params=json::member(root,"params");
@@ -1843,7 +1912,7 @@ fn process_stream_lines(app: AppState&, job: LiveAiStream&, chunk: const u8[:],n
                             cli_auth_error(kar_json_field(json::member(params,"error"),"message")) ||
                             cli_auth_error(kar_json_field(json::member(json::member(params,"turn"),"error"),"message"));
                     } else if !job.failed && !job.codex.completed && job.codex.stage>=2 && job.thread_id.len>0 &&
-                              kar_json_field(params,"threadId")==app.txt(job.thread_id) {
+                              kar_json_field(params,"threadId")==app.txt(job.thread_id) && codex_turn_matches(app,job,params) {
                         let method=kar_json_field(root,"method");
                         if ((method=="item/started" || method=="item/completed") &&
                             kar_json_field(json::member(params,"item"),"type").len>0) ||

@@ -408,7 +408,6 @@ fn canvas_begin(app:AppState&,now:i64) -> bool {
     app.sessions[si].canvas_pending=true;
     app.pty_focused=false;
     app.active_editor_id=ED_COMPOSER;
-    app.canvas.library=false;
     editor_set(ED_CANVAS,"");
     true
 }
@@ -682,8 +681,12 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         app.pty_focused=false;
         return true;
     }
-    if (act>=CANVAS_NEW && act<=CANVAS_CHAT) || (act>=CANVAS_OPEN && act<CANVAS_END) {
+    if (act>=CANVAS_NEW && act<=CANVAS_HOME) || (act>=CANVAS_OPEN && act<CANVAS_END) ||
+       (act>=CANVAS_SIDE_OPEN && act<CANVAS_ACTION_END) {
         return canvas_action(app,act,now_ms);
+    }
+    if (act>=MD_PREVIEW && act<=MD_FORWARD) || act==MD_PAGE_PREV || act==MD_PAGE_NEXT {
+        return markdown_action(app,act,now_ms);
     }
     if act >= ACT_APPS_TOGGLE && act < ACT_APPS_END {
         if act == ACT_FORK_CHAT { return fork_conversation(app,active_session_id(app),-1,-1,now_ms); }
@@ -1048,6 +1051,13 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         close_popovers(app);
         return true;
     }
+    if act==ACT_FOCUS_ED_BASE+ED_GIT_BRANCH {
+        if !chat_git_owner(app) || app.chat_git.choice==4 { return false; }
+        app.active_editor_id=ED_GIT_BRANCH;
+        app.pty_focused=false;
+        close_popovers(app);
+        return true;
+    }
     if (act >= ACT_FOCUS_ED_BASE && act < ACT_FOCUS_ED_BASE + 20) || act==ACT_FOCUS_ED_BASE+ED_CANVAS {
         if act==ACT_FOCUS_ED_BASE+ED_CANVAS && (!app.apps_panel_open || app.apps_tab!=AppsTab.Canvas ||
            app.top_view!=TopView.Workspace || app.canvas.message>=0) { return false; }
@@ -1215,6 +1225,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
     }
     if act >= ACT_SET_BACKEND_BASE && act < ACT_SET_BACKEND_BASE + BACKEND_COUNT {
         let b = act - ACT_SET_BACKEND_BASE;
+        if app.top_view==TopView.Settings { return settings_browse_provider(app,b); }
         if app.top_view == TopView.Workspace {
             let sid = active_session_id(app);
             if !set_chat_backend(app,sid,b) {
@@ -1254,6 +1265,11 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
        ((act>=ACT_DIFF_STAGE_BASE && act<ACT_DIFF_NOTE_SEND_BASE) || act==ACT_GIT_STAGE_ALL || act==ACT_GIT_COMMIT) {
         show_toast(app,tr(app.zh_locale,"请先保存或取消当前批注","Save or cancel the current note first"),false,now_ms);
         return true;
+    }
+    if app.chat_git.choice>=0 && ((act>=ACT_DIFF_STAGE_BASE && act<ACT_DIFF_NOTE_SEND_BASE) || act==ACT_GIT_STAGE_ALL) &&
+       !chat_git_target_current(app) {
+        chat_git_cancel(app);
+        return chat_git_problem(app,now_ms,"工作区、分支或权限已变化，请重新确认","Workspace, branch or permissions changed. Review again.");
     }
     // Diff & Editable Code Editor actions
     if act==ACT_DIFF_TOGGLE_MODE || act==ACT_DIFF_PREV || act==ACT_DIFF_NEXT || act==ACT_GIT_REFRESH { return handle_review(app,act,now_ms); }
@@ -1343,7 +1359,15 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         }
         return true;
     }
+    if act==CHAT_GIT_CANCEL {
+        if app.chat_git.choice<0 { return false; }
+        chat_git_cancel(app);
+        return true;
+    }
+    if act==CHAT_GIT_CONFIRM { return chat_git_confirm(app,now_ms); }
     if act == ACT_GIT_COMMIT {
+        if app.chat_git.choice==2 { return false; }
+        if app.chat_git.choice>=0 { return chat_git_confirm(app,now_ms); }
         if ed_commit.composing || app.top_view!=TopView.Workspace || !app.apps_panel_open ||
            app.apps_tab!=AppsTab.Changes || trim_slice(ed_commit.text).len==0 { return false; }
         var msg: u8[>..] = [];
@@ -1362,13 +1386,21 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
     if act == ACT_REFRESH_PROVIDERS {
         if provider_login_busy() || (app.top_view==TopView.Settings && settings_dirty(app)) { return false; }
         detect_real_providers(app);
+        load_cli_adapters(app);
         sync_provider_editors(app);
         show_toast(app, tr(app.zh_locale, "已重新扫描本机 CLI 与 Ollama", "Re-scanned local CLIs & Ollama"), false, now_ms);
         return true;
     }
     if act == ACT_SAVE_PROVIDER_CFG {
-        if provider_login_busy() { return false; }
-        let b = app.provider_cfg.active_backend;
+        if provider_login_busy() || (app.top_view==TopView.Settings &&
+           (app.settings_section!=SettingsSection.Providers || settings_location.menu)) { return false; }
+        let b=settings_backend(app);
+        let previous=app.provider_cfg;
+        if trim_slice(ed_model.text).len==0 || (b==5 && trim_slice(ed_base_url.text).len==0) { return false; }
+        if previous.active_backend!=b && (previous.chosen || previous.active_backend<5) {
+            app.provider_cfg.models[previous.active_backend]=previous.active_model;
+        }
+        app.provider_cfg.active_backend=b;
         var key_b: u8[>..] = []; editor_text_copy(ED_API_KEY, key_b);
         var mod_b: u8[>..] = []; editor_text_copy(ED_MODEL, mod_b);
         var url_b: u8[>..] = []; editor_text_copy(ED_BASE_URL, url_b);
@@ -1382,13 +1414,24 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         app.provider_cfg.models[b] = app.provider_cfg.active_model;
         app.provider_cfg.chosen = true;
         let ok = save_provider_config(app, app.provider_cfg);
-        detect_real_providers(app);
-        if ok { let _=adopt_blank_chat_default(app,b); }
+        if ok {
+            settings_location.draft_backend= -1;
+            // Saving a CLI model does not change any installation or login.
+            // Preserve the verified status and avoid probing unrelated services.
+            if !provider_login_backend(b) { detect_real_providers(app); }
+            else if b==7 && backend_is_ready(app,b) {
+                let _=refresh_codex_models(app);
+                sync_provider_editors(app);
+            }
+            let _=adopt_blank_chat_default(app,b);
+        } else { app.provider_cfg=previous; }
         show_toast(app, if ok { tr(app.zh_locale, "Provider 配置已保存到 ~/.kwrok/providers.json", "Saved provider config to ~/.kwrok/providers.json") } else { "Failed to save provider config" }, !ok, now_ms);
         return true;
     }
     if act == ACT_TEST_PROVIDER {
         let b = app.provider_cfg.active_backend;
+        if app.top_view==TopView.Settings && (app.settings_section!=SettingsSection.Providers ||
+           settings_backend(app)!=b || settings_dirty(app)) { return false; }
         if !backend_is_ready(app, b) {
             show_toast(app, if b>=6 { tr(app.zh_locale,"请先安装并登录 CLI","Install and sign in to the CLI first") }
                 else { tr(app.zh_locale, "请先保存有效的 API Key 或启动 Ollama", "Save a valid API key or start Ollama first") }, true, now_ms);

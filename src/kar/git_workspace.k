@@ -504,6 +504,27 @@ fn hydrate_project_worktrees(app: AppState&, proj_id: i64, proj_path: const u8[:
     wt_id
 }
 
+// An old turn cannot activate paths in a different tree. Recheck the
+// canonical relative target both here and again when a link is clicked.
+fn activity_target(dir:const u8[:],path:const u8[:]) -> u8[>..] {
+    if path.len==0 || path[0]=='/' { return str(""); }
+    let actual=tool_document_in(dir,path);
+    if actual!=path { return str(""); }
+    str(actual)
+}
+fn restore_turn_activity(app:AppState&,sid:i64,turn:i64,dir:const u8[:],provider:ProviderKind,log:KarActivity&) {
+    for i in log.rows.len {
+        let row=log.rows[i];
+        let path=activity_target(dir,activity_get(log,row.path));
+        app.messages.push(ChatMsg {
+            id:alloc_id(app),session_id:sid,kar_turn:turn,kind:MsgKind.ToolRow,provider:provider,
+            title:app.put_txt(activity_get(log,row.kind)),delta_add:row.add,delta_del:row.del,timestamp:app.put_txt(activity_get(log,row.status)),
+            tool_item:app.put_txt(str("saved-",i)),tool_subject:app.put_txt(activity_get(log,row.subject)),
+            tool_path:app.put_txt(path),tool_line:row.line,tool_last:row.last,tool_offset:row.offset,..
+        });
+    }
+}
+
 fn load_kar_chats_for_worktree(app: AppState&, wt_id: i64, wt_path: const u8[:]) -> i64 {
     let store = app.txt(app.kar_store_dir);
     var entries: u8[>..] = [];
@@ -550,7 +571,8 @@ fn load_kar_chats_for_worktree(app: AppState&, wt_id: i64, wt_path: const u8[:])
                     var tp: u8[>..] = []; var ta: u8[>..] = []; var tst: u8[>..] = []; var tth: u8[>..] = [];
                     var tmod: u8[>..] = []; var trt: u8[>..] = []; var tcwd: u8[>..] = []; var ttl: u8[>..] = [];
                     var attachment_total:i64= -1;
-                    if !kar_read_turn_with_count(cdir, t, tp, ta, tst, tth, tmod, trt, tcwd, ttl, attachment_total) {
+                    var timeline=KarActivity {..};
+                    if !kar_read_turn_activity(cdir, t, tp, ta, tst, tth, tmod, trt, tcwd, ttl, attachment_total,timeline) {
                         model_since=t+1;
                         continue;
                     }
@@ -585,15 +607,18 @@ fn load_kar_chats_for_worktree(app: AppState&, wt_id: i64, wt_path: const u8[:])
                         });
                     }
                     if ta.len > 0 {
-                        let canvas=canvas_result(tp,ta,tst,ttl);
+                        let display=timeline.rows.len>0 && same_directory(tcwd,wt_path);
+                        let canvas=canvas_result(tp,ta,tst,ttl) && !canvas_hidden(cdir,t,ta);
                         app.messages.push(ChatMsg {
                             id: alloc_id(app), session_id: sid, kar_turn: t, kind: MsgKind.AssistantText,
-                            sent_at_s: if canvas { max(0,stat_mtime(str(cdir,"/",t),false)) } else { 0 },
+                            sent_at_s: if tst=="completed" && ttl!="provider_error" && ttl!="stopped_by_user" { max(0,stat_mtime(str(cdir,"/",t),false)) } else { 0 },
                             provider: backend_to_provider(latest_backend),
                             title: arena_empty(), body: app.put_txt(ta), meta: app.put_txt(latest_model),
                             delta_add: 0, delta_del: 0, timestamp: if str_eq(ttl,"stopped_by_user") { app.put_txt("stopped") } else if str_eq(ttl,"provider_error") { app.put_txt("error") } else { app.put_txt(tst) },
-                            expanded: true, approval_cmd: arena_empty(), approval_state: 0, canvas:canvas,
+                            expanded:true,worked_ms:if display { timeline.worked_ms } else { -1 },
+                            approval_cmd:arena_empty(),approval_state:0,canvas:canvas,..
                         });
+                        if display { restore_turn_activity(app,sid,t,wt_path,backend_to_provider(latest_backend),timeline); }
                     }
                 }
 
@@ -776,6 +801,7 @@ fn switch_active_worktree(app: AppState&, wt_id: i64, now_ms: i64, spawn_live_pt
         app.context_panel=ContextPanel {..};
         app.apps_open_mask &= ~(1<<5);
         if app.apps_tab==AppsTab.Context { app.apps_tab=AppsTab.Empty; }
+        chat_git_cancel(app);
         switch_commit_draft(app, widx);
         if app.customize_rules_worktree>=0 { unbind_rules(app,true); }
         if record_visit {

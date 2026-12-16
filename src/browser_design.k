@@ -2,6 +2,7 @@ namespace kwrok;
 import kgpui;
 import gfx;
 import math;
+import os;
 import slice_pool;
 import std;
 import json;
@@ -53,6 +54,7 @@ struct WebDesign {
     request:i64, started:i64, latest:i64= -1, cache_full:bool,
     count:i64, counter:i64, draft:DesignNote, drag:DesignDrag,
     options:bool, interact:bool, lookup:i64, probe_at:i64, point:kgpui::Point, depth:i64,
+    lookup_deadline:i64=0, adjust_steps:i64=0, save_revision:i64= -1,
     resume_until:i64, resume_view:u64,
     probe_point:kgpui::Point, probe_depth:i64, hover_pending:bool, hover_point:kgpui::Point,
     hover:kgpui::Rect, caption:Span, caption_capacity:i64,
@@ -139,6 +141,13 @@ fn web_design_focus(app:AppState&,i:i64) {
     app.active_editor_id=ED_ADDRESS;
     app.pty_focused=false;
 }
+fn design_cancel_lookup(d:WebDesign&) {
+    d.lookup=0;
+    d.lookup_deadline=0;
+    d.hover_pending=false;
+    d.adjust_steps=0;
+    d.save_revision= -1;
+}
 // No page text, form values or HTML. Only a clipped box and a short label.
 fn design_lookup(page:WebTab&,point:kgpui::Point,depth:i64) -> bool {
     let d=page.design;
@@ -151,6 +160,7 @@ fn design_lookup(page:WebTab&,point:kgpui::Point,depth:i64) -> bool {
         "return JSON.stringify({tag:e.localName.slice(0,24),cls:(e.classList[0]||'').slice(0,36),",
         "x:p(r.left/w),y:p(r.top/h),right:p(r.right/w),bottom:p(r.bottom/h)})})()");
     if !web_eval_js(page,DESIGN_DOM,script) { return false; }
+    page.design.lookup_deadline=clock_ns()+2000000000;
     page.design.probe_point=point;
     page.design.probe_depth=depth;
     true
@@ -161,11 +171,9 @@ fn design_valid_label(text:const u8[:]) -> bool {
     }
     true
 }
-fn design_apply_hit(app:AppState&,i:i64,serial:i64,data:const u8[:]) -> bool {
+fn design_accept_hit(app:AppState&,i:i64,data:const u8[:]) -> bool {
     let page=app.web_tabs[i];
     let d=page.design;
-    if serial<=0 || d.lookup!=serial { return false; }
-    app.web_tabs[i].design.lookup=0;
     if !d.active || d.interact || d.queue || d.hover_pending || d.drag.mode!=0 || d.latest<0 || design_frame(d)!=d.latest ||
        page.url!=d.frames[d.latest].url || page.loading || page.pending || page.failed ||
        page.owner!=app.active_worktree_id || current_web(app)!=i || data.len<2 || data.len>512 { return false; }
@@ -200,9 +208,42 @@ fn design_apply_hit(app:AppState&,i:i64,serial:i64,data:const u8[:]) -> bool {
     }
     true
 }
+// Keep exactly one DOM query in flight. A quick sequence of arrow keys
+// walks the hierarchy from each confirmed hit, including off-centre clicks.
+// A pending Save belongs to this tab and this revision of the note only.
+fn design_apply_hit(app:AppState&,i:i64,serial:i64,data:const u8[:]) -> bool {
+    let page=app.web_tabs[i];
+    let d=page.design;
+    if serial<=0 || d.lookup!=serial { return false; }
+    app.web_tabs[i].design.lookup=0;
+    app.web_tabs[i].design.lookup_deadline=0;
+    if d.hover_pending { return false; }
+    let hit=design_accept_hit(app,i,data);
+    if hit && d.adjust_steps!=0 {
+        let delta=if d.adjust_steps>0 { 1 } else { -1 };
+        let depth=d.probe_depth+delta;
+        if depth>=0 && depth<=15 && design_lookup(app.web_tabs[i],d.probe_point,depth) {
+            app.web_tabs[i].design.adjust_steps-=delta;
+            return true;
+        }
+    }
+    app.web_tabs[i].design.adjust_steps=0;
+    app.web_tabs[i].design.save_revision= -1;
+    if d.save_revision<0 || !d.editing || app.web_editing!=page.tab || ed_address.revision!=d.save_revision ||
+       ed_address.composing || current_web(app)!=i || !desktop_surface_open(app) { return hit; }
+    if !hit {
+        show_toast(app,tr(app.zh_locale,"未能定位元素，请确认选区后再保存","Check the selected area and save again."),false,app.motion.now_ms);
+        return true;
+    }
+    web_design_save(app,i,app.motion.now_ms)
+}
 fn design_adjust(page:WebTab&,up:bool) -> bool {
     let d=page.design;
-    if d.lookup!=0 || d.hover_pending { return true; }
+    if d.lookup!=0 || d.hover_pending {
+        let base=if d.hover_pending { 0 } else { d.probe_depth };
+        page.design.adjust_steps=clamp(d.adjust_steps+(if up { 1 } else { -1 }),-base,15-base);
+        return true;
+    }
     if d.editing && d.draft.tag.len==0 {
         let delta=if up { -0.01 } else { 0.01 };
         page.design.draft.area.y=clamp(d.draft.area.y+delta,0.0,1.0-d.draft.area.h);
@@ -218,8 +259,7 @@ fn web_design_edit(app:AppState&,i:i64,n:i64,area:kgpui::Rect,now:i64) {
         return;
     }
     let note=if n>=0 { d.notes[n] } else { DesignNote {frame:d.latest,area:area,selected:true,..} };
-    app.web_tabs[i].design.lookup=0;
-    app.web_tabs[i].design.hover_pending=false;
+    design_cancel_lookup(app.web_tabs[i].design);
     app.web_tabs[i].design.hover=kgpui::Rect {..};
     app.web_tabs[i].design.options=false;
     app.web_tabs[i].design.point=if note.tag.len>0 { note.hit_point } else { kgpui::Point {area.x+area.w/2,area.y+area.h/2} };
@@ -231,7 +271,7 @@ fn web_design_edit(app:AppState&,i:i64,n:i64,area:kgpui::Rect,now:i64) {
     web_design_focus(app,i);
 }
 fn web_design_cancel(app:AppState&,i:i64) {
-    app.web_tabs[i].design.lookup=0;
+    design_cancel_lookup(app.web_tabs[i].design);
     app.web_tabs[i].design.options=false;
     if app.web_editing==app.web_tabs[i].tab {
         app.web_editing= -1;
@@ -260,8 +300,7 @@ fn web_design_leave(app:AppState&,i:i64,now:i64) -> bool {
         web_design_cancel(app,i);
     }
     app.web_tabs[i].design.active=false;
-    app.web_tabs[i].design.lookup=0;
-    app.web_tabs[i].design.hover_pending=false;
+    design_cancel_lookup(app.web_tabs[i].design);
     app.web_tabs[i].design.interact=false;
     app.web_tabs[i].design.resume_until=0;
     app.web_tabs[i].design.resume_view=0;
@@ -282,7 +321,7 @@ fn design_probe_hover(page:WebTab&,now:i64) {
     page.design.hover_pending=false;
     page.design.lookup=0;
     page.design.probe_at=now;
-    let _=design_lookup(page,d.hover_point,0);
+    if !design_lookup(page,d.hover_point,0) { design_cancel_lookup(page.design); }
 }
 
 // A live divider resize keeps WebKit in place. Other drags and overlays
@@ -317,12 +356,14 @@ fn web_design_poll(app:AppState&,i:i64,now:i64) -> bool {
     }
     if !here && d.request>0 { return web_design_leave(app,i,now); }
     if !here || d.queue || !desktop_surface_open(app) {
-        app.web_tabs[i].design.lookup=0;
-        app.web_tabs[i].design.hover_pending=false;
+        design_cancel_lookup(app.web_tabs[i].design);
         app.web_tabs[i].design.hover=kgpui::Rect {..};
         return d.hover.w>0;
     }
     if d.hover_pending && !d.editing && d.drag.mode==0 { design_probe_hover(app.web_tabs[i],now); }
+    else if d.lookup!=0 && d.lookup_deadline>0 && clock_ns()>=d.lookup_deadline {
+        return design_apply_hit(app,i,d.lookup,"");
+    }
     false
 }
 fn web_design_save(app:AppState&,i:i64,now:i64) -> bool {
@@ -333,6 +374,12 @@ fn web_design_save(app:AppState&,i:i64,now:i64) -> bool {
     let text=trim_slice(if bound { ed_address.text[..] } else { app.txt(d.draft.text) });
     if text.len==0 || text.len>4096 {
         show_toast(app,tr(app.zh_locale,"请填写 4 KiB 内的批注","Enter a note of up to 4 KiB"),true,now);
+        return true;
+    }
+    if d.lookup!=0 {
+        // The temporary click crop is only a placeholder until WebKit
+        // reports the element. Keep editing if the user changes the text.
+        if bound { app.web_tabs[i].design.save_revision=ed_address.revision; }
         return true;
     }
     var note=d.draft;
@@ -379,7 +426,7 @@ fn web_design_action(app:AppState&,action:i64,now:i64) -> bool {
     if d.editing {
         if cmd==DESIGN_OPTIONS { app.web_tabs[i].design.options=!d.options; return true; }
         if d.options && cmd==DESIGN_VIEWPORT {
-            app.web_tabs[i].design.lookup=0;
+            design_cancel_lookup(app.web_tabs[i].design);
             app.web_tabs[i].design.draft.area=kgpui::Rect {0,0,1,1};
             app.web_tabs[i].design.draft.tag=arena_empty();
             app.web_tabs[i].design.draft.detail=arena_empty();
@@ -658,8 +705,7 @@ fn web_design_event(app:AppState&,tree:kgpui::Tree&,e:gfx::Event,now:i64) -> boo
            (e.mods & (gfx::MOD_GUI|gfx::MOD_CTRL|gfx::MOD_ALT|gfx::MOD_SHIFT))==0 {
             if space && e.down && !e.repeat && !d.editing && app.active_editor_id==ED_NONE {
                 app.web_tabs[i].design.interact=true;
-                app.web_tabs[i].design.lookup=0;
-                app.web_tabs[i].design.hover_pending=false;
+                design_cancel_lookup(app.web_tabs[i].design);
                 app.web_tabs[i].design.hover=kgpui::Rect {..};
                 return true;
             }
@@ -690,13 +736,13 @@ fn web_design_event(app:AppState&,tree:kgpui::Tree&,e:gfx::Event,now:i64) -> boo
         if motion && d.drag.mode==0 {
             if d.editing || !focus { continue; }
             if !kgpui::inside(r,e.x,e.y) || !design_surface_at(tree,design_asset(d.frames[k].serial),app.focused_group,e.x,e.y) {
-                app.web_tabs[i].design.lookup=0;
-                app.web_tabs[i].design.hover_pending=false;
+                design_cancel_lookup(app.web_tabs[i].design);
                 app.web_tabs[i].design.hover=kgpui::Rect {..};
                 return d.hover.w>0;
             }
             app.web_tabs[i].design.hover_pending=true;
             app.web_tabs[i].design.hover_point=p;
+            app.web_tabs[i].design.adjust_steps=0;
             design_probe_hover(app.web_tabs[i],now);
             if d.hover.w>0 && !kgpui::inside(d.hover,p.x,p.y) {
                 app.web_tabs[i].design.hover=kgpui::Rect {..};
@@ -709,8 +755,7 @@ fn web_design_event(app:AppState&,tree:kgpui::Tree&,e:gfx::Event,now:i64) -> boo
             if !focus { continue; }
             if !design_surface_at(tree,design_asset(d.frames[k].serial),app.focused_group,e.x,e.y) { return false; }
             let mode=if d.editing { design_drag_mode(d.draft.area,p,r) } else { DESIGN_DRAW };
-            app.web_tabs[i].design.lookup=0;
-            app.web_tabs[i].design.hover_pending=false;
+            design_cancel_lookup(app.web_tabs[i].design);
             app.web_tabs[i].design.options=false;
             app.web_tabs[i].design.drag=DesignDrag {mode,p,d.draft.area};
             return true;

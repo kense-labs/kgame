@@ -22,7 +22,11 @@ Kar keeps conversation history under `~/.kar-k/k-v1` by default. Setting `KAR_CH
 
 Kar records the attachment count for new chat turns. The count lets Kwork warn you about missing attachments on retry. The prompt itself can include a browser URL, screenshot name, selection coordinates and annotation text. Kar does not restore the original attachments after restart.
 
+For supported CLI turns, Kar can save the activity type, completion status, reply offsets, elapsed time, and the names, relative paths and line ranges of files read in the workspace. These activity fields exclude raw commands and tool output. A canvas removed from the list leaves a local marker in the chat directory so the original turn remains readable. Ratings and emoji stay in memory.
+
 ## Connected features
+
+- On Apple Silicon, the package contains Codex CLI. Private builds can also include Claude Code and Grok Build, fetched at build time without copying your account data. Choosing **Install and sign in** for Claude Code or Grok Build contacts the provider's download service and installs a verified binary under `~/.kwrok/bin`. The provider handles sign-in. Kwork never packages your login state.
 
 - Kwork records which CLIs you enable in state.json and checks configured Claude Code, Codex and Grok Build CLIs at startup. Opening model settings can also check installed CLIs. Each CLI handles browser authorization. Kwork checks the exit status and, for Grok, matches the sign-in banner without keeping the account text. After verification Kwork can read visible model names and IDs from the local Codex model cache. The CLI may save its own conversation history outside Kwork.
 - Marketplace searches use the bundled catalog and imported snapshots. Adding a local marketplace records its path and listing metadata in `~/.kwrok/marketplaces.json`. Opening an official listing visits the linked service. Previewing a skill reads a local `SKILL.md` or requests a pinned revision from GitHub. Confirming installation saves that document in `~/.kwrok/skills/`. Review instructions before using a skill with project files.

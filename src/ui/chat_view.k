@@ -1,5 +1,6 @@
 namespace kwrok;
 import kgpui;
+import dictionary;
 import std;
 import math;
 import src.ui.chat_actions;
@@ -115,7 +116,7 @@ struct ChatChanges {
     rows:i64[4]=[0;4],
 }
 
-// The card and shortcut reflect the current worktree, including user edits.
+// The workspace shortcut and Git commands reflect all local changes.
 // Preserve the actual diff indices even if other worktrees precede this one.
 fn chat_changes(app:AppState&) -> ChatChanges {
     var changes=ChatChanges {..};
@@ -128,6 +129,82 @@ fn chat_changes(app:AppState&) -> ChatChanges {
         changes.removed+=f.deletions;
     }
     changes
+}
+
+struct ChatReviewFile {
+    path:Span, index:i64= -1, added:i64=0, removed:i64=0, created:bool=false,
+}
+struct ChatReviewFiles {
+    scoped:bool=false, count:i64=0,
+    rows:ChatReviewFile[CHAT_REVIEW_LIMIT]=[ChatReviewFile {..};CHAT_REVIEW_LIMIT],
+}
+
+// A tool turn owns only its successful writes. Read-only, failed and stale
+// tool events must not turn unrelated working-tree edits into assistant output.
+// Reconcile paths against the current diff without relying on its ordering.
+fn chat_review_files(app:AppState&,owner:ChatOwner,work:ChatChanges) -> ChatReviewFiles {
+    var card=ChatReviewFiles {..};
+    var paths=dictionary<const u8[:],i64> {..};
+    var files:ChatReviewFile[>..<]=[];
+    var first=0;
+    var end=app.messages.len;
+    if owner.turn<=0 {
+        // Local rows may have no persisted turn ID. Limit these to the
+        // tool results immediately preceding the answer in this session.
+        for i in app.messages.len {
+            let m=app.messages[i];
+            if m.session_id!=owner.session { continue; }
+            if m.id==owner.message { end=i; break; }
+            if m.kind==MsgKind.UserPrompt || m.kind==MsgKind.AssistantText { first=i+1; }
+        }
+    }
+    for i in first..end {
+        let m=app.messages[i];
+        if m.session_id!=owner.session || m.kar_turn!=owner.turn || m.kind!=MsgKind.ToolRow { continue; }
+        let title=app.txt(m.title);
+        if owner.turn>0 || tool_change_title(title) || title=="write_file" { card.scoped=true; }
+        if m.tool_path.len==0 || !chat_written(app,m) { continue; }
+        let path=app.txt(m.tool_path);
+        let found=paths.get(path);
+        var slot=files.len;
+        if found { slot=found; }
+        else {
+            let _=paths.insert(path,slot);
+            files.push(ChatReviewFile {path:m.tool_path,..});
+        }
+        if title=="create_file" {
+            files[slot].created=true;
+            files[slot].added=m.delta_add;
+            files[slot].removed=0;
+        } else if files[slot].created {
+            files[slot].added=max(0,files[slot].added+m.delta_add-m.delta_del);
+        } else {
+            files[slot].added+=m.delta_add;
+            files[slot].removed+=m.delta_del;
+        }
+    }
+    if !card.scoped {
+        card.count=work.count;
+        for i in min(work.count,CHAT_REVIEW_LIMIT) {
+            let idx=work.rows[i];
+            let f=app.diff_files[idx];
+            card.rows[i]=ChatReviewFile {path:f.path,index:idx,added:f.additions,removed:f.deletions,..};
+        }
+        return card;
+    }
+    if files.len==0 { return card; }
+    for i in app.diff_files.len {
+        let f=app.diff_files[i];
+        if f.worktree_id!=owner.tree { continue; }
+        let found=paths.get(app.txt(f.path));
+        if found { files[found].index=i; }
+    }
+    for file in files {
+        if file.index<0 { continue; }
+        if card.count<CHAT_REVIEW_LIMIT { card.rows[card.count]=file; }
+        card.count++;
+    }
+    card
 }
 
 // Reserve the same advance for every digit so live totals do not move
@@ -148,42 +225,48 @@ fn chat_change_count(ui:kgpui::Elements&,parent:i64,value:const u8[:],color:kgpu
 }
 
 fn chat_change_counts(ui:kgpui::Elements&,parent:i64,th:Theme,added:i64,removed:i64,rail:bool=false) {
-    if added>0 { chat_change_count(ui,parent,str("+",added),if !th.dark { th.git_added } else if rail { c_rgb(0x42cb7e) } else { c_rgb(0x55c991) },rail); }
+    if added>0 { chat_change_count(ui,parent,str("+",added),if !th.dark { th.git_added } else if rail { c_rgb(0x42cb7e) } else { c_rgb(0x6cc885) },rail); }
     if removed>0 { chat_change_count(ui,parent,str("-",removed),if !th.dark { th.git_deleted } else if rail { c_rgb(0xff6161) } else { c_rgb(0xff6868) },rail); }
 }
 
-fn chat_review_card(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,owner:ChatOwner,changes:ChatChanges,width:f32,short:bool) {
-    if changes.count==0 || width<234 { return; }
+fn chat_review_card(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,owner:ChatOwner,work:ChatChanges,width:f32,short:bool) {
+    if work.count==0 || width<234 { return; }
+    let changes=chat_review_files(app,owner,work);
+    if changes.count==0 { return; }
     let zh=app.zh_locale;
-    let shown=if short || width<320 { 0 } else { min(changes.count,CHAT_REVIEW_LIMIT) };
+    let shown=if !changes.scoped && (short || width<320) { 0 } else { min(changes.count,CHAT_REVIEW_LIMIT) };
     let label=if zh { str(changes.count," 个文件已更改") }
         else { str(changes.count,if changes.count==1 { " file changed" } else { " files changed" }) };
-    let review=if shown<changes.count { tr(zh,"审核全部","Review all") } else { tr(zh,"审核","Review") };
-    let inset=if width<400 { 0.0 } else { 13.0 };
-    let _=ui.container(parent,kgpui::div(uid()).w_full().px(inset).min_w(0).flex_shrink_0()) { a,wrap =>
+    let review=if !changes.scoped && shown<changes.count { tr(zh,"审核全部","Review all") } else { tr(zh,"审核","Review") };
+    let ink=if th.dark { c_rgb(0xbbbbbb) } else { th.ink_secondary };
+    let target=if changes.scoped { changes.rows[0].path } else { arena_empty() };
+    let nonce:i64=if changes.scoped { 1 } else { 0 };
+    let _=ui.container(parent,kgpui::div(uid()).w_full().mt(8).pl(if width<400 { 0 } else { 12 })
+        .pr(if width<400 { 0 } else { 14 }).min_w(0).flex_shrink_0()) { a,wrap =>
         let _=a.container(wrap,kgpui::div(CHAT_REVIEW_CARD).flex_col().w_full().min_w(0).h(40+28*shown)
-            .pt(5).px(4).rounded(12).border_1().border_color(th.border).bg(th.editor_surface).overflow_hidden()) { b,card =>
+            .pt(4).px(4).rounded(12).border_1().border_color(if th.dark { c_rgb(0x343434) } else { th.border })
+            .bg(th.editor_surface).overflow_hidden()) { b,card =>
             let _=b.container(card,kgpui::div(CHAT_REVIEW_HEADER).flex_row().w_full().min_w(0).h(28).items_center().px(8).gap(6)
                 .rounded(7).hover(th.bg_hover).pressed(th.bg_active).focus_visible(th.focus_ring)
-                .on_click(chat_bind(ChatCommand {owner:owner,op:ChatOp.ReviewChanges,..})),"Review changed files") { c,row =>
-                let _=el_label_grow(c,row,label,14,th.ink_secondary,418);
-                let _=el_nowrap(c,row,review,14,th.ink_secondary,500);
+                .on_click(chat_bind(ChatCommand {owner,ChatOp.ReviewChanges,target,nonce})),"Review changed files") { c,row =>
+                let _=el_label_grow(c,row,label,14,ink,418);
+                let _=el_nowrap(c,row,review,14,ink,418);
             };
             for slot in shown {
-                let idx=changes.rows[slot];
-                let file=app.diff_files[idx];
+                let file=changes.rows[slot];
                 let path=app.txt(file.path);
                 let name=path_basename(path);
                 var duplicate=false;
                 for other in shown {
-                    if slot!=other && path_basename(app.txt(app.diff_files[changes.rows[other]].path))==name { duplicate=true; break; }
+                    if slot!=other && path_basename(app.txt(changes.rows[other].path))==name { duplicate=true; break; }
                 }
-                let _=b.container(card,kgpui::div(CHAT_REVIEW_ROW+slot).flex_row().w_full().h(28).min_w(0).px(8).gap(7)
+                let _=b.container(card,kgpui::div(CHAT_REVIEW_ROW+slot).flex_row().w_full().h(28).min_w(0).pl(10.5).pr(8).gap(7)
                     .items_center().rounded(7).hover(th.bg_hover).pressed(th.bg_active).focus_visible(th.focus_ring)
-                    .on_click(chat_bind(ChatCommand {owner:owner,op:ChatOp.ReviewFile,span:file.path,..})),str("Review file: ",path)) { c,row =>
-                    let _=el_icon(c,row,ICON_FILE,14,th.ink_muted);
-                    let _=el_label_grow(c,row,if duplicate { path } else { name },14,th.ink_secondary,418);
-                    chat_change_counts(c,row,th,file.additions,file.deletions);
+                    .on_click(chat_bind(ChatCommand {owner,ChatOp.ReviewFile,file.path,nonce})),str("Review file: ",path)) { c,row =>
+                    let _=el_icon(c,row,if markdown_path(path) { ICON_MARKDOWN } else { ICON_FILE },14,
+                        if th.dark { c_rgb(0xaaaaaa) } else { th.ink_muted });
+                    let _=el_label_grow(c,row,if duplicate { path } else { name },14,ink,418);
+                    chat_change_counts(c,row,th,file.added,file.removed);
                 };
             }
         };
@@ -376,15 +459,62 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                 let local_out=candidate.kar_turn==0 && p_idx>0 && app.messages[order[p_idx-1]].kind==MsgKind.ToolRow;
                 if candidate.kind==MsgKind.AssistantText && !local_out { last_assistant_pos=p_idx; }
             }
-            let _ = u.container(root, kgpui::div(uid()).relative().flex_col().flex_1().w_full().min_w(0).min_h(0).overflow_hidden()) { u_rel, rel_box =>
+            // Keep the composer in normal flow. Extend the transcript behind it
+            // and reserve an equal amount of scrollable space after the last row.
+            let context_open=is_focused_group && app.context_panel.preview==session_id && session_id>=0;
+            let overlay=phase<=0.001 && !context_open && !short_pane && talk.owner!=session_id;
+            let overlap:f32=if overlay { 60.0 } else { 0.0 };
+            let git=overlay && changes.count>0 && is_focused_group && chat_git_available(app,group);
+            let _ = u.container(root, kgpui::div(uid()).relative().flex_col().flex_1().w_full().min_w(0).min_h(0)
+                .mb(-overlap).overflow_hidden()) { u_rel, rel_box =>
             let _ = u_rel.container(rel_box, kgpui::div(sc_id).track_scroll(sc_handle)
-                .flex_col().items_center().flex_1().w_full().min_w(0).min_h(0).px(inset).py(16).overflow_hidden()
+                .flex_col().items_center().flex_1().w_full().min_w(0).min_h(0).px(inset).overflow_hidden()
                 .accessible(kgpui::Role.Region).on_click(ACT_FOCUS_GROUP_BASE + group), "Chat Transcript") { u2, sc_wrap =>
                 let _ = u2.container(sc_wrap, kgpui::div(uid())
-                    .flex_col().w_full().max_w(764).min_w(0).gap(16).flex_shrink_0()) { u3, feed =>
+                    .flex_col().w_full().max_w(764).min_w(0).gap(16).pt(16).pb(16+overlap+(if git { 30.0 } else { 0.0 })).flex_shrink_0()) { u3, feed =>
+                    var work=ChatWork {..};
                     for pos in order.len {
                         let m=app.messages[order[pos]];
+                        if pos>=work.end {
+                            work=chat_work_plan(app,order,pos);
+                            if work.tools && work.answer>=0 {
+                                let answer=app.messages[order[work.answer]];
+                                work.hidden=chat_work_summary(u3,feed,app,th,group,ji,transcript_w,answer);
+                            }
+                        }
+                        if pos<work.read_end { continue; }
                         let owner=chat_owner(app,group,m,ji);
+                        if m.tool_offset>=0 && pos<work.answer {
+                            let response=app.messages[order[work.answer]];
+                            let original=chat_body(app,response,ji);
+                            // A cancelled turn can end with only the pre-tool text.
+                            // Keep that final paragraph visible when details are folded.
+                            let cut=utf8_limit(original,min(original.len,m.tool_offset));
+                            let end=if trim_slice(original[cut..]).len==0 && !chat_owner(app,group,response,ji).live { work.offset }
+                                else { cut };
+                            if end>work.offset {
+                                if !work.hidden && kgpui::valid_utf8(original[..end]) && trim_slice(original[work.offset..end]).len>0 {
+                                    let inset=if transcript_w>=400 { 12.0 } else { 0.0 };
+                                    let part=chat_owner(app,group,response,ji);
+                                    let _=u3.container(feed,kgpui::div(uid()).flex_col().w_full().min_w(0).px(inset).flex_shrink_0()) { progress,chunk =>
+                                        chat_markdown(progress,chunk,app,th,part,original[..end],transcript_w-2*inset,work.offset);
+                                    };
+                                }
+                                // Keep the offsets of code blocks and links relative to
+                                // the original answer, even when its history is collapsed.
+                                work.offset=end;
+                                while work.offset<original.len && (original[work.offset]=='\n' || original[work.offset]=='\r') { work.offset++; }
+                            }
+                        }
+                        if work.hidden && pos!=work.answer { continue; }
+                        if chat_written(app,m) && m.tool_subject.len>0 {
+                            work.read_end=chat_write_block(u3,feed,app,th,group,ji,transcript_w,order,pos,work.end);
+                            continue;
+                        }
+                        if chat_is_read(app,m) {
+                            work.read_end=chat_read_block(u3,feed,app,th,group,ji,transcript_w,order,pos,work.end);
+                            if work.read_end>pos { continue; }
+                        }
                         let raw=if m.kind==MsgKind.ReasoningFold && !m.expanded { "" } else { chat_body(app,m,ji) };
                         var fixed:u8[>..<]=[];
                         if !kgpui::valid_utf8(raw) { chat_repair_text(raw,fixed); }
@@ -479,10 +609,18 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                                 };
                             },
                             AssistantText => {
-                                if is_streaming && owner.live && m_body.len==0 && app.streams[ji].think_id>0 { continue; }
+                                if is_streaming && owner.live && m_body.len==0 &&
+                                   (app.streams[ji].think_id>0 || app.streams[ji].active_tools>0) { continue; }
+                                let begin=if pos==work.answer && fixed.len==0 { min(m_body.len,work.offset) } else { 0 };
+                                if begin>0 && begin==m_body.len && owner.live {
+                                    if app.streams[ji].active_tools==0 && app.streams[ji].reasoning_since_ms<0 {
+                                        chat_pending_row(u3,feed,app,th,if transcript_w>=400 { 12.0 } else { 0.0 });
+                                    }
+                                    continue;
+                                }
                                 let local_output=!owner.live && m.kar_turn==0 && pos>0 && app.messages[order[pos-1]].kind==MsgKind.ToolRow;
                                 let retry_ok=!is_streaming && !local_output && pos==last_assistant_pos && is_focused_group;
-                                chat_answer(u3,feed,app,th,owner,m_body,app.txt(m.timestamp),transcript_w,local_output || fixed.len>0,retry_ok,m.sent_at_s);
+                                chat_answer(u3,feed,app,th,owner,m_body,app.txt(m.timestamp),transcript_w,local_output || fixed.len>0,retry_ok,m.sent_at_s,m.feedback,m.reaction,begin);
                             },
                         }
                     }
@@ -492,15 +630,8 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                     }
                 };
             };
-            if (app.chat_off_bottom_mask & (1 << group)) != 0 {
-                let _=u_rel.container(rel_box,kgpui::div(uid()).absolute().bottom(12).left(0).w_full().flex_row().items_center().justify_center()) { u4,float_row =>
-                    let _=u4.container(float_row,kgpui::div(uid()).flex_row().items_center().justify_center().w(32).h(32).rounded_full()
-                        .bg(th.popover).border_1().border_color(th.border_strong).shadow_md()
-                        .hover(th.pill_hover).pressed(th.pill_pressed).on_click(ACT_CHAT_SCROLL_END+group),"Scroll to bottom") { u5,pill =>
-                        let _=el_icon(u5,pill,ICON_ARROW_DOWN,14,th.ink_primary);
-                    };
-                };
-            }
+            chat_edge_layers(u_rel,rel_box,th,group,overlap);
+            chat_dock_row(u_rel,rel_box,app,th,group,pane_w,overlap,git);
             };
             chat_end(group);
         }

@@ -140,16 +140,79 @@ fn test_governance_and_adapters(app: kwrok::AppState&, store: const u8[:], repo:
     assert_true(app.sessions[sidx].compacted_through_turn == 0 && app.sessions[sidx].compact_summary.len == 0,
         "rollback cannot revive a summary of removed turns");
 
-    // Extensible CLI & ACP Adapter Registry + protocol parsers + real custom ACP adapter execution!
-    let acp_sh = str(repo, "/mock_acp_cli.sh");
+    test_cli_adapters(repo,home);
+    kwrok::out_line("PASS Capability 8: Usage/Cost, /goal budget guard, /compact, cross-project transcript search & CLI/ACP adapters");
+}
+
+fn fixture_adapter(app:kwrok::AppState&,id:const u8[:],path:const u8[:]) -> bool {
+    for ad in app.cli_adapters {
+        if app.txt(ad.id)==id { return ad.available && app.txt(ad.resolved_path)==path; }
+    }
+    false
+}
+
+fn test_cli_adapters(repo:const u8[:],prior_home:const u8[:]) {
+    var app=kwrok::AppState {..};
+    let home=str(repo,"/adapter-fixture");
+    let local=str(home,"/.local");
+    let bin=str(local,"/bin");
+    let config=str(home,"/.kwrok");
+    let managed=str(config,"/bin");
+    let claude=str(bin,"/claude");
+    let codex=str(bin,"/codex");
+    let grok=str(bin,"/grok");
+    let replacement=str(managed,"/grok");
+    let used=str(home,"/used");
+    let generic=str(home,"/generic");
+    let acp_sh=str(home,"/mock_acp_cli.sh");
+    let registry=str(config,"/cli_adapters.json");
+    assert_true(make_dir(home) && make_dir(local) && make_dir(bin) && make_dir(config) && make_dir(managed) &&
+        setenv("HOME",home),"isolated adapter HOME");
+    defer {
+        let _=setenv("HOME",prior_home);
+        for path in [acp_sh[..],generic[..],used[..],claude[..],codex[..],grok[..],replacement[..],registry[..]] { let _=delete_file(path); }
+        for path in [bin[..],local[..],managed[..],config[..],home[..]] { let _=delete_dir(path); }
+    }
+    let native=str("#!/bin/sh\nset -eu\n",
+        "case \"$0\" in\n",
+        "*/codex)\n",
+        "  [ \"$1\" = exec ] || exit 10\n",
+        "  if [ \"$2\" = resume ]; then\n",
+        "    [ \"$#\" = 8 ] && [ \"$3\" = --model ] && [ \"$4\" = picked ] && [ \"$5\" = --json ] && [ \"$6\" = old ] && [ \"$7\" = -- ] && [ \"$8\" = 'hello world' ] || exit 11\n",
+        "  else [ \"$#\" = 4 ] && [ \"$2\" = --json ] && [ \"$3\" = -- ] && [ \"$4\" = 'hello world' ] || exit 12; fi\n",
+        "  echo '{\"type\":\"thread.started\",\"thread_id\":\"fixture\"}'\n",
+        "  echo '{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"hello\"}}'\n  exit 0;;\n",
+        "*/claude)\n",
+        "  [ \"$1\" = -p ] && [ \"$2\" = 'hello world' ] && [ \"$3\" = --output-format ] && [ \"$4\" = stream-json ] || exit 13;;\n",
+        "*/grok)\n",
+        "  [ \"$1\" = --output-format ] && [ \"$2\" = streaming-messages-json ] || exit 14\n",
+        "  while [ \"$1\" != --prompt-file ]; do [ \"$1\" != --model ] && [ \"$1\" != 'hello world' ] || exit 15; shift; done\n",
+        "  [ \"$#\" = 2 ] && [ \"$(cat \"$2\")\" = 'hello world' ] || exit 16\n",
+        "  printf '%s' \"$2\" > \"$HOME/used\"\n",
+        "  echo '{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"hel\"}}}'\n  ;;\n",
+        "*) exit 17;;\nesac\n",
+        "echo '{\"type\":\"assistant\",\"session_id\":\"fixture\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"hello\"}]}}'\n",
+        "printf '%s' '{\"type\":\"result\",\"result\":\"hello\",\"is_error\":false}'\n");
+    for path in [claude[..],codex[..],grok[..]] {
+        assert_true(write_file(path,native) && chmod(path,448),"offline CLI executable");
+    }
+    let custom=str("#!/bin/sh\ncase \"$1\" in\n",
+        "fail) echo partial; exit 7;;\n",
+        "hang) exec /bin/sleep 5 >/dev/null 2>&1;;\n",
+        "empty) exit 0;;\n",
+        "*) printf '%s\\n' \"$@\";;\nesac\n");
+    assert_true(write_file(generic,custom) && chmod(generic,448),"custom adapter");
     assert_true(write_file_atomic(acp_sh, "#!/bin/sh\necho '{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"acp-9\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"text\":\"ACP_OK_RESPONSE\"}}}}'\n"), "write mock acp adapter");
     let _ = chmod(acp_sh, 493);
-    let _ = make_dir(str(home, "/.kwrok"));
-    let ad_json = str("{\"adapters\":[{\"id\":\"mock-acp\",\"name\":\"Mock ACP\",\"binary\":\"", acp_sh, "\",\"protocol\":\"acp-jsonrpc\",\"args\":\"{prompt}\"}]}");
-    assert_true(write_file_atomic(str(home, "/.kwrok/cli_adapters.json"), ad_json), "write cli_adapters.json");
+    let ad_json=str("{\"adapters\":[{\"id\":\"mock-acp\",\"binary\":",kwrok::kar_json_quote(acp_sh),
+        ",\"protocol\":\"acp-jsonrpc\",\"args_template\":\"{prompt}\"},{\"id\":\"generic\",\"binary\":",
+        kwrok::kar_json_quote(generic),",\"args_template\":\"--model {model} -m {model} {prompt}\"}]}");
+    assert_true(write_file_atomic(registry,ad_json),"write fixture registry");
 
     kwrok::load_cli_adapters(app);
-    assert_true(app.cli_adapters.len >= 7, "built-in + custom CLI adapters loaded");
+    assert_true(fixture_adapter(app,"claude",claude) && fixture_adapter(app,"codex",codex) &&
+        fixture_adapter(app,"grok",grok) && fixture_adapter(app,"mock-acp",acp_sh) &&
+        fixture_adapter(app,"generic",generic),"refuse to invoke any non-fixture adapter");
 
     var p_ans: u8[>..] = []; var p_th: u8[>..] = []; var p_tid: u8[>..] = [];
     assert_true(kwrok::parse_cli_adapter_line(kwrok::CliProtocol.ClaudeStreamJson, "{\"type\":\"assistant\",\"session_id\":\"cl-1\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"hi claude\"}]}}", p_ans, p_th, p_tid) && contains(p_ans, "hi claude"), "parse Claude adapter line");
@@ -165,7 +228,37 @@ fn test_governance_and_adapters(app: kwrok::AppState&, store: const u8[:], repo:
     assert_true(kwrok::run_cli_adapter_once(app, "mock-acp", repo, "", "ping", "", exec_ans, exec_th, exec_err), str("run custom ACP adapter failed: ", exec_err));
     assert_true(contains(exec_ans, "ACP_OK_RESPONSE"), str("unexpected ACP output: ", exec_ans));
 
-    kwrok::out_line("PASS Capability 8: Usage/Cost, /goal budget guard, /compact, cross-project transcript search & CLI/ACP adapters");
+    for test_id in 0..3 {
+        let name=if test_id==0 { "claude" } else if test_id==1 { "codex" } else { "grok" };
+        assert_true(kwrok::run_cli_adapter_once(app,name,repo,"","hello world","",exec_ans,exec_th,exec_err) &&
+            exec_ans=="hello" && exec_th=="fixture" && exec_err.len==0,str("default model or stream replay: ",name," ",exec_err));
+    }
+    var private_file:u8[>..]=[];
+    assert_true(read_file(used,private_file) && private_file.len>0 && stat_kind(private_file,false)==0,
+        "Grok prompt file not cleaned up");
+    assert_true(kwrok::run_cli_adapter_once(app,"codex",repo,"picked","hello world","old",exec_ans,exec_th,exec_err) &&
+        exec_ans=="hello","explicit model and resume ordering");
+    var normal:u8[>..]=[];
+    assert_true(!kwrok::turn_cli_argv(normal,"",7,codex,"","","question",[],"",kwrok::TurnPolicy {..}),
+        "empty model accepted on normal turn");
+    assert_true(kwrok::run_cli_adapter_once(app,"generic",repo,"","hello world","",exec_ans,exec_th,exec_err) &&
+        exec_ans=="hello world","dangling custom model flags");
+    assert_true(kwrok::run_cli_adapter_once(app,"generic",repo,"picked","hello world","",exec_ans,exec_th,exec_err) &&
+        exec_ans=="--model\npicked\n-m\npicked\nhello world","explicit template arguments");
+    for test_id in 0..2 {
+        let prompt=if test_id==0 { "fail" } else { "empty" };
+        assert_true(!kwrok::run_cli_adapter_once(app,"generic",repo,"",prompt,"",exec_ans,exec_th,exec_err) &&
+            exec_ans.len==0 && exec_th.len==0 && exec_err.len>0,"failed command accepted as a reply");
+    }
+    let start=clock_ns();
+    assert_true(!kwrok::run_cli_adapter_once(app,"generic",repo,"","hang","",exec_ans,exec_th,exec_err,150) &&
+        contains(exec_err,"timed out") && clock_ns()-start<3000000000,"unbounded wait after early EOF");
+    // Use a local, absent Ollama fixture when exercising the same Rescan action as Settings.
+    app.provider_cfg.ollama_url=app.put_txt(str("file://",home));
+    assert_true(write_file(replacement,native) && chmod(replacement,448) && delete_file(grok) &&
+        kwrok::handle_action(app,kwrok::ACT_REFRESH_PROVIDERS,1102) &&
+        fixture_adapter(app,"grok",replacement),"rescan retained a stale adapter path");
+    kwrok::out_line("PASS isolated adapter defaults, explicit models, stream replay, failures, timeout and rescan");
 }
 
 fn test_event_automations_and_launchd(app: kwrok::AppState&, repo: const u8[:]) {

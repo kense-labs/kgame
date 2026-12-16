@@ -86,7 +86,11 @@ fn main() {
         kwrok::market_brand_icon("AgentMail")==kwrok::ICON_AGENT_MAIL &&
         kwrok::icon_svg_path(kwrok::ICON_ADAPTION)!=kwrok::icon_svg_path(kwrok::ICON_AGENT_MAIL),
         "marketplace marks must have separate glyphs");
-    check(kwrok::ICON_COUNT == 153 && kwrok::ICON_RAIL_TERMINAL!=kwrok::ICON_WEB_CONSOLE && kwrok::ICON_PROJECT_BOX==137 && kwrok::ICON_PROJECT_FOLDERS==138 &&
+    check(kwrok::ICON_COUNT == 163 && kwrok::ICON_MARKDOWN==156 &&
+        kwrok::ICON_PANE_EXPAND==157 && kwrok::ICON_PANE_COLLAPSE==158 && kwrok::ICON_PANE_RIGHT==159 &&
+        kwrok::ICON_CANVAS_LIST_SHOW==160 && kwrok::ICON_CANVAS_LIST_HIDE==161 && kwrok::ICON_REPLY_COPY==162 &&
+        kwrok::icon_svg_path(kwrok::ICON_CANVAS_LIST_SHOW)!=kwrok::icon_svg_path(kwrok::ICON_CANVAS_LIST_HIDE) &&
+        kwrok::icon_svg_path(kwrok::ICON_REPLY_COPY)!=kwrok::icon_svg_path(kwrok::ICON_COPY) && kwrok::ICON_RAIL_TERMINAL!=kwrok::ICON_WEB_CONSOLE && kwrok::ICON_PROJECT_BOX==137 && kwrok::ICON_PROJECT_FOLDERS==138 &&
         kwrok::ICON_CANVAS==139 && kwrok::ICON_RAIL_EXPAND==143 && kwrok::ICON_SETTINGS_AGENT==148 &&
         kwrok::ICON_WEB_ADJUST==149 && kwrok::icon_stroke(kwrok::ICON_WEB_ADJUST)>0 &&
         kwrok::icon_svg_path(kwrok::ICON_WEB_ADJUST)!=kwrok::icon_svg_path(kwrok::ICON_SLIDERS),

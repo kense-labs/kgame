@@ -351,7 +351,11 @@ fn serialize_state_json(app: AppState&) -> u8[>..] {
     out.append("  \"restore_workspace\": "); json::format_bool(out,app.restore_workspace); out.append(",\n");
     out.append("  \"reduced_motion\": "); json::format_bool(out, app.reduced_motion); out.append(",\n");
     out.append("  \"sidebar_open\": "); json::format_bool(out, app.sidebar_open); out.append(",\n");
-    out.append("  \"sidebar_width\": "); json::format_int(out, app.sidebar_width as! i64); out.append(",\n");
+    // Preserve the integer fields for existing readers and the half-point
+    // position of a divider on a Retina display for current readers.
+    let left_twice=(app.sidebar_width*2+0.5) as! i64;
+    out.append("  \"sidebar_width\": "); json::format_int(out,left_twice/2); out.append(",\n");
+    if left_twice%2==1 { out.append("  \"sidebar_width_half\": true,\n"); }
     out.append("  \"sidebar_show_projects\": "); json::format_bool(out,app.sidebar_show_projects); out.append(",\n");
     out.append("  \"sidebar_chat_filter\": "); json::format_int(out,app.sidebar_chat_filter); out.append(",\n");
     out.append("  \"sidebar_show_time\": "); json::format_bool(out,app.sidebar_show_time); out.append(",\n");
@@ -361,7 +365,16 @@ fn serialize_state_json(app: AppState&) -> u8[>..] {
     out.append("  \"sidebar_environment\": "); json::format_int(out,app.sidebar_environment); out.append(",\n");
     out.append("  \"sidebar_source\": "); json::format_int(out,app.sidebar_source); out.append(",\n");
     out.append("  \"apps_panel_open\": "); json::format_bool(out, app.apps_panel_open); out.append(",\n");
-    out.append("  \"apps_panel_width\": "); json::format_int(out, app.apps_panel_width as! i64); out.append(",\n");
+    let right_twice=(app.apps_panel_width*2+0.5) as! i64;
+    out.append("  \"apps_panel_width\": "); json::format_int(out,right_twice/2); out.append(",\n");
+    if right_twice%2==1 { out.append("  \"apps_panel_width_half\": true,\n"); }
+    // A saved 540 pt split can be a user choice, not the initial 50% split.
+    // Keep the unclamped ratio even if a narrow window hides the panel.
+    if app.web_split_width==app.apps_panel_width && app.web_split_ratio>0 && app.web_split_ratio<1 {
+        out.append("  \"apps_panel_ratio_ppm\": ");
+        json::format_int(out,(app.web_split_ratio*1000000+0.5) as! i64);
+        out.append(",\n");
+    }
     out.append("  \"split_ratio_pct\": "); json::format_int(out, (app.split_ratio * 100.0) as! i64); out.append(",\n");
     out.append("  \"auto_save\": "); json::format_bool(out,app.auto_save); out.append(",\n");
     out.append("  \"final_newline\": "); json::format_bool(out,app.final_newline); out.append(",\n");
@@ -418,7 +431,10 @@ fn apply_state_json(app: AppState&, raw: const u8[:]) -> bool {
     let lo, ok_lo = json::as_bool(json::member(root, "sidebar_open"));
     if ok_lo { app.sidebar_open = lo; }
     let lw, ok_lw = json::as_i64(json::member(root, "sidebar_width"));
-    if ok_lw && lw >= SIDEBAR_MIN_W && lw <= SIDEBAR_MAX_W { app.sidebar_width = lw; }
+    if ok_lw && lw >= SIDEBAR_MIN_W && lw <= SIDEBAR_MAX_W {
+        let half,_=json::as_bool(json::member(root,"sidebar_width_half"));
+        app.sidebar_width=if half && lw<SIDEBAR_MAX_W { lw+0.5 } else { lw };
+    }
     let projects,has_projects=json::as_bool(json::member(root,"sidebar_show_projects"));
     if has_projects { app.sidebar_show_projects=projects; }
     let filter,has_filter=json::as_i64(json::member(root,"sidebar_chat_filter"));
@@ -438,7 +454,13 @@ fn apply_state_json(app: AppState&, raw: const u8[:]) -> bool {
     let ro, ok_ro = json::as_bool(json::member(root, "apps_panel_open"));
     if ok_ro { app.apps_panel_open = ro; }
     let rw, ok_rw = json::as_i64(json::member(root, "apps_panel_width"));
-    if ok_rw && rw >= APPS_MIN_W && rw <= 1600 { app.apps_panel_width = rw; }
+    if ok_rw && rw >= APPS_MIN_W && rw <= 16384 {
+        let half,_=json::as_bool(json::member(root,"apps_panel_width_half"));
+        app.apps_panel_width=if half && rw<16384 { rw+0.5 } else { rw };
+        let ratio,valid=json::as_i64(json::member(root,"apps_panel_ratio_ppm"));
+        app.web_split_ratio=if valid && ratio>0 && ratio<1000000 { ratio/1000000.0 } else { 0.0 };
+        app.web_split_width=if app.web_split_ratio>0 { app.apps_panel_width } else { 0.0 };
+    }
     let sp, ok_sp = json::as_i64(json::member(root, "split_ratio_pct"));
     if ok_sp && sp >= 28 && sp <= 72 { app.split_ratio = sp / 100.0; }
     let rtree,ok_tree=json::as_bool(json::member(root,"diff_tree"));

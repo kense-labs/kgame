@@ -197,8 +197,12 @@ fn turn_cleanup(dir:const u8[:]) {
 // Keep CLI mode flags identical for plain prompts and private file input.
 // Attachment contents never appear in the script or argument list.
 fn turn_cli_argv(out:u8[>..]&,dir:const u8[:],b:i64,bin:const u8[:],model:const u8[:],thread:const u8[:],
-                 prompt:const u8[:],files:const TurnFile[:],data:const u8[:],policy:TurnPolicy) -> bool {
-    if b<6 || b>=BACKEND_COUNT || !model_id_ok(model) || (thread.len>0 && !model_id_ok(thread)) { return false; }
+                 prompt:const u8[:],files:const TurnFile[:],data:const u8[:],policy:TurnPolicy,
+                 allow_default_model:bool=false) -> bool {
+    // /adapter can explicitly defer to the CLI's own configuration. A
+    // model selected for a normal turn must still pass the original check.
+    if b<6 || b>=BACKEND_COUNT || (!(allow_default_model && model.len==0) && !model_id_ok(model)) ||
+       (thread.len>0 && !model_id_ok(thread)) { return false; }
     let instruction=turn_instructions(policy);
     // Non-interactive CLIs cannot show a Kwork edit-approval card.
     let read_only=policy.permission!=PermissionMode.FullAccess || policy.mode==DraftMode.Ask || policy.planning;
@@ -212,7 +216,9 @@ fn turn_cli_argv(out:u8[>..]&,dir:const u8[:],b:i64,bin:const u8[:],model:const 
         let content=turn_text(prompt,files,data);
         let question=if instruction.len>0 { str(instruction,"\n\n",content) } else { str(content) };
         if !turn_write(path,question) { return false; }
-        for arg in [bin,"--model",model,"--output-format","streaming-messages-json",
+        argv_push(out,bin);
+        if model.len>0 { argv_push(out,"--model"); argv_push(out,model); }
+        for arg in ["--output-format","streaming-messages-json",
             "--include-partial-messages","--no-memory","--no-subagents"] { argv_push(out,arg); }
         if read_only {
             for arg in ["--permission-mode","plan","--disable-web-search"] { argv_push(out,arg); }
@@ -229,7 +235,7 @@ fn turn_cli_argv(out:u8[>..]&,dir:const u8[:],b:i64,bin:const u8[:],model:const 
     }
     argv_push(out,bin);
     if b==6 {
-        argv_push(out,"--model"); argv_push(out,model);
+        if model.len>0 { argv_push(out,"--model"); argv_push(out,model); }
         if read_only {
             argv_push(out,"--permission-mode"); argv_push(out,"plan");
             if !policy.planning {
@@ -259,7 +265,8 @@ fn turn_cli_argv(out:u8[>..]&,dir:const u8[:],b:i64,bin:const u8[:],model:const 
             argv_push(out,"-c"); argv_push(out,str("developer_instructions=\"",instruction,"\""));
         }
         if thread.len>0 { argv_push(out,"resume"); }
-        argv_push(out,"--model"); argv_push(out,model); argv_push(out,"--json");
+        if model.len>0 { argv_push(out,"--model"); argv_push(out,model); }
+        argv_push(out,"--json");
         let question=if policy.planning { str(instruction,"\n\n",prompt) } else { str(prompt) };
         if attached && !turn_write(path,turn_text(question,files,data)) { return false; }
         for i in files.len {

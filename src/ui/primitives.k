@@ -229,7 +229,7 @@ fn el_editor_box(ui: kgpui::Elements&, parent: i64, ed_id: i64, app: AppState&, 
     }
     let line_h=if ed_id==ED_COMPOSER { 24.0 } else if ed_id==ED_FLOW_PROMPT || ed_id==ED_CUSTOMIZE_RULES { 20.0 } else { font_size+5.0 };
     let hint=if ed_id==ED_COMPOSER { th.ink_muted }
-        else if !bordered && (ed_id==ED_SEARCH || ed_id==ED_MODEL_FILTER) { search_hint_ink(th) }
+        else if !bordered && (ed_id==ED_SEARCH || ed_id==ED_MODEL_FILTER || ed_id==ED_CANVAS) { search_hint_ink(th) }
         else { th.ink_faint };
     paint_reg_editor(id, ed_id, font_size, line_h, th.ink_primary, hint, placeholder, focused);
     idx

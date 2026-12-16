@@ -43,7 +43,7 @@ $(TESTS): %: target/%
 target/github_auth_test: tests/kstudio_fixture.k tests/project_store_fixture.k tests/project_github_fixture.k tests/project_dialog_fixture.k
 target/inspector_test: tests/apps_launcher_fixture.k tests/context_usage_fixture.k
 target/browser_test: $(wildcard tests/browser_*fixture.k)
-target/providers_git_test: tests/grok_login_fixture.k tests/messages_cli_fixture.k tests/codex_stream_fixture.k
+target/providers_git_test: tests/chat_git_fixture.k tests/grok_login_fixture.k tests/messages_cli_fixture.k tests/codex_stream_fixture.k
 target/model_menu_test: tests/grok_models_fixture.k
 
 $(addprefix target/,$(TESTS)): target/%: tests/%.k $(K_SOURCES) $(K)

@@ -181,12 +181,15 @@ fn settings_key(k:SettingsKey, mod_submit:bool) -> const u8[:] {
 // section remain on AppState, including entry from native menus.
 struct SettingsLocation {
     target:i64=0, reveal:bool=false, menu:bool=false, displayed:i64=0,
-    editing_backend:i64= -1, nav_height:f32=0,
+    editing_backend:i64= -1, draft_backend:i64= -1, nav_height:f32=0,
 }
 var settings_location = SettingsLocation {..};
 
 fn enter_settings(app:AppState&) {
-    if app.top_view!=TopView.Settings { app.settings_origin=app.top_view; }
+    if app.top_view!=TopView.Settings {
+        app.settings_origin=app.top_view;
+        settings_location.draft_backend= -1;
+    }
     app.top_view=TopView.Settings;
 }
 
@@ -204,10 +207,32 @@ fn settings_current_page(app:AppState&) -> SettingsPage {
     settings_pages[0]
 }
 
+// Browsing a provider's form never changes the routing of a chat, the
+// configured model list, or the saved default. Keep this selection local
+// to the open Settings window, including detours to its other sections.
+fn settings_backend(app:AppState&) -> i64 {
+    let draft=settings_location.draft_backend;
+    if app.top_view==TopView.Settings && draft>=0 && draft<BACKEND_COUNT { return draft; }
+    app.provider_cfg.active_backend
+}
+
+fn settings_browse_provider(app:AppState&,b:i64) -> bool {
+    if app.top_view!=TopView.Settings || app.settings_section!=SettingsSection.Providers ||
+       app.palette_open || app.create_modal_open || settings_location.menu ||
+       b<0 || b>=BACKEND_COUNT || settings_dirty(app) { return false; }
+    settings_location.draft_backend=b;
+    sync_provider_editors(app);
+    settings_location.target=SET_MODELS+2;
+    settings_location.reveal=true;
+    app.active_editor_id=ED_NONE;
+    app.text_drag.id=ED_NONE;
+    close_popovers(app);
+    true
+}
+
 fn settings_dirty(app:AppState&) -> bool {
-    let b=app.provider_cfg.active_backend;
-    let model=app.txt(app.provider_cfg.active_model);
-    if trim_slice(ed_model.text)!=(if model.len>0 { model } else { backend_default_model(b) }) { return true; }
+    let b=settings_backend(app);
+    if trim_slice(ed_model.text)!=configured_model(app,b) { return true; }
     if b<=4 && trim_slice(ed_api_key.text)!=provider_key_for_backend(app,b) { return true; }
     if b<4 { return trim_slice(ed_base_url.text)!=app.txt(app.provider_cfg.endpoints[b]); }
     b==5 && trim_slice(ed_base_url.text)!=app.txt(app.provider_cfg.ollama_url)
@@ -228,7 +253,7 @@ fn settings_valid_target(app:AppState&,id:i64) -> bool {
     if id>=SET_MODELS+10 && id<SET_MODELS+10+BACKEND_COUNT {
         for rt in app.runtimes { if rt.backend_id==id-SET_MODELS-10 { return true; } }
     }
-    settings_visible_field(app.provider_cfg.active_backend,id)
+    settings_visible_field(settings_backend(app),id)
 }
 
 fn settings_action(app:AppState&, act:i64, now:i64) -> bool {
@@ -279,8 +304,9 @@ fn settings_action(app:AppState&, act:i64, now:i64) -> bool {
     var target=act;
     if act==SET_DISCARD {
         if !here || app.settings_section!=SettingsSection.Providers { return false; }
+        settings_location.draft_backend= -1;
         sync_provider_editors(app);
-        settings_location.editing_backend=app.provider_cfg.active_backend;
+        settings_location.editing_backend=settings_backend(app);
         target=SET_MODELS+2;
     }
     if !settings_valid_target(app,target) { return false; }
@@ -288,12 +314,12 @@ fn settings_action(app:AppState&, act:i64, now:i64) -> bool {
     close_popovers(app);
     if id==SET_MODELS {
         if !here || (app.settings_section!=SettingsSection.Providers &&
-            settings_location.editing_backend!=app.provider_cfg.active_backend) {
+            settings_location.editing_backend!=settings_backend(app)) {
             sync_provider_editors(app);
         }
-        settings_location.editing_backend=app.provider_cfg.active_backend;
+        settings_location.editing_backend=settings_backend(app);
     } else if here && app.settings_section==SettingsSection.Providers {
-        settings_location.editing_backend=app.provider_cfg.active_backend;
+        settings_location.editing_backend=settings_backend(app);
     }
     for page in settings_pages { if page.id==id { app.settings_section=page.section; break; } }
     settings_location.target=target;
@@ -326,7 +352,7 @@ fn reveal_settings_row(app:AppState&, tree:kgpui::Tree&) {
     settings_location.nav_height=nav.h;
     if settings_location.menu { return; }
     if page==SET_MODELS {
-        let b=app.provider_cfg.active_backend;
+        let b=settings_backend(app);
         if settings_location.displayed==page && settings_location.editing_backend!=b {
             settings_location.target=SET_MODELS+2;
             settings_location.reveal=true;

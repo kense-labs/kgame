@@ -13,7 +13,8 @@ let CHAT_CONTROL:i64=500000000;
 
 enum ChatOp { None, CopyMessage, CopyCode, ToggleCode, TogglePrompt, ToggleDetail,
               PreviewLink, CopyLink, OpenLink, AskRollback, ConfirmRollback, Dismiss,
-              SpeakMessage, RetryTurn, ForkTurn, ReviewFile, ReviewChanges }
+              SpeakMessage, RetryTurn, ForkTurn, ReviewFile, ReviewChanges,
+              Upvote, Downvote, ToggleReactions, QuoteReply, ToggleWork, ToggleReads, OpenToolFile, OpenGenerated, ToggleWrite, ChangeDiff }
 struct ChatOwner {
     group:i64, tab:i64, tree:i64, session:i64, message:i64, turn:i64,
     kind:MsgKind=MsgKind.AssistantText, body:Span, live:bool,
@@ -180,6 +181,17 @@ fn chat_action_with_clipboard<F>(app:AppState&,act:i64,now:i64) -> bool {
         if op==ChatOp.ReviewFile || op==ChatOp.ReviewChanges {
             if o.live || o.kind!=MsgKind.AssistantText || o.group!=app.focused_group ||
                session_running(app,o.session) || ed_composer.composing || app.diff_files.len==0 { return false; }
+            // Never widen a tool-scoped review to the entire worktree, even
+            // if its first file was removed while the pointer was held down.
+            let card=chat_review_files(app,o,ChatChanges {..});
+            if card.scoped || cmd.nonce!=0 {
+                if !card.scoped || cmd.nonce!=1 { return false; }
+                for slot in min(card.count,CHAT_REVIEW_LIMIT) {
+                    let target=card.rows[slot];
+                    if target.path==cmd.span { return select_diff_file(app,target.index,now); }
+                }
+                return false;
+            }
             // The list can be reordered by a Git refresh between press and release.
             // Here the command span is the full path in the app's text arena.
             for idx in app.diff_files.len {
@@ -197,12 +209,58 @@ fn chat_action_with_clipboard<F>(app:AppState&,act:i64,now:i64) -> bool {
             if ok && app.diff_annotating_line<0 { app.apps_compact_list=false; }
             return ok;
         }
+        if op==ChatOp.ToggleWrite {
+            if !chat_written(app,m) { return false; }
+            chat_toggle_fold(cmd);
+            return true;
+        }
+        if op==ChatOp.OpenGenerated {
+            let body=chat_body(app,m,ji);
+            if cmd.span.len<1 || cmd.span.start<0 || cmd.span.start+cmd.span.len>body.len { return false; }
+            let at=chat_written_index(app,o,body[cmd.span.start..cmd.span.start+cmd.span.len]);
+            if at<0 { return false; }
+            return chat_generated_open(app,app.messages[at],now);
+        }
+        if op==ChatOp.ChangeDiff {
+            if !chat_written(app,m) || m.tool_path.len==0 || cmd.span!=m.tool_path { return false; }
+            for idx in app.diff_files.len {
+                let f=app.diff_files[idx];
+                if f.worktree_id==o.tree && app.txt(f.path)==app.txt(m.tool_path) { return select_diff_file(app,idx,now); }
+            }
+            return false;
+        }
+        if op==ChatOp.OpenToolFile {
+            if m.kind!=MsgKind.ToolRow || m.tool_path.len==0 || m.tool_path!=cmd.span ||
+               (app.txt(m.title)!="read_file" && !chat_written(app,m)) ||
+               app.file_view.open || app.create_modal_open || app.palette_open { return false; }
+            return chat_generated_open(app,m,now);
+        }
+        if op==ChatOp.ToggleWork || op==ChatOp.ToggleReads {
+            if op==ChatOp.ToggleWork && (m.kind!=MsgKind.AssistantText || m.worked_ms<0 || o.live) { return false; }
+            if op==ChatOp.ToggleReads && (m.kind!=MsgKind.ToolRow || app.txt(m.title)!="read_file") { return false; }
+            chat_toggle_fold(cmd);
+            return true;
+        }
         if op==ChatOp.ForkTurn {
             if o.live || o.kind!=MsgKind.AssistantText { return false; }
             return fork_conversation(app,o.session,o.turn,o.message,now);
         }
+        if op==ChatOp.Upvote || op==ChatOp.Downvote || op==ChatOp.ToggleReactions {
+            if o.kind!=MsgKind.AssistantText || o.live || m.body.len==0 { return false; }
+            if op==ChatOp.ToggleReactions { return reaction_open(app,o,act,now); }
+            let choice=if op==ChatOp.Upvote { 1 } else { -1 };
+            app.messages[i].feedback=if m.feedback==choice { 0 } else { choice };
+            return true;
+        }
+        if op==ChatOp.QuoteReply {
+            if o.kind!=MsgKind.AssistantText || o.live || m.body.len==0 || o.group!=app.focused_group ||
+               app.composer_session!=o.session || ed_composer.composing || talk_input_locked() ||
+               app.sessions[si].multitask || file_sheet.panel!=0 { return false; }
+            if cmd.span.start<0 || cmd.span.start>=m.body.len { return false; }
+            return insert_reply_reference(app,Span {m.body.start+cmd.span.start,m.body.len-cmd.span.start});
+        }
         let body=chat_body(app,m,ji);
-        let span=if op==ChatOp.CopyMessage { Span {0,body.len} } else { cmd.span };
+        let span=if op==ChatOp.CopyMessage { Span {cmd.span.start,body.len-cmd.span.start} } else { cmd.span };
         if span.start<0 || span.len<0 || span.start+span.len>body.len { return false; }
         let text=body[span.start..span.start+span.len];
         let zh=app.zh_locale;
@@ -328,7 +386,7 @@ fn chat_action_with_clipboard<F>(app:AppState&,act:i64,now:i64) -> bool {
                 show_toast(app,tr(zh,"当前工作树中没有这个文件","File unavailable in this worktree"),true,now);
                 return true;
             }
-            return open_document(app,path,max(1,line),col,now);
+            return open_document(app,path,max(1,line),col,now,line<=0);
         }
         return false;
     }

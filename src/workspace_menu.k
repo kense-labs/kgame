@@ -1,5 +1,6 @@
 namespace kwrok;
 import kgpui;
+import kgpui.desktop;
 import gfx;
 import std;
 import src.branch_picker;
@@ -13,6 +14,10 @@ let GROK_POP_CHAT:i64=5;
 let GROK_POP_RENAME:i64=6;
 let GROK_POP_HEADER:i64=7;
 let GROK_POP_BRANCH:i64=8;
+let GROK_POP_PROMPT:i64=9;
+let PROMPT_COPY:i64=4163;
+let PROMPT_REQUEST:i64=4164;
+let PROMPT_AGENT:i64=4165;
 let ACT_GROK_BRANCH:i64=4113;
 let ACT_GROK_MORE_BRANCHES:i64=4114;
 let ACT_PICK_START:i64=4115;
@@ -81,9 +86,16 @@ fn composer_pane_action(app:AppState&,act:i64,now:i64) -> i64 {
 }
 
 fn workspace_field(kind:i64) -> bool {
-    (kind==GROK_POP_PROJECT && grok_pop.project_page==0) || kind==GROK_POP_BRANCH || kind==GROK_POP_RENAME
+    (kind==GROK_POP_PROJECT && grok_pop.project_page==0) || kind==GROK_POP_BRANCH || kind==GROK_POP_RENAME ||
+        (kind==GROK_POP_REACTION && reaction_menu.more)
+}
+fn workspace_filter_changed() -> bool {
+    let k=grok_pop.kind;
+    (k==GROK_POP_PROJECT || k==GROK_POP_BRANCH || (k==GROK_POP_REACTION && reaction_menu.more)) && grok_pop.revision!=ed_search.revision
 }
 fn workspace_menu_action(act:i64) -> bool {
+    (act>=ACT_CHAT_GIT_MENU && act<ACT_CHAT_GIT_MENU+PANE_LIMIT) ||
+    (act>=ACT_CHAT_GIT_PRIMARY && act<ACT_CHAT_GIT_PRIMARY+PANE_LIMIT) ||
     (act>=ACT_GROK_ACCOUNT && act<=ACT_GROK_NEXT) || act==ACT_HEADER_CHAT_MENU ||
     (act>=ACT_SB_GROUP && act<ACT_SB_FROM+4) ||
     (act>=ACT_BRANCH_PANE && act<ACT_COMPOSER_PANE) || (act>=ACT_PICK_BRANCH && act<ACT_PICK_BRANCH_END) ||
@@ -101,6 +113,18 @@ fn workspace_menu_valid(app:AppState&) -> bool {
         return grok_pop.group==app.focused_group && grok_pop.owner==model_owner(app) &&
             grok_pop.owner==app.composer_session && grok_pop.tree==app.active_worktree_id &&
             workspace_session(app,grok_pop.owner) && !task_review_open(app,grok_pop.owner);
+    }
+    if k==GROK_POP_GIT {
+        return grok_pop.tree==app.active_worktree_id && grok_pop.owner==model_owner(app) &&
+            chat_git_available(app,grok_pop.group);
+    }
+    if k==GROK_POP_REACTION { return reaction_message(app)>=0; }
+    if k==GROK_POP_MARKDOWN {
+        return markdown_active(app) && app.review_doc<0 && grok_pop.tree==app.active_worktree_id &&
+            grok_pop.owner==app.editor_doc;
+    }
+    if k==GROK_POP_PROMPT {
+        return prompt_menu_index(app)>=0;
     }
     if k==GROK_POP_HEADER {
         return app.top_view==TopView.Workspace && app.focused_group==grok_pop.group &&
@@ -240,6 +264,18 @@ fn workspace_choices(app:AppState&) {
             workspace_rows.append([ACT_ENV_BACK,ACT_GROK_ENV_PERM_BASE,ACT_GROK_ENV_PERM_BASE+1,
                 ACT_GROK_ENV_PERM_BASE+2,ACT_GROK_FLOAT_TERM]);
         } else { workspace_rows.append([ACT_ENV_LOCAL,ACT_ENV_REMOTE,ACT_GROK_CREATE_WT]); }
+    } else if k==GROK_POP_REACTION {
+        reaction_choices();
+    } else if k==GROK_POP_GIT {
+        chat_git_choices(app);
+    } else if k==GROK_POP_MARKDOWN {
+        markdown_menu_choices(app);
+    } else if k==GROK_POP_PROMPT {
+        workspace_rows.push(PROMPT_COPY);
+        if kar_valid_id(app.txt(grok_pop.chat)) {
+            if grok_pop.prompt.owner.turn>0 { workspace_rows.push(PROMPT_REQUEST); }
+            workspace_rows.push(PROMPT_AGENT);
+        }
     } else if k==GROK_POP_HEADER {
         workspace_rows.append([ACT_SPLIT_DOWN,ACT_SPLIT_RIGHT,ACT_EDIT_IN_IDE]);
     } else if k==GROK_POP_CHAT {
@@ -289,6 +325,7 @@ fn workspace_move(delta:i64,page:bool=false) {
 fn workspace_reveal(tree:kgpui::Tree&) {
     if !grok_pop_open() || !grok_pop.reveal { return; }
     grok_pop.reveal=false;
+    if grok_pop.kind==GROK_POP_REACTION { return; }
     let i=grok_pop.cursor;
     let picker=grok_pop.kind==GROK_POP_BRANCH || grok_pop.kind==GROK_POP_PROJECT;
     if picker && i<0 { let _=kgpui::scroll_handle(PICKER_LIST_NODE).scroll_to_top(tree); return; }
@@ -351,10 +388,67 @@ fn sidebar_session_at(tree:kgpui::Tree&,target:i64) -> i64 {
     if target>=CHAT_OPTIONS_NODE && target<CHAT_OPTIONS_NODE+1000000 { return target-CHAT_OPTIONS_NODE; }
     -1
 }
+// Resolve the original bubble again. A switched tab, edited prompt or
+// rollback must not let a stale menu copy a different turn.
+fn prompt_menu_index(app:AppState&) -> i64 {
+    let o=grok_pop.prompt.owner;
+    if app.top_view!=TopView.Workspace || o.kind!=MsgKind.UserPrompt || o.tree!=app.active_worktree_id ||
+       active_tab_id_for_group(app,o.group)!=o.tab || !group_visible(compute_effective_layout(app),o.group) { return -1; }
+    let si=find_session_idx(app,o.session);
+    let ti=find_tab_idx(app,o.tab);
+    if ti<0 || si<0 || app.tabs[ti].session_id!=o.session || app.sessions[si].worktree_id!=o.tree ||
+       app.sessions[si].kar_chat_id!=grok_pop.chat { return -1; }
+    for i in app.messages.len {
+        let m=app.messages[i];
+        if m.id==o.message && m.session_id==o.session && m.kind==o.kind && m.body==o.body && m.kar_turn==o.turn { return i; }
+    }
+    -1
+}
+
+fn copy_prompt_item<F>(app:AppState&,act:i64,now:i64) -> bool {
+    if grok_pop.kind!=GROK_POP_PROMPT || workspace_row_index(act)<0 { return false; }
+    let idx=prompt_menu_index(app);
+    if idx<0 { grok_pop_hide(app,now); return false; }
+    let chat=app.txt(grok_pop.chat);
+    // Kar addresses an agent by its stable chat ID and each request by
+    // the chat/turn pair. Never expose the absolute store or credentials.
+    var text=if act==PROMPT_COPY { str(chat_body(app,app.messages[idx],-1)) }
+        else if act==PROMPT_REQUEST { str(chat,"/",grok_pop.prompt.owner.turn) } else { str(chat) };
+    let ok=text.len>0 && text.len<=desktop::CLIPBOARD_LIMIT && kgpui::clipboard_text_valid(text) && F(&text);
+    grok_pop_hide(app,now);
+    let zh=app.zh_locale;
+    show_toast(app,if !ok { tr(zh,"复制失败","Copy failed") }
+        else if act==PROMPT_REQUEST { tr(zh,"请求 ID 已复制","Request ID copied") }
+        else if act==PROMPT_AGENT { tr(zh,"智能体 ID 已复制","Agent ID copied") }
+        else { tr(zh,"提示词已复制","Prompt copied") },!ok,now);
+    true
+}
+
 fn chat_context(app:AppState&,tree:kgpui::Tree&,x:f32,y:f32,now:i64) -> bool {
     if app.palette_open || app.floating_terminal_open || app.file_view.open { return false; }
-    let sid=sidebar_session_at(tree,tree.hit_target(kgpui::Point {x,y}));
-    sid>=0 && handle_action(app,ACT_CHAT_OPTIONS+sid,now)
+    let hit=tree.hit_target(kgpui::Point {x,y});
+    let sid=sidebar_session_at(tree,hit);
+    if sid>=0 { return handle_action(app,ACT_CHAT_OPTIONS+sid,now); }
+    if hit<=0 || app.top_view!=TopView.Workspace || grok_pop_open() { return false; }
+    // The hit may be a thumbnail or link inside the prompt.
+    let found=tree.ids.get(hit);
+    guard found else { return false; }
+    var at:i64=found;
+    while at>=0 {
+        let cmd=chat_command(tree.nodes[at].id-CHAT_PROMPT_NODE);
+        if cmd.op==ChatOp.CopyMessage && cmd.owner.kind==MsgKind.UserPrompt {
+            let si=find_session_idx(app,cmd.owner.session);
+            if si<0 { return false; }
+            grok_pop.prompt=cmd;
+            grok_pop.chat=app.sessions[si].kar_chat_id;
+            if prompt_menu_index(app)<0 { return false; }
+            grok_pop_open_kind(app,GROK_POP_PROMPT,now,cmd.owner.session);
+            grok_pop.anchor=kgpui::Rect {x,y,1,1};
+            return true;
+        }
+        at=tree.nodes[at].parent;
+    }
+    false
 }
 
 fn workspace_menu_events(app:AppState&,tree:kgpui::Tree&,events:const gfx::Event[:],now:i64) -> bool {
@@ -390,6 +484,10 @@ fn workspace_menu_events(app:AppState&,tree:kgpui::Tree&,events:const gfx::Event
             sidebar_menu.hover_at= -1;
         }
         if e.kind==gfx::EVENT_MOUSE_WHEEL && e.y!=0 && grok_pop.kind!=GROK_POP_RENAME {
+            if grok_pop.kind==GROK_POP_REACTION {
+                if reaction_menu.more { reaction_pan(e.y); }
+                continue;
+            }
             workspace_move(if e.y>0 { -1 } else { 1 },true);
             continue;
         }
@@ -399,6 +497,17 @@ fn workspace_menu_events(app:AppState&,tree:kgpui::Tree&,events:const gfx::Event
             grok_pop.help_hover_at= -1;
         }
         if key && (!field || !ed_search.composing) {
+            if grok_pop.kind==GROK_POP_REACTION {
+                if reaction_menu.more && (sc==gfx::scancode("Down") || sc==gfx::scancode("Up")) {
+                    if grok_pop.cursor<0 { workspace_move(if sc==gfx::scancode("Down") { 1 } else { -1 }); }
+                    else { workspace_move(if sc==gfx::scancode("Down") { 9 } else { -9 },true); }
+                    continue;
+                }
+                if (!reaction_menu.more || ed_search.text.len==0) && (sc==gfx::scancode("Left") || sc==gfx::scancode("Right")) {
+                    workspace_move(if sc==gfx::scancode("Left") { -1 } else { 1 });
+                    continue;
+                }
+            }
             if grok_pop.kind==GROK_POP_HEADER && (e.mods & gfx::MOD_GUI)!=0 && !e.repeat && (e.mods & (gfx::MOD_ALT | gfx::MOD_CTRL))==0 {
                 let shift=(e.mods & gfx::MOD_SHIFT)!=0;
                 if shift && sc==gfx::scancode("N") { return handle_action(app,ACT_EDIT_IN_IDE,now); }
@@ -489,7 +598,7 @@ fn workspace_menu_events(app:AppState&,tree:kgpui::Tree&,events:const gfx::Event
         }
         if field && (key || e.kind==gfx::EVENT_TEXT) {
             let _=editor_edit_events(ED_SEARCH,[e]);
-            if (grok_pop.kind==GROK_POP_PROJECT || grok_pop.kind==GROK_POP_BRANCH) && grok_pop.revision!=ed_search.revision { workspace_choices(app); }
+            if workspace_filter_changed() { workspace_choices(app); }
         }
     }
     events.len>0

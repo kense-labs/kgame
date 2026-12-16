@@ -260,7 +260,7 @@ fn kar_rollback_dual_track(store_base: const u8[:], chat_id: const u8[:], cwd_pa
 fn kar_stage_clone(store_base: const u8[:], src_chat_id: const u8[:], at_turn: i64,
                    new_cwd: const u8[:], new_runtime: const u8[:], new_bin: const u8[:],
                    new_model: const u8[:], stage: const u8[:], out_new_id: u8[>..]&,
-                   out_snapshot: u8[>..]&) -> bool {
+                   out_snapshot: u8[>..]&,project_fork:bool=false) -> bool {
     if at_turn < 0 || !kar_valid_id(src_chat_id) { return false; }
     let src_dir = str(store_base, "/", src_chat_id);
     if stat_kind(src_dir, false) != 2 { return false; }
@@ -285,14 +285,17 @@ fn kar_stage_clone(store_base: const u8[:], src_chat_id: const u8[:], at_turn: i
     );
     if !write_file_atomic(str(dst_dir, "/0"), meta) { return false; }
 
+    var source_root:u8[>..]=[];
     for t in 0..at_turn + 1 {
         var p: u8[>..] = []; var a: u8[>..] = []; var st: u8[>..] = []; var th: u8[>..] = [];
         var m: u8[>..] = []; var rt: u8[>..] = []; var cwd: u8[>..] = []; var tl: u8[>..] = [];
         var tb: u8[>..] = []; var ta: u8[>..] = [];
         var attachment_total:i64= -1;
-        if !kar_read_turn_with_count(src_dir, t, p, a, st, th, m, rt, cwd, tl, attachment_total) { return false; }
+        var timeline=KarActivity {..};
+        if !kar_read_turn_activity(src_dir, t, p, a, st, th, m, rt, cwd, tl, attachment_total,timeline) { return false; }
         if t == 0 {
             if st != "ready" { return false; }
+            source_root.append(cwd);
             continue;
         }
         if (st != "completed" && st != "acknowledged") || !kar_read_turn_trees(src_dir, t, tb, ta) { return false; }
@@ -310,6 +313,9 @@ fn kar_stage_clone(store_base: const u8[:], src_chat_id: const u8[:], at_turn: i
         if ckpt_valid_sha(ta) { rec.append(",\"tree_after\":"); rec.append(kar_json_quote(ta)); }
         rec.append(",\"status\":"); rec.append(kar_json_quote(st));
         rec.append(",\"tools\":"); rec.append(kar_json_quote(tl));
+        if timeline.rows.len>0 && same_directory(source_root,cwd) {
+            rec.append(activity_field(timeline,project_fork || same_directory(source_root,new_cwd)));
+        }
         rec.append(",\"answer\":"); rec.append(kar_json_quote(a));
         rec.append("}\n");
         if !write_file_atomic(str(dst_dir, "/", t), rec) { return false; }
@@ -408,7 +414,7 @@ fn kar_fork_chat_to_worktree(app: AppState&, source_sid: i64, at_turn: i64,
     if !chmod(stage, 448) { return false; }
     let bin = runtime_bin_for_backend(app, backend);
     if src_cid.len > 0 {
-        if !kar_stage_clone(store, src_cid, turn, dst_dir, backend_name(backend), bin, model, stage, new_cid, sha) { return false; }
+        if !kar_stage_clone(store, src_cid, turn, dst_dir, backend_name(backend), bin, model, stage, new_cid, sha,true) { return false; }
     } else if turn != 0 || !kar_create_chat(stage, backend_name(backend), bin, dst_dir, model, new_cid) {
         return false;
     }
@@ -462,7 +468,8 @@ fn kar_fork_chat_to_worktree(app: AppState&, source_sid: i64, at_turn: i64,
     var src_msgs: ChatMsg[>..<] = [];
     for m in app.messages {
         if m.session_id == source_sid && m.kar_turn > 0 && m.kar_turn <= turn &&
-           !str_starts_with(app.txt(m.timestamp), "step ") && (m.kind == MsgKind.UserPrompt || m.kind == MsgKind.AssistantText) {
+           !str_starts_with(app.txt(m.timestamp), "step ") && (m.kind == MsgKind.UserPrompt || m.kind == MsgKind.AssistantText ||
+            (m.kind==MsgKind.ToolRow && m.tool_item.len>0 && m.tool_offset>=0) || kar_file_activity(app,m)) {
             src_msgs.push(m);
         }
     }
@@ -471,6 +478,18 @@ fn kar_fork_chat_to_worktree(app: AppState&, source_sid: i64, at_turn: i64,
         copy.id = alloc_id(app);
         copy.session_id = new_sid;
         copy.provider = backend_to_provider(backend);
+        if copy.kind==MsgKind.ToolRow {
+            let target=activity_target(dst_dir,app.txt(m.tool_path));
+            copy.tool_path=app.put_txt(target);
+            copy.tool_item=app.put_txt(str("saved-",copy.id));
+            copy.tool_candidate=arena_empty();
+            if kar_file_activity(app,m) {
+                copy.tool_offset=0;
+                copy.timestamp=app.put_txt("done");
+                copy.meta=arena_empty();
+            }
+            copy.body=arena_empty();
+        }
         app.messages.push(copy);
     }
 

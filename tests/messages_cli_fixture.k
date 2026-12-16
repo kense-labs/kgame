@@ -84,16 +84,52 @@ fn exercise_error(backend:i64,line:const u8[:],expected:const u8[:]) {
     require(job.last_progress_ms==0 && kwrok::stream_timed_out(job,180000),"failed CLI extended its deadline");
 }
 
+fn exercise_tools(backend:i64) {
+    var app=kwrok::AppState {..};
+    var job=kwrok::LiveAiStream {backend:backend,session_id:11,msg_id:41,kar_turn:1,thread_id:app.put_txt("mine"),..};
+    defer kwrok::cleanup_stream(app,job);
+    let start="{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_start\",\"content_block\":{\"type\":\"tool_use\",\"id\":\"a\",\"name\":\"Read\"}}}\n";
+    let stop="{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_stop\"}}\n";
+    let snapshot="{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"a\",\"name\":\"Read\",\"input\":{\"file_path\":\"private-dir/文稿.md\"}},{\"type\":\"tool_use\",\"id\":\"b\",\"name\":\"Bash\",\"input\":{\"command\":\"private-command\"}}]}}\n";
+    let wrong="{\"type\":\"user\",\"session_id\":\"foreign\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"a\"}]}}\n";
+    require(kwrok::process_stream_lines(app,job,str(start,stop,snapshot,snapshot,wrong),10) &&
+        job.active_tools==2 && job.tool_rows==2 && app.messages.len==2 && app.txt(job.thread_id)=="mine" &&
+        app.txt(app.messages[0].timestamp)=="running" && app.txt(app.messages[0].tool_subject)=="文稿.md",
+        "tool block end, duplicate snapshot, filename enrichment or session isolation");
+    let results="{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"b\",\"is_error\":true,\"content\":\"private-out\"},{\"type\":\"tool_result\",\"tool_use_id\":\"a\",\"content\":\"private-text\"}]}}\n";
+    require(kwrok::process_stream_lines(app,job,str(results,results,start),20) &&
+        job.active_tools==0 && app.messages.len==2 && app.txt(app.messages[0].timestamp)=="done" &&
+        app.txt(app.messages[1].timestamp)=="error" && job.answer.len==0 &&
+        !kwrok::str_contains_ci(app.arena_bytes,"private-"),"tool states replayed or leaked command or result content");
+    let reply="{\"type\":\"assistant\",\"message\":{\"id\":\"mixed\",\"content\":[{\"type\":\"text\",\"text\":\"先读\"},{\"type\":\"tool_use\",\"id\":\"c\",\"name\":\"Read\",\"input\":{\"file_path\":\"Guide.md\",\"offset\":3,\"limit\":400}},{\"type\":\"text\",\"text\":\"完成\"}]}}\n";
+    require(kwrok::process_stream_lines(app,job,reply,25) && app.messages.len==3 &&
+        app.messages[2].tool_offset==6 && app.messages[2].tool_line==3 && app.messages[2].tool_last==0 &&
+        app.messages[2].tool_path.len==0 && job.answer.data[..job.answer.len]=="先读完成",
+        "tool location in a full assistant snapshot or guessed end line");
+    let result_only="{\"type\":\"result\",\"result\":\"补充\"}\n";
+    let finish="{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"c\"}]}}\n";
+    let _=kwrok::process_stream_lines(app,job,str(finish,result_only,result_only),26);
+    require(job.answer.data[..job.answer.len]=="先读完成补充" && job.active_tools==0,"result after tools lost or repeated");
+    var other=kwrok::LiveAiStream {backend:backend,session_id:12,msg_id:42,kar_turn:1,..};
+    defer kwrok::cleanup_stream(app,other);
+    let _=kwrok::process_stream_lines(app,other,start,30);
+    kwrok::cli_close_activity(app,other,true,false);
+    require(app.messages.len==4 && app.txt(app.messages[3].timestamp)=="stopped" &&
+        app.txt(app.messages[0].timestamp)=="done","stopping a parallel tool affected another session");
+}
+
 fn test_messages_cli() {
     require(kwrok::cli_auth_error("401 Unauthorized") && kwrok::cli_auth_error("Please log out and sign in again.") &&
         !kwrok::cli_auth_error("403 Forbidden: model not allowed"),"CLI authorization error classification");
     for backend in [6,kwrok::GROK_BACKEND] {
         exercise_messages(backend);
+        exercise_tools(backend);
         exercise_fallback(backend);
         exercise_error(backend,"{\"type\":\"result\",\"is_error\":true,\"result\":\"session expired\"}\n","session expired");
         exercise_error(backend,"{\"type\":\"result\",\"errors\":[\"offline\",{\"message\":\"quota exceeded\"}],\"result\":\"discard\"}\n","quota exceeded");
         exercise_error(backend,"{\"type\":\"stream_event\",\"event\":{\"type\":\"error\",\"error\":{\"message\":\"unavailable\"}}}\n","unavailable");
     }
+    kwrok::out_line("PASS Claude/Grok tool starts, snapshots, results, cancellation and privacy");
     kwrok::out_line("PASS offline Claude/Grok deltas, snapshots, duration signals, errors and session isolation");
 }
 
@@ -160,6 +196,8 @@ fn test_cli_failures(store:const u8[:]) {
     run_case(app,dir,"network");
     require(!kwrok::provider_login_busy() && kwrok::model_configured(app,6),"network failure changed CLI login");
     run_case(app,dir,"reject");
+    require(!kwrok::str_contains_ci(app.txt(app.messages[app.messages.len-1].body),"model not allowed"),
+        "CLI diagnostics leaked into assistant text");
     require(!kwrok::provider_login_busy() && kwrok::model_configured(app,6),"model denial changed CLI login");
     require(write_file(unknown,"1"),"mark an inconclusive check");
     run_case(app,dir,"auth");
@@ -177,4 +215,31 @@ fn test_cli_failures(store:const u8[:]) {
     kwrok::provider_login_recheck(app,6,app.runtimes[0].bin_path,7000);
     require(!kwrok::provider_login_busy(),"signed-out CLI was reactivated");
     kwrok::out_line("PASS offline CLI truncated streams, login expiry and inconclusive credential rechecks");
+}
+
+fn exercise_writes(store:const u8[:],backend:i64) {
+    let dir=str(store,"/cli-write-",backend);
+    require(make_dir(dir),"CLI write fixture directory");
+    var app=kwrok::AppState {..};
+    app.worktrees.push(kwrok::WorktreeInfo {id:1,path:app.put_txt(dir),..});
+    app.sessions.push(kwrok::SessionInfo {id:2,worktree_id:1,..});
+    var job=kwrok::LiveAiStream {backend:backend,session_id:2,msg_id:303,kar_turn:1,cwd_path:app.put_txt(dir),..};
+    defer kwrok::cleanup_stream(app,job);
+    let start="{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Write\",\"id\":\"write\",\"input\":{\"file_path\":\"Guide.md\",\"content\":\"private-body\"}}]}}\n";
+    let done="{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"write\",\"content\":\"private-output\"}]}}\n";
+    require(kwrok::process_stream_lines(app,job,start,1) && app.messages.len==1 && app.messages[0].tool_path.len==0 &&
+        write_file(str(dir,"/Guide.md"),"private-body\nsecond"),"pending write linked or ignored");
+    require(kwrok::process_stream_lines(app,job,done,2) && app.txt(app.messages[0].title)=="create_file" &&
+        app.txt(app.messages[0].tool_path)=="Guide.md" && app.messages[0].delta_add==2,"write result or unterminated line count");
+    let edit="{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Edit\",\"id\":\"edit\",\"input\":{\"file_path\":\"Guide.md\"}}]}}\n";
+    let edited="{\"type\":\"user\",\"tool_use_result\":{\"filePath\":\"Guide.md\",\"structuredPatch\":[{\"lines\":[\" private-body\",\"-second\",\"+third\",\"+fourth\"]}]},\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"edit\"}]}}\n";
+    require(kwrok::process_stream_lines(app,job,str(edit,edited),3) && app.messages.len==2 &&
+        app.txt(app.messages[1].title)=="edit_file" && app.txt(app.messages[1].tool_path)=="Guide.md" &&
+        app.messages[1].delta_add==2 && app.messages[1].delta_del==1 && !kwrok::str_contains_ci(app.arena_bytes,"private-"),
+        "edit counts or leaked patch");
+    let create="{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Write\",\"id\":\"batch\",\"input\":{\"file_path\":\"Batch.md\"}}]}}\n";
+    let result="{\"type\":\"user\",\"tool_use_result\":{\"type\":\"create\",\"filePath\":\"Batch.md\",\"content\":\"first\\nsecond\"},\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"batch\"}]}}\n";
+    require(kwrok::process_stream_lines(app,job,create,4) && write_file(str(dir,"/Batch.md"),"first\nsecond\nthird") &&
+        kwrok::process_stream_lines(app,job,result,5) && app.messages.len==3 &&
+        app.messages[2].delta_add==2,"late create used the current file instead of its original result");
 }

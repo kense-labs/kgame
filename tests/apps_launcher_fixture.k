@@ -13,7 +13,7 @@ fn launcher_layout(width:f32, height:f32, cols:i64, tile_h:f32, with_tabs:bool) 
     app.apps_tab=kwrok::AppsTab.Empty;
     app.zh_locale=!with_tabs;
     if with_tabs { app.apps_open_mask=(1<<2)|(1<<4); }
-    let crowded=with_tabs && width==220;
+    let crowded=with_tabs && width<=250;
     if crowded { app.apps_open_mask=(1<<7)-2; }
     var els=kgpui::Elements {..};
     var tree=kgpui::Tree {..};
@@ -42,12 +42,16 @@ fn launcher_layout(width:f32, height:f32, cols:i64, tile_h:f32, with_tabs:bool) 
     }
     if with_tabs {
         let tab=kwrok::element_rect(tree,kwrok::APPS_TAB_NODE+2);
-        require(tab.w>0 && tab.y+tab.h<=header,"launcher must retain the open tabs");
+        require(tab.w>=32 && tab.h==32 && tab.y+tab.h<=header,"launcher must retain the open tabs");
     }
     if crowded {
         require(kwrok::apps_tab_count(app)==6 && kwrok::apps_slot_tab(5)==kwrok::AppsTab.Context &&
             kwrok::apps_slot_tab(6)==kwrok::AppsTab.Canvas,"canvas displaced the context report");
         for slot in 1..7 {
+            let tab=kwrok::element_rect(tree,kwrok::APPS_TAB_NODE+slot);
+            let middle=tree.hit_target(kgpui::Point {tab.x+tab.w/2,tab.y+16});
+            require(els.element_action(tree,middle)==kwrok::ACT_APPS_SELECT_BASE+slot,
+                "center of a compact tab must select it without closing");
             let close=kwrok::element_rect(tree,kwrok::APPS_CLOSE_NODE+slot);
             let hit=tree.hit_target(kgpui::Point {close.x+8,close.y+8});
             require(close.w==16 && close.x+close.w<=width && els.element_action(tree,hit)==kwrok::ACT_APPS_CLOSE_BASE+slot,
@@ -132,11 +136,40 @@ fn compact_focus() {
     require(!kwrok::apps_compact_list_visible(app),"compact list hid the active change note");
 }
 
+fn ordered_tabs() {
+    var app=kwrok::AppState {..};
+    app.zh_locale=true;
+    app.active_worktree_id=21;
+    app.sessions.push(kwrok::SessionInfo {id:7,worktree_id:21,..});
+    app.messages.push(kwrok::ChatMsg {id:3,session_id:7,kind:kwrok::MsgKind.AssistantText,
+        body:app.put_txt("# 测试文稿\n\n正文"),canvas:true,..});
+    kwrok::apps_open_tab(app,kwrok::AppsTab.Canvas,1);
+    require(kwrok::apps_tab_title(app,6)=="画布" && kwrok::canvas_select(app,3) &&
+        kwrok::apps_tab_title(app,6)=="测试文稿","canvas tab must show the selected document");
+    kwrok::apps_open_tab(app,kwrok::AppsTab.Files,2);
+    kwrok::apps_open_tab(app,kwrok::AppsTab.Changes,3);
+    kwrok::apps_open_tab(app,kwrok::AppsTab.Files,4);
+    require(app.apps_tab_order[0]==6 && app.apps_tab_order[1]==2 && app.apps_tab_order[2]==1 &&
+        kwrok::apps_tab_title(app,6)=="测试文稿","selection reordered open tabs or dropped the caption");
+    kwrok::apps_close_tab(app,2,5);
+    require(app.apps_tab==kwrok::AppsTab.Changes,"close should select the adjacent tab on the right");
+    kwrok::apps_open_tab(app,kwrok::AppsTab.Files,6);
+    require(app.apps_tab_order[0]==6 && app.apps_tab_order[1]==1 && app.apps_tab_order[2]==2,
+        "reopened tab must follow all remaining tabs");
+    kwrok::apps_close_tab(app,2,7);
+    require(app.apps_tab==kwrok::AppsTab.Changes,"last tab should return to the left neighbor");
+    app.active_worktree_id=22;
+    require(kwrok::apps_tab_title(app,6)=="画布","another workspace leaked the previous canvas title");
+}
+
 fn test_apps_launcher() {
     launcher_layout(768,1168,3,96,false);
     launcher_layout(408,540,3,96,true);
     launcher_layout(276,540,2,96,true);
     launcher_layout(220,480,1,68,true);
+    launcher_layout(244,480,1,68,true);
+    launcher_layout(250,480,1,68,true);
     browser_close();
     compact_focus();
+    ordered_tabs();
 }

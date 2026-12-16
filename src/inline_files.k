@@ -8,7 +8,7 @@ import math;
 // References are marks on exact editor splices, not a parser for @text.
 // The ordinary editor still owns the full path, selection, IME and undo.
 struct InlineMark {
-    sid:i64, tree:i64, at:i64, length:i64, quoted:bool, born:i64, text:Span, removed:i64= -1,
+    sid:i64, tree:i64, at:i64, length:i64, quoted:bool, born:i64, text:Span, removed:i64= -1, reply:bool=false,
 }
 struct InlineRun { first:i64,last:i64,mark:i64,width:f32=0 }
 var inline_marks:InlineMark[>..<]=[];
@@ -72,7 +72,7 @@ fn inline_rebuild() {
     for i in inline_marks.len {
         let m=inline_marks[i];
         if m.sid!=inline_owner || m.tree!=inline_tree || m.born>inline_position || m.removed>=0 ||
-            m.at<0 || m.at+m.length>ed_composer.text.len || ed_composer.text[m.at]!='@' { continue; }
+            m.at<0 || m.at+m.length>ed_composer.text.len || ed_composer.text[m.at]!=(if m.reply { '"' } else { '@' }) { continue; }
         let first=kgpui::boundary_at_or_after(ed_composer.boundaries,m.at);
         let last=kgpui::boundary_at_or_after(ed_composer.boundaries,m.at+m.length);
         if ed_composer.boundaries[first]!=m.at || ed_composer.boundaries[last]!=m.at+m.length { continue; }
@@ -157,8 +157,45 @@ fn remember_file_reference(app:AppState&,path:const u8[:],value:const u8[:]) {
     inline_rebuild();
     tl_composer.revision= -1;
 }
+// Keep a reply in the draft as a literal quotation. Its compact label is
+// only a presentation of those same bytes, and is never a file reference.
+fn insert_reply_reference(app:AppState&,message:Span) -> bool {
+    inline_sync(app);
+    if inline_owner<0 || inline_tree!=app.active_worktree_id { return false; }
+    let sep=if ed_composer.text.len>0 && ed_composer.text[ed_composer.text.len-1]!=' ' { " " } else { "" };
+    var quote=str(sep,"\"");
+    for c in trim_slice(app.txt(message)) {
+        if c=='\r' || c=='\n' {
+            if quote[quote.len-1]!=' ' { quote.push(' '); }
+        } else { quote.push(c); }
+    }
+    quote.append("\" ");
+    let at=ed_composer.text.len+sep.len;
+    let end=max(0,ed_composer.boundaries.len-1);
+    if !ed_composer.replace_range(end,end,quote) { return false; }
+    inline_refresh();
+    for j in inline_marks.len {
+        if inline_marks[j].sid==inline_owner && inline_marks[j].born>=ed_composer.position {
+            inline_marks[j].sid= -1;
+        }
+    }
+    let label=quote[sep.len..quote.len-1];
+    inline_marks.push(InlineMark {sid:inline_owner,tree:inline_tree,at:at,length:label.len,
+        quoted:false,born:ed_composer.position,text:app.put_txt(label),reply:true,..});
+    inline_rebuild();
+    tl_composer.revision= -1;
+    app.active_editor_id=ED_COMPOSER;
+    app.pty_focused=false;
+    true
+}
+fn inline_label(r:InlineRun) -> const u8[:] {
+    let m=inline_marks[r.mark];
+    if m.reply { return ed_composer.text[m.at..m.at+m.length]; }
+    path_basename(inline_path(r))
+}
 fn inline_path(run:InlineRun) -> const u8[:] {
     let m=inline_marks[run.mark];
+    if m.reply { return ""; }
     let offset=if m.quoted { 1 } else { 0 };
     ed_composer.text[m.at+1+offset..m.at+m.length-offset]
 }
@@ -243,7 +280,7 @@ fn inline_prepare(ed:kgpui::Editor&,faces:const kgpui::TrueTypeFace[:],size:f32,
     var label=kgpui::LabelLayout {..};
     for i in inline_runs.len {
         let r=inline_runs[i];
-        let name=path_basename(inline_path(r));
+        let name=inline_label(r);
         let width=if label.layout_label(faces,name,size) { label.width } else { name.len*size*0.6 };
         inline_runs[i].width=min(wrap,size*1.143+min(size*20,width+1));
         for j in r.first+1..r.last { ed.breaks[ed.boundaries[j]]=0; }
@@ -282,10 +319,11 @@ fn inline_line(scene:kgpui::Scene&,tl:kgpui::TextLayout&,ln:kgpui::TextLine,mask
         }
         let path=inline_path(r);
         let icon=if picture_path(path) { c_rgb(0x9a88ec) } else if grammar_for(path)==Grammar.Json { c_rgb(0xe3a14b) } else { blue };
-        let side=size*0.857;
-        paint_icon(scene,mask,kgpui::Rect {box.x+x,box.y+(box.h-side)/2,side,side},ICON_FILE,icon);
+        let reply=inline_marks[r.mark].reply;
+        let side=if reply { size } else { size*0.857 };
+        paint_icon(scene,mask,kgpui::Rect {box.x+x,box.y+(box.h-side)/2,side,side},if reply { ICON_SIDE_CHAT } else { ICON_FILE },icon);
         let gap=size*1.143;
-        scene.label(mask,kgpui::Rect {box.x+x+gap,box.y,max(1.0,r.width-gap),box.h},blue.ink,path_basename(path),size,true,true);
+        scene.label(mask,kgpui::Rect {box.x+x+gap,box.y,max(1.0,r.width-gap),box.h},blue.ink,inline_label(r),size,true,true);
         at=r.last;
     }
     if at<ln.end {
@@ -309,7 +347,7 @@ fn inline_hit(app:AppState&,tree:kgpui::Tree&,x:f32,y:f32) -> i64 {
     let line=tl_composer.lines[row];
     for i in inline_runs.len {
         let r=inline_runs[i];
-        if r.first<line.start || r.last>line.end { continue; }
+        if inline_marks[r.mark].reply || r.first<line.start || r.last>line.end { continue; }
         let start=box.x+tl_composer.line_x(line,r.first);
         if x>=start && x<start+r.width { return i; }
     }
@@ -333,13 +371,14 @@ fn inline_pointer(app:AppState&,tree:kgpui::Tree&,x:f32,y:f32,now:i64) -> bool {
 }
 fn inline_open(app:AppState&,r:InlineRun,now:i64) -> bool {
     inline_focus= -1;
+    if inline_marks[r.mark].reply { return false; }
     let path=str(inline_path(r));
     if !document_path_ok(active_worktree_dir(app),path) {
         show_toast(app,tr(app.zh_locale,"文件不在当前工作树中或已经移除。","File is no longer available in this worktree."),true,now);
         return true;
     }
     app.text_drag.id=ED_NONE;
-    open_document(app,path,1,1,now)
+    open_document(app,path,1,1,now,true)
 }
 
 fn inline_active(app:AppState&) -> bool {
@@ -356,10 +395,10 @@ fn inline_focused(app:AppState&) -> bool {
 }
 fn inline_adjacent(at:i64) -> i64 {
     for r in inline_runs {
-        if at==r.first || at==r.last { return r.mark; }
+        if !inline_marks[r.mark].reply && (at==r.first || at==r.last) { return r.mark; }
     }
     for r in inline_runs {
-        if at==r.last+1 && ed_composer.text[ed_composer.boundaries[r.last]]==' ' { return r.mark; }
+        if !inline_marks[r.mark].reply && at==r.last+1 && ed_composer.text[ed_composer.boundaries[r.last]]==' ' { return r.mark; }
     }
     -1
 }

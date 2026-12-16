@@ -4,6 +4,7 @@ import json;
 import std;
 import math;
 import kgpui;
+import src.kar.tool_changes;
 
 // Pure-K Direct-Model Autonomous Agent Loop:
 // - Structured Tool-Calling schemas for Anthropic, OpenAI/OpenRouter/DeepSeek/Ollama, and Gemini
@@ -488,7 +489,14 @@ fn agent_write_text(path: const u8[:], body: const u8[:]) -> bool {
 
 fn agent_exec_tool(app: AppState&, session_id: i64, cwd_path: const u8[:], name: const u8[:],
                    args_json: const u8[:], now_ms: i64, out: u8[>..]&) -> bool {
+    var change=ToolChange {..};
+    agent_exec_tool_observed(app,session_id,cwd_path,name,args_json,now_ms,out,change)
+}
+
+fn agent_exec_tool_observed(app:AppState&,session_id:i64,cwd_path:const u8[:],name:const u8[:],
+                            args_json:const u8[:],now_ms:i64,out:u8[>..]&,change:ToolChange&) -> bool {
     out.clear();
+    change=ToolChange {..};
     let si=find_session_idx(app,session_id);
     if si>=0 && agent_tool_is_mutating(name) && local_permission(app.sessions[si])==PermissionMode.PlanOnly {
         out.append("Blocked by PlanOnly permission mode.");
@@ -523,6 +531,7 @@ fn agent_exec_tool(app: AppState&, session_id: i64, cwd_path: const u8[:], name:
         var line_no: i64 = 1;
         var ls: i64 = 0;
         for i in 0..raw.len + 1 {
+            if i==raw.len && ls==i { break; } // A terminal newline does not add a numbered row.
             if i == raw.len || raw[i] == '\n' {
                 if line_no >= start_ln && line_no <= end_ln {
                     format(out, line_no); out.append(": ");
@@ -552,12 +561,19 @@ fn agent_exec_tool(app: AppState&, session_id: i64, cwd_path: const u8[:], name:
             out.append("error: unsafe write target outside worktree");
             return false;
         }
+        let created=stat_kind(abs,false)==0;
+        var original:u8[>..]=[];
+        let size=stat_size(abs,false);
+        let known=!created && stat_kind(abs,false)==1 && size>=0 && size<=2097152 &&
+            read_file(abs,original) && original.len==size;
         let parent = path_dirname(abs);
         if parent.len > 0 && !is_dir(parent) { agent_ensure_dir_tree(parent); }
         if !agent_write_text(abs, content) {
             out.append("error: failed to write file atomically");
             return false;
         }
+        if created { change=ToolChange {created:true,add:tool_created_lines(content),..}; }
+        else if known { change=tool_delta(original,content); }
         schedule_git_refresh(app, now_ms);
         out.append(str("wrote ", content.len, " bytes to ", rel));
         return true;
@@ -601,6 +617,7 @@ fn agent_exec_tool(app: AppState&, session_id: i64, cwd_path: const u8[:], name:
             out.append("error: failed to persist edited file");
             return false;
         }
+        change=tool_delta(raw,updated);
         schedule_git_refresh(app, now_ms);
         out.append(str("edited ", rel, " (matched ", count, " occurrence(s), updated first)"));
         return true;
@@ -917,6 +934,114 @@ fn agent_loop_append_log(app: AppState&, loop_idx: i64, tname: const u8[:]) {
     else { app.agent_loops[loop_idx].tools_log = app.put_txt(str(cur, ", ", tname)); }
 }
 
+// Keep the collapsed title and its accessibility label independent of tool
+// output, command text, query strings, directory prefixes and argument JSON.
+fn tool_filename(path:const u8[:]) -> u8[>..] {
+    let name=path_basename(path);
+    if name.len==0 || name.len>255 || name=="." || name==".." || !kgpui::valid_utf8(name) { return str(""); }
+    for c in name {
+        if c>=128 || (c>='0' && c<='9') || (c>='a' && c<='z') || (c>='A' && c<='Z') ||
+           c=='_' || c=='-' || c=='.' || c==' ' || c=='(' || c==')' { continue; }
+        return str("");
+    }
+    str(name)
+}
+// Resolve against the owning session, never the currently focused pane.
+// Files are opened only by a separate user action after fresh validation.
+fn tool_document(app:AppState&,sid:i64,cwd:const u8[:],path:const u8[:]) -> u8[>..] {
+    let si=find_session_idx(app,sid);
+    if si<0 { return str(""); }
+    let wi=find_worktree_idx(app,app.sessions[si].worktree_id);
+    if wi<0 { return str(""); }
+    let dir=app.txt(app.worktrees[wi].path);
+    if dir.len==0 || !same_directory(dir,cwd) { return str(""); }
+    tool_document_in(dir,path)
+}
+
+fn tool_document_in(dir:const u8[:],path:const u8[:]) -> u8[>..] {
+    if dir.len==0 || path.len==0 || path.len>2048 || trim_slice(path)!=path || tool_filename(path).len==0 { return str(""); }
+    for c in path { if c<32 || c==127 { return str(""); } }
+    var base:u8[>..]=[];
+    var file:u8[>..]=[];
+    if !realpath(dir,base) || base.len==0 ||
+       !agent_safe_path(dir,path,false,file) || !str_starts_with(file,str(base,"/")) { return str(""); }
+    let rel=file[base.len+1..];
+    if !document_path_ok(base,rel) || !kgpui::valid_utf8(rel) { return str(""); }
+    str(rel)
+}
+
+fn kar_read_path(args:const u8[:]) -> u8[>..] {
+    var nodes:json::Node[>..]=[];
+    var decoded:u8[>..]=[];
+    let root,err=json::parse(args,nodes,decoded);
+    if err.len!=0 { return str(""); }
+    kar_json_field(root,"path")
+}
+
+fn kar_read_subject(args:const u8[:]) -> u8[>..] {
+    tool_filename(kar_read_path(args))
+}
+
+// Kar returns numbered lines. Use the first and last actually emitted
+// numbers rather than the requested maximum or the configured read cap.
+fn kar_read_lines(out:const u8[:]) -> i64,i64 {
+    var first:i64=0;
+    var last:i64=0;
+    var i=0;
+    while i<out.len {
+        let start=i;
+        while i<out.len && out[i]>='0' && out[i]<='9' { i++; }
+        if i==start || i-start>9 || i+1>=out.len || out[i]!=':' || out[i+1]!=' ' { break; }
+        let line=kar_parse_turn(out[start..i]);
+        if line<=0 || (last>0 && line!=last+1) { break; }
+        if first==0 { first=line; }
+        last=line;
+        while i<out.len && out[i]!='\n' { i++; }
+        i++;
+    }
+    return first,last;
+}
+
+// Execute once for both immediate and user-approved calls. The provider
+// receives its original result. The chat retains only public file metadata.
+fn agent_run_call(app:AppState&,li:i64,ci:i64,provider:ProviderKind,cwd:const u8[:],
+                  name:const u8[:],args:const u8[:],now:i64) {
+    let sid=app.agent_loops[li].session_id;
+    var out:u8[>..]=[];
+    var change=ToolChange {..};
+    let ok=agent_exec_tool_observed(app,sid,cwd,name,args,now,out,change);
+    app.agent_loop_calls[ci].result=app.put_txt(out);
+    app.agent_loop_calls[ci].is_error=!ok;
+    app.agent_loop_calls[ci].done=true;
+    agent_loop_append_log(app,li,name);
+    let writing=name=="write_file" || name=="edit_file";
+    let title=if writing { if change.created { "create_file" } else { "edit_file" } } else { name };
+    var subject=arena_empty();
+    var target=arena_empty();
+    var first:i64=0;
+    var last:i64=0;
+    if ok && (name=="read_file" || writing) {
+        let path=kar_read_path(args);
+        let rel=tool_document(app,sid,cwd,path);
+        subject=app.put_txt(tool_filename(path));
+        target=app.put_txt(rel);
+        if name=="read_file" {
+            let start,end=kar_read_lines(out);
+            first=start;
+            last=end;
+        }
+    }
+    app.messages.push(ChatMsg {
+        id:alloc_id(app),session_id:sid,kar_turn:app.agent_loops[li].kar_turn,kind:MsgKind.ToolRow,provider:provider,
+        title:app.put_txt(title),
+        body:if name=="read_file" { app.agent_loop_calls[ci].result } else if writing && ok { arena_empty() }
+             else { app.put_txt(out[..utf8_limit(out,2400)]) },
+        meta:app.put_txt(if ok { "ok" } else { "error" }),
+        delta_add:change.add,delta_del:change.del,timestamp:app.put_txt("tool"),expanded:false,
+        tool_subject:subject,tool_path:target,tool_line:first,tool_last:last,..
+    });
+}
+
 // Drive pending tool calls for `loop_idx`. Returns true if all calls completed and a follow-up step was launched.
 fn agent_loop_advance(app: AppState&, loop_idx: i64, now_ms: i64) -> bool {
     if loop_idx < 0 || loop_idx >= app.agent_loops.len { return false; }
@@ -967,27 +1092,18 @@ fn agent_loop_advance(app: AppState&, loop_idx: i64, now_ms: i64) -> bool {
             return false;
         }
 
-        var out: u8[>..] = [];
-        let ok = agent_exec_tool(app, sid, cwd_path, tname, targs, now_ms, out);
-        app.agent_loop_calls[ci].result = app.put_txt(out);
-        app.agent_loop_calls[ci].is_error = !ok;
-        app.agent_loop_calls[ci].done = true;
-        agent_loop_append_log(app, loop_idx, tname);
-        app.messages.push(ChatMsg {
-            id: alloc_id(app), session_id: sid, kar_turn: app.agent_loops[loop_idx].kar_turn, kind: MsgKind.ToolRow, provider: prov,
-            title: app.put_txt(tname), body: app.put_txt(out[..utf8_limit(out, 2400)]),
-            meta: app.put_txt(if ok { "ok" } else { "error" }),
-            timestamp: app.put_txt("tool"), expanded: false, ..
-        });
+        agent_run_call(app,loop_idx,ci,prov,cwd_path,tname,targs,now_ms);
     }
 
     if goal_budget_exceeded(app, sid) {
         let lp = app.agent_loops[loop_idx];
         let summary = str(tr(app.zh_locale, "已达到目标 Token 预算上限，自主循环暂停。", "Goal token budget reached; autonomous loop paused."));
-        let saved = kar_complete_turn_with_tree(app.txt(app.kar_store_dir), app.txt(lp.chat_id), lp.kar_turn,
+        var log=KarActivity {..};
+        capture_kar_files(app,sid,lp.kar_turn,summary,now_ms-lp.started_ms,log);
+        let saved = kar_complete_turn_activity(app.txt(app.kar_store_dir), app.txt(lp.chat_id), lp.kar_turn,
             app.txt(lp.runtime_name), app.txt(lp.bin_name), cwd_path, app.txt(lp.model_name),
             app.txt(lp.thread_id), app.txt(lp.prompt_text), summary, app.txt(lp.tools_log),
-            capture_worktree_tree_sha(cwd_path, app.txt(app.kar_store_dir)));
+            capture_worktree_tree_sha(cwd_path, app.txt(app.kar_store_dir)),log);
         app.messages.push(ChatMsg {
             id: alloc_id(app), session_id: sid, kar_turn: lp.kar_turn, kind: MsgKind.SystemNote, provider: prov,
             title: app.put_txt(tr(app.zh_locale, "预算已达上限", "Budget limit reached")),
@@ -1040,17 +1156,7 @@ fn agent_loop_handle_approval(app: AppState&, msg_id: i64, allow: bool, always: 
         let targs = str(app.txt(app.agent_loop_calls[ci].args));
         let cwd_path = str(app.txt(app.agent_loops[li].cwd_path));
         if allow {
-            var out: u8[>..] = [];
-            let ok = agent_exec_tool(app, sid, cwd_path, tname, targs, now_ms, out);
-            app.agent_loop_calls[ci].result = app.put_txt(out);
-            app.agent_loop_calls[ci].is_error = !ok;
-            app.agent_loop_calls[ci].done = true;
-            agent_loop_append_log(app, li, tname);
-            app.messages.push(ChatMsg {
-                id: alloc_id(app), session_id: sid, kar_turn: app.agent_loops[li].kar_turn, kind: MsgKind.ToolRow, provider: app.sessions[si].provider,
-                title: app.put_txt(tname), body: app.put_txt(out[..utf8_limit(out, 2400)]),
-                meta: app.put_txt(if ok { "ok" } else { "error" }), timestamp: app.put_txt("tool"), expanded: false, ..
-            });
+            agent_run_call(app,li,ci,app.sessions[si].provider,cwd_path,tname,targs,now_ms);
         } else {
             let denied = "Tool execution rejected by user.";
             app.agent_loop_calls[ci].result = app.put_txt(denied);

@@ -1,5 +1,6 @@
 namespace kwrok;
 import kgpui;
+import kgpui.desktop;
 import gfx;
 import math;
 import os;
@@ -55,6 +56,7 @@ struct GrokPopoverState {
     last_kind: i64 = 0,
     group: i64 = 0,
     owner:i64= -1,
+    prompt:ChatCommand, chat:Span,
     tree:i64= -1,
     previous:i64=ED_NONE,
     pty:bool=false,
@@ -80,6 +82,7 @@ fn grok_pop_open() -> bool {
 
 fn grok_pop_hide(app:AppState&,now:i64) {
     if grok_pop.kind == GROK_POP_NONE { return; }
+    if grok_pop.kind==GROK_POP_REACTION && reaction_menu.more { editor_set(ED_SEARCH,""); }
     grok_pop.last_kind = grok_pop.kind;
     grok_pop.kind = GROK_POP_NONE;
     if app.text_drag.id==ED_SEARCH { app.text_drag.id=ED_NONE; }
@@ -145,7 +148,7 @@ fn grok_pop_tick(app: AppState&, now: i64) -> bool {
             return true;
         }
     }
-    let changed=(grok_pop.kind==GROK_POP_PROJECT || grok_pop.kind==GROK_POP_BRANCH) && grok_pop.revision!=ed_search.revision;
+    let changed=workspace_filter_changed();
     if changed { workspace_choices(app); }
     let old = grok_pop.motion.value;
     let moving = menu_step(grok_pop.motion, grok_pop.kind != GROK_POP_NONE, now, app.reduced_motion);
@@ -154,13 +157,16 @@ fn grok_pop_tick(app: AppState&, now: i64) -> bool {
 
 fn sync_grok_pop_anchor(app: AppState&, tree: kgpui::Tree&) -> bool {
     let k = grok_pop.kind;
-    if k == GROK_POP_NONE { return false; }
+    if k == GROK_POP_NONE || k==GROK_POP_PROMPT { return false; }
     let node_id = if k == GROK_POP_ACCOUNT { SIDEBAR_TOOLS + 3 }
         else if k == GROK_POP_SIDEBAR { SIDEBAR_TOOLS + 4 }
         else if k == GROK_POP_PROJECT { COMPOSER_PROJECT_BTN + grok_pop.group }
         else if k == GROK_POP_BRANCH { COMPOSER_BRANCH_BTN + grok_pop.group }
         else if k == GROK_POP_ENV { COMPOSER_ENV_BTN + grok_pop.group }
         else if k == GROK_POP_HEADER { HEADER_MENU_NODE + grok_pop.group }
+        else if k == GROK_POP_REACTION { reaction_menu.trigger }
+        else if k == GROK_POP_GIT { CHAT_GIT_PILL+grok_pop.group }
+        else if k == GROK_POP_MARKDOWN { MD_MORE_NODE }
         else { SIDEBAR_SESSION_NODE + grok_pop.owner };
     var r = element_rect(tree, node_id);
     if r.w <= 0 && (k == GROK_POP_CHAT || k == GROK_POP_RENAME) {
@@ -242,6 +248,10 @@ fn account_open_guide(app:AppState&,now:i64,docs:bool=false) {
 // Returns 0 when handled locally, -1 when ignored, or a positive action ID to forward cleanly inside handle_action.
 fn grok_pop_dispatch(app: AppState&, act: i64, now: i64) -> i64 {
     if app.palette_open || app.file_view.open || app.create_modal_open || app.github_login_open || app.floating_terminal_open || talk.settings { return -1; }
+    if (act>=ACT_CHAT_GIT_MENU && act<ACT_CHAT_GIT_MENU+PANE_LIMIT) ||
+       (act>=ACT_CHAT_GIT_PRIMARY && act<ACT_CHAT_GIT_PRIMARY+PANE_LIMIT) {
+        return chat_git_dispatch(app,act,now);
+    }
     if act>=ACT_CHAT_OPTIONS && act<ACT_CHAT_OPTIONS+1000000 {
         let sid=act-ACT_CHAT_OPTIONS;
         if !workspace_session(app,sid) || (!app.sidebar_open && app.top_view!=TopView.Workspace) { return -1; }
@@ -353,6 +363,19 @@ fn grok_pop_dispatch(app: AppState&, act: i64, now: i64) -> i64 {
         }
         if act==ACT_GROK_JUMP { grok_pop_hide(app,now); return ACT_JUMP; }
     }
+    if grok_pop.kind==GROK_POP_REACTION {
+        return if reaction_select(app,act,now) { 0 } else { -1 };
+    }
+    if grok_pop.kind==GROK_POP_GIT {
+        if workspace_row_index(act)<0 || act<ACT_CHAT_GIT_CHOICE || act>ACT_CHAT_GIT_CHOICE+4 { return -1; }
+        grok_pop_hide(app,now);
+        return if chat_git_prepare(app,act-ACT_CHAT_GIT_CHOICE,now) { 0 } else { -1 };
+    }
+    if grok_pop.kind==GROK_POP_MARKDOWN { return markdown_menu_dispatch(app,act,now); }
+    if grok_pop.kind==GROK_POP_PROMPT {
+        let ok=copy_prompt_item(app,act,now) { bytes => desktop::exchange_clipboard(true,bytes) };
+        return if ok { 0 } else { -1 };
+    }
     if grok_pop.kind == GROK_POP_HEADER {
         grok_pop_hide(app, now);
         return act;
@@ -454,7 +477,8 @@ fn grok_pop_row(ui: kgpui::Elements&, parent: i64, th: Theme, icon: i64, label: 
     let _ = ui.container(parent,workspace_line(th,act).aria_selected(checked),ax) { u, row =>
         let header=act==ACT_SPLIT_DOWN || act==ACT_SPLIT_RIGHT || act==ACT_EDIT_IN_IDE;
         if icon>0 { let _=el_icon(u,row,icon,if header { 16 } else { 14 },ic_col); }
-        let _ = el_label_grow(u, row, label, 14, th.ink_primary, if checked { 500 } else { 418 });
+        let _ = el_label_grow(u, row, label, 14, th.ink_primary, if checked { 500 } else { 418 },
+            if grok_pop.kind==GROK_POP_PROMPT { -0.125 } else { 0.0 });
         if detail.len>0 { let _=el_nowrap(u,row,detail,if header { 14 } else { 13 },th.ink_muted,418); }
         if checked { let _ = el_icon(u, row, ICON_CHECK, 14, th.ink_primary); }
     };
@@ -856,7 +880,7 @@ fn build_grok_popovers(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Th
     if kind == GROK_POP_NONE { return; }
     // Never mount two copies of the shared KGPUI search editor in a handoff.
     if !open && workspace_field(kind) && (app.palette_open || app.create_modal_open || composer_menu.open) { return; }
-    if open && (kind==GROK_POP_PROJECT || kind==GROK_POP_BRANCH) && grok_pop.revision!=ed_search.revision { workspace_choices(app); }
+    if open && workspace_filter_changed() { workspace_choices(app); }
 
     let zh = app.zh_locale;
     let a = grok_pop.anchor;
@@ -868,16 +892,20 @@ fn build_grok_popovers(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Th
         let _ = ui.child(parent, backdrop, "", "Dismiss Popover");
     }
 
+    if kind==GROK_POP_REACTION { reaction_popover(ui,parent,app,th,p,open); return; }
     if kind==GROK_POP_ACCOUNT { account_popover(ui,parent,app,th,p,open); return; }
     if kind==GROK_POP_SIDEBAR { sidebar_popover(ui,parent,app,th,p,open); return; }
     if kind==GROK_POP_PROJECT || kind==GROK_POP_BRANCH {
         picker_popover(ui,parent,app,th,p,open,kind==GROK_POP_BRANCH);
         return;
     }
-    let width=min(220.0,app.viewport_w-16.0);
+    let prompt=kind==GROK_POP_PROMPT;
+    let git=kind==GROK_POP_GIT;
+    let width=min(if git { if zh { 167.0 } else { 222.0 } } else if prompt { 180.0 } else { 220.0 },app.viewport_w-16.0);
     let above=a.y-14.0;
     let below=app.viewport_h-a.y-a.h-14.0;
-    let content_h:f32=if kind==GROK_POP_CHAT { 12+5*32+13 }
+    let content_h:f32=if git || prompt || kind==GROK_POP_MARKDOWN { 12+32*workspace_rows.len }
+        else if kind==GROK_POP_CHAT { 12+5*32+13 }
         else if kind==GROK_POP_RENAME { 12+24+38+40 }
         else if kind==GROK_POP_HEADER { 12+3*32+13 }
         else if grok_pop.local_options { 12+5*32+2*13 }
@@ -885,16 +913,17 @@ fn build_grok_popovers(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Th
     let h=min(content_h,app.viewport_h-16);
     let context=kind==GROK_POP_CHAT || kind==GROK_POP_RENAME;
     let header_context = context && a.y < HEADER_H;
-    let open_up=!context && kind!=GROK_POP_HEADER && below<h && above>below;
-    let raw_x: f32 = if header_context { a.x }
+    let open_up=!context && kind!=GROK_POP_HEADER && (git || below<h) && above>below;
+    let raw_x: f32 = if git { a.x+a.w-width } else if header_context { a.x }
         else if context { a.x+a.w+6 }
-        else if kind == GROK_POP_HEADER { max(8.0, a.x + a.w - width) }
+        else if kind == GROK_POP_HEADER || kind==GROK_POP_MARKDOWN { max(8.0, a.x + a.w - width) }
         else { a.x };
     let x = clamp(raw_x, 8.0, max(8.0, app.viewport_w - width - 8.0));
-    let raw_y: f32 = if kind==GROK_POP_ENV { if open_up { a.y-h-4 } else { a.y+a.h+4 } } else if header_context { a.y+a.h+6 } else if context { a.y } else if open_up { a.y-h-6 } else { a.y+a.h+6 };
+    let raw_y: f32 = if git { if open_up { a.y-h } else { a.y+a.h } } else if prompt { if open_up { a.y-h } else { a.y } } else if kind==GROK_POP_ENV { if open_up { a.y-h-4 } else { a.y+a.h+4 } } else if header_context { a.y+a.h+6 } else if context { a.y } else if open_up { a.y-h-6 } else { a.y+a.h+6 };
     let y = clamp(raw_y,8.0,max(8.0,app.viewport_h-h-8.0));
 
-    let ax_name = if kind == GROK_POP_CHAT || kind == GROK_POP_HEADER { "Chat actions" }
+    let ax_name = if git { "Git actions menu" } else if prompt { "Prompt actions" } else if kind == GROK_POP_CHAT || kind == GROK_POP_HEADER { "Chat actions" }
+        else if kind==GROK_POP_MARKDOWN { "Document actions" }
         else if kind == GROK_POP_RENAME { "Rename chat panel" }
         else { "Environment Picker Menu" };
 
@@ -909,7 +938,21 @@ fn build_grok_popovers(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Th
     let _ = ui.container(parent, card, ax_name) { u, box =>
         picker_shadow(u,box,th);
 
-        if context {
+        if git {
+            for act in workspace_rows {
+                let choice=act-ACT_CHAT_GIT_CHOICE;
+                grok_pop_row(u,box,th,0,chat_git_label(choice,zh),"",false,act,chat_git_label(choice,false));
+            }
+        } else if kind==GROK_POP_MARKDOWN {
+            markdown_menu_rows(u,box,th,zh);
+        } else if prompt {
+            for act in workspace_rows {
+                let label=if act==PROMPT_COPY { tr(zh,"复制提示词","Copy prompt") }
+                    else if act==PROMPT_REQUEST { tr(zh,"复制请求 ID","Copy request ID") }
+                    else { tr(zh,"复制智能体 ID","Copy agent ID") };
+                grok_pop_row(u,box,th,0,label,"",false,act,label);
+            }
+        } else if context {
             chat_options_panel(u,box,app,th,kind==GROK_POP_RENAME);
         } else if kind == GROK_POP_HEADER {
             grok_pop_row(u,box,th,ICON_SPLIT_V,tr(zh,"向下拆分","Split Down"),"⇧⌘D",false,ACT_SPLIT_DOWN,"Split Down");

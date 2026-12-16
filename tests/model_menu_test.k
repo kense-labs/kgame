@@ -466,8 +466,20 @@ fn blank_chat_defaults() {
     check(a.model_menu.show_auto && a.model_menu.auto_backend==7 && kwrok::auto_model_backend(a)==7,
         "first configured CLI missing from Auto");
     a.enabled_clis=3;
+    a.runtimes.push(kwrok::DetectedRuntime {backend_id:6,cli_status:kwrok::CliStatus.Checking,..});
+    a.provider_cfg.models[6]=a.put_txt("claude-test");
     kwrok::rebuild_model_rows(a);
-    check(!a.model_menu.show_auto,"ambiguous CLI default silently selected");
+    check(!a.model_menu.show_auto && kwrok::auto_model_backend(a)==1,
+        "first CLI probe won while the other login was unresolved");
+    a.runtimes[2].cli_status=kwrok::CliStatus.SignedOut;
+    kwrok::rebuild_model_rows(a);
+    check(a.model_menu.show_auto && a.model_menu.auto_backend==7 && kwrok::auto_model_backend(a)==7,
+        "a signed-out CLI masked the only enabled and configured choice");
+    a.runtimes[2].available=true;
+    a.runtimes[2].cli_status=kwrok::CliStatus.SignedIn;
+    kwrok::rebuild_model_rows(a);
+    check(!a.model_menu.show_auto && kwrok::auto_model_backend(a)==1,
+        "ambiguous CLI default silently selected");
     kwrok::close_popovers(a);
     a.enabled_clis=2;
     let store=kwrok::turn_private_dir();

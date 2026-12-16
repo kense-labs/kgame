@@ -420,6 +420,39 @@ fn models_and_projects(app:kwrok::AppState&,repo:const u8[:]) {
     key(app,"Return");
     click(app,"Discard changes");
     check(kwrok::ed_api_key.text.len==0 && !node("Test Live Stream").enabled,"test enabled without configuration");
+    // HOME is the temporary fixture root. Merely viewing a signed-in
+    // runtime must not opt in, switch defaults or create providers.json.
+    let config=kwrok::kwrok_providers_path();
+    app.runtimes[6].cli_status=kwrok::CliStatus.SignedIn;
+    app.runtimes[6].bin_path=app.put_txt("/fixture/claude");
+    app.runtimes[6].available=true;
+    click(app,"Settings: AI Providers");
+    click(app,"Select Provider: Claude CLI");
+    check(kwrok::settings_backend(app)==6 && app.provider_cfg.active_backend==0 && !app.provider_cfg.chosen &&
+        kwrok::provider_cli_needs_model(app,6) && !kwrok::model_configured(app,6) && !file_exists(config) &&
+        !node("Test Live Stream").enabled && !kwrok::ui_action(app,kwrok::ACT_TEST_PROVIDER,now),
+        "viewing a provider changed the default, enabled a CLI, or allowed a stale test");
+    click(app,"Settings: General");
+    click(app,"Settings: AI Providers");
+    check(kwrok::settings_backend(app)==6 && kwrok::ed_model.text==kwrok::backend_default_model(6),
+        "provider draft changed on section navigation");
+    kwrok::editor_set(kwrok::ED_MODEL,"draft-model");
+    mount(app);
+    check(!kwrok::ui_action(app,kwrok::ACT_SET_BACKEND_BASE+1,now) && kwrok::ed_model.text=="draft-model",
+        "a delayed row click discarded an edited provider");
+    click(app,"Discard changes");
+    check(kwrok::settings_backend(app)==0 && !kwrok::model_configured(app,6) && !file_exists(config),
+        "discard applied a provider selection");
+    click(app,"Settings: AI Providers");
+    click(app,"Select Provider: Claude CLI");
+    kwrok::editor_set(kwrok::ED_MODEL,"fixture-model");
+    mount(app);
+    click(app,"Save Config");
+    var saved:u8[>..]=[];
+    check(app.provider_cfg.active_backend==6 && app.provider_cfg.chosen && kwrok::model_configured(app,6) &&
+        kwrok::configured_model(app,6)=="fixture-model" && read_file(config,saved) &&
+        kwrok::str_contains_ci(saved,"\"active_backend\": 6") && kwrok::str_contains_ci(saved,"fixture-model") &&
+        !kwrok::str_contains_ci(saved,"never-index-this-fixture"),"explicit save lost the draft or mixed provider fields");
     let original=app.active_worktree_id;
     click(app,"Settings: Code Intelligence");
     click(app,"Refresh file index");

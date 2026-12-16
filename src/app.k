@@ -416,6 +416,72 @@ fn chat_scroll_mask(app:AppState&,tree:kgpui::Tree&) -> i64 {
     mask
 }
 
+// The transcript intentionally extends underneath the composer. Its visible
+// reading area ends at the first floating control, not the scroll mask.
+fn chat_reading_area(tree:kgpui::Tree&,sc:kgpui::ScrollHandle,g:i64) -> kgpui::Rect {
+    var area=sc.bounds(tree);
+    for id in [CHAT_DOCK_GUARD+g,CHAT_FLOAT_ROW+g] {
+        let r=element_rect(tree,id);
+        if r.h>0 { area.h=clamp(r.y-area.y,0.0,area.h); }
+    }
+    area
+}
+
+struct ChatTailLayout {
+    owner:i64[PANE_LIMIT]=[-1;PANE_LIMIT],
+    areas:kgpui::Rect[PANE_LIMIT]=[kgpui::Rect {..};PANE_LIMIT],
+}
+
+fn chat_tail_layout(app:AppState&,tree:kgpui::Tree&) -> ChatTailLayout {
+    var old=ChatTailLayout {..};
+    if app.top_view!=TopView.Workspace || app.apps_fullscreen { return old; }
+    for g in 0..app.plan.count+1 {
+        let sid=app.chat_scroll_owner[g];
+        let sc=scroll_handle_for_group(app,g);
+        if sid<0 || !sc.is_scrolled_to_end(tree,4) { continue; }
+        old.owner[g]=sid;
+        old.areas[g]=chat_reading_area(tree,sc,g);
+        // A pending explicit scroll must win over an automatic layout fix.
+        for request in tree.scroll_requests {
+            if request.owner==sc.id { old.owner[g]= -1; break; }
+        }
+    }
+    old
+}
+
+fn retain_chat_tail(app:AppState&,tree:kgpui::Tree&,old:ChatTailLayout&) -> bool {
+    var moved=false;
+    for g in 0..app.plan.count+1 {
+        if old.owner[g]<0 || old.owner[g]!=app.chat_scroll_owner[g] { continue; }
+        let sc=scroll_handle_for_group(app,g);
+        if sc.scroll_node(tree)<0 || sc.is_scrolled_to_end(tree,0) { continue; }
+        let area=chat_reading_area(tree,sc,g);
+        if area.w==old.areas[g].w && area.h==old.areas[g].h { continue; }
+        if sc.set_offset(tree,kgpui::Point {0,-sc.max_offset(tree).y}) { moved=true; }
+    }
+    moved
+}
+
+// KGPUI already reveals the focused control inside the physical scroller.
+// Account for the dock only on keyboard focus changes, never on wheel input.
+fn reveal_chat_focus(app:AppState&,tree:kgpui::Tree&,state:kgpui::State) -> bool {
+    if !state.keyboard || state.focus<=0 || app.top_view!=TopView.Workspace || app.apps_fullscreen { return false; }
+    for g in 0..app.plan.count+1 {
+        let sc=scroll_handle_for_group(app,g);
+        if state.focus==sc.id || !tree.contains_target(sc.id,state.focus) || sc.scroll_node(tree)<0 { continue; }
+        let area=chat_reading_area(tree,sc,g);
+        let target=element_rect(tree,state.focus);
+        if area.h<32 || target.h<=0 { return false; }
+        let top=area.y+12;
+        let bottom=area.y+area.h-8;
+        let delta=if target.y<top { target.y-top } else { max(0.0,target.y+min(target.h,bottom-top)-bottom) };
+        let offset=sc.offset(tree).y;
+        let next=clamp(offset-delta,-sc.max_offset(tree).y,0.0);
+        return next!=offset && sc.set_offset(tree,kgpui::Point {0,next});
+    }
+    false
+}
+
 fn prepare_chat_scroll(app:AppState&,tree:kgpui::Tree&) {
     let layout=compute_effective_layout(app);
     for g in 0..PANE_LIMIT {
@@ -489,6 +555,7 @@ fn render_kwrok_frame(host: desktop::Host&, tree: kgpui::Tree&, ui_els: kgpui::E
         let rect=element_rect(tree,9510+app.flow.menu-FLOW_TARGET);
         if rect.w>0 { app.flow.anchor=rect; }
     }
+    var tail=chat_tail_layout(app,tree);
     prepare_chat_scroll(app,tree);
     prepare_terminals(app,tree);
     if tree_choice_open(app) { tree_refresh_rows(app); }
@@ -512,9 +579,14 @@ fn render_kwrok_frame(host: desktop::Host&, tree: kgpui::Tree&, ui_els: kgpui::E
         else { let _=app.page_scroll.scroll_to_top(tree); }
         app.reset_changes_scroll = false;
     }
+    if app.chat_git.choice>=0 && (app.chat_git.project!=app.active_project_id || app.chat_git.tree!=app.active_worktree_id ||
+       active_session_id(app)!=app.chat_git.session || !app.apps_panel_open || app.apps_tab!=AppsTab.Changes) {
+        chat_git_cancel(app);
+    }
     let rendered=host.render_view(tree,ui_els,fonts) { draft => build_root_ui(draft,app); };
     if !rendered { return false; }
-    if app.active_editor_id==ED_COMMIT && element_rect(tree,9200+ED_COMMIT).w<=0 {
+    if (app.active_editor_id==ED_COMMIT || app.active_editor_id==ED_GIT_BRANCH) &&
+       element_rect(tree,9200+app.active_editor_id).w<=0 {
         app.active_editor_id=ED_NONE;
     }
     // During a resize, the previous frame's anchors can be an entire pane
@@ -523,6 +595,7 @@ fn render_kwrok_frame(host: desktop::Host&, tree: kgpui::Tree&, ui_els: kgpui::E
         let anchored=host.render_view(tree,ui_els,fonts) { draft => build_root_ui(draft,app); };
         if !anchored { return false; }
     }
+    if retain_chat_tail(app,tree,tail) { host.refresh_focus(tree); }
     if app.file_reveal==app.composer_session && app.file_reveal>=0 {
         let _=kgpui::scroll_handle(ATTACHMENT_GRID+app.focused_group).scroll_to_bottom(tree);
         app.file_reveal= -1;
@@ -609,6 +682,9 @@ fn open_popover_trigger(app: AppState&) -> i64 {
         if k == GROK_POP_BRANCH { return COMPOSER_BRANCH_BTN + grok_pop.group; }
         if k == GROK_POP_ENV { return COMPOSER_ENV_BTN + grok_pop.group; }
         if k == GROK_POP_HEADER { return HEADER_MENU_NODE + grok_pop.group; }
+        if k == GROK_POP_REACTION { return reaction_menu.trigger; }
+        if k == GROK_POP_MARKDOWN { return MD_MORE_NODE; }
+        if k == GROK_POP_PROMPT { return 0; }
         return CHAT_OPTIONS_NODE + grok_pop.owner;
     }
     if composer_menu.open { return COMPOSER_PLUS + app.focused_group; }
@@ -635,7 +711,10 @@ fn route_popover_handoff(app: AppState&, host: desktop::Host&, tree: kgpui::Tree
     let panel = open_popover_panel(app);
     if panel <= 0 { return false; }
     for e in events {
-        if e.kind != gfx::EVENT_MOUSE_BUTTON || e.button != gfx::MOUSE_LEFT || !e.down { continue; }
+        if e.kind!=gfx::EVENT_MOUSE_BUTTON || !e.down { continue; }
+        let chat_context_press=panel==GROK_POP_NODE && (grok_pop.kind==GROK_POP_REACTION || grok_pop.kind==GROK_POP_PROMPT) &&
+            (e.button==gfx::MOUSE_RIGHT || (e.button==gfx::MOUSE_LEFT && (e.mods&gfx::MOD_CTRL)!=0));
+        if e.button!=gfx::MOUSE_LEFT && !chat_context_press { continue; }
         if hit_element_bounds(tree, panel, e.x, e.y) { return false; }
         if panel==MODEL_POPOVER && hit_element_bounds(tree,MODEL_CHOICES,e.x,e.y) { return false; }
         if panel==GROK_POP_NODE && grok_pop.kind==GROK_POP_SIDEBAR &&
@@ -656,7 +735,7 @@ fn route_popover_handoff(app: AppState&, host: desktop::Host&, tree: kgpui::Tree
             }
             break;
         }
-        if !underlying_interactive { return false; }
+        if !underlying_interactive && !chat_context_press { return false; }
         app.motion.now_ms = now_ms;
         if talk.settings { let _ = talk_menu_action(app, VOICE_SETTINGS_CLOSE, now_ms); }
         else { close_popovers(app); }
@@ -769,6 +848,9 @@ fn apply_drag_position(app:AppState&,tree:kgpui::Tree&,x:f32,y:f32) {
         // the split under the pointer even when no layout ran in between.
         app.web_split_width=app.apps_panel_width;
         app.web_split_ratio=app.apps_panel_width/max(1.0,app.viewport_w-left);
+    } else if app.drag_target==DragTarget.CanvasList {
+        let w=element_rect(tree,APPS_PANEL_NODE).w;
+        app.canvas.width=canvas_rail_width(w,app.drag_start_val+app.drag_start_x-x);
     } else if app.drag_target==DragTarget.WebConsole {
         let i=current_web(app);
         let width=element_rect(tree,APPS_PANEL_NODE).w;
@@ -927,6 +1009,12 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
                 app.review.tree_focus=false;
                 if start_picture_drag(app,tree,e.x,e.y,e.clicks) || start_review_resize(app,tree,e.x,e.y,e.clicks) {
                     dirty=true;
+                } else if app.apps_panel_open && app.apps_tab==AppsTab.Canvas && app.canvas.library &&
+                          divider_hit(app,tree,CANVAS_DIVIDER,e.x,e.y) {
+                    app.drag_target=DragTarget.CanvasList;
+                    app.drag_start_x=e.x;
+                    app.drag_start_val=element_rect(tree,CANVAS_RAIL).w;
+                    dirty=true;
                 } else if divider_hit(app,tree,ID_DIV_WEB_CONSOLE,e.x,e.y) && current_web(app)>=0 {
                     let page=app.web_tabs[current_web(app)];
                     app.drag_target=DragTarget.WebConsole;
@@ -1047,6 +1135,13 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
             }
             // Global macOS Command shortcuts
             if sc == gfx::scancode("Escape") {
+                if (app.active_editor_id==ED_GIT_BRANCH || app.active_editor_id==ED_COMMIT) && chat_git_owner(app) {
+                    if !ed_commit.composing && !ed_git_branch.composing {
+                        chat_git_cancel(app);
+                        dirty=true;
+                    }
+                    continue;
+                }
                 if app.active_editor_id==ED_CANVAS && app.top_view==TopView.Workspace && !app.palette_open && !app.create_modal_open {
                     if !ed_canvas.composing {
                         if ed_canvas.text.len>0 { editor_set(ED_CANVAS,""); }
@@ -1312,6 +1407,24 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
                     if text_events.len>0 { let _=editor_edit_events(ED_NOTE,text_events); text_events.clear(); }
                     if (e.mods & gfx::MOD_SHIFT)!=0 { if ed_note.insert_text("\n") { dirty=true; } }
                     else if handle_action(app,ACT_DIFF_SAVE_NOTE,now_ms) { dirty=true; }
+                    continue;
+                }
+                if app.active_editor_id==ED_GIT_BRANCH {
+                    if !chat_git_owner(app) || element_rect(tree,9200+ED_GIT_BRANCH).w<=0 {
+                        app.active_editor_id=ED_NONE;
+                        text_events.clear();
+                        dirty=true;
+                        continue;
+                    }
+                    let composing=ed_git_branch.composing;
+                    if text_events.len>0 {
+                        if editor_edit_events(ED_GIT_BRANCH,text_events) { dirty=true; }
+                        text_events.clear();
+                    }
+                    if !e.repeat && !composing && !ed_git_branch.composing {
+                        if app.chat_git.choice==0 { app.active_editor_id=ED_COMMIT; dirty=true; }
+                        else if handle_action(app,CHAT_GIT_CONFIRM,now_ms) { dirty=true; }
+                    }
                     continue;
                 }
                 if app.active_editor_id == ED_COMMIT {
@@ -1878,7 +1991,8 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
                     },
                     Focus => {
                         if live_app.github_login_open { continue; }
-                        if ((nid >= 9201 && nid <= 9200+ED_CUSTOMIZE_RULES) || web_responsive_field(nid-9200)) {
+                        if ((nid >= 9201 && nid <= 9200+ED_CUSTOMIZE_RULES) || web_responsive_field(nid-9200) ||
+                            (nid==9200+ED_GIT_BRANCH && chat_git_owner(live_app) && live_app.chat_git.choice!=4 && element_rect(live_tree,nid).w>0)) {
                             if !tree_field_visible(live_app,nid-9200) || live_app.remove_target>=0 || live_app.permission_menu_open || (live_app.model_menu_open!=(nid==9217)) { continue; }
                             if web_responsive_field(nid-9200) { web_rp_focus(live_app,current_web(live_app),nid-9200); }
                             live_app.active_editor_id = nid - 9200;
@@ -1889,7 +2003,8 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
                     },
                     Value => {
                         if live_app.github_login_open { continue; }
-                        if ((nid >= 9201 && nid <= 9200+ED_CUSTOMIZE_RULES) || web_responsive_field(nid-9200)) && req.start >= 0 && req.end >= req.start && req.end <= ax_bytes.len {
+                        if ((nid >= 9201 && nid <= 9200+ED_CUSTOMIZE_RULES) || web_responsive_field(nid-9200) ||
+                            (nid==9200+ED_GIT_BRANCH && chat_git_owner(live_app) && live_app.chat_git.choice!=4 && element_rect(live_tree,nid).w>0)) && req.start >= 0 && req.end >= req.start && req.end <= ax_bytes.len {
                             let ed_id = nid - 9200;
                             let val = ax_bytes[req.start..req.end];
                             if !tree_field_visible(live_app,ed_id) || live_app.remove_target>=0 || live_app.permission_menu_open || (live_app.model_menu_open!=(ed_id==ED_MODEL_FILTER)) { continue; }
@@ -1940,6 +2055,7 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
 
         let prev_hover = live_host.state.hover;
         let prev_cap = live_host.state.capture;
+        let prev_keyboard_focus=if live_host.state.keyboard { live_host.state.focus } else { 0 };
         if active_events.len > 0 {
             if route_popover_handoff(live_app, live_host, live_tree, live_ui_els, live_book, live_font_scale, active_events, now_ms) {
                 need_rebuild = true;
@@ -1964,6 +2080,10 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
             let _=live_host.route_frame(live_tree,[],routed);
         } else { let _=live_host.route_frame(live_tree,[],active_events); }
         if active_events.len>0 {
+            if live_host.state.focus!=prev_keyboard_focus && reveal_chat_focus(live_app,live_tree,live_host.state) {
+                live_host.refresh_focus(live_tree);
+                need_rebuild=true;
+            }
             let off=chat_scroll_mask(live_app,live_tree);
             if off!=live_app.chat_off_bottom_mask { live_app.chat_off_bottom_mask=off; need_rebuild=true; }
         }

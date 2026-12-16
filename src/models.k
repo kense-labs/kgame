@@ -298,10 +298,20 @@ fn menu_model(app:AppState&,sid:i64,b:i64) -> const u8[:] {
 fn auto_model_backend(app:AppState&) -> i64 {
     let b=app.provider_cfg.active_backend;
     if app.provider_cfg.chosen || b>=6 || app.enabled_clis==0 || model_configured(app,b) { return b; }
-    for i in 6..BACKEND_COUNT {
-        if app.enabled_clis==(1<<(i-6)) && model_configured(app,i) { return i; }
+    var available:i64= -1;
+    for rt in app.runtimes {
+        let i=rt.backend_id;
+        if !provider_login_backend(i) { continue; }
+        let enabled=(app.enabled_clis & (1<<(i-6)))!=0;
+        // Do not let the fastest login check capture the next blank chat.
+        if rt.cli_status==CliStatus.SigningIn || rt.cli_status==CliStatus.Installing ||
+           (rt.cli_status==CliStatus.Checking && (enabled || cli_jobs[i-6].authorized)) ||
+           (enabled && rt.cli_status==CliStatus.Pending) { return b; }
+        if !enabled || !model_configured(app,i) { continue; }
+        if available>=0 { return b; }
+        available=i;
     }
-    b
+    if available>=0 { available } else { b }
 }
 
 // Only a pristine composer can adopt a newly configured default. In

@@ -242,7 +242,7 @@ fn settings_results(app:AppState&, query:const u8[:]) {
             settings_offer(app,q,page,SET_EDITOR+3,"打开终端","Open Terminal","running shells zsh 运行中 终端");
         }
         if page.id==SET_MODELS {
-            let b=app.provider_cfg.active_backend;
+            let b=settings_backend(app);
             if settings_visible_field(b,SET_MODELS+1) {
                 settings_offer(app,q,page,SET_MODELS+1,"API 密钥","API Key","api key apikey token 密钥");
             }
@@ -517,7 +517,7 @@ fn utf8_limit(text: const u8[:], limit: i64) -> i64 {
     end
 }
 
-fn open_document(app: AppState&, path: const u8[:], line: i64, column: i64, now_ms: i64) -> bool {
+fn open_document(app: AppState&, path: const u8[:], line: i64, column: i64, now_ms: i64, preview:bool=false) -> bool {
     let rel = str(path);
     if native_preview_format(rel) {
         let opened=preview_local_document(app,rel,now_ms) { full,owner => show_document_preview(full,owner) };
@@ -536,7 +536,9 @@ fn open_document(app: AppState&, path: const u8[:], line: i64, column: i64, now_
         park_document(app);
         app.editor_doc = picture_document(app,dir,rel);
     }
-    // Open file directly inside Grok Build's Right Apps Panel (`Files` tab), preserving the center chat!
+    // Explicit line jumps edit source. Tool links can request the rendered
+    // document while retaining the line as the source editor's caret.
+    markdown_opened(app,rel,preview || line<=0,preview);
     app.apps_compact_list = false;
     apps_open_tab(app, AppsTab.Files, now_ms);
     if image {
@@ -547,7 +549,7 @@ fn open_document(app: AppState&, path: const u8[:], line: i64, column: i64, now_
         close_disk_review(app);
         return true;
     }
-    app.active_editor_id = ED_CODE;
+    app.active_editor_id = if markdown_previewing(app) { ED_NONE } else { ED_CODE };
     app.pty_focused = false;
     if line > 0 {
         var pos = 0;

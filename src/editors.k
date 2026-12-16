@@ -12,6 +12,7 @@ let ED_SEARCH: i64        = 3;
 let ED_CREATE_PROMPT: i64 = 4;
 let ED_NOTE: i64          = 5;
 let ED_COMMIT: i64        = 6;
+let ED_GIT_BRANCH: i64        = 28;
 let ED_API_KEY: i64       = 7;
 let ED_MODEL: i64         = 8;
 let ED_CREATE_NAME: i64   = 9;
@@ -40,6 +41,7 @@ var ed_search: kgpui::Editor        = kgpui::Editor { .. };
 var ed_create_prompt: kgpui::Editor = kgpui::Editor { .. };
 var ed_note: kgpui::Editor          = kgpui::Editor { .. };
 var ed_commit: kgpui::Editor        = kgpui::Editor { .. };
+var ed_git_branch: kgpui::Editor        = kgpui::Editor { .. };
 var ed_api_key: kgpui::Editor       = kgpui::Editor { .. };
 var ed_model: kgpui::Editor         = kgpui::Editor { .. };
 var ed_create_name: kgpui::Editor   = kgpui::Editor { .. };
@@ -67,6 +69,7 @@ var tl_search: kgpui::TextLayout        = kgpui::TextLayout { .. };
 var tl_create_prompt: kgpui::TextLayout = kgpui::TextLayout { .. };
 var tl_note: kgpui::TextLayout          = kgpui::TextLayout { .. };
 var tl_commit: kgpui::TextLayout        = kgpui::TextLayout { .. };
+var tl_git_branch: kgpui::TextLayout        = kgpui::TextLayout { .. };
 var tl_api_key: kgpui::TextLayout       = kgpui::TextLayout { .. };
 var tl_model: kgpui::TextLayout         = kgpui::TextLayout { .. };
 var tl_create_name: kgpui::TextLayout   = kgpui::TextLayout { .. };
@@ -90,7 +93,7 @@ var tl_github_token: kgpui::TextLayout     = kgpui::TextLayout { .. };
 
 // The same logical offset is used for glyphs, selection, IME and clicks.
 // Preserve the current view until the caret would leave the field.
-var field_offsets:f32[ED_CANVAS+1]=[0;ED_CANVAS+1];
+var field_offsets:f32[ED_GIT_BRANCH+1]=[0;ED_GIT_BRANCH+1];
 fn reveal_field(id:i64, width:f32, line:f32, x:f32, focused:bool) -> f32 {
     let span=max(1.0,width-3.0);
     let max_left=max(0.0,line-span);
@@ -105,13 +108,14 @@ fn reveal_field(id:i64, width:f32, line:f32, x:f32, focused:bool) -> f32 {
 fn init_editors() {
     inline_reset();
     reset_composer_scroll();
-    field_offsets=[0;ED_CANVAS+1];
+    field_offsets=[0;ED_GIT_BRANCH+1];
     let _ = ed_composer.load_text("");
     let _ = ed_terminal.load_text("");
     let _ = ed_search.load_text("");
     let _ = ed_create_prompt.load_text("");
     let _ = ed_note.load_text("");
     let _ = ed_commit.load_text("");
+    let _ = ed_git_branch.load_text("");
     let _ = ed_api_key.load_text("");
     let _ = ed_model.load_text("claude-sonnet-4-5");
     let _ = ed_create_name.load_text("");
@@ -148,6 +152,7 @@ fn editor_set(id: i64, text: const u8[:]) {
     else if id == ED_CREATE_PROMPT { editor_set_one(ed_create_prompt, text); }
     else if id == ED_NOTE { editor_set_one(ed_note, text); }
     else if id == ED_COMMIT { editor_set_one(ed_commit, text); }
+    else if id == ED_GIT_BRANCH { editor_set_one(ed_git_branch, text); }
     else if id == ED_API_KEY { editor_set_one(ed_api_key, text); }
     else if id == ED_MODEL { editor_set_one(ed_model, text); }
     else if id == ED_CREATE_NAME { editor_set_one(ed_create_name, text); }
@@ -179,6 +184,7 @@ fn editor_text_copy(id: i64, out: u8[>..]&) {
     else if id == ED_CREATE_PROMPT { out.append(ed_create_prompt.text); }
     else if id == ED_NOTE { out.append(ed_note.text); }
     else if id == ED_COMMIT { out.append(ed_commit.text); }
+    else if id == ED_GIT_BRANCH { out.append(ed_git_branch.text); }
     else if id == ED_API_KEY { out.append(ed_api_key.text); }
     else if id == ED_MODEL { out.append(ed_model.text); }
     else if id == ED_CREATE_NAME { out.append(ed_create_name.text); }
@@ -209,6 +215,7 @@ fn editor_len(id: i64) -> i64 {
     if id == ED_CREATE_PROMPT { return ed_create_prompt.text.len; }
     if id == ED_NOTE { return ed_note.text.len; }
     if id == ED_COMMIT { return ed_commit.text.len; }
+    if id == ED_GIT_BRANCH { return ed_git_branch.text.len; }
     if id == ED_API_KEY { return ed_api_key.text.len; }
     if id == ED_MODEL { return ed_model.text.len; }
     if id == ED_CREATE_NAME { return ed_create_name.text.len; }
@@ -234,7 +241,7 @@ fn editor_len(id: i64) -> i64 {
 }
 
 fn editor_is_single_line(id: i64) -> bool {
-    id == ED_TERMINAL || id == ED_TERM_FIND || id == ED_SEARCH || id == ED_COMMIT || id == ED_API_KEY ||
+    id == ED_TERMINAL || id == ED_TERM_FIND || id == ED_SEARCH || id == ED_COMMIT || id == ED_GIT_BRANCH || id == ED_API_KEY ||
     id == ED_MODEL || id == ED_CREATE_NAME || id == ED_BASE_URL || id == ED_GREP || id == ED_FIND || id == ED_REPLACE || id == ED_ADDRESS || id == ED_WEB_FIND || id == ED_WEB_WIDTH || id == ED_WEB_HEIGHT || id == ED_MODEL_FILTER || id == ED_FLOW_NAME || id == ED_FLOW_TIME || id == ED_FLOW_FILTER || id == ED_CANVAS || id == ED_GITHUB_TOKEN
 }
 
@@ -245,6 +252,7 @@ fn editor_ax_name(id: i64) -> const u8[:] {
     if id == ED_CREATE_PROMPT { return "Worktree Prompt"; }
     if id == ED_NOTE { return "Diff Note"; }
     if id == ED_COMMIT { return "Commit Message"; }
+    if id == ED_GIT_BRANCH { return "New Branch Name"; }
     if id == ED_API_KEY { return "API Key"; }
     if id == ED_MODEL { return "Model ID"; }
     if id == ED_CREATE_NAME { return "Worktree Name"; }
@@ -277,6 +285,7 @@ fn editor_edit_events(id: i64, events: const gfx::Event[:]) -> bool {
     if id == ED_CREATE_PROMPT { return desktop::edit_batch(ed_create_prompt, events, single); }
     if id == ED_NOTE { return desktop::edit_batch(ed_note, events, single); }
     if id == ED_COMMIT { return desktop::edit_batch(ed_commit, events, single); }
+    if id == ED_GIT_BRANCH { return desktop::edit_batch(ed_git_branch, events, single); }
     if id == ED_API_KEY { return desktop::edit_batch(ed_api_key, events, single); }
     if id == ED_MODEL { return desktop::edit_batch(ed_model, events, single); }
     if id == ED_CREATE_NAME { return desktop::edit_batch(ed_create_name, events, single); }
@@ -312,6 +321,7 @@ fn editor_apply_mark(id: i64, mark: desktop::Mark, bytes: const u8[:]) -> bool {
     if id == ED_CREATE_PROMPT { return desktop::apply_mark(ed_create_prompt, mark, bytes); }
     if id == ED_NOTE { return desktop::apply_mark(ed_note, mark, bytes); }
     if id == ED_COMMIT { return desktop::apply_mark(ed_commit, mark, bytes); }
+    if id == ED_GIT_BRANCH { return desktop::apply_mark(ed_git_branch, mark, bytes); }
     if id == ED_API_KEY { return desktop::apply_mark(ed_api_key, mark, bytes); }
     if id == ED_MODEL { return desktop::apply_mark(ed_model, mark, bytes); }
     if id == ED_CREATE_NAME { return desktop::apply_mark(ed_create_name, mark, bytes); }
@@ -541,6 +551,7 @@ fn paint_editor_by_id(app: AppState&, id: i64, faces: const kgpui::TrueTypeFace[
     else if id == ED_CREATE_PROMPT { paint_one_editor(ed_create_prompt, tl_create_prompt, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on); }
     else if id == ED_NOTE { paint_one_editor(ed_note, tl_note, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on); }
     else if id == ED_COMMIT { paint_one_editor(ed_commit, tl_commit, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on, id); }
+    else if id == ED_GIT_BRANCH { paint_one_editor(ed_git_branch, tl_git_branch, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on, id); }
     else if id == ED_API_KEY { paint_one_editor(ed_api_key, tl_api_key, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on, id, true); }
     else if id == ED_MODEL { paint_one_editor(ed_model, tl_model, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on, id); }
     else if id == ED_CREATE_NAME { paint_one_editor(ed_create_name, tl_create_name, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on, id); }
@@ -767,6 +778,7 @@ fn point_in_editor(app: AppState&, tree: kgpui::Tree&, x: f32, y: f32, clicks: i
        text_pointer(app,tree,ED_REPLACE,ed_replace,tl_replace,x,y,clicks,extend) ||
        text_pointer(app,tree,ED_TERMINAL,ed_terminal,tl_terminal,x,y,clicks,extend) ||
        text_pointer(app,tree,ED_COMMIT,ed_commit,tl_commit,x,y,clicks,extend) ||
+       text_pointer(app,tree,ED_GIT_BRANCH,ed_git_branch,tl_git_branch,x,y,clicks,extend) ||
        text_pointer(app,tree,ED_GREP,ed_grep,tl_grep,x,y,clicks,extend) ||
        text_pointer(app,tree,ED_NOTE,ed_note,tl_note,x,y,clicks,extend) {
         let _=handle_action(app,ACT_FOCUS_ED_BASE+app.text_drag.id,app.motion.now_ms);
@@ -797,6 +809,7 @@ fn drag_text(app: AppState&, tree: kgpui::Tree&, x: f32, y: f32) -> bool {
     if id==ED_REPLACE { return text_pointer(app,tree,id,ed_replace,tl_replace,x,y,0,false); }
     if id==ED_TERMINAL { return text_pointer(app,tree,id,ed_terminal,tl_terminal,x,y,0,false); }
     if id==ED_COMMIT { return text_pointer(app,tree,id,ed_commit,tl_commit,x,y,0,false); }
+    if id==ED_GIT_BRANCH { return text_pointer(app,tree,id,ed_git_branch,tl_git_branch,x,y,0,false); }
     if id==ED_GREP { return text_pointer(app,tree,id,ed_grep,tl_grep,x,y,0,false); }
     if id==ED_NOTE { return text_pointer(app,tree,id,ed_note,tl_note,x,y,0,false); }
     if id==ED_API_KEY { return text_pointer(app,tree,id,ed_api_key,tl_api_key,x,y,0,false); }

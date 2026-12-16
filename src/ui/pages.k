@@ -433,6 +433,7 @@ fn settings_sidebar(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:
 }
 
 fn cli_status_label(rt:DetectedRuntime,zh:bool) -> const u8[:] {
+    if rt.cli_status==CliStatus.Installing { return tr(zh,"安装中…","Installing…"); }
     if rt.bin_path.len==0 { return tr(zh,"未安装","Not installed"); }
     match rt.cli_status {
         SigningIn => tr(zh,"等待授权","Awaiting sign-in"),
@@ -445,23 +446,26 @@ fn cli_status_label(rt:DetectedRuntime,zh:bool) -> const u8[:] {
 
 fn settings_cli_button(ui:kgpui::Elements&,parent:i64,rt:DetectedRuntime,zh:bool,th:Theme,needs_model:bool) {
     let b=rt.backend_id;
-    let action=if rt.bin_path.len==0 { CLI_INSTALL } else if rt.cli_status==CliStatus.SigningIn { CLI_CANCEL }
+    let installing=rt.cli_status==CliStatus.Installing;
+    let action=if installing { CLI_CANCEL } else if rt.bin_path.len==0 { CLI_INSTALL } else if rt.cli_status==CliStatus.SigningIn { CLI_CANCEL }
         else if rt.cli_status==CliStatus.SignedIn { CLI_CHECK }
         else if rt.cli_status==CliStatus.SignedOut || rt.cli_status==CliStatus.Failed { CLI_LOGIN } else { 0 };
     let enable=action==CLI_CHECK && needs_model;
-    let title=if action==CLI_INSTALL { tr(zh,"安装指南","Install guide") } else if action==CLI_CANCEL { tr(zh,"取消","Cancel") }
+    let integrated=action==CLI_INSTALL && provider_installer(b).len>0;
+    let title=if integrated { tr(zh,"安装并登录","Install and sign in") }
+        else if action==CLI_INSTALL { tr(zh,"安装指南","Install guide") } else if action==CLI_CANCEL { tr(zh,"取消","Cancel") }
         else if enable { tr(zh,"启用","Enable") } else if action==CLI_CHECK { tr(zh,"刷新","Refresh") }
         else if action==0 { tr(zh,"检查中","Checking") } else { tr(zh,"一键登录","Sign in") };
-    let ax=if action==CLI_INSTALL { "Install " } else if action==CLI_CANCEL { "Cancel sign-in to " }
+    let ax=if installing { "Cancel installation of " } else if integrated { "Install and sign in to " } else if action==CLI_INSTALL { "Install " } else if action==CLI_CANCEL { "Cancel sign-in to " }
         else if enable { "Enable " } else if action==0 { "Checking sign-in to " }
         else if action==CLI_CHECK { "Check sign-in to " } else { "Sign in to " };
-    let _=el_pill_btn(ui,parent,title,if action==CLI_INSTALL { ICON_EXTERNAL_LINK } else { 0 },th,
+    let _=el_pill_btn(ui,parent,title,if action==CLI_INSTALL && !integrated { ICON_EXTERNAL_LINK } else { 0 },th,
         if action>0 { action+b } else { 0 },false,false,26,str(ax,backend_name(b)));
 }
 
 fn settings_models(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32) {
     let zh=app.zh_locale;
-    let b=app.provider_cfg.active_backend;
+    let b=settings_backend(app);
     let dirty=settings_dirty(app);
     let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().min_w(0).gap(8)) { u,section =>
         let _=u.container(section,kgpui::div(uid()).flex_row().items_center().w_full().min_w(0).gap(8).pl(4)) { v,bar =>
@@ -543,13 +547,15 @@ fn settings_models(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f
 
 fn settings_provider_actions(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,inset:f32,offset:f32) {
     let zh=app.zh_locale;
-    let b=app.provider_cfg.active_backend;
+    let b=settings_backend(app);
     let dirty=settings_dirty(app);
     let ready=backend_is_ready(app,b) && (b<6 || usable_model_id(app,b,configured_model(app,b)));
     let valid=trim_slice(ed_model.text).len>0 && (b!=5 || trim_slice(ed_base_url.text).len>0);
-    let can_test=ready && !dirty && valid && find_worktree_idx(app,app.active_worktree_id)>=0;
+    let selection=b!=app.provider_cfg.active_backend;
+    let can_test=ready && !dirty && !selection && valid && find_worktree_idx(app,app.active_worktree_id)>=0;
     let hint=if !valid { tr(zh,"请输入模型名称和必填地址。","Enter a model ID and any required address.") }
         else if dirty { tr(zh,"修改尚未保存。请先保存或放弃修改，再切换服务或测试。","Save or discard changes before switching providers or testing.") }
+        else if selection { tr(zh,"保存后将此服务商设为默认。","Save to use this provider by default.") }
         else if !can_test { tr(zh,"需要可用的模型服务和工作区才能测试。","Testing requires a configured provider and an open workspace.") }
         else { tr(zh,"测试会新建对话并发送一条测试消息。","Testing sends one message in a new chat.") };
     let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().min_w(0).flex_shrink_0()
@@ -560,7 +566,7 @@ fn settings_provider_actions(ui:kgpui::Elements&,parent:i64,app:AppState&,th:The
             let _=v.container(inner,kgpui::div(uid()).flex_row().flex_wrap().items_center().w_full().gap(8)) { x,actions =>
                 let _=el_pill_btn(x,actions,tr(zh,"保存","Save"),ICON_CHECK,th,if valid && !provider_login_busy() { ACT_SAVE_PROVIDER_CFG } else { 0 },
                     true,false,28,"Save Config",SETTINGS_FRAME+4);
-                if dirty {
+                if dirty || selection {
                     let _=el_pill_btn(x,actions,tr(zh,"放弃修改","Discard"),0,th,SET_DISCARD,false,false,28,"Discard changes",SET_DISCARD);
                 }
                 let _=el_pill_btn(x,actions,tr(zh,"发送测试消息","Send test message"),ICON_SEND,th,if can_test { ACT_TEST_PROVIDER } else { 0 },

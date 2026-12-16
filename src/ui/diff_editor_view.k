@@ -180,9 +180,8 @@ fn build_stale_review_cards(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Them
     }
 }
 
-fn build_diff_or_editor_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, is_editor: bool, pane_w: f32, group: i64 = 0) {
-
-
+fn build_diff_or_editor_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, is_editor: bool,
+                             pane_w: f32, group: i64 = 0, tree_visible:bool=false) {
     if is_editor {
         let rel = app.txt(app.editor_file_path);
         let di = app.editor_doc;
@@ -192,26 +191,33 @@ fn build_diff_or_editor_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, 
             .flex_col().flex_1().w_full().h_full().min_w(0).min_h(0).overflow_hidden()
             .bg(th.editor_surface);
         let _ = ui.container(parent, pane) { u, root =>
-            let _ = u.container(root, kgpui::div(uid())
-                .flex_row().items_center().justify_between().w_full().h(PANE_HEADER_H).px(12).gap(8).flex_shrink_0().overflow_hidden()
-                .bg(th.editor_surface).border_b_1().border_color(th.border_subtle)) { u2, hdr =>
-                let _ = u2.container(hdr, kgpui::div(uid()).flex_row().items_center().gap(6).flex_1().min_w(0)) { u3, l =>
-                    let _ = el_label_grow(u3, l, if rel.len > 0 { rel } else { tr(app.zh_locale, "选择文件打开", "Select a file to open") }, FS_SMALL, th.ink_muted, 400);
-                    if app.editor_file_dirty && !pending && !blocked {
-                        let _ = el_badge(u3, l, tr(app.zh_locale, "未保存", "Modified"), th.needs_you_bg, th.needs_you);
-                    }
+            let markdown=markdown_current(app) && app.review_doc<0;
+            if markdown { markdown_toolbar(u,root,app,th,pane_w,tree_visible); }
+            else {
+                let _ = u.container(root, kgpui::div(uid())
+                    .flex_row().items_center().justify_between().w_full().h(PANE_HEADER_H).px(12).gap(8).flex_shrink_0().overflow_hidden()
+                    .bg(th.editor_surface).border_b_1().border_color(th.border_subtle)) { u2, hdr =>
+                    let _ = u2.container(hdr, kgpui::div(uid()).flex_row().items_center().gap(6).flex_1().min_w(0)) { u3, l =>
+                        let _ = el_label_grow(u3, l, if rel.len > 0 { rel } else { tr(app.zh_locale, "选择文件打开", "Select a file to open") }, FS_SMALL, th.ink_muted, 400);
+                        if app.editor_file_dirty && !pending && !blocked {
+                            let _ = el_badge(u3, l, tr(app.zh_locale, "未保存", "Modified"), th.needs_you_bg, th.needs_you);
+                        }
+                    };
+                    let _ = u2.container(hdr, kgpui::div(uid()).flex_row().items_center().gap(8).flex_shrink_0()) { u3, r =>
+                        if pane_w >= 440.0 && rel.len > 0 && app.editor_file_lines > 0 {
+                            let _ = el_nowrap(u3, r, str(app.editor_file_lines,tr(app.zh_locale," 行 · "," lines · "),if di>=0 && app.documents[di].crlf { "CRLF" } else { "LF" }," · UTF-8"), FS_MICRO, th.ink_faint, 400);
+                        }
+                        if app.review_doc<0 && web_html(rel) { let _=el_icon_btn(u3,r,ICON_BROWSER,th,ACT_WEB_PREVIEW,false,23,14,"Preview saved HTML on right"); }
+                        if app.review_doc<0 { let _ = el_icon_btn(u3,r,ICON_SEARCH,th,ACT_FIND,find_is_active(app),22,12,"Find in File"); }
+                        let _ = el_pill_btn(u3, r, tr(app.zh_locale, "保存 ⌘S", "Save ⌘S"), ICON_CHECK, th, if app.editor_file_dirty && !blocked { ACT_SAVE_CODE_FILE } else { 0 }, app.editor_file_dirty && !blocked, false, 24, "Save File");
+                    };
                 };
-                let _ = u2.container(hdr, kgpui::div(uid()).flex_row().items_center().gap(8).flex_shrink_0()) { u3, r =>
-                    if pane_w >= 440.0 && rel.len > 0 && app.editor_file_lines > 0 {
-                        let _ = el_nowrap(u3, r, str(app.editor_file_lines,tr(app.zh_locale," 行 · "," lines · "),if di>=0 && app.documents[di].crlf { "CRLF" } else { "LF" }," · UTF-8"), FS_MICRO, th.ink_faint, 400);
-                    }
-                    if app.review_doc<0 && web_html(rel) { let _=el_icon_btn(u3,r,ICON_BROWSER,th,ACT_WEB_PREVIEW,false,23,14,"Preview saved HTML on right"); }
-                    if app.review_doc<0 { let _ = el_icon_btn(u3,r,ICON_SEARCH,th,ACT_FIND,find_is_active(app),22,12,"Find in File"); }
-                    let _ = el_pill_btn(u3, r, tr(app.zh_locale, "保存 ⌘S", "Save ⌘S"), ICON_CHECK, th, if app.editor_file_dirty && !blocked { ACT_SAVE_CODE_FILE } else { 0 }, app.editor_file_dirty && !blocked, false, 24, "Save File");
-                };
-            };
-
+            }
             build_disk_banner(u,root,app,th,pane_w);
+            if markdown_previewing(app) {
+                markdown_body(u,root,app,th,pane_w);
+                return;
+            }
             build_find_bar(u,root,app,th,pane_w);
             if di >= 0 && app.review_doc == di && app.documents[di].state == DiskState.Conflict {
                 build_disk_comparison(u,root,app,th,pane_w);

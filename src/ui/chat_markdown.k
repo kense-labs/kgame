@@ -205,7 +205,7 @@ fn chat_table_header(s:const u8[:],start:i64,end:i64,next:i64,head:Span[>..<]&,a
     }
     after
 }
-fn chat_table_row(ui:kgpui::Elements&,parent:i64,th:Theme,o:ChatOwner,s:const u8[:],w:f32,head:const Span[:],
+fn chat_table_row(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner,s:const u8[:],w:f32,head:const Span[:],
                   cells:const Span[:],align:const i64[:],header:bool,stack:bool,first:bool) {
     var row=kgpui::div(uid()).w_full().min_w(0).flex_shrink_0().accessible(kgpui::Role.Row);
     row=if stack { row.flex_col().py(4) } else { row.flex_row() };
@@ -218,33 +218,33 @@ fn chat_table_row(ui:kgpui::Elements&,parent:i64,th:Theme,o:ChatOwner,s:const u8
                 .accessible(if header { kgpui::Role.ColumnHeader } else { kgpui::Role.Cell });
             cell=if stack { cell.w_full() } else { cell.flex_1() };
             let _=u.container(tr_node,cell) { v,td =>
-                if stack && !header { chat_prose(v,td,th,o,s,head[i],col-20,12,18,600,th.ink_muted,kgpui::Role.ColumnHeader); }
-                chat_prose(v,td,th,o,s,cells[i],col-20,14,22,if header { 600 } else { 400 },th.ink_primary,
+                if stack && !header { chat_prose(v,td,app,th,o,s,head[i],col-20,12,18,600,th.ink_muted,kgpui::Role.ColumnHeader); }
+                chat_prose(v,td,app,th,o,s,cells[i],col-20,14,22,if header { 600 } else { 400 },th.ink_primary,
                     kgpui::Role.Paragraph,if stack { 0 } else { align[i] });
             };
         }
     };
 }
-fn chat_table(ui:kgpui::Elements&,parent:i64,th:Theme,o:ChatOwner,s:const u8[:],w:f32,head:const Span[:],align:const i64[:],after:i64) -> i64 {
+fn chat_table(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner,s:const u8[:],w:f32,head:const Span[:],align:const i64[:],after:i64) -> i64 {
     let stack=w-2<head.len*92.0;
     var at=after;
     let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().min_w(0).flex_shrink_0().rounded(10).overflow_hidden()
         .border_1().border_color(th.border).accessible(kgpui::Role.Table)) { u,table =>
-        if !stack { chat_table_row(u,table,th,o,s,w-2,head,head,align,true,false,true); }
+        if !stack { chat_table_row(u,table,app,th,o,s,w-2,head,head,align,true,false,true); }
         var cells:Span[>..<]=[];
         while at<s.len {
             let end,next=kgpui::label_row(s,at);
             chat_cells(s,at,end,cells);
             if cells.len!=head.len { break; }
-            chat_table_row(u,table,th,o,s,w-2,head,cells,align,false,stack,stack && at==after);
+            chat_table_row(u,table,app,th,o,s,w-2,head,cells,align,false,stack,stack && at==after);
             at=next;
         }
-        if stack && at==after { chat_table_row(u,table,th,o,s,w-2,head,head,align,true,true,true); }
+        if stack && at==after { chat_table_row(u,table,app,th,o,s,w-2,head,head,align,true,true,true); }
     };
     at
 }
 
-fn chat_list_item(ui:kgpui::Elements&,parent:i64,th:Theme,o:ChatOwner,s:const u8[:],line:ChatBlockLine,w:f32,ink:kgpui::Rgba) {
+fn chat_list_item(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner,s:const u8[:],line:ChatBlockLine,w:f32,ink:kgpui::Rgba) {
     let indent=min(line.level*24.0,max(0.0,w-140.0));
     let marker=s[line.marker.start..line.marker.start+line.marker.len];
     let gutter:f32=max(24.0,marker.len*9.0+8);
@@ -262,7 +262,7 @@ fn chat_list_item(ui:kgpui::Elements&,parent:i64,th:Theme,o:ChatOwner,s:const u8
             else { let _=v.child(mark,kgpui::div(uid()).mr(6).w(5).h(5).rounded_full().bg(ink)); }
         };
         let _=u.container(item,kgpui::div(uid()).flex_col().flex_1().min_w(0)) { v,col =>
-            chat_prose(v,col,th,o,s,line.body,w-indent-gutter,15,24,418,ink);
+            chat_prose(v,col,app,th,o,s,line.body,w-indent-gutter,15,24,418,ink);
         };
     };
 }
@@ -276,13 +276,13 @@ fn chat_gap(prev:ChatBlock,level:i64,line:ChatBlockLine,blank:bool) -> f32 {
     }
     12
 }
-fn chat_markdown(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner,s:const u8[:],w:f32) {
+fn chat_markdown(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner,s:const u8[:],w:f32,begin:i64=0) {
     let ink=if o.kind==MsgKind.ReasoningFold { th.ink_muted } else { th.ink_primary };
     var prev=ChatBlock.Text;
     var prev_level=0;
     var first=true;
     var blank=false;
-    var at=0;
+    var at=begin;
     var head:Span[>..<]=[];
     var align:i64[>..<]=[];
     while at<s.len {
@@ -296,11 +296,11 @@ fn chat_markdown(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwn
         let gap=if first { 0.0 } else { chat_gap(prev,prev_level,line,blank) };
         if gap>0 { let _=ui.child(parent,kgpui::div(uid()).h(gap).flex_shrink_0()); }
         match line.kind {
-            Text => chat_prose(ui,parent,th,o,s,line.body,w,15,24,418,ink),
+            Text => chat_prose(ui,parent,app,th,o,s,line.body,w,15,24,418,ink),
             Heading => {
                 let sizes:f32[6]=[22,19,17,15,13,13];
                 let leads:f32[6]=[28,26,24,24,18,18];
-                chat_prose(ui,parent,th,o,s,line.body,w,sizes[line.level-1],leads[line.level-1],600,
+                chat_prose(ui,parent,app,th,o,s,line.body,w,sizes[line.level-1],leads[line.level-1],600,
                     if line.level>4 { th.ink_secondary } else { ink },kgpui::Role.Heading,0,line.level);
             },
             Rule => { let _=ui.child(parent,kgpui::div(uid()).w_full().h(1).flex_shrink_0().bg(th.border)); },
@@ -308,11 +308,11 @@ fn chat_markdown(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwn
                 let inset=min(24.0*line.level,max(12.0,w-100));
                 let _=ui.container(parent,kgpui::div(uid()).w_full().min_w(0).flex_col().pl(inset-2)
                     .border_l_2().border_color(th.border_strong)) { u,quote =>
-                    chat_prose(u,quote,th,o,s,line.body,w-inset,15,24,418,th.ink_secondary);
+                    chat_prose(u,quote,app,th,o,s,line.body,w-inset,15,24,418,th.ink_secondary);
                 };
             },
-            Item => chat_list_item(ui,parent,th,o,s,line,w,ink),
-            Table => { at=chat_table(ui,parent,th,o,s,w,head,align,after); },
+            Item => chat_list_item(ui,parent,app,th,o,s,line,w,ink),
+            Table => { at=chat_table(ui,parent,app,th,o,s,w,head,align,after); },
             Fence => {
                 let payload,following=chat_fence(s,line.marker,next);
                 chat_code_block(ui,parent,app,th,o,s,w,line.body,payload);

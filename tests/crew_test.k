@@ -115,6 +115,21 @@ fn hit(tree:kgpui::Tree&,els:kgpui::Elements&,id:i64) -> i64 {
     els.element_action(tree,tree.hit_target(kgpui::Point {bounds.x+bounds.w/2,bounds.y+bounds.h/2}))
 }
 
+fn mount_board(app:kgame::AppState&,tree:kgpui::Tree&,els:kgpui::Elements&,state:kgpui::State&,vp:kgpui::Rect) {
+    if app.reset_changes_scroll {
+        let _=app.page_scroll.scroll_to_top(tree);
+        app.reset_changes_scroll=false;
+    }
+    let eff=kgame::EffectiveLayout {center_w:vp.w,..};
+    kgame::paint_clear();
+    kgame::reset_frame_uids();
+    verify(els.render_elements(tree,state,vp) { u =>
+        let root=u.child(-1,kgpui::div(1).flex_col().size_full());
+        kgame::build_crew_page(u,root,app,if vp.w==421 { kgame::light_theme() } else { kgame::dark_theme() },eff);
+        let _=u.measure_elements() { text,size => kgpui::Size { text.len*4,20 } };
+    },"render task board");
+}
+
 fn board_layout(app:kgame::AppState&) {
     kgame::init_editors();
     verify(kgame::handle_action(app,kgame::ACT_NAV_CREW,120) && app.top_view==kgame::TopView.Crew,"open the board");
@@ -123,23 +138,30 @@ fn board_layout(app:kgame::AppState&) {
     var state=kgpui::State {..};
     for width in [1120,421] {
         let vp=kgpui::Rect {0,0,width,900};
-        let eff=kgame::EffectiveLayout {center_w:width,..};
         app.viewport_h=900;
         app.viewport_w=width;
         app.zh_locale=width==421;
         for view in [kgame::CREW_LANES,kgame::CREW_TEAMS] {
             verify(kgame::handle_action(app,view,130) && app.crew_grouped==(view==kgame::CREW_TEAMS),"switch board grouping");
-            kgame::paint_clear();
-            kgame::reset_frame_uids();
-            verify(els.render_elements(tree,state,vp) { u =>
-                let root=u.child(-1,kgpui::div(1).flex_col().size_full());
-                kgame::build_crew_page(u,root,app,if width==421 { kgame::light_theme() } else { kgame::dark_theme() },eff);
-                let _=u.measure_elements() { text,size => kgpui::Size { text.len*4,20 } };
-            },"render task board");
+            mount_board(app,tree,els,state,vp);
             for id in [kgame::CREW_LANES,kgame::CREW_TEAMS,kgame::CREW_DELEGATE] {
                 verify(hit(tree,els,id)==id,str("clickable board control ",id," at ",width));
             }
             let action=kgame::ACT_SELECT_SESS_BASE+105;
+            if width==421 && view==kgame::CREW_TEAMS {
+                // A single column stacks the earlier squads above this card.
+                // Use its unclipped layout bounds to scroll the actual page.
+                let found=tree.ids.get(action);
+                guard found else { abort("missing approval card in narrow teams view"); }
+                let card=tree.nodes[found].bounds;
+                let page=kgame::element_rect(tree,9006);
+                let offset=page.y+(page.h-card.h)/2-card.y;
+                verify(card.h>=70 && page.h>card.h && offset<0 &&
+                    app.page_scroll.set_offset(tree,kgpui::Point {0,offset}),"scroll to the approval team");
+                mount_board(app,tree,els,state,vp);
+                verify(app.page_scroll.offset(tree).y<0 && kgame::element_rect(tree,action).h==card.h,
+                    "narrow teams view can reveal the entire approval card");
+            }
             verify(hit(tree,els,action)==action,str("approval card opens the exact session at ",width," in ",view));
             if width==1120 && view==kgame::CREW_LANES {
                 let left=kgame::element_rect(tree,action);

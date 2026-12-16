@@ -44,6 +44,8 @@ KRUN="$contents/Helpers/krun" KRUN_KNIX_BIN="$contents/Helpers/knix" \
 TAG=v0.4.0 bash scripts/release-macos.sh
 ```
 
+仅 `knix` 使用 Apple 的[可执行内存权限](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.cs.allow-unsigned-executable-memory)加载 Linux 游戏的 ELF 代码段。主应用和其他辅助进程不继承此权限。仅运行来源可信的游戏代码。签名后脚本会用包内的运行时逐个启动五款游戏，全部成功后才提交公证。
+
 如指定 `TAG`，其值必须与当前版本一致。外层 Kgame 启用加固运行时和[音频输入权限](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.device.audio-input)。内置 KStudio 保留原签名。应用及 DMG 分别签名并提交 [Apple 公证](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)，均需通过票据和 Gatekeeper 检查。ZIP 包含已装订票据的应用。DMG 由解压验证后的同一应用和“应用程序”目录链接制作。
 
 成功后，`target/release-v0.4.0/Kgame.app` 可用于安装验证。GitHub Release 只上传同级 `assets/` 目录中的七个文件。

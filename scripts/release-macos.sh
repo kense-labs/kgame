@@ -153,13 +153,27 @@ verify_distribution() {
 }
 if (( !preview )); then
   plutil -lint "$entitlements"
-  for executable in krun krun-vm knix; do
+  plutil -lint scripts/knix.entitlements
+  # Only the Linux guest loader maps executable ELF segments.
+  codesign "${signing[@]}" --options runtime --entitlements scripts/knix.entitlements "$app/Contents/Helpers/knix"
+  for executable in krun krun-vm; do
     codesign "${signing[@]}" --options runtime "$app/Contents/Helpers/$executable"
   done
   codesign "${signing[@]}" --options runtime "$app/Contents/Frameworks/KgameSpeech.dylib"
   codesign "${signing[@]}" --options runtime --entitlements "$entitlements" "$app"
   verify_bundle "$app"
   codesign --verify --strict -R="$developer_id and identifier \"ai.kense.kgame\"" "$app"
+fi
+
+# A valid signature alone does not exercise the guest loader. Start each
+# template with the exact signed helpers before submitting anything.
+mkdir "$tmp/starters"
+for mode in tide orbit sprout duel frontier; do
+  "$app/Contents/MacOS/Kgame" --cli game new "$mode" "$tmp/starters"
+  KRUN="$app/Contents/Helpers/krun" KRUN_KNIX_BIN="$app/Contents/Helpers/knix" /usr/bin/python3 -I "$tmp/starters/$mode/run.py" --check
+done
+
+if (( !preview )); then
   ditto -c -k --keepParent "$app" "$tmp/submission.zip"
   notarize "$tmp/submission.zip" "$app"
   rm "$tmp/submission.zip"
@@ -235,11 +249,6 @@ if preview == '0':
     write('darwin-arm64-prerelease.json', feed)
 PY
 games="Kgame-$version-starters.zip"
-mkdir "$tmp/starters"
-for mode in tide orbit sprout duel frontier; do
-  "$app/Contents/MacOS/Kgame" --cli game new "$mode" "$tmp/starters"
-  KRUN="$app/Contents/Helpers/krun" KRUN_KNIX_BIN="$app/Contents/Helpers/knix" /usr/bin/python3 -I "$tmp/starters/$mode/run.py" --check
-done
 (cd "$tmp/starters" && /usr/bin/zip -q -r "$assets/$games" tide orbit sprout duel frontier)
 (
   cd "$assets"

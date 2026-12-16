@@ -243,7 +243,7 @@ fn account_open_guide(app:AppState&,now:i64,docs:bool=false) {
         if path.len>0 && file_exists(path) && run_cmd_sync(["/usr/bin/open","-t",path],"",output,err,2500)==0 { return; }
     }
     if docs {
-        show_toast(app,tr(app.zh_locale,"无法打开 Kgame 文档","Could not open Kgame documentation"),true,now);
+        show_toast(app,tr(app.zh_locale,"无法打开 kgame 文档","Could not open kgame documentation"),true,now);
         return;
     }
     show_toast(app,tr(app.zh_locale,"无法打开本机登录说明，请在设置中查看 GitHub 账号","Cannot open the local guide. See GitHub in Settings."),true,now);

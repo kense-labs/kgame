@@ -215,9 +215,9 @@ fn flow_form(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32) {
     let _=ui.container(parent,kgpui::div(9545).flex_col().w_full().min_w(0).p(if compact { 4 } else { 10 }).gap(6)
         .rounded(12).bg(th.bg_surface).border_1().border_color(th.border_subtle)) { u,box =>
         flow_segments(u,box,app,th,true);
-        let hint=if a.kind>=FLOW_SMOKE { tr(zh,"在本机用 KRun 测试游戏，无需调用模型。定时运行需要保持应用打开。","KRun tests the game locally without a model. Leave Kgame open for schedules.") }
-            else if a.kind==FLOW_AGENT { tr(zh,"运行时会向所选模型发送任务，并新建对话。定时运行需要保持应用打开。","Runs send these instructions to the selected model in a new chat. Leave Kgame open for schedules.") }
-            else { tr(zh,"在本机只读检查 Git。定时运行需要保持应用打开。","Read-only local Git check. Leave Kgame open for schedules.") };
+        let hint=if a.kind>=FLOW_SMOKE { tr(zh,"在本机用 KRun 测试游戏，无需调用模型。定时运行需要保持应用打开。","KRun tests the game locally without a model. Leave kgame open for schedules.") }
+            else if a.kind==FLOW_AGENT { tr(zh,"运行时会向所选模型发送任务，并新建对话。定时运行需要保持应用打开。","Runs send these instructions to the selected model in a new chat. Leave kgame open for schedules.") }
+            else { tr(zh,"在本机只读检查 Git。定时运行需要保持应用打开。","Read-only local Git check. Leave kgame open for schedules.") };
         let _=u.child(box,kgpui::div(uid()).w_full().min_w(0).px(8).pb(4).text_size(13).line_height(20).text_left()
             .text_color(th.ink_muted).whitespace_normal(),hint);
     };
@@ -237,8 +237,8 @@ fn flow_heading(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32)
                 };
             }
         };
-        let desc=if width<600 { tr(zh,"保持 Kgame 打开，定时测试游戏或排查 Bug。","Keep Kgame open to schedule game tests and bug checks.") }
-            else { tr(zh,"用 KRun 测试游戏启动和玩法变化，或让智能体复现 Bug。计划在 Kgame 打开时按本机时间运行。","Run local game tests with KRun or ask an agent to reproduce bugs. Schedules use local time while Kgame is open.") };
+        let desc=if width<600 { tr(zh,"保持 kgame 打开，定时测试游戏或排查 Bug。","Keep kgame open to schedule game tests and bug checks.") }
+            else { tr(zh,"用 KRun 测试游戏启动和玩法变化，或让智能体复现 Bug。计划在 kgame 打开时按本机时间运行。","Run local game tests with KRun or ask an agent to reproduce bugs. Schedules use local time while kgame is open.") };
         let _=u.child(head,kgpui::div(uid()).w_full().text_left().text_size(14).line_height(20).text_color(th.ink_secondary).whitespace_normal(),desc);
     };
 }
@@ -290,7 +290,7 @@ fn flow_templates(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f3
     let cell_width=(width+2*bleed-10.0*(cols-1))/cols;
     let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().min_w(0).gap(if compact { 8 } else { 11 }).flex_shrink_0()) { u,section =>
         let _=u.container(section,kgpui::div(9556).flex_row().w_full().items_center().h(20).px(8).gap(6)) { v,head =>
-            let _=el_label_grow(v,head,tr(zh,"来自 Kgame","From Kgame"),14,th.ink_muted);
+            let _=el_label_grow(v,head,tr(zh,"来自 kgame","From kgame"),14,th.ink_muted);
             let _=v.container(head,kgpui::div(uid()).flex_row().h(20).items_center().gap(4).on_click(FLOW_SHOW_TEMPLATES),
                 if expanded { "Collapse automation templates" } else { "Expand automation templates" }) { w,btn =>
                 let _=el_nowrap(w,btn,if expanded { tr(zh,"收起","Collapse") } else { tr(zh,"展开模板","Show templates") },14,th.ink_muted);

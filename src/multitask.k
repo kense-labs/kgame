@@ -17,7 +17,7 @@ struct TaskPreview {
     owner:i64= -1, worktree:i64= -1, revision:i64= -1,
     backend:i64= -1, model:Span, endpoint:Span, permission:PermissionMode,
     count:i64=0, lines:Span[8]=[Span {0,0};8],
-    project:i64= -1,base:Span,isolated:bool=false,
+    project:i64= -1,base:Span,isolated:bool=false,studio:bool=false,
 }
 struct TaskMotion {
     owner:i64= -1, since:i64= -1000, from:f32=0, on:bool=false,
@@ -80,14 +80,8 @@ fn task_blocker(app:AppState&,p:TaskPreview) -> const u8[:] {
     if app.kar_store_dir.len==0 { return tr(zh,"无法保存独立对话。","Chat storage is unavailable."); }
     ""
 }
-fn task_review(app:AppState&,si:i64,now:i64) -> bool {
-    let zh=app.zh_locale;
-    let s=app.sessions[si];
-    if !s.multitask || ed_composer.composing || session_running(app,s.id) { return false; }
-    let b=chat_backend(app,s.id);
-    if b<0 || b>=BACKEND_COUNT { return false; }
-    var p=TaskPreview {owner:s.id,worktree:s.worktree_id,revision:ed_composer.revision,backend:b,permission:s.permission,..};
-    let text=ed_composer.text[..];
+fn task_parse_lines(p:TaskPreview&,text:const u8[:],zh:bool) -> const u8[:] {
+    p.count=0;
     var start=0;
     for i in 0..text.len+1 {
         if i<text.len && text[i]!='\n' && text[i]!='\r' { continue; }
@@ -96,16 +90,26 @@ fn task_review(app:AppState&,si:i64,now:i64) -> bool {
         start=i+1;
         if line.len==0 { continue; }
         if line[0]=='/' {
-            show_toast(app,tr(zh,"多任务仅接受任务描述，请移除斜杠命令","Remove slash commands before starting tasks"),true,now);
-            return true;
+            p.count=0;
+            return tr(zh,"多任务仅接受任务描述，请移除斜杠命令","Remove slash commands before starting tasks");
         }
         if p.count>=TASK_BATCH_LIMIT {
-            show_toast(app,tr(zh,"每次最多并行 8 项任务","Review up to 8 tasks at once"),true,now);
-            return true;
+            p.count=0;
+            return tr(zh,"每次最多并行 8 项任务","Review up to 8 tasks at once");
         }
         p.lines[p.count]=Span {offset,i-offset};
         p.count++;
     }
+    ""
+}
+fn task_review(app:AppState&,si:i64,now:i64) -> bool {
+    let s=app.sessions[si];
+    if !s.multitask || ed_composer.composing || session_running(app,s.id) { return false; }
+    let b=chat_backend(app,s.id);
+    if b<0 || b>=BACKEND_COUNT { return false; }
+    var p=TaskPreview {owner:s.id,worktree:s.worktree_id,revision:ed_composer.revision,backend:b,permission:s.permission,..};
+    let error=task_parse_lines(p,ed_composer.text,app.zh_locale);
+    if error.len>0 { show_toast(app,error,true,now); return true; }
     if p.count==0 { return false; }
     p.model=app.put_txt(str(menu_model(app,s.id,b)));
     p.endpoint=app.put_txt(str(task_endpoint(app,b)));
@@ -117,6 +121,7 @@ fn task_review(app:AppState&,si:i64,now:i64) -> bool {
 }
 fn task_line(p:TaskPreview,i:i64) -> const u8[:] {
     let span=p.lines[i];
+    if p.studio { return trim_slice(ed_studio.text[span.start..span.start+span.len]); }
     trim_slice(ed_composer.text[span.start..span.start+span.len])
 }
 // kar_create_chat advances latest. Keep that write private until a stream
@@ -196,6 +201,38 @@ fn launch_task(app:AppState&,p:TaskPreview,group:i64,prompt:const u8[:],dir:cons
     let _=write_file_atomic(str(store,"/latest"),cid);
     true
 }
+// A project pin owns its batch directly. Only chat pins have a parent transcript.
+fn task_batch_note(app:AppState&,p:TaskPreview,group:i64,now:i64) {
+    if p.owner<=0 { return; }
+    if !p.studio { dock_composer(app,p.owner,now); }
+    app.messages.push(ChatMsg {id:group,session_id:p.owner,kind:MsgKind.SystemNote,provider:backend_to_provider(p.backend),
+        title:app.put_txt(tr(app.zh_locale,"并行任务","Parallel tasks")),meta:p.model,expanded:true,task_group:group,..});
+}
+fn launch_shared_tasks(app:AppState&,p:TaskPreview,dir:const u8[:],now:i64) -> i64 {
+    let group=alloc_id(app);
+    var sent=0;
+    for i in p.count {
+        let prompt=str(task_line(p,i));
+        if !launch_task(app,p,group,prompt,dir,now) { break; }
+        sent++;
+    }
+    if sent>0 { task_batch_note(app,p,group,now); }
+    sent
+}
+fn studio_launch_batch(app:AppState&,p:TaskPreview,now:i64) -> i64 {
+    if !p.studio || p.count<=0 || p.count>TASK_BATCH_LIMIT || ed_studio.composing { return 0; }
+    let wi=find_worktree_idx(app,p.worktree);
+    if wi<0 || app.worktrees[wi].project_id!=p.project { return 0; }
+    if p.owner!= -1 {
+        let si=find_session_idx(app,p.owner);
+        if si<0 || app.sessions[si].archived || app.sessions[si].worktree_id!=p.worktree { return 0; }
+    }
+    if p.isolated { return if queue_task_checkouts(app,p,now) { p.count } else { 0 }; }
+    // Launching a task can grow the app arena, so hold a private copy across the loop.
+    let dir=str(app.txt(app.worktrees[wi].path));
+    if !is_dir(dir) { return 0; }
+    launch_shared_tasks(app,p,dir,now)
+}
 fn start_tasks(app:AppState&,si:i64,now:i64) -> bool {
     let p=app.task_preview;
     let s=app.sessions[si];
@@ -216,18 +253,7 @@ fn start_tasks(app:AppState&,si:i64,now:i64) -> bool {
     let dir=str(app.txt(app.worktrees[wi].path));
     app.task_preview=TaskPreview {..};
     app.active_editor_id=ED_COMPOSER;
-    let group=alloc_id(app);
-    var sent=0;
-    for i in p.count {
-        let prompt=str(task_line(p,i));
-        if !launch_task(app,p,group,prompt,dir,now) { break; }
-        sent++;
-    }
-    if sent>0 {
-        dock_composer(app,s.id,now);
-        app.messages.push(ChatMsg {id:group,session_id:s.id,kind:MsgKind.SystemNote,provider:s.provider,
-            title:app.put_txt(tr(zh,"并行任务","Parallel tasks")),meta:p.model,expanded:true,task_group:group,..});
-    }
+    let sent=launch_shared_tasks(app,p,dir,now);
     if sent==p.count { editor_set(ED_COMPOSER,""); }
     else {
         // Keep the failed line and every following line exactly as typed.

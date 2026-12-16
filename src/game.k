@@ -1,5 +1,6 @@
 namespace kgame;
 import std;
+import kgpui.macos;
 import os;
 
 let game_template_ids=["tide", "orbit", "sprout", "duel", "frontier"];
@@ -97,8 +98,7 @@ let game_dirs=["kx","kx/src","kx/src/application","kx/src/domain","prebuilt"];
 let game_guests=["game-aarch64","game-x86_64","manifest.json"];
 
 fn game_is_project(dir:const u8[:]) -> bool {
-    dir.len>1 && stat_kind(str(dir,"/game.json"),false)==1 && stat_kind(str(dir,"/game.k"),false)==1 &&
-        stat_kind(str(dir,"/run.py"),false)==1
+    dir.len>1 && stat_kind(str(dir,"/game.json"),false)==1 && stat_kind(str(dir,"/game.k"),false)==1
 }
 fn game_write(stage:const u8[:],mode:i64,brief:const u8[:]) -> bool {
     for name in game_dirs {
@@ -178,39 +178,62 @@ fn game_create(app:AppState&,i:i64,now:i64,brief:const u8[:] = "") -> bool {
     true
 }
 let ACT_GAME_PLAY:i64=88905101;
-fn game_arg(s:const u8[:]) -> u8[>..] {
-    var text=str("'");
-    for c in s {
-        if c<32 || c==127 { return str(""); }
-        if c==39 { text.append("'\\''"); } else { text.push(c); }
-    }
-    text.push(39);
-    text
+var play_task:u64=0;
+var play_project:u8[>..]=[];
+
+// Only launch the signed sibling helper. Never use a project command,
+// terminal, local web server or a user-controlled executable search path.
+fn game_player_path(contents:const u8[:]) -> u8[>..] {
+    if !kstudio_absolute(contents) || path_basename(contents)!="Contents" { return str(""); }
+    let bin=str(contents,"/Helpers/kgame-player");
+    var resolved:u8[>..]=[];
+    if stat_kind(bin,false)!=1 || !provider_cli_executable(bin) || !realpath(bin,resolved) || resolved!=bin { return str(""); }
+    bin
 }
+
+fn game_launch_native(dir:const u8[:],bin:const u8[:]) -> bool {
+    if !kstudio_absolute(dir) || !kstudio_absolute(bin) { return false; }
+    if play_task!=0 {
+        if play_project==dir && macos::flag0(macos::system.msg,play_task,macos::selector("isRunning"))!=0 {
+            let pid=macos::get(play_task,"processIdentifier");
+            let instance=macos::call(macos::cls("NSRunningApplication"),"runningApplicationWithProcessIdentifier:",pid);
+            if instance!=0 { let _=macos::flag1(macos::system.msg,instance,macos::selector("activateWithOptions:"),2); }
+            return true;
+        }
+        macos::notify0(macos::system.msg,play_task,macos::selector("release"));
+        play_task=0;
+    }
+    let args=macos::call(macos::cls("NSArray"),"arrayWithObject:",macos::string(dir));
+    let vars=macos::get(macos::cls("NSMutableDictionary"),"dictionary");
+    let url=macos::call(macos::cls("NSURL"),"fileURLWithPath:",macos::string(bin));
+    if args==0 || vars==0 || url==0 { return false; }
+    for name in ["HOME","TMPDIR","LANG","USER"] {
+        var value:u8[>..]=[];
+        if env(name,value) && value.len>0 {
+            let _=macos::pair(vars,"setObject:forKey:",macos::string(value),macos::string(name));
+        }
+    }
+    let _=macos::pair(vars,"setObject:forKey:",macos::string("/usr/bin:/bin:/usr/sbin:/sbin"),macos::string("PATH"));
+    let task=macos::get(macos::cls("NSTask"),"new");
+    if task==0 { return false; }
+    macos::set_value(task,"setExecutableURL:",url);
+    macos::set_value(task,"setArguments:",args);
+    macos::set_value(task,"setEnvironment:",vars);
+    if macos::flag1(macos::system.msg,task,macos::selector("launchAndReturnError:"),0)==0 {
+        macos::notify0(macos::system.msg,task,macos::selector("release"));
+        return false;
+    }
+    play_task=task;
+    play_project.clear();
+    play_project.append(dir);
+    true
+}
+
 fn game_play(app:AppState&,now:i64) -> bool {
     if app.top_view!=TopView.Workspace || !app.run_shells || app.create_modal_open { return false; }
     let dir=str(active_worktree_dir(app));
-    var script:u8[>..]=[];
-    let path=game_arg(dir);
-    if path.len==0 || !game_is_project(dir) || !market_read_regular(str(dir,"/run.py"),1048576,script) || script!=game_sources[2] {
-        show_toast(app,tr(app.zh_locale,"启动脚本已更改，请在终端中检查后手动运行","Launcher changed. Review it before running manually."),true,now);
-        return true;
-    }
-    let bundle=provider_cli_bundle();
-    var cmd=str("cd -- ",path," && ");
-    if bundle.len>0 && file_exists(str(bundle,"/Helpers/krun")) {
-        let helpers=game_arg(str(bundle,"/Helpers"));
-        if helpers.len==0 { return false; }
-        cmd.append(str("KRUN=",helpers,"/krun KRUN_KNIX_BIN=",helpers,"/knix "));
-    }
-    cmd.append("/usr/bin/python3 -I run.py --port 0 --open\r");
-    // Use a fresh shell. Never write into a process already owned by the user.
-    let ti=apps_ensure_terminal(app,true);
-    if ti<0 { return false; }
-    let id=app.tabs[ti].id;
-    apps_open_tab(app,AppsTab.Terminal,now);
-    if active_terminal_key(app)!=id || !send_terminal(app,cmd) {
-        show_toast(app,tr(app.zh_locale,"无法启动游戏终端","Could not start the game terminal"),true,now);
+    if !game_is_project(dir) || !game_launch_native(dir,game_player_path(provider_cli_bundle())) {
+        show_toast(app,tr(app.zh_locale,"无法打开游戏窗口，请检查项目和应用安装","Could not open the game window. Check the project and installation."),true,now);
     }
     true
 }

@@ -117,5 +117,11 @@ import src.app;
 
 import src.crew;
 import src.ui.crew_card;
+import src.ui.studio_flow;
+import src.ui.studio_inspector;
+import src.studio_send;
+import src.studio_tasks;
+import src.ui.studio_controls;
+import src.ui.studio;
 import src.ui.crew_board;
 import src.game_genres;

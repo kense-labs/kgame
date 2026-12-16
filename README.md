@@ -1,9 +1,9 @@
 <div align="center">
-  <img src="assets/icons/Kgame.svg" alt="Kgame icon" width="96" height="96" />
-  <h1>Kgame</h1>
+  <img src="assets/icons/Kgame.svg" alt="kgame icon" width="96" height="96" />
+  <h1>kgame</h1>
   <p><strong>A native macOS workspace for making and playtesting games with AI agents.</strong></p>
   <p>
-    <a href="https://github.com/kense-labs/Kgame/releases/tag/v0.4.2"><img src="https://img.shields.io/badge/release-v0.4.2-4f46e5" alt="Kgame v0.4.2" /></a>
+    <a href="https://github.com/kense-labs/kgame/releases/tag/v0.4.3"><img src="https://img.shields.io/badge/release-v0.4.3-4f46e5" alt="kgame v0.4.3" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2da44e" alt="MIT license" /></a>
     <img src="https://img.shields.io/badge/macOS-Apple%20Silicon-111827" alt="macOS Apple Silicon" />
     <img src="https://img.shields.io/badge/built%20with-K%20%2B%20KGPUI-ea580c" alt="Built with K and KGPUI" />
@@ -21,28 +21,28 @@
 
 ---
 
-Start with a playable game, change a rule, then try another round. Each template includes the [KX](https://github.com/kense-labs/kx) simulation, a browser interface and a local launcher. Play on your own or ask an agent to design a level, tune the controls or test a change.
+Start with a playable game, change a rule, then try another round. The five templates run in a standalone macOS window. [KX](https://github.com/kense-labs/kx) handles gameplay and [KRun](https://github.com/kense-labs/krun) runs the game locally. Play on your own or ask an agent to design a level, tune the controls or test a change.
 
-![Tide Courier in the browser, with a sailboat, a glowing delivery buoy and jellyfish between islands](docs/tide.png)
+![Tide Courier with a sailboat, a glowing delivery buoy and jellyfish between islands](docs/tide.png)
 
-*Tide Courier in WebKit. Deliver five letters in 75 seconds. The starter games use Chinese on-screen text.*
+*Tide Courier gives you 75 seconds to deliver five letters. All game screenshots were captured in the native macOS player. The starter games use Chinese on-screen text.*
 
 ## Quick start
 
-1. On **macOS 13 or later with Apple silicon**, download [Kgame-Installer-0.4.2-darwin-arm64.dmg](https://github.com/kense-labs/Kgame/releases/download/v0.4.2/Kgame-Installer-0.4.2-darwin-arm64.dmg). Open the disk image and drag **Kgame** into **Applications**.
-2. Press **⌘O** to open a folder. Go to **Customize → Game development** and choose **Create** on a template. Kgame opens a new subfolder and leaves existing projects intact.
-3. Click **Play**. In the browser, press **Enter** to start, move with **WASD** or the arrow keys and press **P** to pause. You can also use the on-screen controls.
-4. Try a longer round. Stop the server with **Control+C** in the game terminal, change `seconds` in `game.json` from `75` to `90` in Tide Courier, then click **Play** again.
+1. On **macOS 13 or later with Apple silicon**, download [Kgame-Installer-0.4.3-darwin-arm64.dmg](https://github.com/kense-labs/kgame/releases/download/v0.4.3/Kgame-Installer-0.4.3-darwin-arm64.dmg). Open the disk image and drag **kgame** into **Applications**.
+2. Press **⌘O** to open a folder. Go to **Customize → Game development** and choose **Create** on a template. kgame opens a new subfolder and leaves existing projects intact.
+3. Click **Play**. In the game window, press **Return** to start. Move with **WASD** or the arrow keys and use **Space** for the game action. Press **P** to pause or resume and **R** to restart. Switching windows pauses the game.
+4. Try a longer round. Close the game window, change `seconds` in Tide Courier’s `game.json` from `75` to `90`, save and click **Play** again.
 
-The release app includes [KRun](https://github.com/kense-labs/krun), knix and precompiled games. **Play** uses `/usr/bin/python3`. Install Xcode Command Line Tools if macOS prompts you. Creating and playing a template requires no model account.
+The release app includes the native player, KRun, knix and precompiled games. You can create and play a template offline without Python, a browser or a model account.
 
-**Upgrading from 0.3.3?** Save drafts, finish your tasks and quit the old app before opening Kgame. The application identifier changed, so the old updater cannot install this release. Drag Kgame into Applications once. Settings and chats stay in place. Use **Settings → General** for subsequent updates.
+**Upgrading from 0.3.3?** Save drafts, finish your tasks and quit the old app before opening kgame. The application identifier changed, so the old updater cannot install this release. Drag kgame into Applications once. Settings and chats stay in place. Use **Settings → General** for subsequent updates.
 
 ## Choose a genre
 
 Open **Customize → Game development → Create by genre**, choose 2D or 3D, then pick one of 60 genres. Search for strategy, farming, deck building, co-op, interactive fiction or a hybrid idea such as “Farm a floating island by day and defend the harvest with cards by night.”
 
-Each choice identifies its playable base. Kgame creates a `GAME_BRIEF.md` with mechanics and acceptance criteria and prepares an editable request for your agent. Review the draft before sending it to a configured model. The five games below are playable out of the box. Genre choices guide further development, including any multiplayer networking or VR hardware integration.
+Each choice identifies its playable base. kgame creates a `GAME_BRIEF.md` with mechanics and acceptance criteria and prepares an editable request for your agent. Review the draft before sending it to a configured model. The five games below are playable out of the box. Genre choices guide further development, including any multiplayer networking or VR hardware integration.
 
 ## Templates
 
@@ -59,11 +59,22 @@ Each choice identifies its playable base. Kgame creates a `GAME_BRIEF.md` with m
 | Pulse Duel · `duel` | Move, jump and block in a 2D arena. Land five hits before your opponent. | Punch |
 | Windward Isles · `frontier` | Explore a 3D landscape. Turn left and right and travel to five landmarks in any order. | Jump |
 
-Edit `game.json` for the title and time limit, `index.html` for drawing and input, and `game.k` for physics, collisions and scoring. The KX simulation advances in 50 ms steps. KRun runs the Linux game binary through knix. If KRun fails, the simulation stops.
+Edit `game.json` for the title, instructions and time limit (10–600 seconds). Change `game.k` for physics, collisions and scoring. KRun executes the Linux game binary through knix in 50 ms simulation steps. The native player draws four 2D games with Core Graphics and Windward Isles with SceneKit. Changes to `index.html` affect only the web export.
 
 ## Create with agents
 
-Open the **Task board** in the sidebar. Group by status to find approvals and running tasks, or by team to see how many tasks each batch has completed. Open a card to return to its worktree and conversation. **Delegate tasks** opens a draft for review, with one task per line.
+Open **Task board** from the sidebar. In **Studio**, choose one, two or four panels. Click a panel heading to choose a whole project or a conversation and its delegated work. For example, keep the project overview in one panel and follow a level-design conversation in another.
+
+![Four sample game projects on the Studio board with a failed camera test and its branch](docs/studio.png)
+
+*Four projects side by side, using sample task histories.*
+
+- **Delegate** up to eight tasks, one per line. Review the branch, model and permissions before launching. Git projects default to one worktree per task. If you share a folder, avoid concurrent edits to the same file.
+- **Debug and playtest** on the selected branch. Select the camera agent, click **Debug**, describe the drift after a double jump and press ⌘↵. **Reproduce and fix** fills in an editable draft. After the fix, use **Play** on that card to launch that branch’s game.
+- **Intervene** while a compatible Codex task runs. Review failed or stopped text requests before retrying. For pending tools, inspect the full request and choose **Allow once** or **Decline**. Requests that cannot be displayed in full stay in chat.
+- **Check progress** by status or team. Select a task to open its inspector. Expand **Details** for the latest reply, elapsed time and available token counts.
+
+### Tools for your team
 
 - Choose from [eight game skills](assets/game/skills) covering gameplay, level design, animation, controls, sound, game AI, performance and cross-platform testing. Under **Customize → Game development**, select **Install**, then **Use in chat**.
 - Speak during a task to steer Codex, or queue follow-ups for other models. Say “stop the current task” to interrupt. Unsent instructions return to your draft if you mute the call.
@@ -89,7 +100,7 @@ The two local checks work offline and assume the rules of the bundled prototypes
 List templates and create a new game from Terminal. The creation command prints the project path for use in both checks.
 
 ```sh
-kgame=/Applications/Kgame.app/Contents/MacOS/Kgame
+kgame=/Applications/kgame.app/Contents/MacOS/Kgame
 "$kgame" --cli game list
 "$kgame" --cli game genres
 "$kgame" --cli game new 3d-farming .
@@ -98,37 +109,39 @@ project=$("$kgame" --cli game new tide .)
 "$kgame" --cli game regression "$project"
 ```
 
-To play without the desktop app, extract [Kgame-0.4.2-starters.zip](https://github.com/kense-labs/Kgame/releases/download/v0.4.2/Kgame-0.4.2-starters.zip) and open a game folder. Install Python 3 and [KRun with knix](https://github.com/kense-labs/krun/releases). Run these commands from the folder containing `game.json`.
+The CLI checks use `/usr/bin/python3`. To launch the native player directly on macOS, run `/Applications/kgame.app/Contents/Helpers/kgame-player "$project"`. From a 0.4.3 starter folder, `python3 run.py --open` also launches the installed player.
+
+### Portable tests and optional web export
+
+Extract [Kgame-0.4.3-starters.zip](https://github.com/kense-labs/kgame/releases/download/v0.4.3/Kgame-0.4.3-starters.zip). It includes ARM64 and x86-64 Linux game binaries. For headless tests on Apple silicon, Linux ARM64, Linux x86-64 or Windows x64, install Python 3 and [KRun with knix](https://github.com/kense-labs/krun/releases) for your host. Review third-party projects before running them. In a folder containing `game.json`, run the following checks.
 
 ```sh
 python3 run.py --check
-python3 run.py --port 0 --open
+python3 run.py --regression
 ```
 
-### Platform limits
-
-The ZIP contains ARM64 and x86-64 Linux game binaries. All five games passed gameplay and HTTP tests through KRun on Apple silicon and [Linux ARM64, Linux x86-64 and Windows x64](https://github.com/kense-labs/Kgame/actions/runs/49811527202). Rendering and browser controls were tested in WebKit on macOS. Install KRun and knix for your host. The preview listens only on `127.0.0.1`. Review third-party code before running it. If you edit `run.py`, review and launch it manually.
+To test the legacy web export and touch controls, run `python3 run.py --port 0`, open the printed `127.0.0.1` URL and press **Control+C** in the terminal when finished. Use this command separately from `--open`.
 
 ## Development
 
 Install Git, Xcode Command Line Tools and the [K compiler](https://github.com/kense-labs/klang) on an Apple silicon Mac. The repository includes [KGPUI](vendor/kgpui) and [UI](vendor/ui).
 
 ```sh
-git clone https://github.com/kense-labs/Kgame.git
-cd Kgame
+git clone https://github.com/kense-labs/kgame.git
+cd kgame
 make run
 ```
 
-Run `make check`, `make test` and `make cli-test` to check the desktop code and CLI. Run `make app` for a local app bundle.
+Run `make check`, `make test` and `make cli-test` to check the desktop code and CLI. For a local app with **Play**, follow [macOS packaging](scripts/release-macos.md) to set up KRun and Zig, then run `make app` with `KGAME_KRUN_DIST` pointing at the extracted runtime. The player and its runtime live inside the app bundle.
 
-To rebuild a game after changing its K code or when a matching binary is missing, install [Zig](https://ziglang.org/download/) as well. With Python 3, K, Zig, KRun and knix available, run `python3 tests/game_templates.py` to play through all five games.
+To rebuild a game after changing its K code or when a matching binary is missing, install [Zig](https://ziglang.org/download/) as well. The native player also accepts a private Zig installation. Extract the distribution so the executable is at `~/Library/Application Support/kgame/Toolchains/zig/zig` alongside its `lib` folder. With Python 3, K, Zig, KRun and knix on your command line, run `python3 tests/game_templates.py` to play through all five games.
 
-[Project guide](assets/game/README.md) · [Architecture](ARCHITECTURE.md) · [macOS packaging](scripts/release-macos.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Issues](https://github.com/kense-labs/Kgame/issues)
+[Project guide](assets/game/README.md) · [Architecture](ARCHITECTURE.md) · [macOS packaging](scripts/release-macos.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Issues](https://github.com/kense-labs/kgame/issues)
 
 ## Privacy
 
-Kgame retains the existing settings directory `~/.kwrok` and chat history directory `~/.kar-k/k-v1`. Speech recognition runs on your Mac. The selected model provider may receive transcripts, conversation history, attachments and tool output. See [Data and network access](KGAME_DATA.md) and [GitHub sign-in](KGAME_DATA.md#github-sign-in).
+kgame retains the existing settings directory `~/.kwrok` and chat history directory `~/.kar-k/k-v1`. Speech recognition runs on your Mac. The selected model provider may receive transcripts, conversation history, attachments and tool output. See [Data and network access](KGAME_DATA.md) and [GitHub sign-in](KGAME_DATA.md#github-sign-in).
 
 ## License
 
-Kgame is available under the [MIT License](LICENSE). Third-party components retain their own licenses. See [NOTICE](NOTICE).
+kgame is available under the [MIT License](LICENSE). Third-party components retain their own licenses. See [NOTICE](NOTICE).

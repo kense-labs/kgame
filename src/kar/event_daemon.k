@@ -13,7 +13,7 @@ import kgpui;
 //     4 = PrReview    (fires when PR comment count increases)
 // - Optional schedule catch-up policy for missed runs
 // - macOS LaunchAgent plist generation/install/uninstall under `~/Library/LaunchAgents/ai.kense.kgame.automations.plist`
-// - Headless `automation tick` runner so background tasks run even when Kgame GUI is closed!
+// - Headless `automation tick` runner so background tasks run even when kgame GUI is closed!
 
 let EVENT_GIT_COMMIT: i64 = 0;
 let EVENT_GIT_DIRTY: i64 = 1;

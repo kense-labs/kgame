@@ -144,7 +144,7 @@ fn notify_attention(app: AppState&, title: const u8[:], body: const u8[:], now_m
     var script: u8[>..] = [];
     script.append("display notification \"");
     osascript_escape(body[..min(body.len, 160)], script);
-    script.append("\" with title \"Kgame · ");
+    script.append("\" with title \"kgame · ");
     osascript_escape(title[..min(title.len, 80)], script);
     script.push('"');
     var argv: u8[>..] = [];

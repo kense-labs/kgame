@@ -1,4 +1,4 @@
-name: Release Kgame for macOS
+name: Release kgame for macOS
 on:
   workflow_dispatch:
 permissions:
@@ -39,7 +39,7 @@ jobs:
           codesign --verify --deep --strict -R='anchor apple generic and identifier "com.kense.kstudio" and certificate leaf[subject.OU] = "5L9P7TS6DM"' "$studio"
           xcrun stapler validate "$studio"
           printf 'KSTUDIO_APP=%s\nTAG=%s\nINPUT_NAME=%s\n' "$studio" "$tag" "$input" >> "$GITHUB_ENV"
-      - name: Rebuild Kgame and test its public bundle
+      - name: Rebuild kgame and test its public bundle
         run: |
           set -euo pipefail
           archive=klang-v0.4.1-macos-arm64.tar.gz
@@ -123,5 +123,5 @@ jobs:
           done
           gh release delete-asset "$TAG" "$INPUT_NAME" --yes
           test "$(gh release view "$TAG" --json assets --jq '.assets | length')" = 7
-          gh release edit "$TAG" --draft=false --latest --title "Kgame $TAG" \
-            --notes "Kgame $TAG (macOS arm64, Developer ID signed & Apple notarized). The starters ZIP contains the five playable KX game projects."
+          gh release edit "$TAG" --draft=false --latest --title "kgame $TAG" \
+            --notes "kgame $TAG (macOS arm64, Developer ID signed & Apple notarized). The starters ZIP contains the five playable KX game projects."

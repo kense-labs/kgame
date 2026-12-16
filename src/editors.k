@@ -35,9 +35,12 @@ let ED_REPLACE: i64          = 14;
 let ED_CODE: i64          = 12;
 let ED_CUSTOMIZE_RULES: i64  = 23;
 let ED_GITHUB_TOKEN: i64     = 24;
+// IDs 30 through 61 paint editor previews. Focus action 262 belongs to Quick Slash.
+let ED_STUDIO: i64           = 63;
 
 // Module-level root owners for all live KGPUI editors and their cached text layouts.
 var ed_composer: kgpui::Editor      = kgpui::Editor { .. };
+var ed_studio: kgpui::Editor        = kgpui::Editor { .. };
 var ed_terminal: kgpui::Editor      = kgpui::Editor { .. };
 var ed_search: kgpui::Editor        = kgpui::Editor { .. };
 var ed_create_prompt: kgpui::Editor = kgpui::Editor { .. };
@@ -67,6 +70,7 @@ var ed_customize_rules: kgpui::Editor  = kgpui::Editor { .. };
 var ed_github_token: kgpui::Editor     = kgpui::Editor { .. };
 
 var tl_composer: kgpui::TextLayout      = kgpui::TextLayout { .. };
+var tl_studio: kgpui::TextLayout        = kgpui::TextLayout { .. };
 var tl_terminal: kgpui::TextLayout      = kgpui::TextLayout { .. };
 var tl_search: kgpui::TextLayout        = kgpui::TextLayout { .. };
 var tl_create_prompt: kgpui::TextLayout = kgpui::TextLayout { .. };
@@ -97,7 +101,7 @@ var tl_github_token: kgpui::TextLayout     = kgpui::TextLayout { .. };
 
 // The same logical offset is used for glyphs, selection, IME and clicks.
 // Preserve the current view until the caret would leave the field.
-var field_offsets:f32[ED_SETTINGS_MODEL+1]=[0;ED_SETTINGS_MODEL+1];
+var field_offsets:f32[ED_STUDIO+1]=[0;ED_STUDIO+1];
 fn reveal_field(id:i64, width:f32, line:f32, x:f32, focused:bool) -> f32 {
     let span=max(1.0,width-3.0);
     let max_left=max(0.0,line-span);
@@ -112,8 +116,9 @@ fn reveal_field(id:i64, width:f32, line:f32, x:f32, focused:bool) -> f32 {
 fn init_editors() {
     inline_reset();
     reset_composer_scroll();
-    field_offsets=[0;ED_SETTINGS_MODEL+1];
+    field_offsets=[0;ED_STUDIO+1];
     let _ = ed_composer.load_text("");
+    let _ = ed_studio.load_text("");
     let _ = ed_terminal.load_text("");
     let _ = ed_search.load_text("");
     let _ = ed_create_prompt.load_text("");
@@ -152,6 +157,7 @@ fn editor_set_one(ed: kgpui::Editor&, text: const u8[:]) {
 
 fn editor_set(id: i64, text: const u8[:]) {
     if id == ED_COMPOSER { inline_forget(true); reset_composer_scroll(); editor_set_one(ed_composer, text); }
+    else if id == ED_STUDIO { editor_set_one(ed_studio, text); }
     else if id == ED_TERMINAL { editor_set_one(ed_terminal, text); }
     else if id == ED_SEARCH { editor_set_one(ed_search, text); }
     else if id == ED_CREATE_PROMPT { editor_set_one(ed_create_prompt, text); }
@@ -185,6 +191,7 @@ fn editor_set(id: i64, text: const u8[:]) {
 fn editor_text_copy(id: i64, out: u8[>..]&) {
     out.clear();
     if id == ED_COMPOSER { out.append(ed_composer.text); }
+    else if id == ED_STUDIO { out.append(ed_studio.text); }
     else if id == ED_TERMINAL { out.append(ed_terminal.text); }
     else if id == ED_SEARCH { out.append(ed_search.text); }
     else if id == ED_CREATE_PROMPT { out.append(ed_create_prompt.text); }
@@ -217,6 +224,7 @@ fn editor_text_copy(id: i64, out: u8[>..]&) {
 
 fn editor_len(id: i64) -> i64 {
     if id == ED_COMPOSER { return ed_composer.text.len; }
+    if id == ED_STUDIO { return ed_studio.text.len; }
     if id == ED_TERMINAL { return ed_terminal.text.len; }
     if id == ED_SEARCH { return ed_search.text.len; }
     if id == ED_CREATE_PROMPT { return ed_create_prompt.text.len; }
@@ -255,6 +263,7 @@ fn editor_is_single_line(id: i64) -> bool {
 
 fn editor_ax_name(id: i64) -> const u8[:] {
     if id == ED_COMPOSER { return "Chat Composer"; }
+    if id == ED_STUDIO { return "Studio task"; }
     if id == ED_TERMINAL { return "Terminal Command"; }
     if id == ED_SEARCH { return "Command Search"; }
     if id == ED_CREATE_PROMPT { return "Worktree Prompt"; }
@@ -289,6 +298,7 @@ fn editor_ax_name(id: i64) -> const u8[:] {
 fn editor_edit_events(id: i64, events: const gfx::Event[:]) -> bool {
     let single = editor_is_single_line(id);
     if id == ED_COMPOSER { return inline_edit(events); }
+    if id == ED_STUDIO { return desktop::edit_batch(ed_studio, events, single); }
     if id == ED_TERMINAL { return desktop::edit_batch(ed_terminal, events, single); }
     if id == ED_SEARCH { return desktop::edit_batch(ed_search, events, single); }
     if id == ED_CREATE_PROMPT { return desktop::edit_batch(ed_create_prompt, events, single); }
@@ -326,6 +336,7 @@ fn editor_apply_mark(id: i64, mark: desktop::Mark, bytes: const u8[:]) -> bool {
         if changed { inline_refresh(); }
         return changed;
     }
+    if id == ED_STUDIO { return desktop::apply_mark(ed_studio, mark, bytes); }
     if id == ED_TERMINAL { return desktop::apply_mark(ed_terminal, mark, bytes); }
     if id == ED_SEARCH { return desktop::apply_mark(ed_search, mark, bytes); }
     if id == ED_CREATE_PROMPT { return desktop::apply_mark(ed_create_prompt, mark, bytes); }
@@ -580,6 +591,7 @@ fn paint_editor_by_id(app: AppState&, id: i64, faces: const kgpui::TrueTypeFace[
         inline_sync(app);
         paint_one_editor(ed_composer, tl_composer, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on,ED_COMPOSER);
     }
+    else if id == ED_STUDIO { paint_one_editor(ed_studio, tl_studio, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on, id); }
     else if id == ED_TERMINAL { paint_one_editor(ed_terminal, tl_terminal, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on, id); }
     else if id == ED_SEARCH { paint_one_editor(ed_search, tl_search, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on, id); }
     else if id == ED_CREATE_PROMPT { paint_one_editor(ed_create_prompt, tl_create_prompt, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on, id); }
@@ -776,6 +788,12 @@ fn point_in_editor(app: AppState&, tree: kgpui::Tree&, x: f32, y: f32, clicks: i
         }
         return false;
     }
+    if app.top_view==TopView.Crew {
+        if !tree_field_visible(app,ED_STUDIO) || !kgpui::inside(element_rect(tree,9200+ED_STUDIO),x,y) { return false; }
+        if !handle_action(app,ACT_FOCUS_ED_BASE+ED_STUDIO,app.motion.now_ms) { return false; }
+        let _=text_pointer(app,tree,ED_STUDIO,ed_studio,tl_studio,x,y,clicks,extend);
+        return true;
+    }
     if app.palette_open || app.create_modal_open || app.permission_menu_open || app.model_menu_open ||
        (app.top_view!=TopView.Workspace && app.top_view!=TopView.Settings && app.top_view!=TopView.Customize) { return false; }
     if app.top_view == TopView.Customize {
@@ -831,6 +849,7 @@ fn drag_text(app: AppState&, tree: kgpui::Tree&, x: f32, y: f32) -> bool {
     if id==ED_CREATE_PROMPT { return text_pointer(app,tree,id,ed_create_prompt,tl_create_prompt,x,y,0,false); }
     if id==ED_SEARCH { return text_pointer(app,tree,id,ed_search,tl_search,x,y,0,false); }
     if id==ED_COMPOSER { return text_pointer(app,tree,id,ed_composer,tl_composer,x,y,0,false); }
+    if id==ED_STUDIO { return tree_field_visible(app,id) && text_pointer(app,tree,id,ed_studio,tl_studio,x,y,0,false); }
     if id==ED_FIND { return text_pointer(app,tree,id,ed_find,tl_find,x,y,0,false); }
     if id==ED_WEB_FIND { return text_pointer(app,tree,id,ed_web_find,tl_web_find,x,y,0,false); }
     if id==ED_WEB_WIDTH { return text_pointer(app,tree,id,ed_web_width,tl_web_width,x,y,0,false); }

@@ -5,7 +5,7 @@ set -euo pipefail
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 export LC_ALL=C
 umask 022
-fail() { printf 'Kgame packaging failed: %s\n' "$1" >&2; exit 1; }
+fail() { printf 'kgame packaging failed: %s\n' "$1" >&2; exit 1; }
 [[ $# -le 1 ]] || fail 'unexpected arguments'
 preview=0
 case "${1:-}" in
@@ -42,13 +42,13 @@ tag="v$version"
 commit="$(git rev-parse --verify HEAD)"
 target="$root/target/release-$tag"
 suffix="$version-darwin-arm64"
-volume=Kgame
+volume=kgame
 checksums=SHA256SUMS-darwin-arm64.txt
 developer_id='anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
 if (( preview )); then
   target="$root/target/preview-$tag"
   suffix="local-preview-$suffix"
-  volume="Kgame Local Preview"
+  volume="kgame Local Preview"
   checksums=SHA256SUMS-local-preview-darwin-arm64.txt
 else
   [[ -n "${APPLE_SIGNING_IDENTITY:-}" && "$APPLE_SIGNING_IDENTITY" != - ]] || fail 'set APPLE_SIGNING_IDENTITY to a Developer ID Application identity'
@@ -81,6 +81,8 @@ ditto "$source_app" "$app"
 verify_bundle() {
   local c="$1/Contents" info="$1/Contents/Info.plist" studio="$1/Contents/Helpers/KStudio.app"
   [[ "$(field "$info" CFBundleIdentifier)" == ai.kense.kgame &&
+     "$(field "$info" CFBundleDisplayName)" == kgame &&
+     "$(field "$info" CFBundleName)" == kgame &&
      "$(field "$info" CFBundleExecutable)" == Kgame &&
      "$(field "$info" CFBundleVersion)" == "$version" &&
      "$(field "$info" CFBundleShortVersionString)" == "$version" &&
@@ -100,7 +102,7 @@ verify_bundle() {
   cmp assets/icons/Kgame.icns "$c/Resources/Kgame.icns"
   lipo "$c/MacOS/Kgame" -verify_arch arm64
   lipo "$c/Frameworks/KgameSpeech.dylib" -verify_arch arm64
-  for executable in krun krun-vm knix; do
+  for executable in kgame-player krun krun-vm knix; do
     lipo "$c/Helpers/$executable" -verify_arch arm64
     codesign --verify --strict "$c/Helpers/$executable"
   done
@@ -125,7 +127,7 @@ for directory, allowed in (
     (c, ['Info.plist', '_CodeSignature', 'MacOS', 'Resources', 'Helpers', 'Frameworks']),
     (c / 'Frameworks', ['KgameSpeech.dylib']),
     (c / 'MacOS', ['Kgame']),
-    (c / 'Helpers', ['KStudio.app', 'krun', 'krun-vm', 'knix']),
+    (c / 'Helpers', ['KStudio.app', 'krun', 'krun-vm', 'knix', 'kgame-player']),
     (c / 'Resources' / 'prebuilt', ['game-aarch64', 'game-x86_64', 'manifest.json']),
     (c / 'Resources', ['KStudio-build.txt', 'Kgame.icns', 'prebuilt', 'KRun-LICENSE', 'KX-LICENSE',
                        'kgame-cli-install.sh', 'kgame-adapter-install.sh', 'kgame-update.sh', 'kgame-app-update.sh', 'GITHUB_LOGIN.zh.md',
@@ -156,7 +158,7 @@ if (( !preview )); then
   plutil -lint scripts/knix.entitlements
   # Only the Linux guest loader maps executable ELF segments.
   codesign "${signing[@]}" --options runtime --entitlements scripts/knix.entitlements "$app/Contents/Helpers/knix"
-  for executable in krun krun-vm; do
+  for executable in kgame-player krun krun-vm; do
     codesign "${signing[@]}" --options runtime "$app/Contents/Helpers/$executable"
   done
   codesign "${signing[@]}" --options runtime "$app/Contents/Frameworks/KgameSpeech.dylib"
@@ -170,6 +172,7 @@ fi
 mkdir "$tmp/starters"
 for mode in tide orbit sprout duel frontier; do
   "$app/Contents/MacOS/Kgame" --cli game new "$mode" "$tmp/starters"
+  "$app/Contents/Helpers/kgame-player" --check "$tmp/starters/$mode"
   KRUN="$app/Contents/Helpers/krun" KRUN_KNIX_BIN="$app/Contents/Helpers/knix" /usr/bin/python3 -I "$tmp/starters/$mode/run.py" --check
 done
 
@@ -186,6 +189,11 @@ ditto -x -k "$assets/$zip" "$tmp/disk"
 restored="$tmp/disk/Kgame.app"
 verify_bundle "$restored"
 if (( !preview )); then verify_distribution "$restored"; fi
+# v0.4.2 verifies the archive root literally. Finder can use the new
+# spelling in the DMG without changing a byte of the signed app.
+mv "$restored" "$tmp/disk/rename.app"
+restored="$tmp/disk/kgame.app"
+mv "$tmp/disk/rename.app" "$restored"
 ln -s /Applications "$tmp/disk/Applications"
 hdiutil create -quiet -format UDZO -fs HFS+ -volname "$volume" -srcfolder "$tmp/disk" "$assets/$dmg"
 if (( !preview )); then
@@ -220,7 +228,8 @@ def receipt(name):
 def write(name, obj):
     (archive.parent / name).write_text(json.dumps(obj, indent=2) + '\n', encoding='utf-8')
 
-apps = {'Contents/MacOS/Kgame': ('Kgame', version),
+apps = {'Contents/MacOS/Kgame': ('kgame', version),
+        'Contents/Helpers/kgame-player': ('kgame-player', version),
         'Contents/Helpers/KStudio.app/Contents/MacOS/KStudio': ('KStudio', receipt('KStudio'))}
 components = []
 for path in sorted(app.rglob('*')):
@@ -235,7 +244,7 @@ for path in sorted(app.rglob('*')):
 if not set(apps).issubset(c['bom-ref'] for c in components):
     raise SystemExit('incomplete packaged application inventory')
 sha = digest(archive)
-product = {'type': 'application', 'name': 'Kgame', 'version': version,
+product = {'type': 'application', 'name': 'kgame', 'version': version,
            'hashes': [{'alg': 'SHA-256', 'content': sha}],
            'properties': [{'name': 'kgame:commit', 'value': commit},
                           {'name': 'kgame:coverage', 'value': 'Files shipped in the macOS ZIP'}]}
@@ -262,5 +271,5 @@ mv "$out" "$target"
 if (( preview )); then
   printf 'Local preview only (ad-hoc, no notarization or update feed): %s\n' "$target"
 else
-  printf 'Kgame %s (macOS arm64, Developer ID signed & Apple notarized).\nAssets: %s/assets\n' "$tag" "$target"
+  printf 'kgame %s (macOS arm64, Developer ID signed & Apple notarized).\nAssets: %s/assets\n' "$tag" "$target"
 fi

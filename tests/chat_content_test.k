@@ -1212,7 +1212,7 @@ fn exercise_links(app:kgame::AppState&) {
     check(frame_contains(kgame::tr(app.zh_locale,"在系统浏览器中打开","System browser")),"external preview destination");
     app.browser_links.web=true;
     mount(app);
-    check(frame_contains(kgame::tr(app.zh_locale,"在 Kgame 中打开","Open in Kgame")),"in-app preview destination");
+    check(frame_contains(kgame::tr(app.zh_locale,"在 kgame 中打开","Open in kgame")),"in-app preview destination");
     app.browser_links.web=false;
     mount(app);
     let open=action(kgame::ChatOp.OpenLink,22);

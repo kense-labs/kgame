@@ -80,7 +80,7 @@ fn build_terminal_menu(ui:kgpui::Elements&,parent:i64,th:Theme,f:TerminalFind) {
             let _=u.container(panel,kgpui::div(uid()).flex_row().items_center().h(21).px(8).w_full()) { v,row =>
                 let _=el_label_grow(v,row,term_menu.url,FS_XS,th.ink_muted);
             };
-            tab_menu_row(u,panel,th,tr(zh,"在 Kgame 中打开","Open in Kgame"),ICON_BROWSER,b+TERM_OPEN_LINK);
+            tab_menu_row(u,panel,th,tr(zh,"在 kgame 中打开","Open in kgame"),ICON_BROWSER,b+TERM_OPEN_LINK);
             tab_menu_row(u,panel,th,tr(zh,"在系统浏览器中打开","System browser"),ICON_EXTERNAL,b+TERM_SYSTEM_LINK);
             tab_menu_row(u,panel,th,tr(zh,"复制链接","Copy link"),ICON_COPY,b+TERM_COPY_LINK);
         }

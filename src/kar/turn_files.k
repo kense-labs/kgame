@@ -213,7 +213,7 @@ fn turn_cli_argv(out:u8[>..]&,dir:const u8[:],b:i64,bin:const u8[:],model:const 
     if b<6 || b>=BACKEND_COUNT || (!(allow_default_model && model.len==0) && !model_id_ok(model)) ||
        (thread.len>0 && !model_id_ok(thread)) { return false; }
     let instruction=turn_instructions(policy);
-    // Non-interactive CLIs cannot show a Kgame edit-approval card.
+    // Non-interactive CLIs cannot show a kgame edit-approval card.
     let read_only=policy.permission!=PermissionMode.FullAccess || policy.mode==DraftMode.Ask || policy.planning;
     let attached=files.len>0;
     let effort=effort_name(tuning.effort);

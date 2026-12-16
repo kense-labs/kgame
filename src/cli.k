@@ -3,7 +3,7 @@ import os;
 import json;
 import std;
 
-// Full Headless Pure-K Kar + Kgame Control Plane CLI:
+// Full Headless Pure-K Kar + kgame Control Plane CLI:
 //   kgame --cli status [--json]
 //   kgame --cli providers [--json]
 //   kgame --cli adapters
@@ -41,7 +41,7 @@ fn cli_worker_model(app:AppState&,options:const u8[:][:]) -> ModelRef {
 fn run_cli(start_idx: i64) -> i32 {
     let argv = args();
     if start_idx >= argv.len {
-        out_line("Kgame v0.4.2 (Pure K Kar Engine + KGPUI v1.0.0)");
+        out_line("kgame v0.4.3 (Pure K Kar Engine + KGPUI v1.0.0)");
         out_line("Usage:");
         out_line("  kgame --cli game list | game genres | game new <tide|orbit|sprout|duel|frontier|genre|3d-genre> [parent-directory]");
         out_line("  kgame --cli status [--json]");
@@ -128,7 +128,7 @@ fn run_cli(start_idx: i64) -> i32 {
             write_stdout(js);
             return 0;
         }
-        out_line("Kgame v0.4.2 — Pure K Kar Engine + KGPUI Native Metal");
+        out_line("kgame v0.4.3 — Pure K Kar Engine + KGPUI Native Metal");
         out_line(str("  Kar Store: ", app.txt(app.kar_store_dir), " (", app.kar_total_chats, " chats)"));
         out_line(str("  Projects:  ", app.projects.len));
         out_line(str("  Worktrees: ", app.worktrees.len));
@@ -421,7 +421,7 @@ fn run_cli(start_idx: i64) -> i32 {
             out_line(str("Failed to start companion server on port ", app.companion_port));
             return 1;
         }
-        out_line(str("Kgame Mobile Companion listening: ", app.txt(app.companion_web_url)));
+        out_line(str("kgame Mobile Companion listening: ", app.txt(app.companion_web_url)));
         out_line(str("Status endpoint: ", app.txt(app.companion_url)));
         for _ in 0..200 {
             companion_poll_once(app);

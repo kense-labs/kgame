@@ -711,7 +711,7 @@ fn main() {
     for zh in [true,false] {
         app.zh_locale=zh;
         mount(app,els,tree,state);
-        let label=if zh { "Kgame 市场" } else { "Kgame Marketplace" };
+        let label=if zh { "kgame 市场" } else { "kgame Marketplace" };
         let tab=tree.ids.get(kgame::CUSTOMIZE_TAB_NODE+2);
         guard tab else { abort("missing Kgame marketplace tab"); }
         let index:i64=tab;
@@ -729,7 +729,7 @@ fn main() {
                 kgame::str_contains_ci(els.bytes,kgame::game_skill_name(i,zh)),"game skill installation actions");
         }
         check(kgame::market_group_name(kgame::MARKET_GROUPS,zh)==label &&
-            els.bytes[chip.name..chip.end]=="Kgame Marketplace" &&
+            els.bytes[chip.name..chip.end]=="kgame Marketplace" &&
             caption.parent==index && els.bytes[caption.text..caption.name]==label &&
             market_hit(els,tree,kgame::MARKET_FILTER+2),"marketplace label, accessibility name and filter action");
     }
@@ -1044,6 +1044,7 @@ fn fixture_game_files() {
     for i in kgame::game_skill_ids.len {
         check(kgame::market_valid_skill(kgame::game_skill_ids[i],kgame::game_skill_docs[i]),"bundled skill metadata");
     }
-    check(kgame::game_arg("a'b c")=="'a'\\''b c'" && kgame::game_arg("dir\ncmd").len==0,"shell path escaping");
+    check(kgame::game_player_path("").len==0 && kgame::game_player_path("relative/Contents").len==0 &&
+          kgame::game_player_path(root).len==0,"play must use the installed native helper");
     write_stdout("PASS KX templates, collision handling and all bundled skill documents\n");
 }

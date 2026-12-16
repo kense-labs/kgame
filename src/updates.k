@@ -2,7 +2,7 @@ namespace kgame;
 import os;
 import std;
 
-let KGAME_VERSION="0.4.2";
+let KGAME_VERSION="0.4.3";
 let UPDATE_DAY:i64=86400000;
 let UPDATE_CHECK:i64= -1;
 let UPDATE_PREPARE:i64= -2;
@@ -195,7 +195,7 @@ fn update_finish(app:AppState&,success:bool,now:i64) {
         updates.available.append(version);
         updates.stage=UpdateStage.Available;
         if app.top_view!=TopView.Settings {
-            show_toast(app,str(tr(zh,"发现 Kgame ","Kgame "),version,tr(zh,"，请在设置中更新"," available in Settings")),false,now);
+            show_toast(app,str(tr(zh,"发现 kgame ","kgame "),version,tr(zh,"，请在设置中更新"," available in Settings")),false,now);
         }
     } else {
         updates.stage=UpdateStage.Current;

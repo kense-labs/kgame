@@ -8,7 +8,7 @@ import kgpui;
 
 // Pure-K Persistent PTY Scrollback Store & Detachable Background PTY Session Daemon:
 // 1. Saves and restores per-shell scrollback snapshots under `~/.kwrok/pty-sessions/<key>.log`
-//    so terminal output survives normal Kgame restarts (closing Orca's persistent scrollback gap).
+//    so terminal output survives normal kgame restarts (closing Orca's persistent scrollback gap).
 // 2. Runs a lightweight pure-K local TCP PTY host daemon (`kgame --cli pty daemon <id> <cwd>`)
 //    that keeps a real `forkpty` shell alive independently of the GUI window and supports
 //    attaching, replaying buffered output, sending input, resizing, and detaching cleanly!

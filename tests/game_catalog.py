@@ -54,6 +54,17 @@ def check(contents, home):
                     result = cli('regression', game)
                     if result != f'{smoke} regression | movement, restart, replay, timeout':
                         raise RuntimeError(f"Unexpected {expected} regression result: {result}")
+                    # The app must play without executing the project's Python
+                    # or reading its web export, including paths with spaces.
+                    (game / 'index.html').unlink()
+                    script = game / 'run.py'
+                    script.rename(game / 'disabled.py')
+                    player = contents / 'Helpers/kgame-player'
+                    result = subprocess.run([player, '--check', game], env=env, cwd=home,
+                                            capture_output=True, encoding='utf-8', timeout=30)
+                    if result.returncode or result.stdout.strip() != f'kgame-player: {expected} OK':
+                        raise RuntimeError(f"Native {expected} failed: {result.stdout} {result.stderr}")
+                    (game / 'disabled.py').rename(script)
                     if not played:
                         (game / 'game.k').unlink()
                         for action in ('check', 'regression'):

@@ -48,7 +48,7 @@ fn kstudio_target(exe:const u8[:]) -> const u8[:] {
     ""
 }
 
-// All candidates originate from Kgame's own executable or a fixed
+// All candidates originate from kgame's own executable or a fixed
 // Applications directory. The selected project's files and PATH are ignored.
 fn kstudio_candidate(exe:const u8[:],home:const u8[:],index:i64) -> u8[>..] {
     if index==0 && kstudio_absolute(exe) {
@@ -105,7 +105,7 @@ fn kstudio_configuration(dir:const u8[:],exe:const u8[:],home:const u8[:],review
     if argv==0 { return 0; }
     macos::set_value(config,"setCreatesNewApplicationInstance:",1);
     macos::set_value(config,"setArguments:",argv);
-    // Launch Services provides its own environment. Never copy Kgame's
+    // Launch Services provides its own environment. Never copy kgame's
     // process environment, provider keys or authentication settings.
     if review {
         let vars=macos::get(macos::cls("NSMutableDictionary"),"dictionary");

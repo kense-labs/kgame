@@ -32,6 +32,11 @@ fn tree_field_visible(app:AppState&,id:i64) -> bool {
     if composer_menu.open { return id==ED_SEARCH; }
     if talk.settings { return false; }
     if web_more_open(app) { return false; }
+    if id==ED_STUDIO {
+        return app.top_view==TopView.Crew && app.crew_studio && app.studio_edit.slot>=0 && !app.studio_edit.review && !app.studio_edit.models && app.studio_menu<0 &&
+            !app.palette_open && !app.create_modal_open && !app.github_login_open && app.remove_target<0 &&
+            !app.permission_menu_open && !app.model_menu_open;
+    }
     if web_responsive_field(id) {
         let i=current_web(app);
         return i>=0 && !app.palette_open && !app.create_modal_open && app.web_tabs[i].responsive.active &&

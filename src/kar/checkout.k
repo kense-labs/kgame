@@ -14,6 +14,7 @@ struct Checkout {
     target:i64= -1, pid:i64= -1, started:i64=0,
     out_done:bool=false,err_done:bool=false,cancel:bool=false,reason:Span,
     setup:Span,setup_at:i64=0,setup_step:i64=0,
+    project_owned:bool=false,
 }
 
 let ACT_ISOLATE_TASKS:i64=4500;
@@ -53,8 +54,11 @@ fn checkout_count(app:AppState&) -> i64 {
 fn queue_task_checkouts(app:AppState&,p:TaskPreview,now:i64) -> bool {
     let wi=find_worktree_idx(app,p.worktree);
     let pi=find_project_idx(app,p.project);
+    if p.studio && (!p.isolated || p.count<=0 || p.count>TASK_BATCH_LIMIT || p.permission==PermissionMode.PlanOnly ||
+        p.backend<0 || p.backend>=BACKEND_COUNT || checkout_count(app)+p.count>32) { return false; }
     if wi<0 || pi<0 || app.worktrees[wi].project_id!=p.project || p.base.len==0 ||
        !app.projects[pi].is_git || checkout_head(app.txt(app.worktrees[wi].path))!=app.txt(p.base) {
+        if p.studio { return false; }
         app.task_preview=TaskPreview {..};
         app.active_editor_id=ED_COMPOSER;
         show_toast(app,tr(app.zh_locale,"起始提交已变更，请重新确认任务","Base commit changed. Review the tasks again."),true,now);
@@ -70,12 +74,11 @@ fn queue_task_checkouts(app:AppState&,p:TaskPreview,now:i64) -> bool {
         app.checkouts.push(Checkout {
             id:alloc_id(app),group:group,parent:p.owner,source:p.worktree,project:p.project,
             base:p.base,branch:app.put_txt(branch),path:app.put_txt(dest),prompt:app.put_txt(task_line(p,i)),
-            backend:p.backend,model:p.model,endpoint:p.endpoint,permission:p.permission,..
+            backend:p.backend,model:p.model,endpoint:p.endpoint,permission:p.permission,project_owned:p.studio && p.owner== -1,..
         });
     }
-    dock_composer(app,p.owner,now);
-    app.messages.push(ChatMsg {id:group,session_id:p.owner,kind:MsgKind.SystemNote,provider:backend_to_provider(p.backend),
-        title:app.put_txt(tr(app.zh_locale,"并行任务","Parallel tasks")),meta:p.model,expanded:true,task_group:group,..});
+    task_batch_note(app,p,group,now);
+    if p.studio { return true; }
     app.task_preview=TaskPreview {..};
     app.active_editor_id=ED_COMPOSER;
     editor_set(ED_COMPOSER,"");
@@ -85,12 +88,19 @@ fn queue_task_checkouts(app:AppState&,p:TaskPreview,now:i64) -> bool {
 fn checkout_current(app:AppState&,job:Checkout) -> bool {
     let wi=find_worktree_idx(app,job.source);
     let pi=find_project_idx(app,job.project);
+    if wi<0 || pi<0 || !app.projects[pi].is_git || app.worktrees[wi].project_id!=job.project ||
+       job.backend<0 || job.backend>=BACKEND_COUNT || job.permission==PermissionMode.PlanOnly ||
+       !backend_is_ready(app,job.backend) || task_endpoint(app,job.backend)!=app.txt(job.endpoint) { return false; }
+    // Only a reviewed project pin may run without a parent. Losing a chat
+    // must never promote its pending checkout to a project-owned job.
+    if job.project_owned {
+        return job.parent== -1 && usable_model_id(app,job.backend,app.txt(job.model));
+    }
     let si=find_session_idx(app,job.parent);
-    if wi<0 || pi<0 || si<0 || !app.projects[pi].is_git || app.worktrees[wi].project_id!=job.project { return false; }
+    if si<0 { return false; }
     let s=app.sessions[si];
-    s.worktree_id==job.source && local_permission(s)==job.permission && job.permission!=PermissionMode.PlanOnly &&
-        backend_is_ready(app,job.backend) && chat_backend(app,s.id)==job.backend &&
-        menu_model(app,s.id,job.backend)==app.txt(job.model) && task_endpoint(app,job.backend)==app.txt(job.endpoint)
+    s.worktree_id==job.source && local_permission(s)==job.permission &&
+        chat_backend(app,s.id)==job.backend && menu_model(app,s.id,job.backend)==app.txt(job.model)
 }
 fn checkout_clear_setup(app:AppState&,i:i64) {
     let script=app.checkouts[i].setup;

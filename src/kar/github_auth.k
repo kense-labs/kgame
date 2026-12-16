@@ -59,7 +59,7 @@ fn github_token_syntax_ok(tok: const u8[:]) -> bool {
 }
 
 fn github_display_name(app: AppState&) -> const u8[:] {
-    if !app.github_account.signed_in { return "Kgame"; }
+    if !app.github_account.signed_in { return "kgame"; }
     let nm = trim_slice(app.txt(app.github_account.name));
     if nm.len > 0 { return nm; }
     let lg = trim_slice(app.txt(app.github_account.login));
@@ -268,7 +268,7 @@ fn github_auth_dispatch(app: AppState&, act: i64, now: i64) -> bool {
     if act == ACT_GH_CREATE_TOKEN {
         app.github_job.button_focus = 0;
         app.active_editor_id = ED_GITHUB_TOKEN;
-        let opened = github_open_external_url("https://github.com/settings/tokens/new?scopes=read:user,user:email&description=Kgame");
+        let opened = github_open_external_url("https://github.com/settings/tokens/new?scopes=read:user,user:email&description=kgame");
         if !opened { show_toast(app, tr(zh, "请访问 github.com/settings/tokens/new", "Visit github.com/settings/tokens/new"), true, now); }
         return true;
     }

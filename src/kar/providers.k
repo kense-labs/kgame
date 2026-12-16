@@ -492,7 +492,7 @@ fn build_system_context(app: AppState&, cwd_path: const u8[:]) -> u8[>..] {
     let has_b = git_branch_for_dir(cwd_path, branch);
     let dirty = git_dirty_count(cwd_path);
     var sys: u8[>..] = [];
-    sys.append("You are Kgame, a game development assistant. Build original games with KX. Keep gameplay in deterministic K guests executed exclusively through KRun. Support keyboard and touch, and test each available target. You are working in local repository `");
+    sys.append("You are kgame, a game development assistant. Build original games with KX. Keep gameplay in deterministic K guests executed exclusively through KRun. Support keyboard and touch, and test each available target. You are working in local repository `");
     sys.append(path_basename(cwd_path));
     sys.append("` at `");
     sys.append(cwd_path);
@@ -945,7 +945,7 @@ fn finish_stream(app: AppState&, index: i64, now_ms: i64, stopped: bool, exit_co
     if !saved { show_toast(app,tr(app.zh_locale,"会话记录未写入磁盘","Could not save this turn to disk"),true,now_ms); }
     else if stopped { show_toast(app,tr(app.zh_locale,"已停止生成","Stopped generating"),false,now_ms); }
     else if issue.len>0 { show_toast(app,issue,true,now_ms); }
-    if job.codex.steer_body.len>0 && !job.codex.steer_warned { codex_steer_unconfirmed(app,now_ms); }
+    if job.codex.steer_body.len>0 && !job.codex.steer_warned { codex_steer_unconfirmed(app,now_ms,job.codex.steer_owns_draft); }
     if recheck { provider_login_recheck(app,job.backend,job.bin_name,now_ms); }
     cleanup_stream(app,job);
     let last = app.streams.len - 1;
@@ -1176,7 +1176,7 @@ fn try_handle_slash_tool(app: AppState&, session_id: i64, prompt: const u8[:], c
     if str_eq(prompt, "/help") {
         app.messages.push(ChatMsg {
             id: alloc_id(app), session_id: session_id, kar_turn: 0, kind: MsgKind.SystemNote, provider: prov,
-            title: app.put_txt(tr(app.zh_locale, "Kgame 内置纯 K 本地工具", "Kgame Built-in Pure-K Local Tools")),
+            title: app.put_txt(tr(app.zh_locale, "kgame 内置纯 K 本地工具", "kgame Built-in Pure-K Local Tools")),
             body: app.put_txt(str(
                 "/sh <cmd>        Run shell command in active worktree (honors Permission Mode)\n",
                 "/read <path>     Read a real file from the active worktree\n",
@@ -1707,7 +1707,8 @@ fn run_turn_impl(app: AppState&, session_id: i64, prompt: const u8[:], cwd_path:
 }
 
 fn run_turn_direct(app: AppState&, session_id: i64, prompt: const u8[:], cwd_path: const u8[:], now_ms: i64,
-                   user_msg_id:i64,files:const TurnFile[:],data:const u8[:],approved_plan:Span=Span {0,0}) -> bool {
+                   user_msg_id:i64,files:const TurnFile[:],data:const u8[:],approved_plan:Span=Span {0,0},
+                   studio_revision:i64= -1) -> bool {
     let clean_prompt = trim_slice(prompt);
     if clean_prompt.len == 0 { return false; }
     if session_running(app,session_id) {
@@ -1776,10 +1777,11 @@ fn run_turn_direct(app: AppState&, session_id: i64, prompt: const u8[:], cwd_pat
     let bin_str = str(runtime_bin_for_backend(app, backend));
     let tree_before = capture_worktree_tree_sha(cwd_path, store);
 
-    let reserved_turn = if cid.len > 0 { kar_reserve_turn_with_tree(store,cid,clean_prompt,rt_name,bin_str,cwd_path,model_str,thread_str,tree_before,files.len) } else { -1 };
+    let reserved_turn = if cid.len > 0 { kar_reserve_turn_with_tree(store,cid,clean_prompt,rt_name,bin_str,cwd_path,model_str,thread_str,tree_before,files.len,studio_revision) } else { -1 };
     if reserved_turn <= 0 {
         // The pending turn may still belong to another running app.
         discard_unsent_prompt(app,session_id,clean_prompt);
+        if studio_revision>=0 { return false; }
         app.sessions[sidx].status = AgentStatus.NeedsYou;
         show_toast(app,tr(app.zh_locale,"无法写入此会话或仍有未完成的请求。消息未发送","Could not reserve this chat. Check pending turns and storage. Message was not sent."),true,now_ms);
         return false;
@@ -1865,7 +1867,7 @@ fn run_turn_direct(app: AppState&, session_id: i64, prompt: const u8[:], cwd_pat
     }
     if backend>=6 && thread_str.len==0 && game_is_project(cwd_path) {
         let request=if contextual.len>0 { str(contextual) } else { str(clean_prompt) };
-        contextual=str("Kgame project. Keep gameplay in KX with fixed ticks. Run the Linux simulation only via KRun. Preserve browser keyboard and touch support. See AGENTS.md for tests.\n\n",request);
+        contextual=str("kgame project. Keep gameplay in KX with fixed ticks. Run the Linux simulation only via KRun. Preserve native player input and snapshot compatibility. See AGENTS.md for tests.\n\n",request);
     }
     let cli_prompt=if contextual.len>0 { contextual[..] } else { clean_prompt };
     if rpc {
@@ -1908,7 +1910,7 @@ fn run_turn_direct(app: AppState&, session_id: i64, prompt: const u8[:], cwd_pat
             cfg.append("header = \"content-type: application/json\"\n");
             cfg.append("header = \"Authorization: Bearer "); cfg.append(api_key); cfg.append("\"\n");
             cfg.append("header = \"HTTP-Referer: https://github.com/kense-labs/kgame\"\n");
-            cfg.append("header = \"X-Title: Kgame\"\n");
+            cfg.append("header = \"X-Title: kgame\"\n");
         } else if backend == 3 {
             url.append(if custom_url.len > 0 { custom_url } else { "https://api.deepseek.com/v1/chat/completions" });
             cfg.append("header = \"content-type: application/json\"\n");
@@ -1953,7 +1955,7 @@ fn run_turn_direct(app: AppState&, session_id: i64, prompt: const u8[:], cwd_pat
     }
 
     job.proc_id = pid;
-    if app.sessions[sidx].task_group<0 && session_id==app.composer_session {
+    if studio_revision<0 && app.sessions[sidx].task_group<0 && session_id==app.composer_session {
         remember_chat_model(app,backend,job.model_name);
     }
     app.streams.push(job);
@@ -2185,7 +2187,7 @@ fn poll_ai_stream(app: AppState&, now_ms: i64) -> bool {
             // outstanding until its reply or EOF, without replaying any bytes.
             if job.codex.steer_body.len>0 && !job.codex.steer_warned && now_ms-job.codex.steer_at>=15000 {
                 job.codex.steer_warned=true;
-                codex_steer_unconfirmed(app,now_ms);
+                codex_steer_unconfirmed(app,now_ms,job.codex.steer_owns_draft);
                 changed=true;
             }
             app.streams[i] = job;

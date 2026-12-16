@@ -917,7 +917,9 @@ fn hydrate_real_workspace(app: AppState&, now_ms: i64, spawn_live_pty: bool) {
             default_dir.append(cwd_buf);
         } else {
             var home: u8[>..] = [];
-            if env("HOME", home) && is_dir(str(home, "/Documents/Kgame")) {
+            if env("HOME", home) && is_dir(str(home, "/Documents/kgame")) {
+                default_dir.append(home); default_dir.append("/Documents/kgame");
+            } else if home.len>0 && is_dir(str(home, "/Documents/Kgame")) {
                 default_dir.append(home); default_dir.append("/Documents/Kgame");
             } else if home.len > 0 {
                 default_dir.append(home);

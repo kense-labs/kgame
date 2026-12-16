@@ -61,8 +61,8 @@ fn settings_usage(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f3
             let _=u.container(card,setting_row(uid(),th)) { v,row =>
                 let split=if zh { str("输入 ",received," · 输出 ",generated) }
                     else { str("Input ",received," · Output ",generated) };
-                setting_text(v,row,split,tr(zh,"服务商未返回用量时，Kgame 会估算 token 数。",
-                    "Kgame estimates token counts when the provider omits usage data."),th);
+                setting_text(v,row,split,tr(zh,"服务商未返回用量时，kgame 会估算 token 数。",
+                    "kgame estimates token counts when the provider omits usage data."),th);
             };
         }
         settings_divider(u,card,th);

@@ -162,7 +162,8 @@ fn kar_attachment_field(n:i64) -> u8[>..] {
 // Returns the reserved turn number (>0), or -1 if locked / previous turn is unresolved pending.
 fn kar_reserve_turn(store_base: const u8[:], chat_id: const u8[:], prompt: const u8[:],
                     runtime: const u8[:], bin: const u8[:], cwd_path: const u8[:],
-                    model: const u8[:], thread: const u8[:], tree_before: const u8[:] = "", attachment_total:i64=0) -> i64 {
+                    model: const u8[:], thread: const u8[:], tree_before: const u8[:] = "", attachment_total:i64=0,
+                    expected_turn:i64= -1) -> i64 {
     if store_base.len == 0 || !kar_valid_id(chat_id) { return -1; }
     let chat_dir = str(store_base, "/", chat_id);
     let fd = kar_lock_dir(chat_dir);
@@ -170,7 +171,9 @@ fn kar_reserve_turn(store_base: const u8[:], chat_id: const u8[:], prompt: const
     defer kar_unlock_fd(fd);
 
     let n = kar_last_turn(chat_dir);
-    if n < 0 { return -1; }
+    // A Studio panel can outlive changes made by another app window.
+    // Compare its revision while holding the same lock as the new write.
+    if n < 0 || (expected_turn>=0 && n!=expected_turn) { return -1; }
     var prev_data: u8[>..] = [];
     if !read_file(str(chat_dir, "/", n), prev_data) { return -1; }
     var nodes: json::Node[>..] = [];
@@ -178,6 +181,10 @@ fn kar_reserve_turn(store_base: const u8[:], chat_id: const u8[:], prompt: const
     let root, err = json::parse(prev_data, nodes, decoded);
     if err.len > 0 { return -1; }
     let st = kar_json_field(root, "status");
+    if expected_turn>=0 {
+        let turn,ok=json::as_i64(json::member(root,"turn"));
+        if !ok || turn!=n || kar_json_field(root,"chat")!=chat_id || kar_json_field(root,"cwd")!=cwd_path { return -1; }
+    }
     if st != "ready" && st != "completed" && st != "acknowledged" { return -1; }
 
     let next_n = n + 1;

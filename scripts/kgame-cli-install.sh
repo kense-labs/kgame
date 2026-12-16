@@ -1,9 +1,9 @@
 #!/bin/bash
 # Invoked only after the user chooses a provider. Install its native CLI in
-# Kgame's own directory without invoking the CLI or a remote shell script.
+# kgame's own directory without invoking the CLI or a remote shell script.
 set -euo pipefail
 umask 077
-fail() { printf 'Kgame CLI: %s\n' "$1" >&2; exit 1; }
+fail() { printf 'kgame CLI: %s\n' "$1" >&2; exit 1; }
 [[ $# == 1 ]] || fail 'expected claude, codex or grok'
 provider="$1"
 case "$provider" in

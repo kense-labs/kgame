@@ -372,7 +372,7 @@ fn test_inbox_and_companion(app: kgame::AppState&) {
 
     // 3. Authorized GET /?token=<tok> serves Mobile Web App HTML!
     companion_roundtrip(app, free_port, str("GET /?token=", tok1, " HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"), resp);
-    assert_true(contains(resp, "200 OK") && contains(resp, "text/html") && contains(resp, "Kgame Mobile Companion"), "Mobile Web UI served");
+    assert_true(contains(resp, "200 OK") && contains(resp, "text/html") && contains(resp, "kgame Mobile Companion"), "Mobile Web UI served");
 
     // 4. Authorized GET /api/state returns sessions & pending approval!
     companion_roundtrip(app, free_port, str("GET /api/state HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer ", tok1, "\r\n\r\n"), resp);

@@ -10,7 +10,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -298,8 +297,8 @@ def main():
     action.add_argument("--regression", action="store_true", help="verify movement, restart, replay and timeout")
     action.add_argument("--pack", action="store_true", help="build both Linux guest architectures")
     args.add_argument("--output", type=Path, default=ROOT / "prebuilt", help="--pack destination")
-    args.add_argument("--port", type=int, default=8765, help="0 selects a free port")
-    args.add_argument("--open", action="store_true", help="open the game in your browser")
+    args.add_argument("--port", type=int, help="serve the optional loopback export (0 selects a free port)")
+    action.add_argument("--open", action="store_true", help="launch the installed native kgame player")
     opt = args.parse_args()
     if opt.pack:
         build(sources(), ARCHES, opt.output)
@@ -307,6 +306,15 @@ def main():
     if opt.regression:
         run_regression(opt.game)
         return
+    if opt.open or (not opt.check and opt.port is None):
+        if opt.game.resolve() != (ROOT / "game.json").resolve():
+            args.error("The native player reads game.json in the project folder.")
+        for root in (Path("/Applications"), Path.home() / "Applications"):
+            for name in ("kgame.app", "Kgame.app"):
+                player = root / name / "Contents/Helpers/kgame-player"
+                if player.is_file() and os.access(player, os.X_OK):
+                    os.execv(player, [str(player), str(ROOT)])
+        raise RuntimeError("Install kgame 0.4.3 or later on macOS to play. Use --check for a headless KRun test.")
     settings = config(opt.game)
     arch = host_arch()
     game = Game(tool("krun"), guest(arch), settings)
@@ -325,8 +333,6 @@ def main():
         server.page = (ROOT / "index.html").read_bytes()
         url = f"http://127.0.0.1:{server.server_port}/"
         print(url, flush=True)
-        if opt.open:
-            webbrowser.open(url)
         server.serve_forever()
 
 

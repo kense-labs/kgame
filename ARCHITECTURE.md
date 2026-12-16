@@ -1,18 +1,31 @@
-# Kgame architecture
+# kgame architecture
 
 ## Creating and playing a game
 
 The desktop card and the CLI both use `src/game.k` to stage a new project in a sibling directory before moving it into place. Existing projects and personal skills take precedence over the bundled templates. Eight skill documents can be installed independently in Customize.
 
-The five games use the same KX simulation with a mode selected by `game.json`. Input and visuals live in `index.html`. A loopback server in `run.py` passes a bounded number of fixed ticks, button state and the previous snapshot to the guest through KRun. Each simulation step returns a new scene. The browser interpolates visuals between snapshots. It cannot advance gameplay independently.
+### Native player
 
-`scripts/package-games.py` verifies the runtime, source fingerprint and the architecture and digest of both Linux guests. Editing K sources invalidates the prebuilt games. The launcher then uses K and Zig to rebuild for the local architecture. A missing KRun or failed guest stops the simulation. See [the project guide](assets/game/README.md) for dependencies and commands.
+In kgame 0.4.3, **Play** launches `Contents/Helpers/kgame-player` with the project directory as a single argument. The workspace recognizes a template by its `game.json`, `game.k` and `run.py` files. The player runs in its own macOS process. Launching the same active game brings its window forward. This path runs no project Python script and opens no terminal, browser or HTTP listener.
+
+- `src/macos/PlayWindow.swift` owns the AppKit window, input, frame clock and controls. Losing focus pauses play. Pausing and restarting clear held buttons and invalidate outstanding frame results. Closing the window cancels the running request.
+- `src/macos/PlayRuntime.swift` reads `game.json` and resolves a Linux guest matching the architecture, KX and game sources, compiler flags and binary digest. It checks project binaries, bundled resources and the user cache. A cache miss requires K and Zig. The player uses the same private copy of the guest throughout the session. Close and reopen the player to load changes.
+- KRun executes the guest with knix. KX advances in 50 ms ticks. Each request carries the mode, time limit, five input bits, up to four ticks and the previous state. The player allows one request at a time, bounds its output and checks the snapshot fields `state`, `goal`, `objects` and `end`. Gameplay stops on a runtime error.
+- `Play2D.swift` draws Tide Courier, Orbit Collector, Sprout Steps and Pulse Duel with Core Graphics. `PlayFrontier.swift` renders Windward Isles in SceneKit. Both interpolate guest positions. Physics, scoring and victory conditions stay in `assets/game/game.k`.
+
+### Packaging and portable checks
+
+`scripts/macos-kgame-app.sh` compiles the player for Apple silicon. `scripts/package-games.py` verifies and bundles the KRun distribution and both Linux guest architectures. `scripts/release-macos.sh` runs the native helper’s headless `--check` and the Python check for every starter. See the [project guide](assets/game/README.md) for requirements.
+
+The game CLI checks and local smoke and regression automations run the bundled launcher with Python in isolated mode. In a generated project, `python3 run.py --open` locates the installed macOS player. The optional `python3 run.py --port 0` command serves the legacy `index.html` export on an ephemeral loopback port. It shares the KRun snapshot protocol with the native player.
 
 ## Task board
 
-The sidebar and the command palette both open the KUI-inspired task board. `src/crew.k` builds a project-scoped index of sessions, live streams, approvals, worktree checkouts and orchestration runs. It borrows visible metadata instead of copying a transcript per frame. It binds a restored worker by its persisted chat identity and disables navigation for detached workers. Status lanes and team groups both use that same snapshot. A batch keeps its original outcome when an individual worker receives a follow-up.
+**Studio** supports one, two or four independently scoped panels. `src/crew.k` indexes Kar sessions, streams, approvals, worktree checkouts and orchestration runs. A project panel covers that project’s worktrees. A conversation panel follows recorded parent links to include the selected session and its delegated descendants. Restored workers bind by persisted chat identity. A later follow-up keeps the original batch outcome intact.
 
-The board opens chats through the existing session action. Delegation opens an editable multitask draft. The existing review and launch checks still apply.
+`src/ui/studio.k` tracks panel choices and resolves card actions against the displayed item’s identity when statuses reorder the list. `src/ui/studio_flow.k` groups delegated work by run or batch and independent chats by worktree. `src/paint.k` draws the KUI connectors from measured card layout. Running branches animate while the window is focused and Reduce Motion is off. `src/ui/studio_inspector.k` displays available metrics and a bounded activity trace. Detached workers retain their summaries without a chat link.
+
+The **Status** and **Team** views open the corresponding Studio inspector. Studio follows subsequent turns while the original batch view retains the first task outcome. The Studio editor has its own input, IME and draft state. The chat composer, active worktree and selected chat stay in place. `src/studio_tasks.k` binds review to the project, worktree, model, endpoint, permission and revision. `src/studio_send.k` verifies the stored chat before reserving a turn. Running Codex sessions accept one in-flight steer until acknowledged. Project-owned batches can use isolated checkouts without creating an empty parent chat.
 
 ## Module layout
 
@@ -60,4 +73,4 @@ The pane kinds are Chat, Terminal, Diff, Editor and Browser. Browser rendering u
 
 KGPUI and the custom Metal painter render the workspace and browser controls. Website content uses macOS WKWebView, loaded on demand. The app ships no Rust, Electron or bundled Chromium runtime.
 
-The Tasks and Automations pages expose local changes and manually invoked tools. They do not provide GitHub or Linear task synchronization or scheduled triggers. Companion exposes local HTTP status. Remote agent control is not implemented.
+The task board reads local Kar activity. Automations can run scheduled checks and agent tasks while the application is open. Companion exposes local HTTP status. Remote agent control is not implemented.

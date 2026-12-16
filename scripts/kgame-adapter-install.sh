@@ -3,7 +3,7 @@
 set -euo pipefail
 umask 077
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
-fail() { printf 'Kgame CLI: %s\n' "$1" >&2; exit 1; }
+fail() { printf 'kgame CLI: %s\n' "$1" >&2; exit 1; }
 usage() { echo 'expected one of gemini, opencode, copilot, qwen, pi, kilo' >&2; exit 2; }
 [[ $# == 1 ]] || usage
 id=$1

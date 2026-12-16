@@ -5,17 +5,20 @@ set -euo pipefail
 umask 022
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+# Existing installers verify the ZIP root and executable name literally.
 APP_NAME=Kgame
+DISPLAY_NAME=kgame
 APP_ID=ai.kense.kgame
 if [[ "${1:-}" == --review ]]; then
   # The AX driver never attaches to the user's Kgame process.
   APP_NAME=KgameReview
+  DISPLAY_NAME=$APP_NAME
   APP_ID=ai.kense.kgame.review
 fi
 OUTPUT="${ROOT_DIR}/target/${APP_NAME}.app"
 BIN_SRC="${ROOT_DIR}/target/kgame"
 ICON_SRC="${ROOT_DIR}/assets/icons/Kgame.icns"
-VERSION="0.4.2"
+VERSION="0.4.3"
 
 if [ ! -x "${BIN_SRC}" ]; then
   echo "error: ${BIN_SRC} not found. Run 'make build' first." >&2
@@ -99,6 +102,13 @@ if [[ -n "$RECEIPT" ]]; then
   printf '%s\n' "$RECEIPT" > "$APP_DIR/Contents/Resources/KStudio-build.txt"
 fi
 
+# Standalone macOS player. Keep its host outside the user game directory.
+mkdir -p "$APP_DIR/Contents/Helpers"
+player="$APP_DIR/Contents/Helpers/kgame-player"
+xcrun --sdk macosx swiftc -j 1 -target arm64-apple-macosx13.0 -Osize -parse-as-library \
+    "$ROOT_DIR"/src/macos/Play*.swift -o "$player"
+codesign --force --sign - "$player"
+
 # Source builds may use the tools on PATH. Release builds require the
 # verified runtime and both matching game guests.
 if [[ -n "${KGAME_KRUN_DIST:-}" || -d "$ROOT_DIR/target/krun-v2.2.0-darwin-arm64" ]]; then
@@ -113,7 +123,7 @@ cat > "${APP_DIR}/Contents/Info.plist" <<EOF
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleDisplayName</key>
-  <string>${APP_NAME}</string>
+  <string>${DISPLAY_NAME}</string>
   <key>CFBundleExecutable</key>
   <string>Kgame</string>
   <key>CFBundleIconFile</key>
@@ -123,7 +133,7 @@ cat > "${APP_DIR}/Contents/Info.plist" <<EOF
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>${APP_NAME}</string>
+  <string>${DISPLAY_NAME}</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
@@ -133,9 +143,9 @@ cat > "${APP_DIR}/Contents/Info.plist" <<EOF
   <key>LSMinimumSystemVersion</key>
   <string>13.0</string>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Kgame uses the microphone for dictation and voice chat when you start them. Audio is processed on this Mac.</string>
+  <string>kgame uses the microphone for dictation and voice chat when you start them. Audio is processed on this Mac.</string>
   <key>NSSpeechRecognitionUsageDescription</key>
-  <string>Kgame uses on-device speech recognition to turn your speech into text. Voice chat sends the transcript to your selected model.</string>
+  <string>kgame uses on-device speech recognition to turn your speech into text. Voice chat sends the transcript to your selected model.</string>
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>NSSupportsAutomaticGraphicsSwitching</key>
@@ -154,4 +164,4 @@ if [[ -n "$RECEIPT" ]]; then
 fi
 rm -rf "$OUTPUT"
 mv "$APP_DIR" "$OUTPUT"
-echo "Built and signed Kgame Apple Silicon bundle: ${OUTPUT} (v${VERSION})"
+echo "Built and signed kgame Apple Silicon bundle: ${OUTPUT} (v${VERSION})"

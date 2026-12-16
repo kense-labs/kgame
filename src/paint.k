@@ -200,6 +200,7 @@ fn paint_custom_node(app: AppState&, book: FontBook&, th: Theme, scene: kgpui::S
     let mask = kgpui::intersection(node.mask, box);
     if mask.w <= 0 || mask.h <= 0 { return true; }
 
+    if slot.kind==PAINT_STUDIO_FLOW { paint_studio_flow(app,scene,mask,box,slot); return true; }
     if slot.kind==PAINT_CHAT_SCROLL {
         // Sample the actual scroll offset during paint so trackpad movement
         // does not require another layout pass to update the two fades.

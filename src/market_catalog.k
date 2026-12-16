@@ -48,7 +48,7 @@ fn cursor_group_data(group:i64) -> const u8[:] {
     ""
 }
 
-// Kgame's display order and localized summaries, keyed by the immutable
+// kgame's display order and localized summaries, keyed by the immutable
 // catalog's slug. This table cannot add installable components or sources.
 struct MarketDescription {
     category:i64,

@@ -446,18 +446,20 @@ fn accept_chat_steer(app:AppState&,job:LiveAiStream&,body:Span,now:i64) {
     let sid=job.session_id;
     let si=find_session_idx(app,sid);
     if si<0 || body.len==0 { return; }
-    let text=app.txt(body);
-    if sid==app.composer_session {
-        if !ed_composer.composing && trim_slice(ed_composer.text)==text { editor_set(ED_COMPOSER,""); }
-    } else if trim_slice(app.txt(app.sessions[si].draft))==text {
-        app.sessions[si].draft=arena_empty();
+    if job.codex.steer_owns_draft {
+        let text=app.txt(body);
+        if sid==app.composer_session {
+            if !ed_composer.composing && trim_slice(ed_composer.text)==text { editor_set(ED_COMPOSER,""); }
+        } else if trim_slice(app.txt(app.sessions[si].draft))==text {
+            app.sessions[si].draft=arena_empty();
+        }
     }
     let offset=max(job.tool_boundary,chat_live_prefix(job.answer.data[..job.answer.len]).len);
     job.tool_boundary=offset;
     app.messages.push(ChatMsg {id:alloc_id(app),session_id:sid,kar_turn:job.kar_turn,kind:MsgKind.UserPrompt,
         sent_at_s:time_ns()/1000000000,provider:app.sessions[si].provider,title:app.put_txt("You"),
         body:body,timestamp:app.put_txt("now"),expanded:true,tool_offset:offset,..});
-    if sid==app.composer_session { dock_composer(app,sid,now); }
+    if job.codex.steer_owns_draft && sid==app.composer_session { dock_composer(app,sid,now); }
 }
 
 fn can_steer(app:AppState&,sid:i64) -> bool {
@@ -978,9 +980,11 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
     if act == ACT_NAV_CREW {
         app.top_view=TopView.Crew;
         app.crew_limit=18;
+        app.studio_menu= -1;
         app.reset_changes_scroll=true;
         return true;
     }
+    if act>=STUDIO_BASE && act<STUDIO_END { return studio_action(app,act,now_ms); }
     if act>=CREW_LANES && act<=CREW_MORE { return crew_action(app,act,now_ms); }
     if act == ACT_NAV_AUTOMATIONS { open_automation_library(app); return true; }
     if act == ACT_NAV_SETTINGS {
@@ -1077,6 +1081,8 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         let overlay = app.create_modal_open || app.diff_annotating_line >= 0;
         let had = overlay || app.permission_menu_open || app.model_menu_open;
         if !had && app.top_view==TopView.Crew {
+            if app.studio_menu>=0 { app.studio_menu= -1; return true; }
+            if app.studio_edit.slot>=0 { return studio_dismiss(app); }
             app.top_view=TopView.Workspace;
             close_popovers(app);
             let _=select_tab(app,active_tab_id_for_group(app,app.focused_group),now_ms);
@@ -1169,8 +1175,9 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         return true;
     }
     if act==ACT_FOCUS_ED_BASE+ED_SETTINGS_MODEL && !tree_field_visible(app,ED_SETTINGS_MODEL) { return false; }
+    if act==ACT_FOCUS_ED_BASE+ED_STUDIO && !tree_field_visible(app,ED_STUDIO) { return false; }
     if (act >= ACT_FOCUS_ED_BASE && act < ACT_FOCUS_ED_BASE + 20) || act==ACT_FOCUS_ED_BASE+ED_CANVAS ||
-       act==ACT_FOCUS_ED_BASE+ED_SETTINGS_MODEL {
+       act==ACT_FOCUS_ED_BASE+ED_SETTINGS_MODEL || act==ACT_FOCUS_ED_BASE+ED_STUDIO {
         if act==ACT_FOCUS_ED_BASE+ED_CANVAS && (!app.apps_panel_open || app.apps_tab!=AppsTab.Canvas ||
            app.top_view!=TopView.Workspace || app.canvas.message>=0) { return false; }
         if act == ACT_FOCUS_ED_BASE + ED_TERMINAL {

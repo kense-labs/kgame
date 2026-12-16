@@ -34,7 +34,9 @@ fn main() {
             return;
         }
         if kgame::str_eq(flag, "--version") || kgame::str_eq(flag, "-v") {
-            kgame::out_line("Kgame 0.4.2 (Pure K Kar Engine + KGPUI v1.0.0 Native Metal)");
+            // Shipped 0.4.x installers compare the exact --version prefix.
+            let product = if kgame::str_eq(flag, "--version") { "Kgame" } else { "kgame" };
+            kgame::out_line(str(product, " 0.4.3 (Pure K Kar Engine + KGPUI v1.0.0 Native Metal)"));
             return;
         }
     }

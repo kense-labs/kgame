@@ -168,8 +168,9 @@ fn kar_tree_field(key: const u8[:], sha: const u8[:]) -> u8[>..] {
 
 fn kar_reserve_turn_with_tree(store_base: const u8[:], chat_id: const u8[:], prompt: const u8[:],
                               runtime: const u8[:], bin: const u8[:], cwd_path: const u8[:],
-                              model: const u8[:], thread: const u8[:], tree_before: const u8[:], attachment_total:i64=0) -> i64 {
-    kar_reserve_turn(store_base, chat_id, prompt, runtime, bin, cwd_path, model, thread, tree_before,attachment_total)
+                              model: const u8[:], thread: const u8[:], tree_before: const u8[:], attachment_total:i64=0,
+                              expected_turn:i64= -1) -> i64 {
+    kar_reserve_turn(store_base, chat_id, prompt, runtime, bin, cwd_path, model, thread, tree_before,attachment_total,expected_turn)
 }
 
 fn kar_complete_turn_with_tree(store_base: const u8[:], chat_id: const u8[:], turn_num: i64,

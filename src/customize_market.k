@@ -271,10 +271,10 @@ fn load_market_catalog() {
 fn market_group_name(i:i64,zh:bool) -> const u8[:] {
     if i>MARKET_GROUPS { return market_text(market.libraries[i-MARKET_GROUPS-1].name); }
     let cn=["精选","开发者工具","基础设施","安全","智能体技能与记忆","DevOps","数据库","可观测性","语言和框架",
-        "效率工具","金融","设计与媒体","营销","数据与分析","销售","研究","商业与运营","通信","旅行与生活","其他插件","Kgame 市场"];
+        "效率工具","金融","设计与媒体","营销","数据与分析","销售","研究","商业与运营","通信","旅行与生活","其他插件","kgame 市场"];
     let en=["Featured","Developer Tools","Infrastructure","Security","Agent Skills & Memory","DevOps","Databases",
         "Observability","Languages & Frameworks","Productivity","Finance","Design & Media","Marketing","Data & Analytics",
-        "Sales","Research","Business & Operations","Communication","Travel & Lifestyle","Other Plugins","Kgame Marketplace"];
+        "Sales","Research","Business & Operations","Communication","Travel & Lifestyle","Other Plugins","kgame Marketplace"];
     tr(zh,cn[i],en[i])
 }
 
@@ -363,7 +363,7 @@ fn market_matches(group:i64,q:const u8[:],out:i64[>..<]&) {
     }
 }
 // Sections belong to the selected source. Only the explicit external
-// directory view can include entries that cannot be installed in Kgame.
+// directory view can include entries that cannot be installed in kgame.
 fn market_section_matches(group:i64,q:const u8[:],out:i64[>..<]&) {
     out.clear();
     if market.filter==1 {
@@ -1163,7 +1163,7 @@ fn market_card(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,i:i64) {
     let _=ui.container(parent,kgpui::div(id).flex_row().flex_1().items_center().min_w(0)
         .h(53).px(8).gap(12).rounded(10).hover(th.bg_hover).pressed(th.bg_active)
         .focus_visible(th.focus_ring).accessible(kgpui::Role.Button).on_click(MARKET_DETAIL+i),
-        str(if item.group>MARKET_GROUPS { "Imported plugin: " } else if item.group==MARKET_GROUPS || market.filter!=1 { "Kgame Marketplace plugin: " } else { "External listing: " },market_text(item.title))) { v,row =>
+        str(if item.group>MARKET_GROUPS { "Imported plugin: " } else if item.group==MARKET_GROUPS || market.filter!=1 { "kgame Marketplace plugin: " } else { "External listing: " },market_text(item.title))) { v,row =>
         market_monogram(v,row,item);
         let _=v.container(row,kgpui::div(uid()).flex_col().flex_1().min_w(0).pt(3).gap(2).overflow_hidden()) { w,col =>
             let _=el_text(w,col,title,14,th.ink_primary,500);
@@ -1293,12 +1293,12 @@ fn build_market_detail(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
     };
     let _=el_text(ui,parent,market_summary(item,zh),14,th.ink_secondary,400,false);
     if !package {
-        let _=el_text(ui,parent,tr(zh,"这是外部目录条目。官方详情在浏览器中打开，无法直接安装到 Kgame。","This external listing opens in the browser and cannot be installed directly in Kgame."),14,th.ink_secondary,400,false);
+        let _=el_text(ui,parent,tr(zh,"这是外部目录条目。官方详情在浏览器中打开，无法直接安装到 kgame。","This external listing opens in the browser and cannot be installed directly in kgame."),14,th.ink_secondary,400,false);
         let related=market_related(item);
         if related>=0 {
-            let _=el_text(ui,parent,tr(zh,"Kgame 市场另有相关技能包，安装前可逐项预览。","Kgame Marketplace has a separate skill package. Review each skill before installing."),14,th.ink_secondary,400,false);
+            let _=el_text(ui,parent,tr(zh,"kgame 市场另有相关技能包，安装前可逐项预览。","kgame Marketplace has a separate skill package. Review each skill before installing."),14,th.ink_secondary,400,false);
             market_button(ui,parent,th,uid(),MARKET_RELATED,tr(zh,"查看可安装技能","View installable skills"),
-                str("View Kgame Marketplace skills for ",market_text(item.title)));
+                str("View kgame Marketplace skills for ",market_text(item.title)));
         }
         return;
     }
@@ -1331,8 +1331,8 @@ fn build_market_detail(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
                 ICON_MCP,th,MARKET_CONNECT,false,false,28,str(if exists { "Manage MCP " } else { "Install MCP " },market_title(item)));
         }
         if item.related>=0 {
-            market_button(u,row,th,uid(),MARKET_RELATED,tr(zh,"查看 Kgame 版技能包","View Kgame package"),
-                str("View Kgame Marketplace skills for ",market_title(item)));
+            market_button(u,row,th,uid(),MARKET_RELATED,tr(zh,"查看 kgame 版技能包","View kgame package"),
+                str("View kgame Marketplace skills for ",market_title(item)));
         }
         if item.group==MARKET_GROUPS {
             let slug=market_text(item.title);

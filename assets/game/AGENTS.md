@@ -1,7 +1,7 @@
-# Kgame project
+# kgame project
 
-Keep the authoritative simulation in game.k with the included KX modules. Use fixed steps, bounded storage and repeatable input. Run Linux guests only with KRun and knix. Never silently replace KRun with a host build or move game decisions into JavaScript. Keep game.json, the guest protocol and the client in sync.
+Keep gameplay in game.k with the included KX modules. Use fixed steps, bounded storage and repeatable input. Run the Linux guest exclusively through KRun and knix. Preserve unrelated user changes and use original or licensed assets.
 
-Use index.html for rendering, accessibility and keyboard or touch controls. Keep restart, pause and focus loss reliable. Use original or licensed assets. Preserve unrelated user edits.
+Play in kgame opens an independent native window on macOS. Keep game.json and the guest's state, goal, objects and end fields compatible with the selected mode. Editing index.html affects only the optional web export. Never require a server, browser or WebView for native play.
 
-Run `python3 run.py --check` after changing gameplay. Run `python3 run.py --port 0 --open` for a local playtest. Check each supported host separately and state any test gaps. Do not publish or open network access on the user's behalf without authorization.
+Run `python3 run.py --check` and `python3 run.py --regression` after changing gameplay. Test start, movement, pause, focus loss, restart and closing the native window. Check each supported host separately and state any test gaps. Do not publish or open network access on the user's behalf without authorization.

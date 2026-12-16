@@ -149,7 +149,7 @@ fn toast_geometry() {
 }
 
 fn browser_settings(app:kgame::AppState&) {
-    check_row_edges("Check for Kgame updates automatically",0,16);
+    check_row_edges("Check for kgame updates automatically",0,16);
     check_row_edges("Reduced Motion",16,0);
     check_row_edges("Use in-app browser for web links",0,0);
     check_row_edges("Restore worktree layout on startup",0,16);
@@ -280,7 +280,7 @@ fn layout_sweep(app:kgame::AppState&) {
     browser_settings(app);
     let update=target(app,"Check for Updates").bounds;
     check(update.h==28 && update.w>=48 && update.y<account.y+160,"update button in version row");
-    let auto=target(app,"Check for Kgame updates automatically").bounds;
+    let auto=target(app,"Check for kgame updates automatically").bounds;
     check(auto.y>update.y && auto.y<update.y+106 && node("Dark Theme").id==0,
         "automatic checks belong with version, appearance controls belong in Appearance");
     check(kgame::release_number("0.10.0")>kgame::release_number("0.9.21") &&
@@ -292,11 +292,11 @@ fn layout_sweep(app:kgame::AppState&) {
     search(app,"自动检查更新",kgame::SET_GENERAL+8);
     key(app,"Return");
     mount(app);
-    click(app,"Check for Kgame updates automatically");
+    click(app,"Check for kgame updates automatically");
     // The app switch is now next to the version. Reveal the independent
     // CLI preference lower down before dispatching a real pointer click.
     click(app,"Search Settings");
-    search(app,"自动更新 Kgame 管理的 CLI",kgame::SET_GENERAL+9);
+    search(app,"自动更新 kgame 管理的 CLI",kgame::SET_GENERAL+9);
     key(app,"Return");
     mount(app);
     click(app,"Automatically update managed CLIs");

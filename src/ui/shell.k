@@ -205,7 +205,7 @@ fn build_root_ui(ui: kgpui::Elements&, app: AppState&) {
         .bg(if frosted { rgba(0,0,0,0) } else { th.bg_shell }).text_color(th.ink_primary).text_size(FS_BODY)
         .accessible(kgpui::Role.Group);
 
-    let _ = ui.container(-1, root_el, "Kgame") { u, root =>
+    let _ = ui.container(-1, root_el, "kgame") { u, root =>
         let settings=app.top_view==TopView.Settings;
         if !settings || app.viewport_w>=684 {
             let left_open = eff.left_w >= 4.0;

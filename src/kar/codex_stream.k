@@ -19,6 +19,7 @@ struct CodexConnection {
     // IDs 1..3 are initialize, thread/start (or resume) and turn/start.
     // Keep at most one steer unacknowledged on this connection.
     steer_id:i64=3, steer_body:Span, steer_at:i64=0, steer_warned:bool=false,
+    steer_owns_draft:bool=true,
     redirected:Span, redirect_item:Span,
 }
 fn codex_close(c:CodexConnection&) {
@@ -59,7 +60,7 @@ fn codex_steer_ready(app:AppState&,sid:i64) -> bool {
 
 // Reuse the original thread and require its active turn. No new turn,
 // cwd, permissions, model override or transcript entry on submission.
-fn codex_steer(app:AppState&,sid:i64,text:const u8[:],now:i64) -> bool {
+fn codex_steer(app:AppState&,sid:i64,text:const u8[:],now:i64,owns_draft:bool=true) -> bool {
     let clean=trim_slice(text);
     if clean.len==0 || clean.len>8192 || clean[0]=='/' || !kgpui::valid_utf8(clean) ||
        !codex_steer_ready(app,sid) { return false; }
@@ -85,6 +86,7 @@ fn codex_steer(app:AppState&,sid:i64,text:const u8[:],now:i64) -> bool {
     line.append("}]}}");
     let body=app.put_txt(str(clean));
     app.streams[i].codex.steer_body=body;
+    app.streams[i].codex.steer_owns_draft=owns_draft;
     app.streams[i].codex.steer_id=id;
     app.streams[i].codex.steer_at=now;
     app.streams[i].codex.steer_warned=false;
@@ -92,7 +94,11 @@ fn codex_steer(app:AppState&,sid:i64,text:const u8[:],now:i64) -> bool {
     true
 }
 
-fn codex_steer_unconfirmed(app:AppState&,now:i64) {
+fn codex_steer_unconfirmed(app:AppState&,now:i64,owns_draft:bool) {
+    if !owns_draft {
+        show_toast(app,tr(app.zh_locale,"Codex 未确认看板指令","Codex did not confirm the Studio instruction."),true,now);
+        return;
+    }
     show_toast(app,tr(app.zh_locale,"Codex 未确认引导，输入已保留","Codex did not confirm the steer. Your draft was kept."),true,now);
 }
 
@@ -102,7 +108,7 @@ fn codex_steer_reply(app:AppState&,job:LiveAiStream&,root:json::Node?,id:i64,now
     job.codex.steer_body=arena_empty();
     let turn=kar_json_field(json::member(root,"result"),"turnId");
     if json::member(root,"error") || turn.len==0 || turn!=app.txt(job.codex.turn_id) {
-        codex_steer_unconfirmed(app,now);
+        codex_steer_unconfirmed(app,now,job.codex.steer_owns_draft);
         return true;
     }
     job.last_progress_ms=now;
@@ -138,7 +144,7 @@ fn codex_start(job:LiveAiStream&,argv:u8[>..]&,dir:const u8[:],bin:const u8[:],
     stream_append(job.codex.input,input);
     for arg in ["/bin/sh","-c","exec \"$@\" < \"$0\"",pipe,bin,"app-server","--stdio"] { argv_push(argv,arg); }
     argv_finish(argv);
-    codex_queue(job.codex,"{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"kgame\",\"title\":\"Kgame\",\"version\":\"0.4.2\"}}}");
+    codex_queue(job.codex,"{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"kgame\",\"title\":\"kgame\",\"version\":\"0.4.3\"}}}");
     true
 }
 

@@ -589,6 +589,11 @@ fn render_kgame_frame(host: desktop::Host&, tree: kgpui::Tree&, ui_els: kgpui::E
         app.reset_diff_scroll = false;
     }
     market_before_layout(app,tree);
+    if app.top_view==TopView.Crew && app.studio_reset>=0 {
+        let scroll=kgpui::scroll_handle(STUDIO_SCROLL+app.studio_reset);
+        let _=scroll.scroll_to_top(tree);
+        app.studio_reset= -1;
+    }
     if app.reset_changes_scroll {
         let _ = app.right_scroll.scroll_to_top(tree);
         if app.top_view==TopView.Settings { let _=app.settings_scroll.scroll_to_top(tree); }
@@ -599,8 +604,11 @@ fn render_kgame_frame(host: desktop::Host&, tree: kgpui::Tree&, ui_els: kgpui::E
        active_session_id(app)!=app.chat_git.session || !app.apps_panel_open || app.apps_tab!=AppsTab.Changes) {
         chat_git_cancel(app);
     }
+    let pressed=studio_target(app,host.state.capture);
     let rendered=host.render_view(tree,ui_els,fonts) { draft => build_root_ui(draft,app); };
     if !rendered { return false; }
+    if pressed.act>0 && !studio_still_bound(app,pressed) { host.state.capture=0; }
+    if app.active_editor_id==ED_STUDIO && !tree_field_visible(app,ED_STUDIO) { app.active_editor_id=ED_NONE; }
     if (app.active_editor_id==ED_COMMIT || app.active_editor_id==ED_GIT_BRANCH) &&
        element_rect(tree,9200+app.active_editor_id).w<=0 {
         app.active_editor_id=ED_NONE;
@@ -1094,6 +1102,25 @@ fn handle_workspace_events(app:AppState&,host:desktop::Host&,tree:kgpui::Tree&,
             let alt = (e.mods & gfx::MOD_ALT) != 0;
             let sc = e.scancode;
 
+            if app.top_view==TopView.Crew && app.studio_edit.slot>=0 && tree_field_visible(app,ED_STUDIO) {
+                let escape=sc==gfx::scancode("Escape");
+                let enter=sc==gfx::scancode("Return") || sc==gfx::scancode("KP Enter");
+                if escape || (enter && app.active_editor_id==ED_STUDIO) {
+                    // Commit this batch to the task editor before changing focus or submitting.
+                    let composing=ed_studio.composing;
+                    if app.active_editor_id==ED_STUDIO && text_events.len>0 {
+                        if editor_edit_events(ED_STUDIO,text_events) { dirty=true; }
+                        text_events.clear();
+                    }
+                    if composing || ed_studio.composing {
+                        if escape { ed_studio.cancel_composition(); dirty=true; }
+                    } else if escape || cmd {
+                        if !e.repeat && handle_action(app,if escape { STUDIO_DISMISS } else { STUDIO_SUBMIT },now_ms) { dirty=true; }
+                    } else if !ctrl && ed_studio.insert_text("\n") { dirty=true; }
+                    continue;
+                }
+            }
+
             if send_to_pty && !cmd && term_preedit_key!=0 && term_preedit_key==active_terminal_key(app) {
                 if sc==gfx::scancode("Escape") { terminal_mark(0,""); dirty=true; }
                 continue;
@@ -1185,6 +1212,7 @@ fn handle_workspace_events(app:AppState&,host:desktop::Host&,tree:kgpui::Tree&,
                     app.editor_reveal = true; dirty = true; continue;
                 }
                 if app.active_editor_id == ED_COMPOSER && move_visual_line(ed_composer, tl_composer, dir, extend) { dirty = true; continue; }
+                if app.active_editor_id==ED_STUDIO && tree_field_visible(app,ED_STUDIO) && move_visual_line(ed_studio,tl_studio,dir,extend) { dirty=true; continue; }
                 if app.active_editor_id == ED_CUSTOMIZE_RULES && move_visual_line(ed_customize_rules, tl_customize_rules, dir, extend) { dirty = true; continue; }
             }
             if ctrl && sc == gfx::scancode("Tab") && !app.palette_open {
@@ -1535,6 +1563,7 @@ fn handle_workspace_events(app:AppState&,host:desktop::Host&,tree:kgpui::Tree&,
     }
 
     if app.review_doc>=0 && app.active_editor_id == ED_CODE { text_events.clear(); }
+    if app.active_editor_id==ED_STUDIO && !tree_field_visible(app,ED_STUDIO) { text_events.clear(); }
     if app.active_editor_id > 0 && text_events.len > 0 {
         if editor_edit_events(app.active_editor_id, text_events) {
             if app.active_editor_id == ED_CODE { code_changed(app); }
@@ -1568,7 +1597,7 @@ fn handle_workspace_events(app:AppState&,host:desktop::Host&,tree:kgpui::Tree&,
 fn run_headless_screenshot(preset: const u8[:], out_path: const u8[:], w: i64 = 1440, h: i64 = 900) -> i32 {
     var host = desktop::Host { .. };
     var images = desktop::Images { .. };
-    if !host.open("Kgame Screenshot", w, h, true) {
+    if !host.open("kgame Screenshot", w, h, true) {
         out_line("error: failed to open headless Metal surface");
         return 1;
     }
@@ -1643,7 +1672,7 @@ fn run_headless_smoke() -> i32 {
     let h: i64 = 800;
     var host = desktop::Host { .. };
     var images = desktop::Images { .. };
-    if !host.open("Kgame Smoke", w, h, true) {
+    if !host.open("kgame Smoke", w, h, true) {
         out_line("FAIL: could not open headless Metal host");
         return 1;
     }
@@ -1868,8 +1897,8 @@ fn run_headless_smoke() -> i32 {
 }
 
 fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[:] = "") -> i32 {
-    if !live_host.open("Kgame", init_w, init_h, false) {
-        out_line("error: failed to open Kgame Metal window");
+    if !live_host.open("kgame", init_w, init_h, false) {
+        out_line("error: failed to open kgame Metal window");
         return 1;
     }
     defer live_host.close(live_images);
@@ -2056,7 +2085,7 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
                     },
                     Focus => {
                         if live_app.github_login_open { continue; }
-                        if ((nid >= 9201 && nid <= 9200+ED_CUSTOMIZE_RULES) || web_responsive_field(nid-9200) || nid==9200+ED_SETTINGS_MODEL ||
+                        if ((nid >= 9201 && nid <= 9200+ED_CUSTOMIZE_RULES) || web_responsive_field(nid-9200) || nid==9200+ED_SETTINGS_MODEL || nid==9200+ED_STUDIO ||
                             (nid==9200+ED_GIT_BRANCH && chat_git_owner(live_app) && live_app.chat_git.choice!=4 && element_rect(live_tree,nid).w>0)) {
                             if !tree_field_visible(live_app,nid-9200) || live_app.remove_target>=0 || live_app.permission_menu_open || (live_app.model_menu_open!=(nid==9217)) { continue; }
                             if web_responsive_field(nid-9200) { web_rp_focus(live_app,current_web(live_app),nid-9200); }
@@ -2068,7 +2097,7 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
                     },
                     Value => {
                         if live_app.github_login_open { continue; }
-                        if ((nid >= 9201 && nid <= 9200+ED_CUSTOMIZE_RULES) || web_responsive_field(nid-9200) || nid==9200+ED_SETTINGS_MODEL ||
+                        if ((nid >= 9201 && nid <= 9200+ED_CUSTOMIZE_RULES) || web_responsive_field(nid-9200) || nid==9200+ED_SETTINGS_MODEL || nid==9200+ED_STUDIO ||
                             (nid==9200+ED_GIT_BRANCH && chat_git_owner(live_app) && live_app.chat_git.choice!=4 && element_rect(live_tree,nid).w>0)) && req.start >= 0 && req.end >= req.start && req.end <= ax_bytes.len {
                             let ed_id = nid - 9200;
                             let val = ax_bytes[req.start..req.end];
@@ -2276,6 +2305,10 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
         if settings_model_tick(live_app,now_ms) { need_rebuild=true; }
         if grok_pop_tick(live_app,now_ms) { need_rebuild=true; }
         if spring_active || was_moving { need_rebuild = true; }
+        // Flow highlights animate at paint time. Rebuild only for data changes
+        // or the visible clocks, never on every animation frame.
+        if live_app.top_view==TopView.Crew && live_app.window_focused &&
+           live_app.studio_tick>=0 && now_ms-live_app.studio_tick>=1000 { need_rebuild=true; }
         if prev_cap!=live_host.state.capture && live_host.state.capture==9200+ED_COMPOSER {
             live_app.motion.composer_blink.active=false;
         }

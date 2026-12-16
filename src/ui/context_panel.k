@@ -372,8 +372,8 @@ fn context_report(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f3
                     tr(zh,"用量来自 CLI 最近一次请求。CLI 未提供各分类的明细。",
                         "The CLI reported usage for the latest request without a category breakdown.")
                 } else if usage.external {
-                    tr(zh,"此会话由 CLI 管理。这里只统计 Kgame 能看到的当前请求内容。CLI 自行加载的历史、工具和规则无法统计。",
-                        "This CLI manages its own history, tools and rules. Only the current input visible to Kgame can be estimated.")
+                    tr(zh,"此会话由 CLI 管理。这里只统计 kgame 能看到的当前请求内容。CLI 自行加载的历史、工具和规则无法统计。",
+                        "This CLI manages its own history, tools and rules. Only the current input visible to kgame can be estimated.")
                 } else {
                     tr(zh,"按当前会话的文本和工具定义估算，每 4 个 UTF-8 字节约计 1 个 token。未计入图片和服务商内部提示。模型未报告容量时，图表表示各分类在估算总量中的占比。",
                         "Estimated from the current chat and tool definitions at four UTF-8 bytes per token. Images and provider instructions are excluded. When capacity is unknown, the chart shows each category’s share of the estimate.")

@@ -1,6 +1,6 @@
 # Agent artwork
 
-Kgame bundles the marks for offline identification. Each runtime, its registered aliases and its settings entry share one asset. A custom local profile receives a generic terminal symbol, including when its author names it after a vendor.
+kgame bundles the marks for offline identification. Each runtime, its registered aliases and its settings entry share one asset. A custom local profile receives a generic terminal symbol, including when its author names it after a vendor.
 
 ## Marks supplied through the Agent Client Protocol registry
 
@@ -34,7 +34,7 @@ The files below are the publisher entries in [registry revision bd59518](https:/
 
 ## Publisher artwork bundled with Kar
 
-Kgame uses the assets already present in the pinned [Kar catalog and notices](https://github.com/kense-labs/Kar/tree/b81ec17a81fe5f44f5abe4f07a9f4dabbf906424/src/brands) for the following runtimes.
+kgame uses the assets already present in the pinned [Kar catalog and notices](https://github.com/kense-labs/Kar/tree/b81ec17a81fe5f44f5abe4f07a9f4dabbf906424/src/brands) for the following runtimes.
 
 | Product | Source |
 | --- | --- |

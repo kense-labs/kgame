@@ -130,9 +130,110 @@ fn mount_board(app:kgame::AppState&,tree:kgpui::Tree&,els:kgpui::Elements&,state
     },"render task board");
 }
 
+fn lane_action(app:kgame::AppState&,sid:i64) -> i64 {
+    for target in app.studio_targets {
+        if target.act>=kgame::STUDIO_CARD && target.sid==sid { return target.act; }
+    }
+    -1
+}
+
+fn studio_layout(app:kgame::AppState&,tree:kgpui::Tree&,els:kgpui::Elements&,state:kgpui::State&,vp:kgpui::Rect) {
+    if !app.crew_studio {
+        verify(kgame::handle_action(app,kgame::STUDIO_BASE,121),"return to studio from the team board");
+    }
+    let pick=kgame::studio_pick(0,0);
+    let open=kgame::studio_jump(0);
+    var rows:kgame::CrewItem[>..<]=[];
+    // Let the checkout overtake a live conversation between rendering its
+    // card and handling the click. The inspector must follow the same chat.
+    app.checkouts[1].phase=kgame::CheckoutPhase.Queued;
+    mount_board(app,tree,els,state,vp);
+    kgame::crew_collect(app,rows);
+    verify(rows[0].sid==108 && hit(tree,els,pick)==pick && !kgame::str_contains_ci(els.bytes,"private output"),
+        str("studio live card and project isolation at ",vp.w));
+    let key=kgame::crew_item_key(rows[0]);
+    let pressed=kgame::studio_target(app,pick);
+    app.checkouts[1].phase=kgame::CheckoutPhase.SettingUp;
+    verify(kgame::handle_action(app,pick,122) && app.studio_selected[0]==key && app.studio_project[0]==1,
+        "selection follows the rendered identity across a status change");
+    mount_board(app,tree,els,state,vp);
+    verify(!kgame::studio_still_bound(app,pressed),"cancel press if a new card occupies the same position");
+    verify(hit(tree,els,open)==open && kgame::str_contains_ci(els.bytes,"read_file") &&
+        kgame::str_contains_ci(els.bytes,if app.zh_locale { "最近活动" } else { "Recent activity" }) &&
+        !kgame::str_contains_ci(els.bytes,"private output"),"inspect public tool activity without opening a chat");
+    let si=kgame::find_session_idx(app,108);
+    app.sessions[si].archived=true;
+    verify(!kgame::handle_action(app,open,123) && app.top_view==kgame::TopView.Crew,"ignore stale inspector navigation");
+    app.sessions[si].archived=false;
+    verify(kgame::handle_action(app,kgame::studio_pick(0,1),124) && app.studio_selected[0]<0,
+        "a second click on the moved card closes its inspector");
+
+    var panels:kgame::CrewScope[>..<]=[];
+    for i in [1,2] {
+        let split=kgame::STUDIO_SPLIT+i;
+        verify(hit(tree,els,split)==split && kgame::handle_action(app,split,125) && app.crew_split==(1<<i),
+            str("select a studio split at ",vp.w));
+        mount_board(app,tree,els,state,vp);
+        kgame::crew_panels(app,panels);
+        verify(panels.len==(1<<i) && panels[0].project==1 && panels[1].project==2,
+            "split panels keep distinct projects");
+        for slot in panels.len {
+            let scope=kgame::STUDIO_SCOPE+slot;
+            verify(els.element_action(tree,scope)==scope,str("scope selector in panel ",slot));
+        }
+        let left=tree.ids.get(kgame::STUDIO_SCOPE);
+        let right=tree.ids.get(kgame::STUDIO_SCOPE+1);
+        guard left else { abort("missing first studio"); }
+        guard right else { abort("missing second studio"); }
+        let a=tree.nodes[left].bounds;
+        let b=tree.nodes[right].bounds;
+        verify(if vp.w>900 { b.x>=a.x+a.w && a.y==b.y } else { b.y>=a.y+a.h && b.x==a.x },
+            "wide studios sit side by side and narrow studios stack");
+    }
+    let slot=if vp.w>900 { 1 } else { 0 };
+    let selector=kgame::STUDIO_SCOPE+slot;
+    verify(hit(tree,els,selector)==selector && kgame::handle_action(app,selector,126) && app.studio_menu==slot,
+        "open the correct panel's scope selector");
+    mount_board(app,tree,els,state,vp);
+    var choose= -1;
+    for target in app.studio_targets {
+        if target.act>=kgame::STUDIO_CHOOSE && target.act<kgame::STUDIO_CHOOSE+kgame::STUDIO_PAGE &&
+           target.project==1 && target.sid==107 { choose=target.act; }
+    }
+    verify(choose>=0 && hit(tree,els,choose)==choose && kgame::handle_action(app,choose,127) &&
+        app.studio_menu<0 && app.crew_sessions[slot]==107 && app.active_project_id==1 && app.active_worktree_id==10,
+        "pin the requested chat without changing the editor workspace");
+    mount_board(app,tree,els,state,vp);
+    let pinned=kgame::find_session_idx(app,107);
+    app.sessions[pinned].archived=true;
+    verify(!kgame::handle_action(app,kgame::STUDIO_ASSIGN+slot,128) && app.studio_edit.slot<0,
+        "an archived pin never redirects assignment to another studio");
+    app.sessions[pinned].archived=false;
+    let member=kgame::studio_pick(slot,0);
+    verify(hit(tree,els,member)==member && !kgame::handle_action(app,choose,128) &&
+        kgame::handle_action(app,member,128) && app.studio_selected[slot]==kgame::crew_item_key(row(rows,107)),
+        "pinned chat remains selectable and closed menu actions expire");
+    mount_board(app,tree,els,state,vp);
+    verify(hit(tree,els,kgame::studio_jump(slot))==kgame::studio_jump(slot) &&
+        kgame::str_contains_ci(els.bytes,"player.k") && kgame::handle_action(app,member,129),
+        "the pinned chat has its own inspector");
+    verify(kgame::handle_action(app,kgame::STUDIO_ASSIGN+slot,129) && app.top_view==kgame::TopView.Crew &&
+        app.studio_edit.draft.owner==107 && app.active_editor_id==kgame::ED_STUDIO,"compose in pinned studio");
+    mount_board(app,tree,els,state,vp);
+    verify(kgame::element_rect(tree,9200+kgame::ED_STUDIO).w>0 &&
+        kgame::handle_action(app,kgame::STUDIO_DISMISS,129) && app.studio_edit.slot<0,"close only the studio draft");
+    mount_board(app,tree,els,state,vp);
+    verify(kgame::handle_action(app,selector,129) && kgame::handle_action(app,kgame::ACT_CLOSE_MODALS,129) &&
+        app.studio_menu<0 && app.top_view==kgame::TopView.Crew,"escape dismisses only the scope selector");
+    verify(kgame::crew_select(app,slot,panels[slot]) && kgame::handle_action(app,kgame::STUDIO_SPLIT,129) &&
+        app.crew_split==1 && !kgame::handle_action(app,kgame::STUDIO_SCOPE+1,129),
+        "single-panel view rejects removed panel actions");
+}
+
 fn board_layout(app:kgame::AppState&) {
     kgame::init_editors();
     verify(kgame::handle_action(app,kgame::ACT_NAV_CREW,120) && app.top_view==kgame::TopView.Crew,"open the board");
+    verify(app.crew_studio && app.crew_split==1,"open the single studio by default");
     var tree=kgpui::Tree {..};
     var els=kgpui::Elements {..};
     var state=kgpui::State {..};
@@ -141,13 +242,14 @@ fn board_layout(app:kgame::AppState&) {
         app.viewport_h=900;
         app.viewport_w=width;
         app.zh_locale=width==421;
+        studio_layout(app,tree,els,state,vp);
         for view in [kgame::CREW_LANES,kgame::CREW_TEAMS] {
             verify(kgame::handle_action(app,view,130) && app.crew_grouped==(view==kgame::CREW_TEAMS),"switch board grouping");
             mount_board(app,tree,els,state,vp);
             for id in [kgame::CREW_LANES,kgame::CREW_TEAMS,kgame::CREW_DELEGATE] {
                 verify(hit(tree,els,id)==id,str("clickable board control ",id," at ",width));
             }
-            let action=kgame::ACT_SELECT_SESS_BASE+105;
+            let action=lane_action(app,105);
             if width==421 && view==kgame::CREW_TEAMS {
                 // A single column stacks the earlier squads above this card.
                 // Use its unclipped layout bounds to scroll the actual page.
@@ -162,11 +264,11 @@ fn board_layout(app:kgame::AppState&) {
                 verify(app.page_scroll.offset(tree).y<0 && kgame::element_rect(tree,action).h==card.h,
                     "narrow teams view can reveal the entire approval card");
             }
-            verify(hit(tree,els,action)==action,str("approval card opens the exact session at ",width," in ",view));
+            verify(hit(tree,els,action)==action,str("approval card targets the exact inspector at ",width," in ",view));
             if width==1120 && view==kgame::CREW_LANES {
                 let left=kgame::element_rect(tree,action);
-                let mid=kgame::element_rect(tree,kgame::ACT_SELECT_SESS_BASE+107);
-                let right=kgame::element_rect(tree,kgame::ACT_SELECT_SESS_BASE+104);
+                let mid=kgame::element_rect(tree,lane_action(app,107));
+                let right=kgame::element_rect(tree,lane_action(app,104));
                 verify(left.w>=232 && mid.x>=left.x+left.w && right.x>=mid.x+mid.w && right.x+right.w<=width,"three distinct status columns");
             }
         }

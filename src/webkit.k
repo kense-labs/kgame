@@ -39,7 +39,7 @@ export raw "kgame_web_hit_test" fn web_hit_test(view:u64, sel:u64, point:macos::
     web_hit_native(web_hit_parent,view,sel,point)
 }
 
-// Only Kgame's own browser views override hitTest:. Ordinary clicks and
+// Only kgame's own browser views override hitTest:. Ordinary clicks and
 // scrolling go straight to WKWebView, including in full-screen mode.
 fn web_view_class(lib:u64, alloc:u64, register:u64, add:u64) -> u64 {
     let base=macos::cls("WKWebView");
@@ -96,7 +96,7 @@ fn web_string(ns:u64) -> u8[>..] {
     bytes
 }
 
-// Only normal web pages and file previews explicitly loaded by Kgame may
+// Only normal web pages and file previews explicitly loaded by kgame may
 // navigate. Opening a link never invokes an external protocol handler.
 export raw "kgame_web_policy" fn web_policy(sender:u64, selector:u64, view:u64, action:u64, handler:u64) {
     let request=macos::get(action,"request");

@@ -440,8 +440,8 @@ fn macos_install_app_menus(menu_host: macos::MenuHost&, zh: bool) -> bool {
     let cmd_shift = kgpui::MenuOptions { modifiers: kgpui::MENU_COMMAND | kgpui::MENU_SHIFT, .. };
     let cmd_alt = kgpui::MenuOptions { modifiers: kgpui::MENU_COMMAND | kgpui::MENU_ALT, .. };
 
-    // App Menu (Kgame)
-    let m_app = bar.add_menu(-1, "Kgame");
+    // App Menu (kgame)
+    let m_app = bar.add_menu(-1, "kgame");
     let _ = bar.add_menu_action(m_app, tr(zh, "偏好设置与 Provider...", "Settings & Providers..."), ACT_NAV_SETTINGS, ",", cmd);
     let _ = bar.add_menu_action(m_app,tr(zh,"检查更新…","Check for Updates…"),SET_CHECK_NOW,"",kgpui::MenuOptions { .. });
     let _ = bar.add_separator(m_app);

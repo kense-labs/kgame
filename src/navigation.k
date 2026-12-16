@@ -377,7 +377,7 @@ fn picker_refresh(app: AppState&, keep: bool = false) {
         ];
         offer_pick(app,q,tr(zh,"任务看板","Task board"),"Agents",ICON_KANBAN,ACT_NAV_CREW,6);
         for i in acts.len {
-            // Exact slash shortcuts outrank settings that mention Kgame.
+            // Exact slash shortcuts outrank settings that mention kgame.
             let cmd=if acts[i]==ACT_NAV_CUSTOMIZE { slash_cmd_name(SLASH_GAME) }
                 else if acts[i]==ACT_NAV_AUTOMATIONS { slash_cmd_name(SLASH_AUTOMATE) } else { "" };
             let exact=cmd.len>0 && (pick_score(q,cmd,"")==100 || pick_score(q,cmd[1..],"")==100);

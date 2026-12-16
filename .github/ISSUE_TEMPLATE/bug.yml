@@ -1,10 +1,10 @@
-name: Kgame bug
-description: Report an issue with Kgame on macOS
+name: kgame bug
+description: Report an issue with kgame on macOS
 body:
   - type: input
     id: build
     attributes:
-      label: Kgame and macOS versions
+      label: kgame and macOS versions
     validations:
       required: true
   - type: textarea

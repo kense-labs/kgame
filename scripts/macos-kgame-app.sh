@@ -15,7 +15,7 @@ fi
 OUTPUT="${ROOT_DIR}/target/${APP_NAME}.app"
 BIN_SRC="${ROOT_DIR}/target/kgame"
 ICON_SRC="${ROOT_DIR}/assets/icons/Kgame.icns"
-VERSION="0.4.0"
+VERSION="0.4.1"
 
 if [ ! -x "${BIN_SRC}" ]; then
   echo "error: ${BIN_SRC} not found. Run 'make build' first." >&2

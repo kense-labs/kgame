@@ -1,6 +1,12 @@
 # Kgame changelog
 
-## [0.4.0] - 2026-12-16
+## [0.4.1] - 2026-12-16
+
+- Fit KX games inside the KRun guest mapping budget on Linux and Windows.
+- Rebuild stale games when the guest compiler options change.
+- Use this installer or extract the new standalone starter projects. Existing game folders are left untouched.
+
+## [0.4.0] - 2026-12-16 (preview)
 
 - Create an original game from Tide Courier, Orbit Collector, Sprout Steps, Pulse Duel or Windward Isles in Customize. Each project includes KX source, keyboard and touch controls, and two precompiled Linux guests for KRun.
 - Play a project directly from the title bar. The local preview stops if KRun is unavailable.

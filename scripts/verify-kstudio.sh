@@ -22,7 +22,7 @@ field() {
 [[ "$(field CFBundleIdentifier)" == com.kense.kstudio ]] || fail 'wrong bundle identifier'
 [[ "$(field CFBundleExecutable)" == KStudio && -f "$EXE" && -x "$EXE" && ! -L "$EXE" ]] ||
   fail 'missing or invalid executable'
-/usr/bin/lipo -verify_arch arm64 "$EXE" || fail 'missing arm64 architecture'
+/usr/bin/lipo "$EXE" -verify_arch arm64 || fail 'missing arm64 architecture'
 /usr/bin/codesign --verify --deep --strict -R='identifier "com.kense.kstudio"' "$APP" ||
   fail 'signature check failed'
 

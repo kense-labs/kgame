@@ -2,7 +2,7 @@ namespace kgame;
 import os;
 import std;
 
-let KGAME_VERSION="0.4.0";
+let KGAME_VERSION="0.4.1";
 let UPDATE_DAY:i64=86400000;
 let UPDATE_CHECK:i64= -1;
 let UPDATE_PREPARE:i64= -2;

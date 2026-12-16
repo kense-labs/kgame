@@ -23,7 +23,7 @@ verify() {
   local req
   req="anchor apple generic and identifier \"$2\" and certificate leaf[subject.OU] = \"$3\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
   /bin/chmod 700 "$1"
-  /usr/bin/lipo -verify_arch arm64 "$1"
+  /usr/bin/lipo "$1" -verify_arch arm64
   /usr/bin/codesign --verify --strict -R="$req" "$1" || fail "invalid vendor signature"
 }
 install=0

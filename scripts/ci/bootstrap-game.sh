@@ -28,7 +28,7 @@ tar -xzf "$krun.tar.gz"
 tar -xf "$zig.tar.xz"
 for tool in "$krun/bin/"{krun,krun-vm,knix} "$zig/zig"; do
   test -x "$tool"
-  lipo -verify_arch arm64 "$tool"
+  lipo "$tool" -verify_arch arm64
 done
 test -s "$krun/LICENSE"
 test "$("$zig/zig" version)" = 0.16.0

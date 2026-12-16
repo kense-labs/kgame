@@ -20,6 +20,9 @@ MODES = ("tide", "orbit", "sprout", "duel", "frontier")
 STATE_LENGTH = {"duel": 13, "frontier": 11}
 KX_FILES = ("src/application/app.k", "src/domain/ecs.k", "src/domain/spatial.k")
 HZ = 20
+# knix defaults to a 64 MiB mapping arena on Linux and Windows. The starter
+# reserves 17 K data stacks. Give each 1 MiB plus a protected 64 KiB gap.
+GUEST_CFLAGS = ("-static", "-fPIE", "-O2", "-s", "-DK_STACK_RESERVE=1048576", "-DK_STACK_GAP=65536")
 
 
 def host_arch():
@@ -82,7 +85,8 @@ def sources():
 
 
 def fingerprint(files):
-    digest = hashlib.sha256()
+    # Invalidate old guests when the runtime build options change, too.
+    digest = hashlib.sha256(b"\0".join(flag.encode() for flag in GUEST_CFLAGS) + b"\0")
     for path, data in sorted(files.items()):
         digest.update(path.encode() + b"\0" + hashlib.sha256(data).digest())
     return digest.hexdigest()
@@ -108,8 +112,8 @@ def build(files, arches, dest):
         checked([compiler, "--standalone", "-O2", "-o", "game.c", "game.k"], stage, 120)
         for arch in arches:
             name = f"game-{arch}"
-            checked([zig, "cc", "-target", f"{arch}-linux-musl", "-static", "-fPIE", "-O2", "-s",
-                     f"-ffile-prefix-map={stage}=.", "-DK_STACK_RESERVE=8388608", "game.c", "-o", name], stage, 300)
+            checked([zig, "cc", "-target", f"{arch}-linux-musl", *GUEST_CFLAGS,
+                     f"-ffile-prefix-map={stage}=.", "game.c", "-o", name], stage, 300)
             manifest["binaries"][arch] = binary_digest(stage / name, arch)
             shutil.copyfile(stage / name, dest / name)
             print(f"KX {arch} → {dest / name}", file=sys.stderr)

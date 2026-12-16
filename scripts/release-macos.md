@@ -31,7 +31,7 @@ KRUN="$contents/Helpers/krun" KRUN_KNIX_BIN="$contents/Helpers/knix" \
 
 ## 本地预览
 
-运行 `bash scripts/release-macos.sh --prepare`。脚本保留输入应用的 ad-hoc 签名，不读取签名配置，也不会向 Apple 提交文件。`target/preview-v0.4.0/assets/` 下共五个文件。应用 ZIP、DMG、软件物料清单和校验文件带有 `local-preview` 标识，模板包名为 `Kgame-0.4.0-starters.zip`。预览不含更新订阅文件，仅供本机检查。
+运行 `bash scripts/release-macos.sh --prepare`。脚本保留输入应用的 ad-hoc 签名，不读取签名配置，也不会向 Apple 提交文件。`target/preview-v0.4.1/assets/` 下共五个文件。应用 ZIP、DMG、软件物料清单和校验文件带有 `local-preview` 标识，模板包名为 `Kgame-0.4.1-starters.zip`。预览不含更新订阅文件，仅供本机检查。
 
 ## 正式打包
 
@@ -41,21 +41,21 @@ KRUN="$contents/Helpers/krun" KRUN_KNIX_BIN="$contents/Helpers/knix" \
 - 使用 App Store Connect 团队 API 密钥时，设置 `APPLE_API_KEY_PATH`、`APPLE_API_KEY_ID` 和 `APPLE_API_ISSUER_ID`。密钥文件应放在仓库和打包目录之外。
 
 ```bash
-TAG=v0.4.0 bash scripts/release-macos.sh
+TAG=v0.4.1 bash scripts/release-macos.sh
 ```
 
 仅 `knix` 使用 Apple 的[可执行内存权限](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.cs.allow-unsigned-executable-memory)加载 Linux 游戏的 ELF 代码段。主应用和其他辅助进程不继承此权限。仅运行来源可信的游戏代码。签名后脚本会用包内的运行时逐个启动五款游戏，全部成功后才提交公证。
 
 如指定 `TAG`，其值必须与当前版本一致。外层 Kgame 启用加固运行时和[音频输入权限](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.device.audio-input)。内置 KStudio 保留原签名。应用及 DMG 分别签名并提交 [Apple 公证](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)，均需通过票据和 Gatekeeper 检查。ZIP 包含已装订票据的应用。DMG 由解压验证后的同一应用和“应用程序”目录链接制作。
 
-成功后，`target/release-v0.4.0/Kgame.app` 可用于安装验证。GitHub Release 只上传同级 `assets/` 目录中的七个文件。
+成功后，`target/release-v0.4.1/Kgame.app` 可用于安装验证。GitHub Release 只上传同级 `assets/` 目录中的七个文件。
 
 | 文件 | 内容 |
 | --- | --- |
-| `Kgame-0.4.0-darwin-arm64.zip` | 已签名公证的应用 |
-| `Kgame-0.4.0-darwin-arm64.zip.cdx.json` | CycloneDX 1.5 清单，列出应用随包文件及 SHA-256，不推断编译进程序的传递依赖 |
-| `Kgame-Installer-0.4.0-darwin-arm64.dmg` | 安装磁盘映像 |
-| `Kgame-0.4.0-starters.zip` | 由应用 CLI 创建并逐个通过 `run.py --check` 的 `tide`、`orbit`、`sprout`、`duel`、`frontier` 五个项目 |
+| `Kgame-0.4.1-darwin-arm64.zip` | 已签名公证的应用 |
+| `Kgame-0.4.1-darwin-arm64.zip.cdx.json` | CycloneDX 1.5 清单，列出应用随包文件及 SHA-256，不推断编译进程序的传递依赖 |
+| `Kgame-Installer-0.4.1-darwin-arm64.dmg` | 安装磁盘映像 |
+| `Kgame-0.4.1-starters.zip` | 由应用 CLI 创建并逐个通过 `run.py --check` 的 `tide`、`orbit`、`sprout`、`duel`、`frontier` 五个项目 |
 | `darwin-arm64.json` | 稳定版更新订阅 |
 | `darwin-arm64-prerelease.json` | 预发布订阅，本次指向同一应用 ZIP |
 | `SHA256SUMS-darwin-arm64.txt` | 上述六个文件的 SHA-256 |

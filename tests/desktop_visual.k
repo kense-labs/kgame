@@ -294,6 +294,12 @@ fn worktree_step(tool:const u8[:],win:const u8[:],dir:const u8[:],idx:i64,
                  name:const u8[:],expect:const u8[:],value:const u8[:]="") {
     // During a layout change macOS can briefly publish only the window buttons.
     // Wait for this window's fixture before looking up the action. Never replay creation.
+    if name=="Select Project" {
+        // Opening the dialog uses a shortcut. Wait for key focus and
+        // the end of its entrance animation before taking the AX reference.
+        let _=run([tool,"focus-window","--window-id",win,"--app","KgameReview","--headed"]);
+        sleep_ms(450);
+    }
     let initial=visual_ready(tool,win,"Project: TreeFixture",false);
     if name=="New worktree" {
         if find_control(initial,"New project",true).len==0 { abort("Expected project navigation"); }
@@ -546,6 +552,11 @@ fn automation_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:],restart:
         flow_step(tool,win,dir,16,"Automation time","Save automation","25:79");
         flow_step(tool,win,dir,17,"Save automation","请输入 00:00 至 23:59 之间的时间");
         flow_step(tool,win,dir,18,"Automation time","Save automation","09:37");
+        // Keep the narrow scheduling checks above. The task-type selector
+        // below tools is outside the accessible viewport at 540 points.
+        let _=run([tool,"move-window","--window-id",win,"--app","KgameReview","--x","40","--y","40"]);
+        let _=run([tool,"resize-window","--window-id",win,"--app","KgameReview","--width","980","--height","1160"]);
+        sleep_ms(600);
         flow_step(tool,win,dir,82,"Git 状态","Enable schedule");
         flow_step(tool,win,dir,19,"模型任务","Automation prompt");
         flow_step(tool,win,dir,20,"Automation prompt","Automation model","/sh test");
@@ -1021,6 +1032,8 @@ fn desktop_step(tool:const u8[:],win:const u8[:],dir:const u8[:],idx:i64,
     if file_exists(str(key,".json")) || file_exists(str(key,".png")) {
         abort(str("Duplicate desktop checkpoint ",idx," in ",dir));
     }
+    let opening=name=="Composer actions" || name=="Run environment";
+    if opening { sleep_ms(400); }
     let before=visual_ready(tool,win,if name=="" { "Project: FlowFixture" } else { name },name!="");
     if find_control(before,"Project: FlowFixture",false).len==0 { abort("Wrong fixture project"); }
     if name=="Send Message" || name=="Start tasks" {
@@ -1042,7 +1055,9 @@ fn desktop_step(tool:const u8[:],win:const u8[:],dir:const u8[:],idx:i64,
         if input.len>0 { set_field_once(tool,ref,input); }
         // Replies and parallel task completions can republish the AX tree.
         // Allow refresh for folding and navigation only, never sending or launching.
-        else if name=="Composer actions" || (idx==504 && name=="收起代码") || (idx==505 && name=="展开代码") ||
+        else if opening {
+            fixture_control_click(tool,win,before,name,ref,str(key,".click"));
+        } else if (idx==504 && name=="收起代码") || (idx==505 && name=="展开代码") ||
                 (idx==514 && name=="Open task: fixture-alpha") || (idx==515 && name=="Session: fixture-beta") {
             fixture_control_click(tool,win,before,name,ref);
         } else { let _=run([tool,"click",ref]); }
@@ -1085,6 +1100,9 @@ fn workspace_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:],restart:b
         return;
     }
     desktop_step(tool,win,dir,400,"","Choose workspace");
+    // Own key focus before repeatedly opening and dismissing native menus.
+    let _=run([tool,"focus-window","--window-id",win,"--app","KgameReview","--headed"]);
+    sleep_ms(400);
     desktop_step(tool,win,dir,401,"Chat Composer","Send Message","保留草稿");
     desktop_step(tool,win,dir,402,"Choose workspace","Pick workspace: FlowFixture","","Picker Remote");
     desktop_step(tool,win,dir,403,"Command Search","Clear workspace search","no-match","Pick workspace: FlowFixture");

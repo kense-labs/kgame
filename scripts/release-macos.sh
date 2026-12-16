@@ -98,10 +98,10 @@ verify_bundle() {
   done
   cmp KGAME_DATA.md "$c/Resources/PRIVACY.md"
   cmp assets/icons/Kgame.icns "$c/Resources/Kgame.icns"
-  lipo -verify_arch arm64 "$c/MacOS/Kgame"
-  lipo -verify_arch arm64 "$c/Frameworks/KgameSpeech.dylib"
+  lipo "$c/MacOS/Kgame" -verify_arch arm64
+  lipo "$c/Frameworks/KgameSpeech.dylib" -verify_arch arm64
   for executable in krun krun-vm knix; do
-    lipo -verify_arch arm64 "$c/Helpers/$executable"
+    lipo "$c/Helpers/$executable" -verify_arch arm64
     codesign --verify --strict "$c/Helpers/$executable"
   done
   codesign --verify --deep --strict "$1"

@@ -3,7 +3,7 @@
   <h1>Kgame</h1>
   <p><strong>原生 macOS 游戏创作工作台，和 AI 智能体一起设计、制作与试玩游戏。</strong></p>
   <p>
-    <a href="https://github.com/kense-labs/Kgame/releases/tag/v0.4.0"><img src="https://img.shields.io/badge/release-v0.4.0-4f46e5" alt="Kgame v0.4.0" /></a>
+    <a href="https://github.com/kense-labs/Kgame/releases/tag/v0.4.1"><img src="https://img.shields.io/badge/release-v0.4.1-4f46e5" alt="Kgame v0.4.1" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2da44e" alt="MIT 许可证" /></a>
     <img src="https://img.shields.io/badge/macOS-Apple%20Silicon-111827" alt="macOS Apple Silicon" />
     <img src="https://img.shields.io/badge/built%20with-K%20%2B%20KGPUI-ea580c" alt="基于 K 与 KGPUI 构建" />
@@ -29,7 +29,7 @@
 
 ## 快速开始
 
-1. 在运行 **macOS 13 或更高版本的 Apple 芯片 Mac** 上下载 [Kgame-Installer-0.4.0-darwin-arm64.dmg](https://github.com/kense-labs/Kgame/releases/download/v0.4.0/Kgame-Installer-0.4.0-darwin-arm64.dmg)。打开磁盘映像，将 **Kgame** 拖入「应用程序」。
+1. 在运行 **macOS 13 或更高版本的 Apple 芯片 Mac** 上下载 [Kgame-Installer-0.4.1-darwin-arm64.dmg](https://github.com/kense-labs/Kgame/releases/download/v0.4.1/Kgame-Installer-0.4.1-darwin-arm64.dmg)。打开磁盘映像，将 **Kgame** 拖入「应用程序」。
 2. 按 **⌘O** 打开一个文件夹。在「自定义 → 游戏制作」中选一款模板，点击「创建」。Kgame 会新建并打开一个子文件夹，保留已有项目。
 3. 点击「运行游戏」。在浏览器中按 **Enter** 开始，用 **WASD** 或方向键移动，按 **P** 暂停。也可以直接使用屏幕上的触控按钮。
 4. 试着延长一局的时间。在游戏终端按 **Control+C** 停止服务，把《潮汐邮差》`game.json` 中的 `seconds` 从 `75` 改为 `90`，再点「运行游戏」。
@@ -83,7 +83,7 @@ kgame=/Applications/Kgame.app/Contents/MacOS/Kgame
 "$kgame" --cli game new tide .
 ```
 
-如需独立运行，请解压 [Kgame-0.4.0-starters.zip](https://github.com/kense-labs/Kgame/releases/download/v0.4.0/Kgame-0.4.0-starters.zip)，打开其中任一游戏文件夹。安装 Python 3 和[带 knix 的 KRun](https://github.com/kense-labs/krun/releases)，在包含 `game.json` 的目录里运行以下命令。
+如需独立运行，请解压 [Kgame-0.4.1-starters.zip](https://github.com/kense-labs/Kgame/releases/download/v0.4.1/Kgame-0.4.1-starters.zip)，打开其中任一游戏文件夹。安装 Python 3 和[带 knix 的 KRun](https://github.com/kense-labs/krun/releases)，在包含 `game.json` 的目录里运行以下命令。
 
 ```sh
 python3 run.py --check
@@ -92,7 +92,7 @@ python3 run.py --port 0 --open
 
 ### 平台限制
 
-模板包提供 ARM64 和 x86-64 两种 Linux 游戏程序。我们在 Apple 芯片 Mac 上完成了试玩。Linux ARM64、Linux x86-64 和 Windows x64 需要对应平台的 KRun，本次尚未在这些系统上实测。预览服务只监听 `127.0.0.1`。运行第三方项目之前请先检查代码。若修改了 `run.py`，请核对内容后手动启动。
+模板包提供 ARM64 和 x86-64 两种 Linux 游戏程序。五款游戏在 Apple 芯片 Mac、[Linux ARM64、Linux x86-64 和 Windows x64](https://github.com/kense-labs/Kgame/actions/runs/49808991615) 上均通过了 KRun 玩法和本地 HTTP 接口测试。图形和输入在 macOS WebKit 中验证。其他系统需要对应平台的 KRun 和 knix。预览服务只监听 `127.0.0.1`。运行第三方项目之前请先检查代码。若修改了 `run.py`，请核对内容后手动启动。
 
 ## 开发与验证
 

@@ -88,6 +88,11 @@ verify_bundle() {
      -n "$(field "$info" NSSpeechRecognitionUsageDescription)" ]] || fail 'invalid Kwork Info.plist'
   [[ -x "$c/MacOS/Kwrok" && -x "$c/Resources/kwork-update.sh" ]] || fail 'missing Kwork executable or updater'
   cmp scripts/kwork-update.sh "$c/Resources/kwork-update.sh"
+  for document in LICENSE NOTICE README.md README.zh.md GITHUB_LOGIN.zh.md; do
+    cmp "$document" "$c/Resources/$document"
+  done
+  cmp KWORK_DATA.md "$c/Resources/PRIVACY.md"
+  cmp assets/icons/Kwork.icns "$c/Resources/Kwork.icns"
   lipo -verify_arch arm64 "$c/MacOS/Kwrok"
   codesign --verify --deep --strict "$1"
   cmp scripts/kwork-adapter-install.sh "$c/Resources/kwork-adapter-install.sh"
@@ -112,8 +117,8 @@ for directory, allowed in (
     (c / 'Helpers', ['KStudio.app']),
     (c / 'Resources', ['KStudio-build.txt', 'Kwork.icns',
                        'kwork-cli-install.sh', 'kwork-adapter-install.sh', 'kwork-update.sh', 'GITHUB_LOGIN.zh.md',
-                       'Kantor-PRIVACY.md', 'PRIVACY.md', 'README.md', 'README.zh.md',
-                       'LICENSE', 'LICENSE-MIT', 'NOTICE']),
+                       'PRIVACY.md', 'README.md', 'README.zh.md',
+                       'LICENSE', 'NOTICE']),
 ):
     delta = set(path.name for path in directory.iterdir()) ^ set(allowed)
     if delta:

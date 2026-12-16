@@ -1,16 +1,10 @@
-# Contributing
+# Contributing to Kwork
 
-Thanks for helping! Short version:
+Kwork targets Apple Silicon Macs. See the [build instructions](README.md) and [architecture](ARCHITECTURE.md) for the native K and KGPUI code.
 
-1. Open an issue first for anything bigger than a bug fix.
-2. Keep the architecture rules from [plan.md §4.3](plan.md): model / layout / view are separate,
-   and crates other than `*_ui` and `kantor` must not depend on GPUI.
-3. **Never delete what we don't understand** in a file (plan.md §5). Round-trip tests are required
-   for format code.
-4. CI must be green: `cargo fmt`, `cargo clippy -D warnings`, `cargo test` on Linux x86_64 and
-   aarch64 and on Windows x64.
-5. Test documents go in `tests/corpus/` only with a known licence, recorded in its README.
-   Never commit private documents.
+1. Reproduce the problem with a disposable project and a local fixture where possible.
+2. Add a regression test under `tests/` and run `make check` and the relevant suites. For UI changes, include the window size, appearance, and input method used.
+3. Keep account tokens, signing credentials, private conversations, and personal documents out of commits and screenshots.
+4. Describe the observed behavior and include the verification results with the pull request.
 
-You don't need to build locally: push a branch and CI builds and tests it on every platform.
-Contributions to Kantor are licensed under AGPL-3.0-or-later. For Kwork and the combined desktop application, see the [license overview](README.md#licenses).
+Contributions to Kwork are licensed under the [MIT License](LICENSE). Preserve third-party terms and document new dependencies in [NOTICE](NOTICE).

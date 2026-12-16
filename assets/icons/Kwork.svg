@@ -1,6 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 512 512">
+  <!-- A flat white fill is replaced by a black tile in macOS RegularDark,
+       which otherwise leaves the charcoal mark unchanged. -->
+  <defs>
+    <linearGradient id="paper" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#fff"/>
+      <stop offset="100%" stop-color="#e1e3eb"/>
+    </linearGradient>
+  </defs>
   <!-- The two desktop apps share a 412 pt tile and a 248 x 256 pt mark. -->
-  <path fill="#fff" d="M166 50H346C392 50 411 55 430 73C455 96 462 116 462 166V346C462 396 455 416 430 439C411 457 392 462 346 462H166C120 462 101 457 82 439C57 416 50 396 50 346V166C50 116 57 96 82 73C101 55 120 50 166 50Z"/>
+  <path id="tile" fill="url(#paper)" d="M166 50H346C392 50 411 55 430 73C455 96 462 116 462 166V346C462 396 455 416 430 439C411 457 392 462 346 462H166C120 462 101 457 82 439C57 416 50 396 50 346V166C50 116 57 96 82 73C101 55 120 50 166 50Z"/>
   <path fill="#131820" d="M132 199L199 132H201V244L245 205L264 226L214 270H282L380 380V382H281L201 296V335L146 384H132Z
     M215 141L228 128H250L301 191L280 210Z
     M273 128H308L336 163L315 181Z

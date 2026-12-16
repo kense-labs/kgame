@@ -1,17 +1,15 @@
-/target
+/target/
 .kar-desktop-*/
 .wrangler/
-*.swp
 .DS_Store
-# never commit private documents; corpus files are added deliberately (see tests/corpus/README.md)
-*.xlsx
-*.docx
-*.pptx
-!tests/corpus/**
-THIRD_PARTY_LICENSES.txt
-# Upstream IronCalc test workbooks (MIT OR Apache-2.0), see vendor/ironcalc/KANTOR_PATCHES.md
-!vendor/ironcalc/tests/**
-# .NET build output (tools/ooxml-validate)
-tools/ooxml-validate/bin/
-tools/ooxml-validate/obj/
 __pycache__/
+*.swp
+*.p12
+*.p8
+*.key
+.env
+.env.local
+# Keep personal Office documents outside the source distribution.
+*.docx
+*.xlsx
+*.pptx

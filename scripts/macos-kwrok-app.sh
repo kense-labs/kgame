@@ -12,7 +12,7 @@ fi
 OUTPUT="${ROOT_DIR}/target/${APP_NAME}.app"
 BIN_SRC="${ROOT_DIR}/target/kwrok"
 ICON_SRC="${ROOT_DIR}/assets/icons/Kwork.icns"
-VERSION="0.3.3"
+VERSION="0.3.2"
 
 if [ ! -x "${BIN_SRC}" ]; then
   echo "error: ${BIN_SRC} not found. Run 'make build' first." >&2
@@ -63,13 +63,11 @@ chmod +x "${APP_DIR}/Contents/MacOS/Kwrok"
 if [ -f "${ICON_SRC}" ]; then
   cp "${ICON_SRC}" "${APP_DIR}/Contents/Resources/Kwork.icns"
 fi
-for f in LICENSE LICENSE-MIT NOTICE README.md README.zh.md; do
+for f in LICENSE NOTICE README.md README.zh.md; do
   if [ -f "${ROOT_DIR}/${f}" ]; then
     cp "${ROOT_DIR}/${f}" "${APP_DIR}/Contents/Resources/${f}"
   fi
 done
-# The inherited privacy file describes the upstream office suite.
-cp "${ROOT_DIR}/PRIVACY.md" "${APP_DIR}/Contents/Resources/Kantor-PRIVACY.md"
 cp "${ROOT_DIR}/KWORK_DATA.md" "${APP_DIR}/Contents/Resources/PRIVACY.md"
 cp "${ROOT_DIR}/GITHUB_LOGIN.zh.md" "${APP_DIR}/Contents/Resources/GITHUB_LOGIN.zh.md"
 

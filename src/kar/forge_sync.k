@@ -131,7 +131,7 @@ fn forge_https_request(url: const u8[:], method: const u8[:], auth_header: const
     defer github_wipe(cfg);
     cfg.append("url = "); json::format_string(cfg, url); cfg.push('\n');
     cfg.append("request = "); json::format_string(cfg, method); cfg.push('\n');
-    cfg.append("header = \"User-Agent: Kwork-Kar/0.3.3\"\n");
+    cfg.append("header = \"User-Agent: Kwork-Kar/0.3.2\"\n");
     cfg.append("header = \"Accept: application/vnd.github+json\"\n");
     if auth_header.len > 0 {
         cfg.append("header = "); json::format_string(cfg, auth_header); cfg.push('\n');

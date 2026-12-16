@@ -136,7 +136,7 @@ fn github_request(app: AppState&, stage: GitHubStage, now: i64) -> bool {
         else if stage == GitHubStage.Poll { "/login/oauth/access_token" }
         else if stage == GitHubStage.Emails { "/user/emails" } else { "/user" };
     cfg.append("url = "); json::format_string(cfg, str(base, path)); cfg.push('\n');
-    cfg.append("header = \"User-Agent: Kwork-Kar/0.3.3\"\nheader = \"Accept: application/json\"\n");
+    cfg.append("header = \"User-Agent: Kwork-Kar/0.3.2\"\nheader = \"Accept: application/json\"\n");
     if oauth {
         let client = app.txt(app.github_client_id);
         if !github_public_client_id(client) { return false; }

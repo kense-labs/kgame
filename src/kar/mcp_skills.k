@@ -493,7 +493,7 @@ fn mcp_stdio_start(cmd:const u8[:],args_json:const u8[:],cwd_path:const u8[:],
     argv_finish(argv);
 
     var stdin_buf: u8[>..] = [];
-    stdin_buf.append("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"kwork-kar\",\"version\":\"0.3.3\"}}}\n");
+    stdin_buf.append("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"kwork-kar\",\"version\":\"0.3.2\"}}}\n");
     stdin_buf.append("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n");
     stdin_buf.append("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":");
     json::format_string(stdin_buf, method);
@@ -554,7 +554,7 @@ fn mcp_stdio_rpc(cmd: const u8[:], args_json: const u8[:], cwd_path: const u8[:]
 // headers on curl's stdin, including for the initialized notification.
 let MCP_HTTP_CURL=["/usr/bin/curl","-q","--globoff","--proto","=http,https","-sS","--include",
     "--suppress-connect-headers","--max-filesize","4194304","--max-time","12","-K","-"];
-let MCP_HTTP_INIT="{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"kwork-kar\",\"version\":\"0.3.3\"}}}";
+let MCP_HTTP_INIT="{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"kwork-kar\",\"version\":\"0.3.2\"}}}";
 let MCP_HTTP_READY="{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}";
 
 fn mcp_http_payload(config:u8[>..]&,body:const u8[:]) {

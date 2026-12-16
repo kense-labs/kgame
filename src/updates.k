@@ -2,7 +2,7 @@ namespace kwrok;
 import os;
 import std;
 
-let KWORK_VERSION="0.3.3";
+let KWORK_VERSION="0.3.2";
 let UPDATE_DAY:i64=86400000;
 root struct Updates {
     pid:i64= -1, deadline:i64=0, backend:i64= -1,

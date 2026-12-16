@@ -1,8 +1,9 @@
-# Binary fixtures must reach Windows checkouts byte for byte (signature byte ranges, offsets).
+*.k text eol=lf
+*.kcl text eol=lf
+*.sh text eol=lf
+*.svg text eol=lf
+*.icns binary
+*.ttf binary
 *.pdf binary
 *.der binary
 *.p12 binary
-*.ttf binary
-# Generated files compared byte for byte in tests.
-docs/slides-deck.schema.json text eol=lf
-*.pem text eol=lf

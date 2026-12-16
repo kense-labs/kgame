@@ -23,8 +23,8 @@ for points in 16 32 128 256 512; do
     esac
     LC_ALL=C awk -v p="$pixels" -v t="$tile" -v w="$width" -v h="$height" '
       /<path / {
-        sx=($0 ~ /fill="#fff"/ ? t/412 : w/248)*512/p
-        sy=($0 ~ /fill="#fff"/ ? t/412 : h/256)*512/p
+        sx=($0 ~ /id="tile"/ ? t/412 : w/248)*512/p
+        sy=($0 ~ /id="tile"/ ? t/412 : h/256)*512/p
         sub(/<path /, sprintf("<path transform=\"translate(256 256) scale(%.8f %.8f) translate(-256 -256)\" ", sx, sy))
       }
       {print}

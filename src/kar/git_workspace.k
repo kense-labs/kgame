@@ -648,14 +648,14 @@ fn load_kar_chats_for_worktree(app: AppState&, wt_id: i64, wt_path: const u8[:])
 
     if loaded_sess_id < 0 {
         let sid = alloc_id(app);
-        let b = auto_model_backend(app);
-        let model_s = str(auto_model_id(app,b));
+        let b = new_chat_backend(app);
+        let model_s = str(new_chat_model(app,b));
         var new_cid: u8[>..] = [];
         let _ = kar_create_chat(store, backend_name(b), runtime_bin_for_backend(app, b), wt_path, model_s, new_cid);
         app.sessions.push(SessionInfo {
             id: sid, worktree_id: wt_id,
             kar_chat_id: app.put_txt(new_cid), kar_thread_id: arena_empty(), kar_turns: 0,
-            provider: backend_to_provider(b), model: app.put_txt(model_s), model_mode:1,
+            provider: backend_to_provider(b), model: app.put_txt(model_s), model_mode:0,
             title: app.put_txt(str(path_basename(wt_path), " session")),
             age: app.put_txt("new"), last_activity_s: time_ns()/1000000000, status: AgentStatus.Ready,
             permission: PermissionMode.FullAccess, worked_secs: 0, unread: false,

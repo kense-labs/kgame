@@ -78,11 +78,11 @@ fn reference_layout() {
     let list=rect(kwrok::MODEL_CHOICES);
     check(list.x==264 && list.y==87 && list.h==392,"two-panel attachment or row pitch");
     let body=rect(kwrok::MODEL_MENU_BODY);
-    let auto_row=rect(72000000+kwrok::MODEL_AUTO);
+    check(kwrok::element_rect(tree,72000000+kwrok::MODEL_OPEN+1).w==0 && !kwrok::model_in_view(app,-1),"retired row is not mounted");
     let current=rect(72000000+kwrok::MODEL_ROW);
     let ready=rect(72000000+kwrok::MODEL_ROW+1);
-    check(body.y==list.y+46 && body.h==340 && auto_row.y==body.y+6 && auto_row.h==32,"fixed search and Auto");
-    check(current.y==body.y+79 && current.h==32 && ready.y==current.y+32,"provider row pitch");
+    check(body.y==list.y+46 && body.h==340,"fixed search");
+    check(current.y==body.y+41 && current.h==32 && ready.y==current.y+32,"provider row pitch");
     check(kwrok::model_count(app)==8 && app.model_menu.rows[0]==0 && app.model_menu.rows[7]==7,"configured models only");
     // The OpenRouter model ID plus provider name overflowed the panel at 2×.
     var provider=false;
@@ -95,9 +95,12 @@ fn reference_layout() {
     }
     check(provider,"missing provider label");
     check(app.model_menu.hover<0 && !app.model_menu.keyboard && kwrok::element_rect(tree,kwrok::MODEL_GUTTER).w==0,"default list chrome");
-    let hit=tree.hit_target(kgpui::Point {auto_row.x+10,auto_row.y+16});
-    check(elements.element_action(tree,hit)==kwrok::MODEL_AUTO,"Auto not selectable");
-    check(!kwrok::model_action(app,kwrok::MODEL_MORE,1000) && !kwrok::model_action(app,kwrok::MODEL_CLEAR,1000),"hidden controls accepted");
+    let hit=tree.hit_target(kgpui::Point {current.x+10,current.y+16});
+    check(elements.element_action(tree,hit)==kwrok::MODEL_ROW,"first model not selectable");
+    check(!kwrok::model_action(app,kwrok::MODEL_OPEN+1,1000) && !kwrok::model_action(app,kwrok::MODEL_CLEAR,1000),"hidden controls accepted");
+    query("Auto");
+    check(kwrok::model_count(app)==0 && !kwrok::model_in_view(app,-1) &&
+          !kwrok::model_action(app,kwrok::MODEL_OPEN+1,1001),"search restored the retired model action");
     kwrok::close_popovers(app);
     app.zh_locale=false;
 }
@@ -131,7 +134,7 @@ fn run_at(y:f32) {
     let list=rect(kwrok::MODEL_CHOICES);
     let hit=tree.hit_target(kgpui::Point {more.x+10,more.y+16});
     check(more.y+32==list.y+list.h-6 && elements.element_action(tree,hit)==kwrok::MODEL_MORE,"More models footer");
-    check(!kwrok::model_action(app,kwrok::MODEL_AUTO,1010) && !app.model_menu.tooltip,"offscreen Auto or stale tooltip");
+    check(!kwrok::model_in_view(app,-1) && !app.model_menu.tooltip,"retired row or stale tooltip");
     let visible=rect(72000000+kwrok::MODEL_ROW+7);
     kwrok::menu_pointer(app,tree,visible.x+12,visible.y+16);
     let cursor=app.model_menu.cursor;
@@ -154,7 +157,7 @@ fn run_at(y:f32) {
     query("none-xyz");
     check(kwrok::model_count(app)==0 && rect(search)==field,"empty results moved search");
     action(kwrok::MODEL_CLEAR);
-    check(app.model_menu.show_auto && app.model_menu.scroll==0 && kwrok::model_count(app)==8 && rect(search)==field,"clear did not reset results");
+    check(app.model_menu.cursor==0 && app.model_menu.scroll==0 && kwrok::model_count(app)==8 && rect(search)==field,"clear did not reset results");
     kwrok::close_popovers(app);
 }
 fn tab_then_click() {
@@ -185,7 +188,7 @@ fn tab_then_click() {
 fn keyboard() {
     app.active_editor_id=kwrok::ED_COMPOSER;
     app.model_anchor=kgpui::Rect {646,481,140,28};
-    check(kwrok::model_choice_label(app,90)=="Auto","provider default label");
+    check(kwrok::model_choice_label(app,90)=="Claude Sonnet 4.5","provider default label");
     kwrok::begin_model_menu(app);
     mount();
     key("Right");
@@ -211,7 +214,7 @@ fn keyboard() {
     check(!app.model_menu_open && app.active_editor_id==kwrok::ED_COMPOSER &&
         kwrok::chat_backend(app,90)==7 && kwrok::model_choice_label(app,90)=="GPT-5.2 Codex" && kwrok::menu_model(app,90,7)=="gpt-5.2-codex","wrong selection or focus");
     check(kwrok::choose_model(app,90,0,"my-private-model",1040) &&
-        kwrok::model_choice_label(app,90)=="my-private-model","Auto hid custom ID");
+        kwrok::model_choice_label(app,90)=="my-private-model","custom ID hidden");
     kwrok::begin_model_menu(app);
     mount();
     key("Escape");
@@ -227,9 +230,10 @@ fn configured_only() {
     kwrok::begin_model_menu(app);
     mount();
     action(kwrok::MODEL_OPEN);
-    check(kwrok::model_count(app)==0 && !app.model_menu.show_auto && kwrok::model_in_view(app,0) &&
+    check(kwrok::model_choice_label(app,90)==kwrok::tr(app.zh_locale,"选择模型","Select model") &&
+        kwrok::model_count(app)==0 && !kwrok::model_in_view(app,-1) && kwrok::model_in_view(app,0) &&
         kwrok::element_rect(tree,72000000+kwrok::MODEL_ROW).w==0,"unconfigured menu exposed a default");
-    check(!kwrok::model_action(app,kwrok::MODEL_AUTO,1000) && !kwrok::model_action(app,kwrok::MODEL_ROW+7,1000),"hidden model accepted");
+    check(!kwrok::model_action(app,kwrok::MODEL_OPEN+1,1000) && !kwrok::model_action(app,kwrok::MODEL_ROW+7,1000),"hidden model accepted");
     app.provider_cfg.models[7]=app.put_txt("gpt-5.2-codex");
     for status in [kwrok::CliStatus.None,kwrok::CliStatus.Pending,kwrok::CliStatus.Checking,
         kwrok::CliStatus.SigningIn,kwrok::CliStatus.SignedOut,kwrok::CliStatus.Failed] {
@@ -241,7 +245,7 @@ fn configured_only() {
     app.runtimes[7].cli_status=kwrok::CliStatus.SignedIn;
     kwrok::rebuild_model_rows(app);
     mount();
-    check(kwrok::model_count(app)==1 && app.model_menu.rows[0]==7 && !app.model_menu.show_auto,"configured CLI missing or unrelated models exposed");
+    check(kwrok::model_count(app)==1 && app.model_menu.rows[0]==7 && !kwrok::model_in_view(app,-1),"configured CLI missing or unrelated models exposed");
     app.model_anchor.y=481;
     mount();
     let single=rect(kwrok::MODEL_CHOICES);
@@ -263,7 +267,7 @@ fn setup_and_selection() {
     kwrok::begin_model_menu(app);
     mount();
     action(kwrok::MODEL_OPEN);
-    check(!app.model_menu.show_auto && !kwrok::model_visible(app,0) && kwrok::model_count(app)==6,"removed current provider was pinned");
+    check(!kwrok::model_in_view(app,-1) && !kwrok::model_visible(app,0) && kwrok::model_count(app)==6,"removed current provider was pinned");
     query("DeepSeek");
     check(kwrok::model_count(app)==0 && !kwrok::model_action(app,kwrok::MODEL_ROW+3,1100) &&
         !kwrok::model_action(app,kwrok::MODEL_EDIT+3,1100) && app.model_menu_open,"unconfigured provider exposed by search");
@@ -298,13 +302,12 @@ fn setup_and_selection() {
     kwrok::begin_model_menu(app);
     mount();
     action(kwrok::MODEL_OPEN);
-    check(kwrok::model_action(app,kwrok::MODEL_AUTO,1104) && kwrok::chat_backend(app,90)==0 &&
-        kwrok::model_choice_label(app,90)=="Auto" && app.sessions[0].model_mode==1 &&
-        app.txt(app.sessions[0].model)==kwrok::backend_default_model(0),"Auto did not resolve the configured model");
+    check(kwrok::model_action(app,kwrok::MODEL_ROW,1104) && kwrok::chat_backend(app,90)==0 &&
+        kwrok::model_choice_label(app,90)=="Claude Sonnet 4.5" && app.sessions[0].model_mode==2 &&
+        app.txt(app.sessions[0].model)==kwrok::backend_default_model(0),"wrong configured ID");
     kwrok::begin_model_menu(app);
     mount();
     action(kwrok::MODEL_OPEN);
-    key("Down");
     key("Return");
     check(!app.model_menu_open && app.sessions[0].model_mode==2 &&
         kwrok::model_choice_label(app,90)=="Claude Sonnet 4.5" && kwrok::menu_model(app,90,0)=="claude-sonnet-4-5","manual default selection lost its ID");
@@ -347,10 +350,10 @@ fn saved_model_with_chat_override() {
     mount();
     action(kwrok::MODEL_OPEN);
     app.provider_cfg.active_model=app.put_txt("claude-Changed");
-    check(!kwrok::model_action(app,kwrok::MODEL_AUTO,1124),"Auto accepted a changed default before redraw");
+    check(!kwrok::model_action(app,kwrok::MODEL_ROW,1124),"Row accepted a changed default before redraw");
     app.provider_cfg.active_model=automatic;
-    check(kwrok::model_action(app,kwrok::MODEL_AUTO,1125) && kwrok::chat_backend(app,90)==0 &&
-        app.sessions[0].kar_thread_id.len==0,"Auto retained a thread from a different provider");
+    check(kwrok::model_action(app,kwrok::MODEL_ROW,1125) && kwrok::chat_backend(app,90)==0 &&
+        app.sessions[0].kar_thread_id.len==0,"Row retained a thread from a different provider");
     app.provider_cfg.models[6]=saved;
 }
 fn store_turn(store:const u8[:],cid:const u8[:],turn:i64,b:i64,id:const u8[:],thread:const u8[:]) {
@@ -403,14 +406,14 @@ fn persisted_selection() {
     store_turn(store,cid,3,0,"alternate","three");
     reopen(store,0,"alternate","three",0,"alternate");
     store_turn(store,cid,4,0,id,"four");
-    reopen(store,0,id,"four",0,"Auto");
+    reopen(store,0,id,"four",0,id);
     source.sessions[0].kar_turns=4;
     source.sessions[0].model=source.put_txt("custom-default");
     source.sessions[0].model_mode=1;
     check(kwrok::save_model_choice(source,0),"save configured Auto");
     store_turn(store,cid,5,0,"custom-default","five");
-    reopen(store,0,"custom-default","five",1,"Auto","custom-default");
-    reopen(store,0,"custom-default","five",1,"custom-default","new-default");
+    reopen(store,0,"custom-default","five",0,"custom-default","custom-default");
+    reopen(store,0,"custom-default","five",0,"custom-default","new-default");
     store_turn(store,cid,6,1,"custom-default","six");
     reopen(store,1,"custom-default","six",0,"custom-default");
     check(write_file(choice,"{\"turn\":7,\"backend\":0,\"model\":\"future\",\"mode\":2,\"resume\":false}"),"future choice");
@@ -452,33 +455,38 @@ fn blank_chat_defaults() {
     a.messages.push(kwrok::ChatMsg {id:99,session_id:91,kind:kwrok::MsgKind.UserPrompt,..});
     check(!kwrok::adopt_blank_chat_default(a,1),"chat without a reserved turn retargeted");
     let _=a.messages.pop();
+    check(!kwrok::adopt_blank_chat_default(a,1),"an already configured model changed during discovery");
+    a.runtimes[1].available=false;
+    a.runtimes[1].cli_status=kwrok::CliStatus.SignedOut;
     check(kwrok::adopt_blank_chat_default(a,1) && kwrok::chat_backend(a,91)==1 &&
-        kwrok::menu_model(a,91,1)=="new-default" && kwrok::model_choice_label(a,91)=="Auto",
-        "empty Auto chat did not take the saved default");
+        kwrok::menu_model(a,91,1)=="new-default" && kwrok::model_choice_label(a,91)=="new-default",
+        "unconfigured blank chat did not take the saved default");
+    a.runtimes[1].available=true;
+    a.runtimes[1].cli_status=kwrok::CliStatus.SignedIn;
     check(kwrok::choose_model(a,91,7,"chosen",100) && !kwrok::adopt_blank_chat_default(a,1) &&
         kwrok::chat_backend(a,91)==7 && a.txt(a.sessions[0].model)=="chosen",
         "explicit chat selection did not survive a settings save");
     a.runtimes[0].available=false;
     a.enabled_clis=2;
-    check(kwrok::auto_model_backend(a)==1,"unavailable chosen default silently fell back");
+    check(kwrok::new_chat_backend(a)==1,"unavailable chosen default silently fell back");
     a.provider_cfg.chosen=false;
     kwrok::begin_model_menu(a);
-    check(a.model_menu.show_auto && a.model_menu.auto_backend==7 && kwrok::auto_model_backend(a)==7,
-        "first configured CLI missing from Auto");
+    check(kwrok::new_chat_backend(a)==7,
+        "first configured CLI missing for new chats");
     a.enabled_clis=3;
     a.runtimes.push(kwrok::DetectedRuntime {backend_id:6,cli_status:kwrok::CliStatus.Checking,..});
     a.provider_cfg.models[6]=a.put_txt("claude-test");
     kwrok::rebuild_model_rows(a);
-    check(!a.model_menu.show_auto && kwrok::auto_model_backend(a)==1,
+    check(kwrok::new_chat_backend(a)==1,
         "first CLI probe won while the other login was unresolved");
     a.runtimes[2].cli_status=kwrok::CliStatus.SignedOut;
     kwrok::rebuild_model_rows(a);
-    check(a.model_menu.show_auto && a.model_menu.auto_backend==7 && kwrok::auto_model_backend(a)==7,
+    check(kwrok::new_chat_backend(a)==7,
         "a signed-out CLI masked the only enabled and configured choice");
     a.runtimes[2].available=true;
     a.runtimes[2].cli_status=kwrok::CliStatus.SignedIn;
     kwrok::rebuild_model_rows(a);
-    check(!a.model_menu.show_auto && kwrok::auto_model_backend(a)==1,
+    check(kwrok::new_chat_backend(a)==1,
         "ambiguous CLI default silently selected");
     kwrok::close_popovers(a);
     a.enabled_clis=2;
@@ -487,7 +495,7 @@ fn blank_chat_defaults() {
     a.kar_store_dir=a.put_txt(store);
     a.worktrees.push(kwrok::WorktreeInfo {id:23,path:a.put_txt(store),..});
     check(kwrok::new_chat(a,101) && a.sessions.len==2 && kwrok::chat_backend(a,a.sessions[1].id)==7 &&
-        kwrok::model_choice_label(a,a.sessions[1].id)=="Auto" && a.provider_cfg.active_backend==1,
+        kwrok::model_choice_label(a,a.sessions[1].id)=="GPT-5.2 Codex" && a.provider_cfg.active_backend==1,
         "first enabled CLI unavailable to new chats");
     let dir=str(store,"/",a.txt(a.sessions[1].kar_chat_id));
     let _=delete_file(str(dir,"/preferences.json"));
@@ -533,5 +541,5 @@ fn main() {
         check(app.model_menu.side>0,"flipped when crossing the old height threshold");
     }
     check(app.streams.len==0 && app.messages.len==0,"a menu launched a model");
-    kwrok::out_line("PASS two-level model menu, Auto, provider setup, fixed search, scroll, editing, keyboard, resize and persistence");
+    kwrok::out_line("PASS two-level concrete model menu, provider setup, fixed search, scroll, editing, keyboard, resize and persistence");
 }

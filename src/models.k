@@ -22,7 +22,7 @@ let MODEL_SLOT_COUNT:i64=MODEL_CUSTOM_FIRST+MODEL_CUSTOM_LIMIT;
 let MODEL_ROW:i64=24000;
 let MODEL_EDIT:i64=MODEL_ROW+MODEL_SLOT_COUNT;
 let MODEL_OPEN:i64=MODEL_EDIT+MODEL_SLOT_COUNT;
-let MODEL_AUTO:i64=MODEL_OPEN+1;
+// MODEL_OPEN+1 is retired. Ignore stale selection events using that ID.
 let MODEL_APPLY:i64=MODEL_OPEN+2;
 let MODEL_BACK:i64=MODEL_OPEN+3;
 let MODEL_CLEAR:i64=MODEL_OPEN+4;
@@ -41,15 +41,13 @@ var model_saved_filter:u8[>..]=[];
 struct ModelMenu {
     owner:i64= -1,
     editing:i64= -1,
-    cursor:i64= -1, // -1 Auto, 0..count-1 providers, count opens settings
+    cursor:i64=0, // 0..count-1 models, count opens settings
     scroll:i64=0,
     configured:i64= -1,
-    auto_backend:i64= -1,
     choices:bool=false,
     tab_action:i64=0,
     edit_target:i64= -1, // Keep the Tab-revealed pencil stable until activated or dismissed.
     list_motion:MenuMotion=MenuMotion {..},
-    show_auto:bool=true,
     keyboard:bool=false,
     hover:i64= -1,
     hovered_at:i64=0,
@@ -402,11 +400,11 @@ fn grok_catalog_publish(app:AppState&, d:GrokDraft&) -> bool {
     let selected=next.automatic;
     for si in app.sessions.len {
         let s=app.sessions[si];
-        if s.provider!=ProviderKind.GrokCli || session_running(app,s.id) || chat_has_draft(app,s) { continue; }
+        if s.provider!=ProviderKind.GrokCli || s.model_mode==2 || session_running(app,s.id) || chat_has_draft(app,s) { continue; }
         let id=app.txt(s.model);
         var known=false;
         for i in count { if app.txt(next.entries[i].slug)==id { known=true; break; } }
-        let follows=s.model_mode!=2 && (s.model.len==0 || id==legacy || (old.automatic.len>0 && id==old_auto));
+        let follows=s.model.len==0 || id==legacy || (old.automatic.len>0 && id==old_auto);
         if known {
             if !follows || id==app.txt(selected) || (s.kar_turns>0 && s.kar_thread_id.len>0) { continue; }
         } else if s.kar_thread_id.len>0 { continue; }
@@ -487,7 +485,8 @@ fn restore_model_choice(app:AppState&,si:i64,dir:const u8[:],model_since:i64) {
     let s=app.sessions[si];
     if !tok || !bok || !rok || turn<0 || turn>s.kar_turns || b<0 || b>=BACKEND_COUNT || !model_id_ok(id) { return; }
     let mode,known=json::as_i64(json::member(root,"mode"));
-    let display=if known && (mode==1 || mode==2) { mode } else { 0 };
+    // Older mode 1 records already store the resolved backend and model ID.
+    let display=if known && mode==2 { 2 } else { 0 };
     if turn<s.kar_turns {
         // A submitted choice can explain the selection mark only while every
         // subsequent turn used it. The actual model and thread come from Kar.
@@ -516,7 +515,10 @@ fn menu_model(app:AppState&,sid:i64,b:i64) -> const u8[:] {
 }
 // An explicitly enabled first CLI can serve a new chat before the user
 // chooses a default. Discovery alone and an expired default never qualify.
-fn auto_model_backend(app:AppState&) -> i64 {
+fn new_chat_backend(app:AppState&) -> i64 {
+    // A pinned default remains the user's choice even while signed out.
+    // Never route that chat to another provider during discovery.
+    if app.model_prefs.pinned.backend>=0 { return app.model_prefs.pinned.backend; }
     let item=preferred_model(app);
     if settings_ref_slot(app,item)>=0 { return item.backend; }
     let b=app.provider_cfg.active_backend;
@@ -544,7 +546,7 @@ fn chat_has_draft(app:AppState&,s:SessionInfo) -> bool {
         (app.composer_session==s.id && (ed_composer.composing || ed_composer.text.len>0))
 }
 fn adopt_blank_chat_default(app:AppState&,b:i64) -> bool {
-    if !model_configured(app,b) || auto_model_backend(app)!=b { return false; }
+    if !model_configured(app,b) || new_chat_backend(app)!=b { return false; }
     let ti=find_tab_idx(app,active_tab_id_for_group(app,app.focused_group));
     if ti<0 || app.tabs[ti].kind!=PaneKind.Chat { return false; }
     let sid=app.tabs[ti].session_id;
@@ -555,14 +557,14 @@ fn adopt_blank_chat_default(app:AppState&,b:i64) -> bool {
         s.task_group>=0 || session_running(app,sid) || chat_has_draft(app,s) { return false; }
     for m in app.messages { if m.session_id==sid { return false; } }
     let old=provider_to_backend(s.provider);
-    if s.model_mode==0 && old!=b && model_configured(app,old) { return false; }
-    if s.model_mode==0 && s.model.len>0 && app.txt(s.model)!=backend_default_model(old) &&
+    if old!=b && model_configured(app,old) { return false; }
+    if s.model.len>0 && app.txt(s.model)!=backend_default_model(old) &&
         app.txt(s.model)!=configured_model(app,old) { return false; }
-    let chosen=str(auto_model_id(app,b));
+    let chosen=str(new_chat_model(app,b));
     if old==b && app.txt(s.model)==chosen { return false; }
     if !set_chat_backend(app,sid,b) { return false; }
     if app.txt(app.sessions[si].model)!=chosen { app.sessions[si].model=app.put_txt(chosen); }
-    app.sessions[si].model_mode=1;
+    app.sessions[si].model_mode=0;
     if save_model_choice(app,si) { return true; }
     // Another writer may already have advanced the on-disk conversation.
     app.sessions[si]=s;
@@ -572,15 +574,6 @@ fn adopt_blank_chat_default(app:AppState&,b:i64) -> bool {
     false
 }
 
-// The resolved ID, not the word "Auto", is sent to the provider.
-fn model_auto_selected(app:AppState&,sid:i64) -> bool {
-    let b=chat_backend(app,sid);
-    let id=menu_model(app,sid,b);
-    if b!=auto_model_backend(app) || id!=auto_model_id(app,b) { return false; }
-    let si=find_session_idx(app,sid);
-    if si>=0 && app.sessions[si].model_mode!=0 { return app.sessions[si].model_mode==1; }
-    id==backend_default_model(b)
-}
 fn usable_model_id(app:AppState&,b:i64,id:const u8[:]) -> bool {
     model_hidden_index(app,b,id)<0 && verified_model_id(app,b,id)
 }
@@ -652,7 +645,6 @@ fn model_choice_label(app:AppState&,sid:i64) -> u8[>..] {
     if !model_configured(app,b) || !usable_model_id(app,b,menu_model(app,sid,b)) {
         return str(tr(app.zh_locale,"选择模型","Select model"));
     }
-    if model_auto_selected(app,sid) { return str("Auto"); }
     model_label(app,b,menu_model(app,sid,b))
 }
 fn model_label(app:AppState&,b:i64,id:const u8[:]) -> u8[>..] {
@@ -730,7 +722,7 @@ fn model_owner(app:AppState&) -> i64 {
     if ti<0 || app.tabs[ti].kind!=PaneKind.Chat || app.tabs[ti].worktree_id!=app.active_worktree_id { return -1; }
     app.tabs[ti].session_id
 }
-fn choose_model(app:AppState&,sid:i64,b:i64,value:const u8[:],now:i64,automatic:bool=false) -> bool {
+fn choose_model(app:AppState&,sid:i64,b:i64,value:const u8[:],now:i64) -> bool {
     let si=find_session_idx(app,sid);
     if si<0 || model_owner(app)!=sid || !model_configured(app,b) || !usable_model_id(app,b,value) { return false; }
     if session_running(app,sid) {
@@ -740,7 +732,7 @@ fn choose_model(app:AppState&,sid:i64,b:i64,value:const u8[:],now:i64,automatic:
     let id=str(value);
     if !set_chat_backend(app,sid,b) { return false; }
     if !str_eq(app.txt(app.sessions[si].model),id) { app.sessions[si].model=app.put_txt(id); }
-    app.sessions[si].model_mode=if automatic { 1 } else { 2 };
+    app.sessions[si].model_mode=2;
     if app.context_panel.preview==sid { app.context_panel.data=context_usage(app,sid); }
     if app.context_panel.report==sid { app.context_panel.report_data=context_usage(app,sid); }
     close_popovers(app);
@@ -780,15 +772,12 @@ fn rebuild_model_rows(app:AppState&) {
         editor_set(ED_MODEL_FILTER,model_saved_filter);
         model_saved_filter.clear();
     }
-    let automatic=auto_model_backend(app);
     if !changed && app.model_menu.query_revision==ed_model_filter.revision && app.model_menu.configured==mask &&
-       app.model_menu.auto_backend==automatic &&
        app.model_menu.prefs_revision==app.model_prefs.revision &&
        app.model_menu.claude_revision==app.claude_models.revision &&
        app.model_menu.catalog_revision==app.codex_models.revision &&
        app.model_menu.grok_revision==app.grok_models.revision { return; }
     app.model_menu.configured=mask;
-    app.model_menu.auto_backend=automatic;
     app.model_menu.prefs_revision=app.model_prefs.revision;
     app.model_menu.catalog_revision=app.codex_models.revision;
     app.model_menu.claude_revision=app.claude_models.revision;
@@ -798,9 +787,7 @@ fn rebuild_model_rows(app:AppState&) {
     let b=chat_backend(app,sid);
     let q=trim_slice(ed_model_filter.text);
     app.model_menu.count=0;
-    app.model_menu.show_auto=model_configured(app,automatic) &&
-        (q.len==0 || str_contains_ci("Auto",q) || str_contains_ci("自动",q));
-    app.model_menu.cursor=if app.model_menu.show_auto { -1 } else { 0 };
+    app.model_menu.cursor=0;
     app.model_menu.scroll=0;
     app.model_menu.hover= -1;
     app.model_menu.tooltip=false;
@@ -881,9 +868,7 @@ fn model_list_origin(app:AppState&) -> kgpui::Rect {
     // Anchor to the unfiltered list. Reserving eight rows for one provider
     // leaves a dead gap between the trigger and submenu above the composer.
     let n=app.model_menu.unfiltered;
-    let mask=app.model_menu.configured;
-    let auto=app.model_menu.auto_backend>=0 && (mask & (1 << app.model_menu.auto_backend))!=0;
-    let full:f32=max(142.0,52.0+(model_content_height(n,auto) as f32));
+    let full:f32=max(142.0,52.0+(model_content_height(n) as f32));
     let h=min(min(MODEL_LIST_HEIGHT,full),max(1.0,app.viewport_h-16.0));
     let y=min(root.y+19.0,max(8.0,app.viewport_h-8.0-h));
     kgpui::Rect {clamp(x,8.0,max(8.0,app.viewport_w-w-8.0)),y,w,h}
@@ -894,30 +879,28 @@ fn model_list_origin(app:AppState&) -> kgpui::Rect {
 struct ModelList {
     first:i64=0, more:i64=0, height:i64=0, limit:i64=0,
 }
-fn model_content_height(count:i64,auto:bool) -> i64 {
-    let initial=if auto || count==0 { 38 } else { 0 };
+fn model_content_height(count:i64) -> i64 {
+    let initial=if count==0 { 38 } else { 0 };
     initial+(if count>0 { 41+32*count } else { 0 })+13+32
 }
 fn model_list(app:AppState&) -> ModelList {
     let m=app.model_menu;
     var layout=ModelList {..};
-    let intro:i64=if m.show_auto { 38 } else { 0 };
-    layout.first=intro+(if m.count>0 { 41 } else { 0 });
-    let content=model_content_height(m.count,m.show_auto);
+    layout.first=if m.count>0 { 41 } else { 0 };
+    let content=model_content_height(m.count);
     layout.more=content-32;
     layout.height=min(content,max(1,(model_list_origin(app).h as! i64)-52));
     layout.limit=content-layout.height;
     layout
 }
 fn model_offset(layout:ModelList,i:i64,count:i64) -> i64 {
-    if i<0 { return 6; }
     if i==count { return layout.more; }
     layout.first+32*i
 }
 // Paint the same clipped rows during the fade out, but stop accepting actions
 // as soon as the menu closes.
 fn model_row_in_bounds(layout:ModelList,m:ModelMenu,i:i64) -> bool {
-    if i< -1 || i>m.count || (i<0 && !m.show_auto) { return false; }
+    if i<0 || i>m.count { return false; }
     let y=model_offset(layout,i,m.count)-m.scroll;
     y<layout.height && y+32>0
 }
@@ -977,12 +960,12 @@ fn model_tab(app:AppState&,reverse:bool) {
     else if focus==0 { model_reveal(app,m.cursor); }
     else { let _=model_edit_current(app); }
 }
-fn model_pick(app:AppState&,slot:i64,automatic:bool,now:i64) -> bool {
+fn model_pick(app:AppState&,slot:i64,now:i64) -> bool {
     let sid=app.model_menu.owner;
     let b=model_slot_backend(slot);
     if !model_configured(app,b) { return false; }
-    let id=if automatic { auto_model_id(app,b) } else { model_slot_id(app,sid,slot) };
-    choose_model(app,sid,b,id,now,automatic)
+    let id=model_slot_id(app,sid,slot);
+    choose_model(app,sid,b,id,now)
 }
 fn model_action(app:AppState&,act:i64,now:i64) -> bool {
     if !app.model_menu_open { return false; }
@@ -1004,10 +987,6 @@ fn model_action(app:AppState&,act:i64,now:i64) -> bool {
         return true;
     }
     if act==MODEL_MORE && model_in_view(app,m.count) { return settings_action(app,SET_MODELS,now); }
-    if act==MODEL_AUTO && model_in_view(app,-1) {
-        if m.auto_backend!=auto_model_backend(app) || !model_options_current(app,m.auto_backend) { return false; }
-        return model_pick(app,m.auto_backend,true,now);
-    }
     if act==MODEL_BACK && m.editing>=0 {
         app.model_menu.editing= -1;
         editor_set(ED_MODEL_FILTER,model_saved_filter);
@@ -1043,7 +1022,7 @@ fn model_action(app:AppState&,act:i64,now:i64) -> bool {
     if act>=MODEL_ROW && act<MODEL_ROW+MODEL_SLOT_COUNT && m.editing<0 {
         let b=act-MODEL_ROW;
         if !model_visible(app,b) { return false; }
-        return model_pick(app,b,false,now);
+        return model_pick(app,b,now);
     }
     false
 }
@@ -1068,7 +1047,6 @@ fn menu_pointer(app:AppState&,tree:kgpui::Tree&,x:f32,y:f32) {
             return;
         }
         if !app.model_menu.choices { return; }
-        if tree.contains_target(72000000+MODEL_AUTO,target) { app.model_menu.cursor= -1; }
         if tree.contains_target(72000000+MODEL_MORE,target) { app.model_menu.cursor=app.model_menu.count; }
         for i in app.model_menu.count {
             let b=app.model_menu.rows[i];
@@ -1142,21 +1120,19 @@ fn menu_events(app:AppState&,tree:kgpui::Tree&,events:const gfx::Event[:],now:i6
             }
             let m=app.model_menu;
             if (wheel || arrow) && m.editing<0 {
-                let first=if m.show_auto { -1 } else { 0 };
                 app.model_menu.keyboard=arrow;
                 if wheel {
                     let layout=model_list(app);
                     app.model_menu.scroll=clamp(m.scroll+step*32,0,layout.limit);
                     // A hidden row cannot remain the implicit Return target.
                     if !model_in_view(app,m.cursor) {
-                        for j in 0..(m.count-first+1) {
-                            let i=first+j;
+                        for i in 0..m.count+1 {
                             if model_in_view(app,i) { app.model_menu.cursor=i; break; }
                         }
                     }
                 } else {
                     let next=m.cursor+step;
-                    let i=if next>m.count { first } else if next<first { m.count } else { next };
+                    let i=if next>m.count { 0 } else if next<0 { m.count } else { next };
                     app.model_menu.cursor=i;
                     model_reveal(app,i);
                 }
@@ -1172,7 +1148,6 @@ fn menu_events(app:AppState&,tree:kgpui::Tree&,events:const gfx::Event[:],now:i6
             }
             if enter {
                 if m.editing>=0 { return model_action(app,MODEL_APPLY,now); }
-                if m.cursor<0 { return model_action(app,MODEL_AUTO,now); }
                 if m.cursor<m.count { return model_action(app,MODEL_ROW+m.rows[m.cursor],now); }
                 if m.keyboard { return model_action(app,MODEL_MORE,now); }
                 continue;

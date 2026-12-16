@@ -119,6 +119,14 @@ fn check_row_edges(name:const u8[:],top:f32,bottom:f32) {
 
 fn toast_geometry() {
     var app=kwrok::AppState {viewport_w:320,viewport_h:540,..};
+    let dark=app.dark_mode;
+    let zh=app.zh_locale;
+    for i in 0..2 {
+        check(kwrok::handle_action(app,kwrok::ACT_TOGGLE_THEME,now) && app.dark_mode==(if i==0 { !dark } else { dark }) &&
+            app.toast_text.len==0,"theme change should be silent");
+        check(kwrok::handle_action(app,kwrok::ACT_TOGGLE_LANG,now) && app.zh_locale==(if i==0 { !zh } else { zh }) &&
+            app.toast_text.len==0,"language change should be silent");
+    }
     app.motion.cur_toast=1;
     let box=kgpui::Rect {0,0,app.viewport_w,app.viewport_h};
     for text in ["提示词已复制","A very long notification that should stay clear of the window edges and truncate"] {

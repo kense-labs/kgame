@@ -157,9 +157,9 @@ fn available_model_id(app:AppState&,b:i64) -> const u8[:] {
     }
     ""
 }
-fn auto_model_id(app:AppState&,b:i64) -> const u8[:] {
+fn new_chat_model(app:AppState&,b:i64) -> const u8[:] {
     let item=preferred_model(app);
-    if item.backend==b && settings_ref_slot(app,item)>=0 { return app.txt(item.id); }
+    if item.backend==b && (app.model_prefs.pinned.backend>=0 || settings_ref_slot(app,item)>=0) { return app.txt(item.id); }
     available_model_id(app,b)
 }
 

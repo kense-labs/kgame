@@ -457,9 +457,9 @@ fn settings_compact_header(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme
     };
 }
 
-fn settings_sidebar(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32,traffic:bool,active:i64) {
+fn settings_sidebar(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32,traffic:bool,active:i64,radius:f32) {
     let _=ui.container(parent,kgpui::div(uid()).flex_col().w(width).h_full().min_h(0).flex_shrink_0()
-        .bg(if th.dark { c_rgb(0x101010) } else { th.bg_shell }).accessible(kgpui::Role.Navigation),"Settings Navigation") { u,side =>
+        .rounded_l(radius).bg(if th.dark { c_rgb(0x101010) } else { th.bg_shell }).accessible(kgpui::Role.Navigation),"Settings Navigation") { u,side =>
         let _=u.container(side,kgpui::div(uid()).flex_col().w_full().px(12).pt(if traffic { 44 } else { 12 }).pb(18).flex_shrink_0()) { v,top =>
             settings_search(v,top,app,th,width-24);
         };
@@ -616,7 +616,7 @@ fn settings_provider_actions(ui:kgpui::Elements&,parent:i64,app:AppState&,th:The
         else if !can_test { tr(zh,"需要可用的模型服务和工作区才能测试。","Testing requires a configured provider and an open workspace.") }
         else { tr(zh,"测试会新建对话并发送一条测试消息。","Testing sends one message in a new chat.") };
     let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().min_w(0).flex_shrink_0()
-        .pl(inset+offset).pr(inset-offset).pt(10).pb(12).gap(8).items_center().bg(th.bg_canvas).border_t_1().border_color(th.border_subtle)
+        .pl(inset+offset).pr(inset-offset).pt(10).pb(12).gap(8).items_center().border_t_1().border_color(th.border_subtle)
         .accessible(kgpui::Role.Group),"Provider actions") { u,bar =>
         let _=u.container(bar,kgpui::div(uid()).flex_col().w_full().max_w(680).min_w(0).gap(8)) { v,inner =>
             let _=el_text(v,inner,hint,12,th.ink_muted,400,false);
@@ -721,7 +721,9 @@ fn settings_content(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,page:S
     let offset:f32=if !single && column==680 { 1 } else { 0 };
     let title=if project>=0 { app.txt(app.projects[project].name) } else { tr(app.zh_locale,page.cn,page.en) };
     let models=project<0 && page.id==SET_MODELS;
-    let _=ui.container(parent,kgpui::div(uid()).flex_col().flex_1().min_w(0).min_h(0).overflow_hidden().bg(settings_canvas(th))
+    // The frame owns the canvas. Rectangular scissoring cannot clip a
+    // second panel or footer fill to the two rounded right corners.
+    let _=ui.container(parent,kgpui::div(uid()).flex_col().flex_1().min_w(0).min_h(0).overflow_hidden()
         .accessible(kgpui::Role.TabPanel),title) { u,panel =>
         let _=u.container(panel,kgpui::div(SETTINGS_BODY).track_scroll(app.settings_scroll).flex_col().items_center().flex_1()
             .min_w(0).min_h(0).pl(inset+offset).pr(inset-offset).pt(if single { 20 } else { 48 }).pb(if models { 20 } else { 48 }).overflow_hidden()) { v,scroll =>
@@ -784,13 +786,14 @@ fn build_settings_shell(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,ef
         .bg(c_rgba(0x000000,0.42)).on_click(SET_CLOSE,false),"","Dismiss settings");
     var frame=kgpui::div(SETTINGS_FRAME).absolute().top(y).left(x).w(w).h(h).min_h(0).min_w(0).overflow_hidden()
         .bg(settings_canvas(th)).track_pointer().accessible(kgpui::Role.Dialog);
-    if floating { frame=frame.rounded(20).border_1().border_color(settings_stroke(th)); }
+    let radius:f32=20;
+    if floating { frame=frame.rounded(radius).border_1().border_color(settings_stroke(th)); }
     frame=if single { frame.flex_col() } else { frame.flex_row() };
     let _=ui.container(parent,frame,tr(app.zh_locale,"设置","Settings")) { v,shell =>
         if single {
             settings_compact_header(v,shell,app,th);
             if settings_location.menu { settings_nav(v,shell,app,th,active); return; }
-        } else { settings_sidebar(v,shell,app,th,sidebar,traffic,active); }
+        } else { settings_sidebar(v,shell,app,th,sidebar,traffic,active,if floating { radius-1 } else { 0 }); }
         settings_content(v,shell,app,th,page,project,w-sidebar-(if floating { 2 } else { 0 }),single);
         if !single {
             let close=kgpui::div(SETTINGS_BACK).absolute().top(12).right(12).w(28).h(28).rounded_full().border_1()

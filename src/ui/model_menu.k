@@ -101,8 +101,6 @@ fn model_summary(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
     let ready=model_configured(app,b) && usable_model_id(app,b,menu_model(app,m.owner,b));
     let note=if !ready {
         str(tr(zh,"选择已配置的模型，或在更多模型中添加。","Choose a configured model or add one in More models."))
-    } else if model_auto_selected(app,m.owner) {
-        str(tr(zh,"兼顾质量与速度，推荐用于大多数任务","Balanced speed and quality for most tasks"))
     } else { str(backend_name(b),tr(zh," · 当前对话使用的模型"," · Model for this chat")) };
     let pop=model_surface(MODEL_POPOVER,model_root_rect(app),th,app.motion.cur_model_pop,app.model_menu_open,app.reduced_motion);
     let _=ui.container(parent,pop,"Model Menu") { u,box =>
@@ -174,7 +172,7 @@ fn model_option(u:kgpui::Elements&,box:i64,app:AppState&,th:Theme,i:i64,y:f32) {
     let slot=m.rows[i];
     let b=model_slot_backend(slot);
     let id=model_slot_id(app,m.owner,slot);
-    let current=b==chat_backend(app,m.owner) && id==menu_model(app,m.owner,b) && !model_auto_selected(app,m.owner);
+    let current=b==chat_backend(app,m.owner) && id==menu_model(app,m.owner,b);
     let name=backend_name(b);
     let label=model_label(app,b,id);
     let pinned=m.edit_target==slot;
@@ -209,26 +207,14 @@ fn model_scroller(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,layout:M
     let zh=app.zh_locale;
     let active=m.keyboard && m.tab_action==0;
     let _=ui.container(parent,kgpui::div(MODEL_MENU_BODY).relative().w_full().h(layout.height).overflow_hidden().flex_shrink_0()) { u,box =>
-        if model_row_in_bounds(layout,m,-1) {
-            let selected=model_auto_selected(app,m.owner);
-            let b=if m.auto_backend>=0 { m.auto_backend } else { auto_model_backend(app) };
-            let _=u.container(box,kgpui::div(uid()).absolute().left(0).top(6-m.scroll).flex_row().w_full().h(32)) { v,line =>
-                let item=model_list_item(MODEL_AUTO,th,active && m.cursor<0).pr(14.5).aria_selected(selected);
-                let _=v.container(line,item,"Auto") { w,row =>
-                    let _=el_label_grow(w,row,"Auto",14,th.ink_primary,418);
-                    if selected { let _=el_icon(w,row,ICON_CHECK,13,th.ink_muted); }
-                    let _=w.aria_description(row,str(backend_name(b)," · ",model_label(app,b,auto_model_id(app,b))));
-                };
-            };
-        }
         if m.count>0 {
             let search=trim_slice(ed_model_filter.text).len>0;
-            let heading=if search { tr(zh,"搜索结果","Results") } else { tr(zh,"其他模型","Other models") };
+            let heading=if search { tr(zh,"搜索结果","Results") } else { tr(zh,"模型","Models") };
             model_heading(u,box,layout.first-41-m.scroll,th,heading);
             for i in m.count {
                 if model_row_in_bounds(layout,m,i) { model_option(u,box,app,th,i,model_offset(layout,i,m.count)-m.scroll); }
             }
-        } else if !m.show_auto {
+        } else {
             let _=u.container(box,kgpui::div(uid()).flex_row().items_center().justify_center().h(38).w_full()) { v,row =>
                 let empty=if m.configured==0 { tr(zh,"尚未配置模型","No models configured") } else { tr(zh,"未找到模型","No models found") };
                 let _=el_nowrap(v,row,empty,14,th.ink_muted);

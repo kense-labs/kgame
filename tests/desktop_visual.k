@@ -116,22 +116,23 @@ fn model_controls(raw:const u8[:],step:i64) -> bool {
         if kwrok::str_starts_with(name,"Model: ") { rows++; }
         if kwrok::str_starts_with(name,"Edit model: ") { edits++; }
     }
-    if step==51 || step==59 { return rows==0 && edits==0; }
+    if find_control(raw,"Auto",false).len>0 { return false; }
+    if step==51 || step==59 || step==63 { return rows==0 && edits==0; }
     let saved=find_control(raw,"Model: Codex CLI · GPT-5.2 Codex",true).len>0;
     let custom=find_control(raw,"Model: Codex CLI · local-fixture",true).len>0;
     if step==50 || step==53 { return rows==1 && edits==1 && saved; }
     if step==58 { return rows==1 && edits==1 && custom; }
-    if step==63 { return rows==0 && edits==0 && find_control(raw,"Auto",true).len>0; }
     // The override belongs to the chat. The configured default remains
     // available both in the unfiltered list and in a provider search.
     if !saved || custom!=(step>=57) || rows!=(if custom { 2 } else { 1 }) { return false; }
     if step==64 { return edits==1; }
-    edits==0 && find_control(raw,"Auto",true).len>0 &&
+    edits==0 &&
         find_control(raw,"Configure Providers",false).len==0 && find_control(raw,"Close models",false).len==0 &&
         find_control(raw,"Clear model search",false).len==0
 }
 fn observed(raw:const u8[:],name:const u8[:],step:i64) -> bool {
     if find_control(raw,name,false).len==0 { return false; }
+    if (step==45 || step==46) && find_control(raw,"Toast Notification",false).len>0 { return false; }
     if step==50 || step==51 || step==53 || step==55 || step==58 || step==59 || step==63 || step==64 || step==66 {
         if !flow_value(raw,"Model search",model_query(step)) { return false; }
     }
@@ -1062,7 +1063,6 @@ fn workspace_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:],restart:b
     desktop_step(tool,win,dir,420,"Close GitHub Login","Chat Composer","","GitHub Token");
 }
 
-// A new chat can display Auto even with just one configured backend.
 // Explicitly select the fixture in each chat so the pre-send endpoint,
 // model and prompt checks still guard every request.
 fn select_loopback_model(tool:const u8[:],win:const u8[:],dir:const u8[:],idx:i64) {
@@ -1160,9 +1160,9 @@ fn main() {
         "Exit Full Screen","Hide Apps","Show Apps","Create Project Dialog","Project workspace picker",
         "Chat Composer","Back to App","Open Terminal","Voice language English","Dark Theme",
         "Chinese UI","Chat Composer","Chat Composer","Automations","Model search",
-        "Edit model: Codex CLI","Clear model search","Auto","Edit model: Codex CLI","Use default model",
+        "Edit model: Codex CLI","Clear model search","Model: Codex CLI · GPT-5.2 Codex","Edit model: Codex CLI","Use default model",
         "Apply model","Chat Composer","Model: Codex CLI · local-fixture","Edit model: Codex CLI","Clear model search",
-        "Auto","Chat Composer","Model search","More models","Edit model: Codex CLI",
+        "Model: Codex CLI · local-fixture","Chat Composer","Model search","More models","Edit model: Codex CLI",
         "Use default model","Use default model","Apply model","Model: Codex CLI · local-fixture","Chat Composer"
     ];
     var raw=run([tool,"snapshot","--window-id",win,"--app","KworkReview"]);
@@ -1229,11 +1229,10 @@ fn main() {
             var ref:u8[>..]=[];
             for attempt in 0..15 {
                 if attempt>0 || i>0 {
-                    if attempt>0 || i==47 { sleep_ms(140); }
+                    if attempt>0 { sleep_ms(140); }
                     let fresh=run([tool,"snapshot","--window-id",win,"--app","KworkReview"]);
                     raw.clear(); raw.append(fresh);
                 }
-                if i==47 && find_control(raw,"Toast Notification",false).len>0 { continue; }
                 if !visual_window(raw,win) { continue; }
                 ref.append(find_control(raw,step,true));
                 if ref.len>0 { break; }

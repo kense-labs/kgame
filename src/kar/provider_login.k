@@ -510,7 +510,7 @@ fn provider_login_tick(app:AppState&,now:i64) -> bool {
     // The last probe may report a sign-out, leaving exactly one verified
     // provider. Apply that result only after all enabled probes have settled.
     if changed && ((!app.provider_cfg.chosen && app.enabled_clis!=0) || preferred_model(app).backend>=6) {
-        let automatic=auto_model_backend(app);
+        let automatic=new_chat_backend(app);
         if provider_login_backend(automatic) { let _=adopt_blank_chat_default(app,automatic); }
     }
     changed

@@ -70,7 +70,7 @@ struct SessionInfo {
     cursor: kgpui::Selection = kgpui::Selection { 0, 0 },
     provider: ProviderKind = ProviderKind.Anthropic,
     model: Span,
-    model_mode:i64=0, // 0 legacy, 1 Auto, 2 explicit model
+    model_mode:i64=0, // 0 initial model, 2 explicit model (1 retired)
     title: Span,
     age: Span,
     last_activity_s: i64 = 0,

@@ -42,16 +42,19 @@ fn grok_choices(store:const u8[:]) {
     require(app.sessions.len==1 && kwrok::chat_backend(app,sid)==b,"load Grok backend from turn zero");
     let _=kwrok::ensure_pane_tab(app,0,kwrok::PaneKind.Chat,"Chat",provider,sid,-1);
     open_picker(app,"");
-    require(app.model_menu.count==0 && !app.model_menu.show_auto,"pending CLI leaked a saved model");
+    require(app.model_menu.count==0 && !kwrok::model_in_view(app,-1),"pending CLI leaked a saved model");
     app.runtimes[0].cli_status=kwrok::CliStatus.SignedIn;
     var listed=kwrok::CliLoginJob {grok_check:true,..};
     kwrok::grok_status_bytes(listed,"You are logged in with hidden-account.\nDefault model: grok-4.7\n");
     kwrok::grok_status_bytes(listed,"Available models:\n  * grok-4.7 (default)\n  * grok-4.5\n");
     app.sessions.push(kwrok::SessionInfo {id:91,kar_thread_id:app.put_txt("keep-thread"),kar_turns:1,
         provider:provider,model:app.put_txt(model),model_mode:2,..});
+    app.sessions.push(kwrok::SessionInfo {id:92,provider:provider,model:app.put_txt("grok-retired"),model_mode:2,..});
     require(kwrok::grok_catalog_publish(app,listed.grok_draft) && app.grok_models.count==2 &&
         kwrok::configured_model(app,b)=="grok-4.7" && app.txt(app.sessions[0].model)=="grok-4.7" &&
         app.txt(app.sessions[1].model)==model && app.txt(app.sessions[1].kar_thread_id)=="keep-thread" &&
+        kwrok::menu_model(app,92,b)=="grok-retired" && !kwrok::usable_model_id(app,b,"grok-retired") &&
+        kwrok::model_choice_label(app,92)==kwrok::tr(app.zh_locale,"选择模型","Select model") &&
         kwrok::usable_model_id(app,b,"grok-4.7") && !kwrok::usable_model_id(app,b,model) &&
         !kwrok::str_contains_ci(app.arena_bytes,"hidden-account"),
         "Grok catalogue ignored the CLI list or kept the account banner");
@@ -172,7 +175,7 @@ fn model_preferences() {
         "custom model IDs must belong to their configured provider");
     require(kwrok::settings_choose_default(app,first) && kwrok::settings_choose_explore(app,1) &&
         kwrok::settings_explore_slot(app)==1 && kwrok::settings_default_slot(app)==first &&
-        kwrok::auto_model_backend(app)==1 && kwrok::auto_model_id(app,1)=="Team/Beta","new agent and Explore defaults");
+        kwrok::new_chat_backend(app)==1 && kwrok::new_chat_model(app,1)=="Team/Beta","new agent and Explore defaults");
     require(kwrok::settings_toggle_model(app,1) && !kwrok::settings_model_enabled(app,1) &&
         !kwrok::settings_choose_explore(app,1) && kwrok::settings_explore_slot(app)<0 &&
         kwrok::settings_choose_explore(app,first) && kwrok::model_configured(app,1) &&
@@ -189,14 +192,16 @@ fn model_preferences() {
         kwrok::settings_default_slot(restored)==first && kwrok::settings_model_id(restored,first)=="Team/Beta",
         "model preferences did not survive relaunch or leaked key material");
     require(kwrok::settings_toggle_api(restored,1) && !kwrok::provider_turn_ready(restored,1) &&
+        kwrok::new_chat_backend(restored)==1 && kwrok::new_chat_model(restored,1)=="Team/Beta" &&
+        kwrok::settings_explore_slot(restored)<0 &&
         !kwrok::settings_api_enabled(restored,1) && kwrok::settings_toggle_api(restored,1) &&
         kwrok::provider_turn_ready(restored,1) && kwrok::settings_default_slot(restored)==first &&
         kwrok::settings_toggle_model(restored,first) && !kwrok::model_configured(restored,1) &&
         kwrok::settings_toggle_model(restored,1) && kwrok::model_configured(restored,1),
         "API and model switches must be reversible");
     kwrok::remember_chat_model(restored,1,restored.put_txt("gpt-4.1"));
-    require(kwrok::settings_choose_default(restored,-1) && kwrok::auto_model_backend(restored)==1 &&
-        kwrok::auto_model_id(restored,1)=="gpt-4.1","last-used model");
+    require(kwrok::settings_choose_default(restored,-1) && kwrok::new_chat_backend(restored)==1 &&
+        kwrok::new_chat_model(restored,1)=="gpt-4.1","last-used model");
     require(kwrok::gemini_stream_url("https://gateway.example/v1beta/models/","models/preview")==
         "https://gateway.example/v1beta/models/preview:streamGenerateContent?alt=sse" &&
         kwrok::gemini_stream_url("http://localhost:3000","preview")==

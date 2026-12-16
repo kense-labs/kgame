@@ -180,6 +180,18 @@ fn build_center_workbench(ui: kgpui::Elements&, parent: i64, app: AppState&, th:
     };
 }
 
+fn workspace_divider(id:i64,th:Theme) -> kgpui::Element {
+    // The native material ends at the sidebar edge. Both dividers are
+    // outside it, on a clear Metal layer. Composite the theme strokes
+    // against the same opaque shell used with reduced transparency.
+    let stroke=if id==ID_DIV_LEFT && th.dark { c_rgb(0x232323) } else { th.border_subtle };
+    let normal=lerp_rgba(th.bg_shell,stroke.with_alpha(1),stroke.alpha);
+    let hover=lerp_rgba(th.bg_shell,th.border_strong.with_alpha(1),th.border_strong.alpha);
+    var el=kgpui::div(id).w(1).h_full().bg(normal).hover(hover).flex_shrink_0().track_pointer();
+    el.cursor=kgpui::CursorStyle.ResizeColumn;
+    el
+}
+
 fn build_root_ui(ui: kgpui::Elements&, app: AppState&) {
     reset_frame_uids();
     paint_clear();
@@ -206,11 +218,7 @@ fn build_root_ui(ui: kgpui::Elements&, app: AppState&) {
                     var sidebar_theme=th;
                     if frosted { sidebar_theme.bg_shell=th.bg_shell.with_alpha(if th.dark { 0.87 } else { 0.82 }); }
                     build_left_sidebar(u2, body, app, sidebar_theme, eff);
-                    var ldiv = kgpui::div(ID_DIV_LEFT).w(1).h_full()
-                        .bg(if th.dark { c_rgb(0x232323) } else { th.border_subtle })
-                        .hover(th.border_strong).flex_shrink_0().track_pointer();
-                    ldiv.cursor = kgpui::CursorStyle.ResizeColumn;
-                    let _ = u2.child(body, ldiv);
+                    let _=u2.child(body,workspace_divider(ID_DIV_LEFT,th));
                 }
 
                 if !(app.apps_fullscreen && right_open) {
@@ -226,11 +234,7 @@ fn build_root_ui(ui: kgpui::Elements&, app: AppState&) {
 
                 if right_open {
                     if !app.apps_fullscreen {
-                        var rdiv = kgpui::div(ID_DIV_RIGHT).w(1).h_full()
-                            .bg(th.border_subtle)
-                            .hover(th.border_strong).flex_shrink_0().track_pointer();
-                        rdiv.cursor = kgpui::CursorStyle.ResizeColumn;
-                        let _ = u2.child(body, rdiv);
+                        let _=u2.child(body,workspace_divider(ID_DIV_RIGHT,th));
                     }
                     build_apps_panel(u2, body, app, th, eff);
                 }

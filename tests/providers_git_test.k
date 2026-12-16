@@ -393,7 +393,7 @@ fn test_cli_login(store:const u8[:]) {
         assert_true(delete_file(str(exe,".skip")) && kwrok::ui_action(app,login,300),"start CLI browser login");
         finish_cli_check(app);
         assert_true(kwrok::model_configured(app,b) && app.provider_cfg.active_backend==0 &&
-            kwrok::chat_backend(app,72)==b && kwrok::model_choice_label(app,72)=="Auto" &&
+            kwrok::chat_backend(app,72)==b && kwrok::model_choice_label(app,72)==kwrok::model_label(app,b,kwrok::menu_model(app,72,b)) &&
             app.runtimes[0].cli_status==kwrok::CliStatus.SignedIn &&
             !kwrok::ui_action(app,login,400) && app.github_account.signed_in &&
             !kwrok::str_contains_ci(app.arena_bytes,"private-cli-output"),"CLI leaked output or changed GitHub login");

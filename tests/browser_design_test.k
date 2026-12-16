@@ -619,6 +619,46 @@ fn check_crop(f:kwrok::DesignFrame,a:kgpui::Rect,index:i64) {
 }
 // Exercise the real native layer and the pixels Metal passes to AppKit.
 // This window stays hidden and no system accessibility preference is changed.
+// Draw the real dialog on a uniform backing so a square panel or footer
+// leaking through the dialog's rounded rim is visible in either theme.
+fn check_settings_corners() {
+    let section=app.settings_section;
+    let dark=app.dark_mode;
+    for night in [false,true] {
+        app.dark_mode=night;
+        let th=kwrok::active_theme(night);
+        for page in [kwrok::SettingsSection.Appearance,kwrok::SettingsSection.Providers] {
+            app.settings_section=page;
+            let fonts=kwrok::ui_fonts(book,scale);
+            check(host.begin_frame(tree,[]),"settings begin");
+            kwrok::paint_clear();
+            kwrok::reset_frame_uids();
+            check(host.render_view(tree,els,fonts) { u =>
+                let root=u.child(-1,kgpui::div(1).relative().size_full().bg(kwrok::c_rgb(0x19d781)));
+                kwrok::build_settings_shell(u,root,app,th,kwrok::compute_effective_layout(app));
+            },"settings layout");
+            check(els.paint_elements(tree,host.state,scene,host.pixel_scale) &&
+                host.finish_frame(scene,images,0,fonts),"settings paint");
+            let r=kwrok::element_rect(tree,kwrok::SETTINGS_FRAME);
+            let size=gfx::screen_size();
+            let pixels=gfx::read_pixels(gfx::screen());
+            let dpr=host.pixel_scale;
+            check(r.x>4 && r.y>4 && r.w>600 && r.h>400,"expected floating settings frame");
+            for y in [r.y+2,r.y+r.h-2] {
+                let row=(round(y*dpr) as! i64)*size.x;
+                for x in [r.x+2,r.x+r.w-2] {
+                    let edge=4*(row+(round(x*dpr) as! i64));
+                    for c in 0..4 {
+                        check(pixels[edge+c]==pixels[4*row+c],str("settings corner overpaint at ",x,",",y));
+                    }
+                }
+            }
+        }
+    }
+    app.settings_section=section;
+    app.dark_mode=dark;
+    kwrok::out_line("PASS Metal settings corners in light and dark appearance and provider pages");
+}
 fn check_sidebar_material() {
     check(kwrok::macos_install_sidebar_material(host,app.sidebar_material),"native sidebar material");
     let view=app.sidebar_material.view;
@@ -629,10 +669,11 @@ fn check_sidebar_material() {
     let reduced=kwrok::sidebar_reduce_transparency(app.sidebar_material);
     let dark=app.dark_mode;
     app.sidebar_open=true;
+    app.apps_panel_open=true;
     for width in [248,351] {
         app.dark_mode=width==248;
         app.sidebar_width=width;
-        kwrok::init_motion(app.motion,true,width,false,560);
+        kwrok::init_motion(app.motion,true,width,true,560);
         mount();
         check(host.begin_frame(tree,[]) && kwrok::render_kwrok_frame(host,tree,els,scene,images,book,app,0.1,scale),"sidebar frame");
         let sidebar=kwrok::element_rect(tree,kwrok::SIDEBAR_ROOT);
@@ -642,8 +683,20 @@ fn check_sidebar_material() {
         let rgba=gfx::read_pixels(gfx::screen());
         let row=((sidebar.h/2*dpr) as! i64)*size.x;
         let left=rgba[(row+(3*dpr as! i64))*4+3] as i64;
-        let center=rgba[(row+size.x-10)*4+3] as i64;
+        let center=rgba[(row+size.x/2)*4+3] as i64;
         check(center==255,"content outside sidebar must stay opaque");
+        for id in [kwrok::ID_DIV_LEFT,kwrok::ID_DIV_RIGHT] {
+            let line=kwrok::element_rect(tree,id);
+            check(line.w==1 && line.h==sidebar.h,"missing full-height sidebar divider");
+            let start=round(line.x*dpr) as! i64;
+            let end=round((line.x+line.w)*dpr) as! i64;
+            for x in start..end {
+                let offset=4*(row+x);
+                let value=rgba[offset] as i64;
+                check(rgba[offset+3]==255 && (if app.dark_mode { value>=30 && value<=75 } else { value>=200 && value<=235 }),
+                    str("exposed window background at divider ",id," channel=",value," alpha=",rgba[offset+3]));
+            }
+        }
         if reduced {
             check(left==255 && app.sidebar_material.width==0,"reduce transparency or high contrast ignored");
         } else {
@@ -655,9 +708,12 @@ fn check_sidebar_material() {
                 "material intercepted input");
         }
     }
+    app.apps_panel_open=false;
+    kwrok::init_motion(app.motion,true,app.sidebar_width,false,560);
     app.top_view=kwrok::TopView.Settings;
     mount();
     check(macos::get(view,"isHidden")!=0 && app.sidebar_material.width==0,"settings did not hide the native material");
+    check_settings_corners();
     app.top_view=kwrok::TopView.Workspace;
     mount();
     check((macos::get(view,"isHidden")!=0)==reduced,"leaving settings did not restore the material");

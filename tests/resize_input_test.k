@@ -101,7 +101,20 @@ fn title_and_dividers() {
     }
     check(kwrok::divider_hit(app,tree,kwrok::ID_DIV_LEFT,248.5,68),"left divider hit at 248pt");
     app.apps_panel_open=true;
-    mount(app,tree,els,st,sem,1080,108,500,110);
+    for dark in [false,true] {
+        app.dark_mode=dark;
+        mount(app,tree,els,st,sem,1080,if dark { 108 } else { 104 },500,110);
+        for id in [kwrok::ID_DIV_LEFT,kwrok::ID_DIV_RIGHT] {
+            let found=tree.ids.get(id);
+            guard found else { abort("missing workbench divider"); }
+            let el=els.records[found].element;
+            let expected=if !dark { 0xe4e4e4 } else if id==kwrok::ID_DIV_LEFT { 0x232323 } else { 0x2d2d2d };
+            check(kwrok::element_rect(tree,id).w==1 && el.cursor==kgpui::CursorStyle.ResizeColumn &&
+                el.background.first==kwrok::c_rgb(expected) && el.has_hover &&
+                el.hover_fill==kwrok::c_rgb(if dark { 0x474747 } else { 0xcacaca }),
+                str("transparent or mismatched workspace divider ",id," dark=",dark));
+        }
+    }
     let div=kwrok::element_rect(tree,kwrok::ID_DIV_RIGHT);
     check(div.w>0 && kwrok::divider_hit(app,tree,kwrok::ID_DIV_RIGHT,div.x+0.5,17) &&
         !kwrok::desktop_title_hit(app,tree,div.x,17),"apps divider hit");

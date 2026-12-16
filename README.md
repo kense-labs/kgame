@@ -40,7 +40,7 @@ Use **New Project** in the sidebar to create a named Kar chat. Under **Workspace
 
 In a new chat, click the project name to choose a workspace or the Git branch name to search local branches. Selecting a branch opens its existing worktree or creates an isolated worktree, keeping edits in the original directory. Press ⌘, to open settings and Esc to go back.
 
-Click the model name, then hover over or select **Model** to search configured models by provider, display name or ID. Auto uses the default provider’s model. If you have no saved default and the current provider is unavailable, an empty chat can use the only CLI you enabled once it passes the sign-in check. Changing the default preserves existing conversations and drafts. Requests use the original ID behind the display name. Use ↑/↓ and Return to select, Esc to go back and ⌘↵ to edit the ID for this chat.
+Click the model name, then hover over or select **Model** to search configured models by provider, display name or ID. New chats show the model they use. If none is available, click **Select model** to set one up. If you have no saved default and the current provider is unavailable, an empty chat can use the only CLI you enabled once it passes the sign-in check. Changing the default preserves existing conversations and drafts. Requests use the original ID behind the display name. Use ↑/↓ and Return to select, Esc to go back and ⌘↵ to edit the ID for this chat.
 
 Use **Settings → Models** to search, enable and hide configured models. Choose the default for new chats and the Explore agent. Refresh queries authorized CLIs. Enter the exact model ID and service endpoint for a custom API.
 

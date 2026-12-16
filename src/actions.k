@@ -222,8 +222,8 @@ fn remove_note_at(notes: DiffNote[>..<]&, idx: i64) {
 fn new_chat(app: AppState&, now_ms: i64, backend: i64 = -1) -> bool {
     let dir = str(active_worktree_dir(app));
     let store = str(app.txt(app.kar_store_dir));
-    let b = if backend<0 { auto_model_backend(app) } else { backend };
-    let model_s = if backend<0 { str(auto_model_id(app,b)) } else { str(available_model_id(app,b)) };
+    let b = if backend<0 { new_chat_backend(app) } else { backend };
+    let model_s = if backend<0 { str(new_chat_model(app,b)) } else { str(available_model_id(app,b)) };
     var cid: u8[>..] = [];
     if !kar_create_chat(store, backend_name(b), runtime_bin_for_backend(app, b), dir, model_s, cid) {
         show_toast(app,tr(app.zh_locale,"无法保存新会话","Could not save the new chat"),true,now_ms);
@@ -235,7 +235,7 @@ fn new_chat(app: AppState&, now_ms: i64, backend: i64 = -1) -> bool {
     app.sessions.push(SessionInfo {
         id: sid, worktree_id: app.active_worktree_id,
         kar_chat_id: app.put_txt(cid), kar_thread_id: arena_empty(), kar_turns: 0,
-        provider: prov, model: app.put_txt(model_s), model_mode:if backend<0 { 1 } else { 2 },
+        provider: prov, model: app.put_txt(model_s), model_mode:if backend<0 { 0 } else { 2 },
         title: app.put_txt(str("Chat #", app.kar_total_chats)),
         age: app.put_txt("new"), last_activity_s: time_ns()/1000000000, status: AgentStatus.Ready, permission: PermissionMode.FullAccess,
         worked_secs: 0, unread: false,
@@ -908,14 +908,12 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         app.dark_mode = !app.dark_mode;
         macos_sync_appearance(app.dark_mode);
         let _ = save_default_state(app);
-        show_toast(app, if app.dark_mode { tr(app.zh_locale, "已切换为深色外观", "Switched to Dark theme") } else { tr(app.zh_locale, "已切换为浅色外观", "Switched to Light theme") }, false, now_ms);
         return true;
     }
     if act == ACT_TOGGLE_LANG {
         app.zh_locale = !app.zh_locale;
         if app.chat.language==0 { reset_chat_voice(app); }
         let _ = save_default_state(app);
-        show_toast(app, if app.zh_locale { "已切换为中文界面" } else { "Switched to English UI" }, false, now_ms);
         return true;
     }
     if act == ACT_TOGGLE_REDUCED_MOTION { app.reduced_motion = !app.reduced_motion; let _ = save_default_state(app); return true; }
@@ -934,7 +932,6 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
                     app.active_editor_id = ED_CREATE_NAME;
                 }
                 app.top_view = TopView.Workspace;
-                show_toast(app, str(tr(app.zh_locale, "已打开仓库 ", "Opened folder "), path_basename(picked)), false, now_ms);
             }
         }
         return true;
@@ -1287,7 +1284,6 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         sync_provider_editors(app);
         let _ = save_provider_config(app, app.provider_cfg);
         close_popovers(app);
-        show_toast(app, str(tr(app.zh_locale, "已切换 Provider: ", "Switched provider: "), backend_name(b)), false, now_ms);
         return true;
     }
 

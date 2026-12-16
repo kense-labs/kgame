@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Public bundles can be installed by one user and run by another. Keep
+# mktemp's private staging directory, but normalize distribution modes.
+umask 022
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME=Kwork
@@ -57,8 +60,7 @@ trap 'rm -rf "$STAGE"' EXIT
 APP_DIR="$STAGE/${APP_NAME}.app"
 mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
 
-cp "${BIN_SRC}" "${APP_DIR}/Contents/MacOS/Kwrok"
-chmod +x "${APP_DIR}/Contents/MacOS/Kwrok"
+/usr/bin/install -m 755 "${BIN_SRC}" "${APP_DIR}/Contents/MacOS/Kwrok"
 
 if [ -f "${ICON_SRC}" ]; then
   cp "${ICON_SRC}" "${APP_DIR}/Contents/Resources/Kwork.icns"

@@ -88,6 +88,9 @@ verify_bundle() {
      -n "$(field "$info" NSSpeechRecognitionUsageDescription)" ]] || fail 'invalid Kwork Info.plist'
   [[ -x "$c/MacOS/Kwrok" && -x "$c/Resources/kwork-update.sh" ]] || fail 'missing Kwork executable or updater'
   [[ -x "$c/Resources/kwork-app-update.sh" ]] || fail "missing Kwork installer"
+  for item in "$1" "$c" "$c/MacOS" "$c/Resources" "$c/MacOS/Kwrok" "$c/Resources/kwork-app-update.sh"; do
+    [[ "$(stat -f '%Lp' "$item")" == 755 ]] || fail "unexpected distribution permissions on $item"
+  done
   cmp scripts/kwork-app-update.sh "$c/Resources/kwork-app-update.sh"
   cmp scripts/kwork-update.sh "$c/Resources/kwork-update.sh"
   for document in LICENSE NOTICE README.md README.zh.md GITHUB_LOGIN.zh.md; do

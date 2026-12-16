@@ -405,8 +405,7 @@ fn macos_forward_edits(app:AppState&,tree:kgpui::Tree&,actions:const i64[:],even
     if actions.len==0 || !app.window_focused || app.web_edit_target || app.file_view.open ||
        app.remove_target>=0 || app.permission_menu_open { return; }
     let id=app.active_editor_id;
-    let terminal=app.pty_focused && !app.create_modal_open && !app.palette_open &&
-        (app.floating_terminal_open || (app.apps_panel_open && app.apps_tab==AppsTab.Terminal));
+    let terminal=terminal_keyboard_focus(app);
     if !terminal {
         if id<=ED_NONE || !tree_field_visible(app,id) || app.github_login_open!=(id==ED_GITHUB_TOKEN) ||
            app.model_menu_open!=(id==ED_MODEL_FILTER) || (app.palette_open && id!=ED_SEARCH) { return; }

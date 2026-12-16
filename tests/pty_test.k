@@ -49,6 +49,22 @@ fn pid(app: kwrok::AppState&, key: i64) -> i32 {
     app.terminals[index].child_pid
 }
 
+fn prompt_input(app:kwrok::AppState&,key:i64) {
+    var host=desktop::Host {..};
+    var tree=kgpui::Tree {..};
+    check(kwrok::terminal_keyboard_focus(app) && !app.apps_panel_open,"tab failed to claim PTY keys");
+    check(kwrok::paste_terminal(app,"echo direct-",102),"terminal paste into tab");
+    let enter=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Return") as i32,down:true,..};
+    let mark=gfx::Event {kind:desktop::PREEDIT,codepoint:0,..};
+    check(kwrok::dispatch_input(app,host,tree,[mark],[desktop::Mark {0,0,5,5,0}],"zhong",false,103) &&
+        kwrok::term_preedit_key==key && kwrok::term_preedit=="zhong","missing PTY preedit");
+    check(kwrok::dispatch_input(app,host,tree,[mark,enter,gfx::Event {kind:gfx::EVENT_TEXT,codepoint:0x4e2d,..},enter],
+        [desktop::Mark {0,0,0,0,0}],"",false,104) && kwrok::term_preedit_key==0,"committing PTY IME");
+    expect_line(app,key,"direct-中");
+    check(!kwrok::paste_terminal(app,"x\x1b[201~",105),"allowed paste to end its own bracket");
+    kwrok::out_line("PASS keyboard, paste, and IME confirmation in an ordinary terminal tab");
+}
+
 fn main() {
     var wrap = kwrok::LivePty { cols: 8, .. };
     kwrok::pty_feed_bytes(wrap,"1234567中文👩‍💻éabc\n123456789");
@@ -86,6 +102,7 @@ fn main() {
     check(kwrok::str_eq(app.terminals[kwrok::terminal_index(app,a)].cwd_bytes,"/"),"directory did not update");
     check(kwrok::send_terminal(app,"export SIDE=right; echo \"$SIDE-$$-$PWD\"\r"),"send B");
     expect_line(app,b,str("right-",pb,"-/private/tmp"));
+    prompt_input(app,b);
     check(!contains_line(app,b,str("left-",pa,"-/")),"crossed streams");
     kwrok::editor_set(kwrok::ED_TERMINAL,"echo 右侧");
     action(app,kwrok::ACT_SELECT_TAB_BASE+a);
@@ -207,6 +224,11 @@ fn main() {
 
     var vt = kwrok::LivePty { .. };
     defer kwrok::pty_release(vt);
+    kwrok::pty_feed_bytes(vt,"\x1b[?200");
+    kwrok::pty_feed_bytes(vt,"4h");
+    check(vt.bracketed_paste,"did not accept split bracketed paste mode");
+    kwrok::pty_feed_bytes(vt,"\x1b[?2004l");
+    check(!vt.bracketed_paste,"did not clear bracketed paste mode");
     kwrok::pty_feed_bytes(vt,"abcd\r\x1b[K\x1b[32mgreen_ok\x1b[0m\n");
     let green = kwrok::pty_row(vt,0);
     check(green.tone == 2 && kwrok::str_eq(green.text,"green_ok"),"ANSI erase or color reset");

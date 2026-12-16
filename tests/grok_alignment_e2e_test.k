@@ -167,6 +167,23 @@ fn main() {
     let hdr_menu = kwrok::element_rect(tree, kwrok::HEADER_MENU_NODE);
     check(hdr_menu.w >= 26 && hdr_menu.y < 44.0, "Grok Build header `...` menu present");
 
+    // Pressing in a text surface must leave the glyphs at the hit-test coordinates.
+    let field_id=9200+kwrok::ED_COMPOSER;
+    let field=kwrok::element_rect(tree,field_id);
+    check(field.w>400 && field.h>20,"composer hit area");
+    let field_down=gfx::Event { kind:gfx::EVENT_MOUSE_BUTTON,down:true,button:gfx::MOUSE_LEFT,clicks:1,x:field.x+70,y:field.y+15,.. };
+    check(gfx::frame() && host.route_frame(tree,[],[field_down]) && host.state.capture==field_id,"composer pointer capture");
+    render_pass(host,tree,els,scene,images,book,app,101);
+    render_pass(host,tree,els,scene,images,book,app,115);
+    check(app.motion.press_id==0 && kwrok::element_rect(tree,field_id)==field,"composer press moved text");
+    var field_up=field_down;
+    field_up.down=false;
+    check(gfx::frame() && host.route_frame(tree,[],[field_up]),"composer release");
+    render_pass(host,tree,els,scene,images,book,app,117);
+    let surface=kgpui::div(1).accessible(kgpui::Role.Region).on_click(kwrok::ACT_FOCUS_PTY);
+    check(!kwrok::press_feedback_target(surface) && !kwrok::press_feedback_target(kgpui::div(2).on_click(kwrok::ACT_FOCUS_PTY)),
+        "terminal output and focus-only containers must remain stationary");
+
     // 2. Grok Build 50ms --ease-sharp tactile press-scale (`visual_scale < 1.0` on press, `1.0` on release)
     let new_chat_id = kwrok::SIDEBAR_TOOLS + 5;
     let nc_rect = kwrok::element_rect(tree, new_chat_id);

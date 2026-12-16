@@ -151,7 +151,7 @@ fn terminal_tool_pointer(app:AppState&,tree:kgpui::Tree&,e:gfx::Event,now:i64) -
     close_terminal_menu();
     let pane=tree.nodes[tree.nodes[screen].parent].bounds;
     let x=clamp(e.x-pane.x,4.0,max(4.0,pane.w-212.0));
-    let y=clamp(e.y-pane.y+3.0,4.0,max(4.0,pane.h-(if context { 110.0 } else { 134.0 })));
+    let y=clamp(e.y-pane.y+3.0,4.0,max(4.0,pane.h-(if context && key<0 { 110.0 } else { 142.0 })));
     term_menu=TerminalMenu {key:key,x:x,y:y,context:context,url:terminal_bytes.alloc_copy(url)};
     if !context && (e.mods & gfx::MOD_GUI)!=0 {
         let system=(e.mods & gfx::MOD_SHIFT)!=0 || !link_in_app(app.browser_links,url);

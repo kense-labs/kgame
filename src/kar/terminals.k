@@ -3,6 +3,7 @@ import src.kar.terminal_find;
 import src.kar.terminal_tools;
 import src.kar.terminal_links;
 import kgpui;
+import gfx;
 import std;
 import math;
 
@@ -164,9 +165,75 @@ fn send_terminal(app: AppState&, data: const u8[:]) -> bool {
     pty_send_bytes(app.terminals[i],data)
 }
 
+// Keystrokes, native paste, and the IME must agree on the same visible
+// owner. This includes a terminal in a normal tab or a split workspace.
+fn terminal_keyboard_focus(app:AppState&) -> bool {
+    app.pty_focused && app.active_editor_id==ED_NONE && !app.create_modal_open &&
+        !app.palette_open && !app.github_login_open && !app.file_view.open && !app.model_menu_open &&
+        !app.permission_menu_open && app.remove_target<0 && term_menu.key==0 && active_pane_is_terminal(app)
+}
+
+var term_preedit:u8[>..<]=[];
+var term_preedit_key:i64=0;
+var terminal_ime_rect=kgpui::Rect {..};
+
+fn terminal_mark(key:i64,text:const u8[:]) {
+    term_preedit.clear();
+    term_preedit_key=0;
+    if key==0 || text.len==0 || text.len>PTY_LINE_BYTES || !kgpui::valid_utf8(text) { return; }
+    term_preedit.append(text);
+    term_preedit_key=key;
+}
+
+// Only a shell which enabled bracketed paste can receive tabs or multiple
+// lines as one uncommitted edit. Reject embedded escape/control sequences.
+fn paste_terminal(app:AppState&,text:const u8[:],now:i64) -> bool {
+    if !terminal_keyboard_focus(app) || text.len==0 { return false; }
+    let i=terminal_index(app,active_terminal_key(app));
+    if i<0 || app.terminals[i].worktree_id!=app.active_worktree_id { return false; }
+    let bracketed=app.terminals[i].bracketed_paste;
+    for b in text {
+        if b>=32 && b!=127 { continue; }
+        if bracketed && (b=='\r' || b=='\n' || b=='\t') { continue; }
+        show_toast(app,tr(app.zh_locale,"当前终端无法安全粘贴多行或控制字符","This terminal can't safely paste multiline text or control characters"),true,now);
+        return false;
+    }
+    if text.len<=PTY_PENDING && kgpui::valid_utf8(text) {
+        if bracketed {
+            if send_terminal(app,str("\x1b[200~",text,"\x1b[201~")) { return true; }
+        } else if send_terminal(app,text) { return true; }
+    }
+    show_toast(app,tr(app.zh_locale,"无法粘贴到当前终端","Couldn't paste into terminal"),true,now);
+    false
+}
+
+fn terminal_key(app:AppState&,e:gfx::Event) -> bool {
+    let sc=e.scancode;
+    if (e.mods & gfx::MOD_CTRL)!=0 && sc>=gfx::scancode("A") && sc<=gfx::scancode("Z") {
+        let control=[(sc-gfx::scancode("A")+1) as u8];
+        return send_terminal(app,control);
+    }
+    if sc==gfx::scancode("Return") || sc==gfx::scancode("KP Enter") { return send_terminal(app,"\r"); }
+    if sc==gfx::scancode("Backspace") { return send_terminal(app,"\x7f"); }
+    if sc==gfx::scancode("Tab") { return send_terminal(app,if (e.mods & gfx::MOD_SHIFT)!=0 { "\x1b[Z" } else { "\t" }); }
+    if sc==gfx::scancode("Up") { return send_terminal(app,"\x1b[A"); }
+    if sc==gfx::scancode("Down") { return send_terminal(app,"\x1b[B"); }
+    if sc==gfx::scancode("Right") { return send_terminal(app,"\x1b[C"); }
+    if sc==gfx::scancode("Left") { return send_terminal(app,"\x1b[D"); }
+    if sc==gfx::scancode("Home") { return send_terminal(app,"\x1b[H"); }
+    if sc==gfx::scancode("End") { return send_terminal(app,"\x1b[F"); }
+    if sc==gfx::scancode("Delete") { return send_terminal(app,"\x1b[3~"); }
+    if sc==gfx::scancode("Escape") { return send_terminal(app,"\x1b"); }
+    false
+}
+
 fn terminal_scroll_id(key: i64) -> i64 { 50000000 + key }
 
 fn prepare_terminals(app: AppState&, tree: kgpui::Tree&) {
+    terminal_ime_rect=kgpui::Rect {..};
+    if term_preedit_key!=0 && (!app.window_focused || !terminal_keyboard_focus(app) || active_terminal_key(app)!=term_preedit_key) {
+        terminal_mark(0,"");
+    }
     prepare_terminal_tools(app);
     // Remember the position before KGPUI replaces the previous layout.
     for i in app.terminals.len {
@@ -290,7 +357,11 @@ fn terminal_control(app: AppState&, action: i64, now_ms: i64) -> bool {
         if app.terminal_editor_key != key || ed_terminal.composing { return false; }
         let clean = trim_slice(ed_terminal.text);
         if clean.len == 0 { return false; }
-        if send_terminal(app,str(clean,"\r")) { editor_set(ED_TERMINAL,""); }
+        if send_terminal(app,str(clean,"\r")) {
+            editor_set(ED_TERMINAL,"");
+            app.active_editor_id=ED_NONE;
+            app.pty_focused=true;
+        }
         else { show_toast(app,tr(app.zh_locale,"命令未发送，输入已保留","Command not sent. Input retained."),true,now_ms); }
         return true;
     }

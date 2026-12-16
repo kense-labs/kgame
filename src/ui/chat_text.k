@@ -9,6 +9,8 @@ let CHAT_EM:i64=2;
 let CHAT_MONO:i64=4;
 let CHAT_STRIKE:i64=8;
 let CHAT_GOAL:i64=32;
+let CHAT_EMOJI:i64=128;
+let CHAT_MISSING:i64=256;
 let CHAT_CODE_SIZE:f32=13;
 let CHAT_CODE_LEADING:f32=20;
 let PAINT_CHAT_CODE:i64=17;
@@ -195,7 +197,30 @@ fn chat_tabs(s:const u8[:],out:u8[>..<]&) {
         pos=end;
     }
 }
-struct ChatCell { first:i64, end:i64, run:i64, metric:kgpui::ClusterMetric }
+struct ChatCell { first:i64, end:i64, run:i64, special:i64, metric:kgpui::ClusterMetric }
+
+// A missing glyph makes the native atlas reject an entire label. Isolate
+// colour emoji as single graphemes so the surrounding text keeps its font,
+// weight and advance. Preserve text-style symbols such as arrows and ©.
+fn chat_special_cluster(s:const u8[:],faces:const kgpui::TrueTypeFace[:],probe:bool) -> i64 {
+    if s.len>=3 && s.len<=128 {
+        let cp,n=kgpui::utf8_decode(s,0);
+        if cp>=0x1f1e6 && cp<=0x1f1ff { return CHAT_EMOJI; }
+        if (cp>=0x1f000 || cp<=0x32ff) && (kgpui::unicode_properties(cp)&16)!=0 {
+            if n<s.len {
+                let selector,_=kgpui::utf8_decode(s,n);
+                if selector==0xfe0e { return if probe && kgpui::covering_face(faces,s)<0 { CHAT_MISSING } else { 0 }; }
+                if selector==0xfe0f { return CHAT_EMOJI; }
+            }
+            if cp>=0x1f000 || (probe && kgpui::covering_face(faces,s)<0) { return CHAT_EMOJI; }
+        } else if cp<128 && s.len>=4 {
+            let last,_=kgpui::utf8_decode(s,s.len-3);
+            if last==0x20e3 { return CHAT_EMOJI; }
+        }
+    }
+    if probe && kgpui::covering_face(faces,s)<0 { return CHAT_MISSING; }
+    0
+}
 
 // KGPUI's styled_text is single-line and divides width by character count.
 // Shape native runs at the display scale, then wrap all runs together at
@@ -208,17 +233,29 @@ fn chat_measure(s:const u8[:],run:ChatRun,index:i64,style:ChatStyle,flags:const 
     var layout=kgpui::LabelLayout {..};
     var advances:f32[>..<]=[];
     var at=run.first;
+    var probe=false;
     while at<run.end {
         // LabelLayout accepts at most 4096 bytes per shaping request.
         var stop=at;
-        while stop<run.end && stop-at<1024 { stop=kgpui::next_grapheme(s[..run.end],stop); }
+        var special=0;
+        while stop<run.end && stop-at<1024 {
+            let next=kgpui::next_grapheme(s[..run.end],stop);
+            let kind=chat_special_cluster(s[stop..next],faces,probe);
+            if kind!=0 {
+                if stop==at { special=kind; stop=next; }
+                break;
+            }
+            stop=next;
+        }
         let part=s[at..stop];
-        let ok=faces.len>0 && layout.layout_weighted(faces,part,size*scale,chat_weight(style,run.marks),-1,kgpui::Direction.Ltr) &&
+        let ok=special==0 && faces.len>0 && layout.layout_weighted(faces,part,size*scale,chat_weight(style,run.marks),-1,kgpui::Direction.Ltr) &&
             layout.cluster_advances(part,scale,advances);
+        // Only pay for per-cluster coverage checks if normal shaping failed.
+        if !ok && special==0 && !probe && faces.len>0 { probe=true; continue; }
         var k=0;
         while at<stop {
             let next=kgpui::next_grapheme(s[..stop],at);
-            var w=if ok && k<advances.len { advances[k] } else if s[at]<128 { size*0.66 } else { size };
+            var w=if special==CHAT_EMOJI { size+2 } else if ok && k<advances.len { advances[k] } else if s[at]<128 { size*0.66 } else { size };
             if (run.marks&CHAT_GENERATED)!=0 {
                 if at==run.first { w+=19; }
             } else if mono && style.flow!=ChatFlow.Code && (run.marks&CHAT_READ_LINK)==0 {
@@ -226,7 +263,7 @@ fn chat_measure(s:const u8[:],run:ChatRun,index:i64,style:ChatStyle,flags:const 
                 if next==run.end { w+=4; }
             }
             let soft=flags[next]!=0 || s[at]==' ' || s[at]=='\t';
-            cells.push(ChatCell {at,next,index,kgpui::ClusterMetric {max(0.0,w),false,soft}});
+            cells.push(ChatCell {at,next,index,special,kgpui::ClusterMetric {max(0.0,w),false,soft}});
             at=next; k++;
         }
     }
@@ -255,11 +292,12 @@ fn chat_wrap(s:const u8[:],style:ChatStyle,wrap:f32,runs:const ChatRun[:],pieces
             let run=runs[cell.run];
             let tone:u8=if colors.len>0 { colors[cell.first] } else { 0 };
             let left=x;
-            while i<end && cells[i].run==cell.run && (colors.len==0 || colors[cells[i].first]==tone) {
+            while i<end && cells[i].run==cell.run && cells[i].special==cell.special && (colors.len==0 || colors[cells[i].first]==tone) {
                 x+=cells[i].metric.width;
                 i++;
+                if cell.special!=0 { break; }
             }
-            pieces.push(ChatPiece {cell.first,cells[i-1].end,run.marks,run.link,tone,row,left,x-left});
+            pieces.push(ChatPiece {cell.first,cells[i-1].end,run.marks|cell.special,run.link,tone,row,left,x-left});
         }
         widest=max(widest,x);
         row++;
@@ -322,7 +360,8 @@ fn chat_layout_line(group:i64,raw:const u8[:],wrap:f32,style:ChatStyle,files:con
     }
     lane.shaped_bytes+=s.len-from;
     let rows,width=chat_wrap(s[from..],style,wrap,runs,pieces);
-    var line=ChatLine {style:style,wrap:wrap,width:width,rows:rows+keep,revision:live_book.revision,scale:live_font_scale,simple:simple,generated:files.len>0,..};
+    // The incremental shortcut above indexes one piece per retained row.
+    var line=ChatLine {style:style,wrap:wrap,width:width,rows:rows+keep,revision:live_book.revision,scale:live_font_scale,simple:simple && pieces.len==rows+keep,generated:files.len>0,..};
     if extending {
         for k in keep { line.width=max(line.width,pieces[k].width); }
         for k in keep..pieces.len { pieces[k].first+=from; pieces[k].end+=from; pieces[k].row+=keep; }
@@ -367,10 +406,20 @@ fn paint_chat_code(scene:kgpui::Scene&,th:Theme,mask:kgpui::Rect,box:kgpui::Rect
                 let top=if inline_code { y } else { y+height*p.row };
                 if top>=mask.y+mask.h { break; }
                 if top+height<=mask.y { continue; }
-                let x=if !inline_code { p.x } else if j>0 && line.pieces[j-1].end==p.first { 0.0 }
+                let x=if !inline_code { p.x } else if (p.marks&CHAT_MONO)==0 || (j>0 && line.pieces[j-1].end==p.first) { 0.0 }
                     else if (p.marks&CHAT_GENERATED)!=0 { 19.0 } else if (p.marks&CHAT_READ_LINK)!=0 { 0.0 } else { 4.0 };
+                if (p.marks&CHAT_EMOJI)!=0 {
+                    let symbol=s[p.first..p.end];
+                    let side=min(height,chat_size(line.style,p.marks)+2);
+                    let icon=kgpui::Rect {box.x+x,top+(height-side)/2,side,side};
+                    // Share the bounded reaction cache, reserving its low ids.
+                    let key=10000000000+(hash(symbol)%1000000000000000000) as i64;
+                    paint_emoji_symbol(scene,mask,icon,key,symbol);
+                    continue;
+                }
                 let rect=kgpui::Rect {box.x+x,top,p.width+3,height};
-                scene.label(mask,rect,token_color(p.tone,th.dark,slot.color.ink),s[p.first..p.end],chat_size(line.style,p.marks),true);
+                let text=if (p.marks&CHAT_MISSING)!=0 { "�" } else { s[p.first..p.end] };
+                scene.label(mask,rect,token_color(p.tone,th.dark,slot.color.ink),text,chat_size(line.style,p.marks),true);
                 scene.commands[scene.commands.len-1].monospace=true;
             }
         }

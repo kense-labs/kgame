@@ -168,10 +168,12 @@ fn chat_show_line(ui:kgpui::Elements&,parent:i64,th:Theme,o:ChatOwner,index:i64,
                 paint_reg_icon(mark,if markdown_path(dest) { ICON_MARKDOWN } else { ICON_FILE },th.ink_muted);
             }
             let text=line.source[p.first..p.end];
-            let child=if code {
+            let child=if code || (p.marks&CHAT_EMOJI)!=0 {
                 if !link { run=run.accessible(kgpui::Role.Label); }
                 chat_code_slot(id,o.group,index,1,color,i);
                 u.child(box,run,"",text)
+            } else if (p.marks&CHAT_MISSING)!=0 {
+                chat_native(u,box,run,"�",width,h)
             } else { chat_native(u,box,run,text,width,h) };
             if first_link && child>=0 {
                 let _=u.aria_description(child,line.source[p.link.start..p.link.start+p.link.len]);

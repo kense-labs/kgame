@@ -493,6 +493,12 @@ fn button_hover_fill(base:kgpui::Rgba,highlight:kgpui::Rgba,strength:f32) -> kgp
     lerp_rgba(base,highlight,highlight.alpha*t/alpha).with_alpha(alpha)
 }
 
+// Click handlers also route focus and selections. Scaling an editor or a
+// terminal moves the text away from the (unscaled) pointer hit position.
+fn press_feedback_target(e:kgpui::Element) -> bool {
+    e.action>0 && e.has_pressed && kgpui::pressable(e.semantic_role) && !e.disabled && !e.busy
+}
+
 fn update_button_feedback(app: AppState&, tree: kgpui::Tree&, ui: kgpui::Elements&, state: kgpui::State, rebuilt: bool = true) -> bool {
     app.review.hover_action=ui.element_action(tree,state.hover);
     if app.reduced_motion || app.tab_drag.phase == kgpui::DragPhase.Active {
@@ -540,7 +546,7 @@ fn update_button_feedback(app: AppState&, tree: kgpui::Tree&, ui: kgpui::Element
         if cap_found {
             let cidx: i64 = cap_found;
             let ce = ui.records[cidx].element;
-            if ce.action > 0 && !ce.disabled && !ce.busy {
+            if press_feedback_target(ce) {
                 captured_id = ce.id;
                 captured_action = ce.action;
             }
@@ -574,7 +580,7 @@ fn update_button_feedback(app: AppState&, tree: kgpui::Tree&, ui: kgpui::Element
             if pfound {
                 let pidx: i64 = pfound;
                 let pe = ui.records[pidx].element;
-                if pe.action == app.motion.press_action && !pe.disabled && !pe.busy {
+                if pe.action == app.motion.press_action && press_feedback_target(pe) {
                     ui.records[pidx].element.visual_scale = clamp(1.0 - 0.02 * app.motion.press_val, 0.98, 1.0);
                 }
             }

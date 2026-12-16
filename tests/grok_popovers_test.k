@@ -286,6 +286,72 @@ fn check_branch_picker(book:kwrok::FontBook&) {
         "renamed selection could not create a new branch or widened chat permissions");
 }
 
+fn check_blank_selection(book:kwrok::FontBook&) {
+    var home:u8[>..]=[];
+    check(env("HOME",home) && home.len>0,"sidebar test home");
+    let store=str(home,"/sidebar-",time_ns());
+    check(make_dir(store),"sidebar store");
+    var app=kwrok::AppState {..};
+    app.viewport_w=1280;
+    app.viewport_h=850;
+    app.apps_panel_open=false;
+    app.zh_locale=true;
+    app.sidebar_open=true;
+    kwrok::init_motion(app.motion,true,248,false,296);
+    app.active_worktree_id=10;
+    app.kar_store_dir=app.put_txt(store);
+    app.worktrees.push(kwrok::WorktreeInfo {id:10,name:app.put_txt("Starter"),path:app.put_txt(store),is_primary:true,..});
+    let blank=kwrok::load_kar_chats_for_worktree(app,10,store);
+    let empty_id=str(app.txt(app.sessions[0].kar_chat_id));
+    let _=kwrok::ensure_pane_tab(app,0,kwrok::PaneKind.Chat,"Starter",app.sessions[0].provider,blank,-1);
+    var rows:kwrok::SidebarEntry[>..<]=[];
+    check(!kwrok::sidebar_entries(app,blank,rows) && rows.len==0,"fresh home leaked its automatic starter");
+    check(kwrok::new_chat(app,4000) && app.sessions.len==2,"second chat");
+    let other=app.sessions[1].id;
+    let id=str(app.txt(app.sessions[1].kar_chat_id));
+    check(kwrok::kar_reserve_turn(store,id,"你好","test","",store,"local","")==1 &&
+        kwrok::kar_complete_turn(store,id,1,"test","",store,"local","","你好","Hello",""),"sidebar history fixture");
+    app.sessions[1].kar_turns=1;
+    app.sessions[1].title=app.put_txt("你好");
+    app.messages.push(kwrok::ChatMsg {id:kwrok::alloc_id(app),session_id:other,kind:kwrok::MsgKind.UserPrompt,body:app.put_txt("你好"),..});
+    kwrok::editor_set(kwrok::ED_COMPOSER,"next question");
+    var tree=kgpui::Tree {..};
+    var els=kgpui::Elements {..};
+    var state=kgpui::State {..};
+    var scene=kgpui::Scene {..};
+    mount(app,tree,els,state,scene,book);
+    let row=kwrok::SIDEBAR_SESSION_NODE+blank;
+    let before=kwrok::element_rect(tree,row);
+    for pass in 0..2 {
+        click(app,tree,els,state,row,4010+pass*10);
+        mount(app,tree,els,state,scene,book);
+        var selected=false;
+        for rec in els.records {
+            if rec.element.id==row { selected=rec.element.aria.selected==1; }
+        }
+        check(selected && kwrok::element_rect(tree,row)==before && kwrok::str_contains_ci(els.bytes,"新聊天") &&
+            app.composer_session==blank && kwrok::ed_composer.text.len==0 && app.sessions.len==2,
+            "opening an empty conversation removed, moved or replaced its row");
+    }
+    click(app,tree,els,state,kwrok::SIDEBAR_SESSION_NODE+other,4030);
+    check(app.composer_session==other && kwrok::ed_composer.text=="next question","draft lost after selecting the starter");
+    mount(app,tree,els,state,scene,book);
+    click(app,tree,els,state,row,4040);
+
+    var cold=kwrok::AppState {..};
+    check(kwrok::apply_state_json(cold,kwrok::serialize_state_json(app)),"restore sidebar layout");
+    cold.active_worktree_id=10;
+    cold.kar_store_dir=cold.put_txt(store);
+    cold.worktrees.push(kwrok::WorktreeInfo {id:10,name:cold.put_txt("Starter"),path:cold.put_txt(store),is_primary:true,..});
+    let fallback=kwrok::load_kar_chats_for_worktree(cold,10,store);
+    check(kwrok::restore_layout_from_disk(cold,0,fallback),"restore selected empty tab");
+    kwrok::restore_groups(cold,0);
+    let idx=kwrok::find_session_idx(cold,cold.composer_session);
+    check(idx>=0 && cold.txt(cold.sessions[idx].kar_chat_id)==empty_id &&
+        kwrok::sidebar_entries(cold,cold.composer_session,rows) && rows.len==2,
+        "empty selection or adjacent history vanished on restart");
+}
+
 fn check_sidebar_facets() {
     var app=kwrok::AppState {..};
     app.active_worktree_id=1;
@@ -300,19 +366,19 @@ fn check_sidebar_facets() {
     var rows:kwrok::SidebarEntry[>..<]=[];
     app.sidebar_chat_filter=5;
     app.streams.push(kwrok::LiveAiStream {session_id:1,..});
-    kwrok::sidebar_entries(app,1,rows);
+    let _=kwrok::sidebar_entries(app,1,rows);
     check(rows.len==1 && rows[0].index==0,"running chat vanished before its first output");
     app.streams.clear();
-    kwrok::sidebar_entries(app,1,rows);
+    let _=kwrok::sidebar_entries(app,1,rows);
     check(rows.len==0,"completed chat retained its working badge");
     app.sidebar_chat_filter=0;
     app.sidebar_group=1;
-    kwrok::sidebar_entries(app,-1,rows);
+    let _=kwrok::sidebar_entries(app,-1,rows);
     check(rows.len==3 && rows[0].index==1 && kwrok::sidebar_section(app,rows[0],0,0,0,true)=="Project",
         "group by project should merge worktrees");
     app.sidebar_group=2;
     app.sidebar_oldest_first=true;
-    kwrok::sidebar_entries(app,-1,rows);
+    let _=kwrok::sidebar_entries(app,-1,rows);
     check(rows.len==3 && rows[0].index==0 && rows[1].index==2 && rows[2].index==1 &&
         kwrok::sidebar_section(app,rows[1],0,0,0,true)=="Review","oldest first within worktree groups");
     app.sidebar_pull_filter=1;
@@ -324,22 +390,22 @@ fn check_sidebar_facets() {
     check(kwrok::apply_state_json(prefs,kwrok::serialize_state_json(app)) && prefs.sidebar_group==2 && prefs.sidebar_oldest_first &&
         !prefs.sidebar_show_time && prefs.sidebar_chat_filter==7 && prefs.sidebar_pull_filter==1 &&
         prefs.sidebar_environment==3 && prefs.sidebar_source==1,"lost sidebar preferences");
-    kwrok::sidebar_entries(app,-1,rows);
+    let _=kwrok::sidebar_entries(app,-1,rows);
     check(rows.len==1 && rows[0].index==1 && !kwrok::sidebar_local_pr("review/pr-12-notes") &&
         !kwrok::sidebar_local_pr("pr-42"),"filter real local PR branch and automation record");
     app.sidebar_chat_filter=0;
     app.sidebar_source=2;
-    kwrok::sidebar_entries(app,-1,rows);
+    let _=kwrok::sidebar_entries(app,-1,rows);
     check(rows.len==1 && rows[0].index==2,"multitask provenance");
     app.sidebar_environment=2;
-    kwrok::sidebar_entries(app,-1,rows);
+    let _=kwrok::sidebar_entries(app,-1,rows);
     check(rows.len==0,"filters must intersect");
     app.sidebar_environment=0;
     app.sidebar_pull_filter=0;
     app.sidebar_source=0;
     app.sidebar_group=3;
     app.sessions[1].pinned=true;
-    kwrok::sidebar_entries(app,-1,rows);
+    let _=kwrok::sidebar_entries(app,-1,rows);
     check(rows.len==3 && rows[0].index==1 && rows[1].index==0,"pinned conversations remain first");
 }
 
@@ -707,5 +773,6 @@ fn main() {
     check(els.element_action(tree,id)==0 && kwrok::ed_composer.text=="right","fading workspace row remained interactive");
 
     check_branch_picker(book);
+    check_blank_selection(book);
     write_stdout("PASS workspace popup geometry, 100ms motion, chat controls, permissions, split ownership, branch isolation and draft restoration\n");
 }

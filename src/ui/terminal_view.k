@@ -82,9 +82,11 @@ fn terminal_screen(ui: kgpui::Elements&, parent: i64, t: LivePty&, th: Theme, gr
         sync_terminal_find(t,term_finds[fi]);
         build_terminal_find(ui,parent,th,term_finds[fi]);
     }
-    let _ = ui.container(parent,kgpui::div(sid).track_scroll(kgpui::scroll_handle(sid))
+    var surface=kgpui::div(sid).track_scroll(kgpui::scroll_handle(sid))
         .flex_col().flex_1().w_full().min_w(0).min_h(0).px(12).py(8).overflow_hidden().bg(th.editor_surface)
-        .accessible(kgpui::Role.Region).on_click(terminal_action(group,ACT_FOCUS_PTY,leaf)),str("Terminal ",t.key," output")) { u, screen =>
+        .accessible(kgpui::Role.Region).on_click(terminal_action(group,ACT_FOCUS_PTY,leaf));
+    surface.cursor=kgpui::CursorStyle.IBeam;
+    let _ = ui.container(parent,surface,str("Terminal ",t.key," output")) { u, screen =>
         let id = uid();
         let _ = u.child(screen,kgpui::div(id).w_full().h(terminal_reflow(t)*TERM_ROW_H).flex_shrink_0());
         let _ = paint_index.insert(id,paint_slots.len);
@@ -93,7 +95,7 @@ fn terminal_screen(ui: kgpui::Elements&, parent: i64, t: LivePty&, th: Theme, gr
     if fi>=0 && term_menu.key==t.key { build_terminal_menu(ui,parent,th,term_finds[fi]); }
 }
 
-fn paint_terminal(t: LivePty&, scene: kgpui::Scene&, mask: kgpui::Rect, box: kgpui::Rect, th: Theme, caret: bool) {
+fn paint_terminal(t: LivePty&, scene: kgpui::Scene&, mask: kgpui::Rect, box: kgpui::Rect, th: Theme, caret: bool, focused:bool=false) {
     let total = terminal_reflow(t);
     let fi=terminal_find_index(t.key);
     let marks=fi>=0 && term_finds[fi].open && term_finds[fi].revision==t.revision && term_finds[fi].matches.len>0;
@@ -121,10 +123,25 @@ fn paint_terminal(t: LivePty&, scene: kgpui::Scene&, mask: kgpui::Rect, box: kgp
                     scene.label(mask,line_box,term_tone_color(tone,th).ink,line,FS_MONO,true);
                     scene.commands[scene.commands.len-1].monospace = true;
                 }
-                if current && caret && t.running && t.cur_col >= start && (t.cur_col < end || end == text.len) {
+                let cursor_row=if t.alt_screen { i==t.cur_row } else { current };
+                if cursor_row && (focused || caret) && t.running && t.cur_col >= start && (t.cur_col < end || end == text.len) {
                     let off, col = terminal_segment(text[..min(end,t.cur_col)],start,t.cols);
-                    let x = box.x+min(max(0.0,box.w-3.0),col*TERM_COL_W);
-                    scene.draw(mask,kgpui::Rect { x,y+2.0,2.0,TERM_ROW_H-4.0 },th.ink_primary.ink,kgpui::Paint.Fill { 1.0 });
+                    var x = box.x+min(max(0.0,box.w-3.0),(col+max(0,t.cur_col-end))*TERM_COL_W);
+                    let marked=term_preedit_key==t.key && term_preedit.len>0;
+                    if marked {
+                        let tail, width=terminal_segment(term_preedit,0,t.cols);
+                        let w=min(box.w,width*TERM_COL_W);
+                        x=max(box.x,min(x,box.x+box.w-w-2));
+                        let mark_box=kgpui::Rect {x,y,w,TERM_ROW_H};
+                        scene.draw(mask,mark_box,th.editor_surface.ink,kgpui::Paint.Fill {0});
+                        scene.label(mask,mark_box,th.ink_primary.ink,term_preedit[..tail],FS_MONO,true);
+                        scene.commands[scene.commands.len-1].monospace=true;
+                        scene.draw(mask,kgpui::Rect {x,y+TERM_ROW_H-1,w,1},th.ink_secondary.ink,kgpui::Paint.Fill {0});
+                        x+=w;
+                    }
+                    let rect=kgpui::Rect {x,y+2.0,2.0,TERM_ROW_H-4.0};
+                    terminal_ime_rect=kgpui::intersection(mask,rect);
+                    if caret || marked { scene.draw(mask,rect,th.ink_primary.ink,kgpui::Paint.Fill { 1.0 }); }
                 }
             }
             visual++;
@@ -189,13 +206,16 @@ fn build_shell(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, tab
     let status = if live { str("PID ",app.terminals[i].child_pid) }
         else if app.terminals[i].attempted { str(tr(app.zh_locale,"已退出","Exited")) }
         else { str(tr(app.zh_locale,"未启动","Idle")) };
-    let pane = kgpui::div(uid()).flex_col().flex_1().w_full().h_full().min_w(0).min_h(0).overflow_hidden().bg(th.editor_surface);
+    let pane = kgpui::div(uid()).relative().flex_col().flex_1().w_full().h_full().min_w(0).min_h(0).overflow_hidden().bg(th.editor_surface);
     let _ = ui.container(parent,pane) { u, root =>
         let selected=editing && layout.tree.count>0;
         let _ = u.container(root,kgpui::div(uid()).flex_row().items_center().w_full().h(PANE_HEADER_H).px(8).gap(4)
             .flex_shrink_0().overflow_hidden().bg(th.bg_canvas).border_b_1().border_color(if selected { th.codex_accent_border } else { th.border_subtle })
             .on_click(terminal_action(g,ACT_FOCUS_PTY,leaf))) { u2, hdr =>
-            if selected { let _=u2.child(hdr,kgpui::div(uid()).w(2).h(13).rounded_full().bg(th.codex_accent).flex_shrink_0()); }
+            if layout.tree.count>0 {
+                let _=u2.child(hdr,kgpui::div(uid()).w(2).h(13).rounded_full()
+                    .bg(if selected { th.codex_accent } else { th.bg_canvas }).flex_shrink_0());
+            }
             let _ = el_status_dot(u2,hdr,if live { AgentStatus.Ready } else { AgentStatus.Idle },th);
             if folded {
                 let _=el_pill_btn(u2,hdr,str(leaf+1,"/",layout.tree.count+1),0,th,terminal_action(g,ACT_TERM_NEXT,leaf),false,false,22,"Next terminal pane");
@@ -242,24 +262,22 @@ fn build_shell(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, tab
             }
         };
         terminal_screen(u,root,app.terminals[i],th,g,leaf);
-        let _ = u.container(root,kgpui::div(uid()).flex_row().items_center().w_full().min_w(0).px(12).py(8).gap(8).flex_shrink_0()
-            .bg(th.bg_canvas).border_t_1().border_color(th.border_subtle)) { u2, bar =>
-            let _ = el_icon(u2,bar,ICON_CHEVRON_RIGHT,12,if live { th.ready } else { th.ink_muted });
-            let ph = tr(app.zh_locale,"输入命令，回车执行","Enter a command");
-            let _ = u2.container(bar,kgpui::div(uid()).flex_1().min_w(0)) { u3, ew =>
-                if editing {
+        // Only the explicit command editor gets a field. It floats over the
+        // PTY so returning focus to the prompt never resizes the shell.
+        if editing && app.active_editor_id==ED_TERMINAL {
+            let _ = u.container(root,kgpui::div(uid()).absolute().left(0).bottom(0).h(46).flex_row().items_center().w_full().min_w(0).px(12).py(8).gap(8).flex_shrink_0()
+                .bg(th.bg_canvas).border_t_1().border_color(th.border_subtle)) { u2, bar =>
+                let _ = el_icon(u2,bar,ICON_CHEVRON_RIGHT,12,if live { th.ready } else { th.ink_muted });
+                let ph = tr(app.zh_locale,"输入命令，回车执行","Enter a command");
+                let _ = u2.container(bar,kgpui::div(uid()).flex_1().min_w(0)) { u3, ew =>
                     let _ = el_editor_box(u3,ew,ED_TERMINAL,app,th,ph,29,FS_MONO,th.bg_composer,true);
-                } else {
-                    let draft = if app.terminal_editor_key == key { ed_terminal.text[..] } else { app.terminals[i].draft };
-                    let _ = u3.container(ew,kgpui::div(uid()).flex_row().items_center().h(29).w_full().px(10).rounded(R_MD)
-                        .bg(th.bg_composer).border_1().border_color(th.border).hover(th.bg_hover).on_click(terminal_action(g,ACT_TERM_INPUT,leaf)),"Focus command field") { u4, input =>
-                        let _ = el_label_grow(u4,input,if draft.len > 0 { draft } else { ph },FS_MONO,if draft.len > 0 { th.ink_secondary } else { th.ink_faint });
-                    };
-                }
+                };
+                let ready = live && trim_slice(ed_terminal.text).len > 0;
+                let _ = el_circle_btn(u2,bar,ICON_SEND,28,if ready { th.accent_bg } else { th.bg_elevated },th.accent_hover,
+                    if ready { th.accent_fg } else { th.ink_muted },if ready { terminal_action(g,ACT_RUN_TERM,leaf) } else { 0 },"Run terminal command");
+                let _=el_icon_btn(u2,bar,ICON_CLOSE,th,terminal_action(g,ACT_FOCUS_PTY,leaf),false,23,13,
+                    tr(app.zh_locale,"收起命令栏 Esc","Hide command field Esc"));
             };
-            let ready = live && editing && trim_slice(ed_terminal.text).len > 0;
-            let _ = el_circle_btn(u2,bar,ICON_SEND,28,if ready { th.accent_bg } else { th.bg_elevated },th.accent_hover,
-                if ready { th.accent_fg } else { th.ink_muted },if ready { terminal_action(g,ACT_RUN_TERM,leaf) } else { 0 },"Run terminal command");
-        };
+        }
     };
 }

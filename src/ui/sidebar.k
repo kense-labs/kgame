@@ -104,15 +104,24 @@ fn sidebar_matches(app:AppState&,s:SessionInfo,wi:i64) -> bool {
     if app.sidebar_pull_filter!=0 && sidebar_local_pr(app.txt(app.worktrees[wi].branch))!=(app.sidebar_pull_filter==1) { return false; }
     app.sidebar_source==0 || sidebar_chat_source(app,s)==app.sidebar_source
 }
-fn sidebar_entries(app:AppState&,current:i64,rows:SidebarEntry[>..<]&) {
+// Selection affects the highlight only. An existing empty chat must keep
+// its place when opened, including before its first prompt is sent.
+fn sidebar_entries(app:AppState&,current:i64,rows:SidebarEntry[>..<]&) -> bool {
     rows.clear();
+    var current_listed=false;
     for i in app.sessions.len {
         let s=app.sessions[i];
         let wi=find_worktree_idx(app,s.worktree_id);
         if wi<0 || !sidebar_matches(app,s,wi) { continue; }
-        let draft=if s.id==app.composer_session { ed_composer.text.len>0 } else { s.draft.len>0 };
-        if s.id==current && s.kar_turns==0 && !s.custom_title && !s.pinned && !s.archived && !s.unread &&
-           jump_chat_badge(app,s)!=JumpBadge.Busy && !draft && attachment_count(app,s.id)==0 && is_home_empty(app,s.id) { continue; }
+        // A fresh workspace creates a single starter session automatically.
+        if app.sessions.len==1 && app.messages.len==0 && s.kar_turns==0 && s.listing_revision==0 &&
+           !s.custom_title && !s.pinned && !s.archived && !s.unread && s.status==AgentStatus.Ready &&
+           jump_chat_badge(app,s)!=JumpBadge.Busy && attachment_count(app,s.id)==0 &&
+           app.txt(s.title)==str(path_basename(app.txt(app.worktrees[wi].path)), " session") {
+            let draft=if s.id==app.composer_session { ed_composer.text.len>0 } else { s.draft.len>0 };
+            if !draft { continue; }
+        }
+        if s.id==current { current_listed=true; }
         let bucket=if s.pinned { 0 } else if app.sidebar_group==0 && s.worktree_id!=app.active_worktree_id { 2 } else { 1 };
         let group_id=if s.pinned { 0 } else if app.sidebar_group==1 { app.worktrees[wi].project_id }
             else if app.sidebar_group==2 { s.worktree_id } else { 0 };
@@ -125,6 +134,7 @@ fn sidebar_entries(app:AppState&,current:i64,rows:SidebarEntry[>..<]&) {
         else if a.activity!=b.activity { if oldest { a.activity<b.activity } else { a.activity>b.activity } }
         else if oldest { a.index<b.index } else { a.index>b.index }
     };
+    current_listed
 }
 fn sidebar_age(activity:i64,now:i64,zh:bool) -> u8[>..] {
     let elapsed=max(0,now-activity);
@@ -170,10 +180,10 @@ fn sidebar_chat(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, s:
     let wi = find_worktree_idx(app, s.worktree_id);
     if wi < 0 { return; }
     let wt = app.worktrees[wi];
-    let active = current == s.id && app.top_view == TopView.Workspace && !empty;
+    let active = current == s.id && app.top_view == TopView.Workspace;
     let name = app.txt(s.title);
     let draft = if s.id == app.composer_session { ed_composer.text.len > 0 } else { s.draft.len > 0 };
-    let generated = !s.custom_title && s.kar_turns == 0 && (name.len == 0 || name == str(app.txt(wt.name), " session") ||
+    let generated = !s.custom_title && s.kar_turns == 0 && (name.len == 0 || str_starts_with(name,"Chat #") || name == str(app.txt(wt.name), " session") ||
         name == str(path_basename(app.txt(wt.path)), " session"));
     let title = if generated { tr(app.zh_locale, "新聊天", "New chat") } else { name };
     let menu = (grok_pop.kind == GROK_POP_CHAT || grok_pop.kind == GROK_POP_RENAME) && grok_pop.owner == s.id;
@@ -278,15 +288,16 @@ fn build_left_sidebar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: The
 
         // Primary Navigation (3 items exact: New Chat / Automations / Customize)
         let current = chat_session_for_group(app, app.focused_group);
-        var empty = app.top_view == TopView.Workspace && current >= 0;
-        if empty { for msg in app.messages { if msg.session_id == current { empty = false; break; } } }
+        let empty = is_home_empty(app,current);
+        var rows:SidebarEntry[>..<]=[];
+        let listed = sidebar_entries(app,current,rows);
         let _ = u.container(sb, kgpui::div(uid()).flex_col().w_full().px(8).pt(8).pb(11).gap(1).flex_shrink_0()) { v, nav =>
             let titles = [tr(app.zh_locale, "新建聊天", "New Chat"), tr(app.zh_locale, "自动化", "Automations"), tr(app.zh_locale, "自定义", "Customize")];
             let labels = ["New chat", "Automations", "Customize"];
             let actions = [ACT_NEW_KAR_SESSION, ACT_NAV_AUTOMATIONS, ACT_NAV_CUSTOMIZE];
             let icons = [ICON_NEW_CHAT, ICON_AGENT_TASK, ICON_CUSTOMIZE];
             for i in 0..3 {
-                let on = if i == 0 { empty || (app.top_view == TopView.Workspace && current < 0) } else if i == 1 { app.top_view == TopView.Automations } else { app.top_view == TopView.Customize };
+                let on = if i == 0 { empty && !listed } else if i == 1 { app.top_view == TopView.Automations } else { app.top_view == TopView.Customize };
                 let ic_col = if on { th.ink_secondary } else { th.ink_muted };
                 let _ = v.container(nav, sidebar_row(SIDEBAR_TOOLS + 5 + i, th, on).on_click(actions[i]), labels[i]) { a, row =>
                     sidebar_icon(a, row, icons[i], ic_col, 16);
@@ -312,8 +323,6 @@ fn build_left_sidebar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: The
                 };
             }
 
-            var rows:SidebarEntry[>..<]=[];
-            sidebar_entries(app,current,rows);
             let now=time_ns()/1000000000;
             let today=sidebar_midnight(now,0);
             let yesterday=sidebar_midnight(now,1);

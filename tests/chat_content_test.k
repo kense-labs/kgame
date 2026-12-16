@@ -1086,6 +1086,39 @@ fn exercise_chat_dock() {
     kwrok::out_line("PASS dock overlap, Tab reveal, composer growth, session restore and independent split scroll");
 }
 
+fn exercise_markdown_symbols(app:kwrok::AppState&) {
+    let body=str("| 能力 | 具体能做什么 |\n| --- | --- |\n",
+        "| 💻 写代码 | 项目开发 |\n| **👩🏽‍💻编程** | 代码审核 |\n",
+        "| 🗂️🇨🇳文件 | `📄文稿` |\n| [🔎查询](https://example.org) | 检索 |");
+    app.messages.push(kwrok::ChatMsg {id:88,session_id:11,kar_turn:1,kind:kwrok::MsgKind.AssistantText,
+        body:app.put_txt(body),..});
+    for width in [820,210] {
+        mount(app,width);
+        check(role_count(kgpui::Role.Table)==1 && role_count(kgpui::Role.Cell)==8 &&
+            label_style(" 写代码",14,400) && label_style("编程",14,600) && label_style("文件",14,400) &&
+            label_style("文稿",13,0,true) && label_style("查询",14,400),
+            "emoji forced adjacent table text into a fallback label");
+        var icons=0;
+        for cmd in scene.commands {
+            match cmd.paint {
+                Image im => {
+                    if im.width==40 && im.height==40 {
+                        check(cmd.rect.w==cmd.rect.h && cmd.rect.w>=15 && cmd.rect.w<=16,"table emoji size");
+                        icons++;
+                    }
+                },
+                _ => {},
+            }
+        }
+        check(icons==6 && !frame_contains("💻") && !frame_contains("🇨🇳") &&
+            kwrok::str_contains_ci(ax.bytes,"👩🏽‍💻"),"emoji sequence split or lost from accessibility");
+    }
+    mount(app,820);
+    check(copy_to_memory(app,click(kwrok::ChatOp.CopyMessage,88)) && copied==body,"emoji changed source Markdown");
+    let _=app.messages.pop();
+    kwrok::out_line("PASS Markdown emoji, CJK, bold, code, links, stacked cells and exact copy");
+}
+
 fn exercise_messages(app:kwrok::AppState&,prompt:const u8[:],answer:const u8[:],code:const u8[:]) {
     for width in [320,428,764,768,1100] {
         app.dark_mode=width<764;
@@ -1531,6 +1564,7 @@ fn main() {
     mount(app,800,640);
     check(!frame_contains("body-marker"),"read detail did not collapse");
     app.messages.clear();
+    exercise_markdown_symbols(app);
     exercise_activity(app);
     app.messages.push(kwrok::ChatMsg {id:21,session_id:11,kar_turn:1,kind:kwrok::MsgKind.UserPrompt,body:app.put_txt(prompt),expanded:true,..});
     app.messages.push(kwrok::ChatMsg {id:22,session_id:11,kar_turn:1,kind:kwrok::MsgKind.AssistantText,body:app.put_txt(answer),..});

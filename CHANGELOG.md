@@ -6,6 +6,9 @@
 - Confirm copying on the message control itself. Remove the extra read-aloud action from text replies and retain voice chat.
 - Keep Annotate available while a page loads. Capture the settled document in the same web view and discard superseded snapshots.
 - Preview and install a plugin’s skill documents together. Add MCP servers from presets or JSON, connect explicitly, and remove installations from Customize.
+- Keep text fields and terminal content stationary when clicked. Type directly at the shell prompt in tabs and splits. Open Edit command from the context menu when needed.
+- Keep selected empty conversations visible in the sidebar and render emoji alongside Chinese text in Markdown tables.
+- Distinguish Kwork from KStudio in the Dock with a white tile and dark K at matching sizes.
 
 ## [0.3.2] - Local preview
 

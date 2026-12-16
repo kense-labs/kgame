@@ -52,6 +52,7 @@ struct LivePty {
     cur_tone: i64 = 0,
     row_tone: i64 = 0,
     alt_screen: bool = false,
+    bracketed_paste: bool = false,
     cur_row: i64 = 0,
     saved_row: i64 = 0,
     saved_col: i64 = 0,
@@ -172,6 +173,7 @@ fn pty_close_live(pty: LivePty&) {
         pty.child_pid = -1;
     }
     pty.running = false;
+    pty.bracketed_paste = false;
     terminal_bytes.free_slice(pty.pending);
     pty.pending = terminal_bytes.items[..0];
     pty.written = 0;
@@ -546,6 +548,7 @@ fn pty_apply_csi(pty: LivePty&, ch: u8) {
 
     // DEC private modes: alternate screen buffer (`?1049h`/`l`, `?1047h`/`l`, `?47h`/`l`)
     if priv && (ch == 'h' || ch == 'l') {
+        if n==2004 { pty.bracketed_paste=ch=='h'; }
         if n == 1049 || n == 1047 || n == 47 {
             if ch == 'h' { pty_alt_enter(pty); }
             else { pty_alt_leave(pty); }

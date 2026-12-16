@@ -66,6 +66,7 @@ fn build_terminal_menu(ui:kgpui::Elements&,parent:i64,th:Theme,f:TerminalFind) {
             tab_menu_row(u,panel,th,tr(zh,"复制上下文","Copy context"),ICON_COPY,b+TERM_MENU_COPY);
             tab_menu_row(u,panel,th,tr(zh,"复制终端 ID","Copy terminal ID"),ICON_TERMINAL,b+TERM_COPY_ID);
             tab_menu_row(u,panel,th,tr(zh,"在终端中查找","Find in terminal"),ICON_SEARCH,b+TERM_MENU_FIND,"⌘F");
+            if f.key>0 { tab_menu_row(u,panel,th,tr(zh,"编辑命令","Edit command"),ICON_TERMINAL,b+TERM_MENU_COMMAND); }
         } else {
             let _=u.container(panel,kgpui::div(uid()).flex_row().items_center().h(21).px(8).w_full()) { v,row =>
                 let _=el_label_grow(v,row,term_menu.url,FS_XS,th.ink_muted);

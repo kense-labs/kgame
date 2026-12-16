@@ -85,6 +85,17 @@ fn keyboard(ti:i64,fi:i64) {
     kwrok::pty_feed_bytes(app.terminals[ti],"warning\nlast warn");
     mount();
     check(h.is_scrolled_to_end(tree),"initial follow");
+    let before=h.bounds(tree);
+    check(kwrok::element_rect(tree,9200+kwrok::ED_TERMINAL).w==0 && kwrok::terminal_keyboard_focus(app),
+        "ordinary prompt should not have a second command field");
+    input([gfx::Event {kind:gfx::EVENT_MOUSE_BUTTON,down:true,button:gfx::MOUSE_RIGHT,x:before.x+10,y:before.y+18,..}]);
+    mount();
+    action(click(b+kwrok::TERM_MENU_COMMAND)); mount();
+    check(app.active_editor_id==kwrok::ED_TERMINAL && kwrok::element_rect(tree,9200+kwrok::ED_TERMINAL).w>40 &&
+        h.bounds(tree)==before,"explicit command editor resized the shell");
+    input([key("Escape")]); mount();
+    check(kwrok::terminal_keyboard_focus(app) && kwrok::element_rect(tree,9200+kwrok::ED_TERMINAL).w==0 &&
+        h.bounds(tree)==before,"Escape failed to restore the prompt");
     kwrok::editor_set(kwrok::ED_FIND,"file search");
     kwrok::editor_set(kwrok::ED_WEB_FIND,"web search");
     input([key("F",gfx::MOD_GUI),text('w'),text('a'),text('r'),text('n')]);

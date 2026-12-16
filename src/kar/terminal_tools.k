@@ -21,6 +21,7 @@ let TERM_OPEN_LINK:i64=11;
 let TERM_SYSTEM_LINK:i64=12;
 let TERM_MENU_FIND:i64=13;
 let TERM_MENU_COPY:i64=14;
+let TERM_MENU_COMMAND:i64=15;
 let TERM_TOOL_STRIDE:i64=16;
 var next_term_tool:i64=0;
 
@@ -175,12 +176,21 @@ fn terminal_tool_with_clipboard<F>(app:AppState&,act:i64,now:i64) -> bool {
         op=if act==ACT_FIND { TERM_FIND } else if act==ACT_FIND_CASE { TERM_CASE }
            else if act==ACT_FIND_PREV { TERM_PREV } else if act==ACT_FIND_NEXT { TERM_NEXT } else { TERM_DISMISS };
     }
-    if i<0 || op>TERM_MENU_COPY || term_finds[i].owner!=app.active_worktree_id { return false; }
+    if i<0 || op>TERM_MENU_COMMAND || term_finds[i].owner!=app.active_worktree_id { return false; }
     let key=term_finds[i].key;
     let ti=terminal_index(app,key);
     let g=terminal_tool_group(app,key);
     if ti<0 || g<0 || app.terminals[ti].worktree_id!=app.active_worktree_id { return false; }
     if op>=TERM_COPY_ID && term_menu.key!=key { return false; }
+    if op==TERM_MENU_COMMAND {
+        if !term_menu.context || key<=0 { return false; }
+        close_terminal_menu();
+        if !select_shell(app,key,now) { return false; }
+        bind_terminal_input(app,key);
+        app.active_editor_id=ED_TERMINAL;
+        app.pty_focused=false;
+        return true;
+    }
     if op==TERM_MENU_COPY { op=TERM_COPY; }
     if op==TERM_MENU_FIND { op=TERM_FIND; }
     if op<=TERM_DISMISS {

@@ -936,7 +936,7 @@ fn handle_workspace_events(app:AppState&,host:desktop::Host&,tree:kgpui::Tree&,
         if terminal_tool_event(app,tree,e,text_events,now_ms) { dirty=true; continue; }
         if web_design_event(app,tree,e,now_ms) { dirty=true; continue; }
         if inline_event(app,e,text_events.len==0,now_ms) { dirty=true; continue; }
-        let send_to_pty = app.pty_focused && (app.floating_terminal_open || (app.apps_panel_open && app.apps_tab == AppsTab.Terminal)) && !app.create_modal_open && !app.palette_open;
+        let send_to_pty=terminal_keyboard_focus(app);
         if e.kind==gfx::EVENT_MOUSE_BUTTON && e.button==gfx::MOUSE_RIGHT && e.down {
             if chat_context(app,tree,e.x,e.y,now_ms) || attachment_context(app,tree,e.x,e.y,now_ms) { dirty=true; }
             continue;
@@ -1090,6 +1090,21 @@ fn handle_workspace_events(app:AppState&,host:desktop::Host&,tree:kgpui::Tree&,
             let ctrl = (e.mods & gfx::MOD_CTRL) != 0;
             let alt = (e.mods & gfx::MOD_ALT) != 0;
             let sc = e.scancode;
+
+            if send_to_pty && !cmd && term_preedit_key!=0 && term_preedit_key==active_terminal_key(app) {
+                if sc==gfx::scancode("Escape") { terminal_mark(0,""); dirty=true; }
+                continue;
+            }
+            if send_to_pty && !cmd && sc==gfx::scancode("Escape") && !app.floating_terminal_open {
+                if terminal_key(app,e) { dirty=true; }
+                continue;
+            }
+            if app.active_editor_id==ED_TERMINAL && !cmd && sc==gfx::scancode("Escape") {
+                if ed_terminal.composing { ed_terminal.cancel_composition(); }
+                else { let _=handle_action(app,ACT_FOCUS_PTY,now_ms); }
+                dirty=true;
+                continue;
+            }
 
             if app.top_view==TopView.Settings && !app.palette_open && settings_location.models.popup!=0 &&
                 !cmd && !ctrl && !alt {
@@ -1321,26 +1336,14 @@ fn handle_workspace_events(app:AppState&,host:desktop::Host&,tree:kgpui::Tree&,
             // Direct interactive PTY keystroke forwarding!
             if send_to_pty && cmd && sc == gfx::scancode("V") {
                 var pasted: u8[>..] = [];
-                if desktop::exchange_clipboard(false,pasted) {
-                    var single = true;
-                    for b in pasted { if b < 32 || b == 127 { single = false; break; } }
-                    if single { let _ = send_terminal(app,pasted); }
-                    else { show_toast(app,tr(app.zh_locale,"请在命令栏中检查多行文本","Review multiline text in the command field"),true,now_ms); }
+                if !e.repeat && desktop::exchange_clipboard(false,pasted) {
+                    let _=paste_terminal(app,pasted,now_ms);
                     dirty = true;
                 }
                 continue;
             }
             if send_to_pty && !cmd {
-                if ctrl && sc == gfx::scancode("C") { let _ = send_terminal(app, "\x03"); dirty = true; continue; }
-                if ctrl && sc == gfx::scancode("D") { let _ = send_terminal(app, "\x04"); dirty = true; continue; }
-                if ctrl && sc == gfx::scancode("L") { let _ = send_terminal(app, "\x0c"); dirty = true; continue; }
-                if sc == gfx::scancode("Return") { let _ = send_terminal(app, "\r"); dirty = true; continue; }
-                if sc == gfx::scancode("Backspace") { let _ = send_terminal(app, "\x7f"); dirty = true; continue; }
-                if sc == gfx::scancode("Tab") { let _ = send_terminal(app, "\t"); dirty = true; continue; }
-                if sc == gfx::scancode("Up") { let _ = send_terminal(app, "\x1b[A"); dirty = true; continue; }
-                if sc == gfx::scancode("Down") { let _ = send_terminal(app, "\x1b[B"); dirty = true; continue; }
-                if sc == gfx::scancode("Right") { let _ = send_terminal(app, "\x1b[C"); dirty = true; continue; }
-                if sc == gfx::scancode("Left") { let _ = send_terminal(app, "\x1b[D"); dirty = true; continue; }
+                if terminal_key(app,e) { dirty=true; }
                 continue;
             }
 
@@ -1441,7 +1444,12 @@ fn handle_workspace_events(app:AppState&,host:desktop::Host&,tree:kgpui::Tree&,
                     continue;
                 }
                 if app.active_editor_id == ED_TERMINAL {
-                    if handle_action(app, ACT_RUN_TERM, now_ms) { dirty = true; }
+                    let composing=ed_terminal.composing;
+                    if text_events.len>0 {
+                        if editor_edit_events(ED_TERMINAL,text_events) { dirty=true; }
+                        text_events.clear();
+                    }
+                    if !e.repeat && !composing && !ed_terminal.composing && handle_action(app, ACT_RUN_TERM, now_ms) { dirty = true; }
                     continue;
                 }
                 if app.active_editor_id == ED_GREP {
@@ -1491,8 +1499,9 @@ fn handle_workspace_events(app:AppState&,host:desktop::Host&,tree:kgpui::Tree&,
             text_events.push(e);
         } else if e.kind == gfx::EVENT_TEXT {
             if send_to_pty {
+                if term_preedit_key!=0 { terminal_mark(0,""); }
                 let cp = e.codepoint;
-                if cp > 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff) {
+                if cp >= 32 && cp!=127 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff) {
                     var utf8: u8[>..] = [];
                     if cp < 0x80 {
                         utf8.push(cp as u8);
@@ -2286,6 +2295,8 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
         if ime_ok && just_rebuilt && live_app.active_editor_id==ED_COMPOSER && composer_ime_rect.h>0 &&
            element_rect(live_tree,9200+ED_COMPOSER).h>0 {
             let _=ime.position_area(live_host.viewport,composer_ime_rect);
+        } else if ime_ok && just_rebuilt && terminal_keyboard_focus(live_app) && terminal_ime_rect.h>0 {
+            let _=ime.position_area(live_host.viewport,terminal_ime_rect);
         }
         // Publish crisp macOS Accessibility snapshot once layout settles (or immediately on non-animated changes)!
         if ax_dirty && ((!web_divider_drag(live_app) && !spring_active && (!live_app.file_view.open || live_app.file_view.motion.value>=0.99) &&

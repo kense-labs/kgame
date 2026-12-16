@@ -169,13 +169,16 @@ fn emoji_raster(symbol:const u8[:],pixels:u8[>..]&) -> bool {
     true
 }
 fn paint_reaction(scene:kgpui::Scene&,mask:kgpui::Rect,box:kgpui::Rect,n:i64) {
+    paint_emoji_symbol(scene,mask,box,n,reaction_symbol(n));
+}
+fn paint_emoji_symbol(scene:kgpui::Scene&,mask:kgpui::Rect,box:kgpui::Rect,n:i64,symbol:const u8[:]) {
     if emoji_cache.len==0 { emoji_cache.resize(128*6400,0); }
     let k=n%128;
     let start=k*6400;
     if emoji_cache_id[k]!=n {
         var pixels:u8[>..]=[];
-        if !emoji_raster(reaction_symbol(n),pixels) {
-            scene.label(mask,box,kgpui::gray(180),reaction_symbol(n),15);
+        if !emoji_raster(symbol,pixels) {
+            scene.label(mask,box,kgpui::gray(180),symbol,15);
             return;
         }
         for i in pixels.len { emoji_cache[start+i]=pixels[i]; }

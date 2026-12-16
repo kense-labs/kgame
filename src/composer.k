@@ -119,8 +119,15 @@ fn dispatch_input(app:AppState&,host:desktop::Host&,tree:kgpui::Tree&,events:con
         if i>first && handle_shortcuts_and_events(app,host,tree,events[first..i],click,now) { dirty=true; }
         first=i+1;
         let id=app.active_editor_id;
-        if app.file_view.open || talk.settings || (id==ED_COMPOSER && talk_input_locked()) || app.permission_menu_open || app.flow.menu!=0 || id<=0 || (id==ED_CODE && app.review_doc>=0) { continue; }
-        if editor_apply_mark(id,marks[index],bytes) {
+        if terminal_keyboard_focus(app) {
+            let mark=marks[index];
+            if mark.start<0 || mark.end<mark.start || mark.end>bytes.len { continue; }
+            // The shell receives only committed EVENT_TEXT, never the
+            // provisional syllables or the key used to accept a candidate.
+            terminal_mark(active_terminal_key(app),bytes[mark.start..mark.end]);
+            dirty=true;
+        } else if app.file_view.open || talk.settings || (id==ED_COMPOSER && talk_input_locked()) || app.permission_menu_open || app.flow.menu!=0 || id<=0 || (id==ED_CODE && app.review_doc>=0) { continue; }
+        else if editor_apply_mark(id,marks[index],bytes) {
             if id==ED_CODE && !ed_code.composing { code_changed(app); }
             dirty=true;
         }

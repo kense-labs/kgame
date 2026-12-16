@@ -246,8 +246,10 @@ fn paint_custom_node(app: AppState&, book: FontBook&, th: Theme, scene: kgpui::S
 
     if slot.kind == PAINT_TERMINAL {
         let i = terminal_index(app,slot.a);
-        if i >= 0 { paint_terminal(app.terminals[i],scene,mask,box,th,app.pty_focused &&
-            slot.a == active_terminal_key(app) && caret_visible(app.motion.now_ms,app.reduced_motion)); }
+        if i >= 0 {
+            let focused=app.window_focused && terminal_keyboard_focus(app) && slot.a==active_terminal_key(app);
+            paint_terminal(app.terminals[i],scene,mask,box,th,focused && caret_visible(app.motion.now_ms,app.reduced_motion),focused);
+        }
         return true;
     }
 

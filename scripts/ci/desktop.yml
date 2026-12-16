@@ -3,12 +3,23 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version without v (checks the uploaded starter ZIP only)"
+        type: string
+        required: true
+      sha256:
+        description: "Expected SHA-256 from the local release build"
+        type: string
+        required: true
 permissions:
   contents: read
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 jobs:
   workbench:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: macos-26
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -69,6 +80,7 @@ jobs:
   portable-games:
     name: KX games on ${{ matrix.host }}
     needs: workbench
+    if: "!cancelled() && (needs.workbench.result == 'success' || github.event_name == 'workflow_dispatch')"
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 12
     strategy:
@@ -89,13 +101,28 @@ jobs:
         with:
           python-version: '3.12'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: github.event_name != 'workflow_dispatch'
         with:
           name: kgame-starters
           path: target
+      - name: Verify the actual release archive before running it
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          DIGEST: ${{ inputs.sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ && "$DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          mkdir -p target
+          gh release download "v$VERSION" -R "$GITHUB_REPOSITORY" -p "Kgame-$VERSION-starters.zip" -O target/starters.zip
+          printf '%s  target/starters.zip\n' "$DIGEST" | sha256sum -c -
       - name: Play through all five games with KRun and knix
         run: python -IBu scripts/ci/portable-games.py ${{ matrix.host }} target/starters.zip
 
   kar-suites:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: macos-26
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262

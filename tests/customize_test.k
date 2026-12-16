@@ -92,6 +92,29 @@ fn fixture_market_apply(app:kwrok::AppState&,home:const u8[:]) {
           kwrok::ed_composer.text==str("/skill ",next) && app.messages.len==0 && !kwrok::market.installed &&
           !kwrok::handle_action(app,kwrok::MARKET_APPLY,41),"prefill once without sending");
     kwrok::editor_set(kwrok::ED_COMPOSER,"");
+    app.top_view=kwrok::TopView.Customize;
+    kwrok::market_open(app,true);
+    mount(app,els,tree,state);
+    let changed=kwrok::market_installed_index(app,first,home);
+    let clean=kwrok::market_installed_index(app,next,home);
+    check(changed>=0 && clean>=0 && !app.skills[changed].from_market && app.skills[clean].from_market &&
+          kwrok::handle_action(app,kwrok::INSTALLED_EDIT,42),"only unmodified installations have a valid receipt");
+    mount(app,els,tree,state);
+    let prepare=kwrok::INSTALLED_REMOVE+clean;
+    let confirm=kwrok::INSTALLED_CONFIRM+clean;
+    check(!kwrok::handle_action(app,kwrok::INSTALLED_REMOVE+changed,43) &&
+          !kwrok::handle_action(app,confirm,44) && market_hit(els,tree,prepare) &&
+          kwrok::handle_action(app,prepare,45),"uninstall needs an explicit request on a managed skill");
+    mount(app,els,tree,state);
+    check(market_hit(els,tree,confirm) && kwrok::handle_action(app,kwrok::INSTALLED_CANCEL+clean,46) &&
+          !kwrok::handle_action(app,confirm,47),"cancel disarms confirmation");
+    let file=str(home,"/.kwrok/skills/",next,"/SKILL.md");
+    let extra=str(home,"/.kwrok/skills/",next,"/notes.txt");
+    check(write_file(extra,"manual") && !kwrok::market_archive_document(home,next,file) &&
+          stat_kind(file,false)==1 && delete_file(extra),"keep packages with extra user files");
+    check(kwrok::handle_action(app,prepare,48) && kwrok::handle_action(app,confirm,49) &&
+          stat_kind(file,false)==0 && stat_kind(path,false)==1 && !kwrok::market_already_installed(app,next),
+          "confirmed uninstall retires the selected package and refreshes discovery");
 }
 
 fn fixture_install() {
@@ -486,6 +509,15 @@ fn imported_catalog() {
 }
 
 fn main() {
+    var pixels:u8[>..<]=[];
+    for i in kwrok::market_logos.len {
+        let logo=kwrok::market_logos[i];
+        check(kwrok::market_brand_icon(logo.title)==kwrok::ICON_COUNT+i &&
+              kwrok::market_logo_pixels(i,pixels) && pixels.len==64*64*4,logo.title);
+    }
+    check(kwrok::market_brand_icon("Aikido")>0 && kwrok::market_brand_icon("Apiiro Guardian")>0 &&
+          kwrok::market_brand_icon("Bright Security")>0 && kwrok::market_brand_icon("Unknown") == 0,
+          "security logos and fallback");
     kwrok::init_editors();
     var app=kwrok::AppState {..};
     app.viewport_w=1260;
@@ -496,6 +528,10 @@ fn main() {
     check(kwrok::handle_action(app,kwrok::ACT_NAV_CUSTOMIZE,10) && !kwrok::market.managing &&
           kwrok::ed_search.text.len==0 && kwrok::market.pid<0,"opening catalog is local and clears stale searches");
     var hits:i64[>..<]=[];
+    for group in 0..kwrok::MARKET_GROUPS+1 {
+        kwrok::market_matches(group,"Cursor",hits);
+        check(hits.len==0,"public host identifiers stay out of Kwork search results");
+    }
     kwrok::market_matches(0,"",hits);
     check(hits.len==9 && kwrok::market_source(kwrok::market.items[hits[0]])=="https://cursor.com/marketplace/atlassian/atlassian",
           "public Cursor listing and featured group");
@@ -508,6 +544,23 @@ fn main() {
     var tree=kgpui::Tree {..};
     var state=kgpui::State {..};
     var els=kgpui::Elements {..};
+    let initial_locale=app.zh_locale;
+    for zh in [true,false] {
+        app.zh_locale=zh;
+        mount(app,els,tree,state);
+        let label=if zh { "Kwork 市场" } else { "Kwork Marketplace" };
+        let tab=tree.ids.get(kwrok::CUSTOMIZE_TAB_NODE+2);
+        guard tab else { abort("missing Kwork marketplace tab"); }
+        let index:i64=tab;
+        let chip=els.records[index];
+        let caption=els.records[index+1];
+        check(!kwrok::str_contains_ci(els.bytes,"Cursor"),"Kwork gallery has no host branding");
+        check(kwrok::market_group_name(kwrok::MARKET_GROUPS,zh)==label &&
+            els.bytes[chip.name..chip.end]=="Kwork Marketplace" &&
+            caption.parent==index && els.bytes[caption.text..caption.name]==label &&
+            market_hit(els,tree,kwrok::MARKET_FILTER+2),"marketplace label, accessibility name and filter action");
+    }
+    app.zh_locale=initial_locale;
     mount(app,els,tree,state);
     let first=kwrok::element_rect(tree,kwrok::MARKET_ITEM_NODE);
     let second=kwrok::element_rect(tree,kwrok::MARKET_ITEM_NODE+1);
@@ -558,11 +611,20 @@ fn main() {
           kwrok::handle_action(app,kwrok::MARKET_BACK,39) && kwrok::market.detail<0 && kwrok::ed_search.text=="fIgMa",
           "Esc returns to Cursor, then back restores search");
     check(kwrok::market_related(kwrok::market.items[0])<0,"no invented match for Atlassian");
+    var links=0;
     for entry in kwrok::market.items {
+        if entry.related>=0 {
+            let source=kwrok::market.items[entry.related];
+            check(source.group==kwrok::MARKET_GROUPS && kwrok::market_related(entry)==entry.related &&
+                  kwrok::market_raw_url(source,0).len>0,"cards link only to distinct, pinned previews");
+            links++;
+        }
         if entry.group<kwrok::MARKET_GROUPS && kwrok::market_text(entry.title)=="Quo" {
             check(kwrok::market_related(entry)<0,"MCP-only entries must not offer a skill");
         }
     }
+    check(links>=26 && kwrok::market_related_name("Browser Use","browser-use")=="browser-use" &&
+          kwrok::market_related_name("Browser Use","something-else")=="","spaced listing aliases bind to exact public slugs");
     var nested=0;
     for entry in kwrok::market.items {
         if entry.group!=kwrok::MARKET_GROUPS { continue; }

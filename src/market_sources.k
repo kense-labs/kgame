@@ -387,6 +387,6 @@ fn build_market_sources(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
             }
         };
     }
-    let _=el_pill_btn(ui,parent,tr(zh,"浏览 Cursor 市场","Browse Cursor Marketplace"),ICON_CHEVRON_RIGHT,
-        th,MARKET_FILTER+1,false,false,28,"Cursor Marketplace");
+    let _=el_pill_btn(ui,parent,tr(zh,"浏览第三方目录","Browse external listings"),ICON_CHEVRON_RIGHT,
+        th,MARKET_FILTER+1,false,false,28,"External listings");
 }

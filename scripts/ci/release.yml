@@ -1,0 +1,110 @@
+name: Release Kwork for macOS
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: kwork-macos-release
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 100
+    env:
+      KWORK_PRIVATE_CLI: '0'
+      KSTUDIO_REQUIRED: '1'
+      KSTUDIO_VERSION: 2.0.0
+      KSTUDIO_SHA256: 87343abbe8ba19290cf8ac16e1915ca8852fb28027ce428d0e4e2582d8ad57b0
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify the release draft and the native IDE
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          version="$(awk -F'"' '/^[[:space:]]*version[[:space:]]*=/ {print $2; exit}' k.kcl)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$version"
+          test "$(gh release view "$tag" --json isDraft,targetCommitish --jq 'select(.isDraft)|.targetCommitish')" = "$GITHUB_SHA"
+          input="KStudio-$KSTUDIO_VERSION-darwin-arm64.zip"
+          gh release view "$tag" --json assets --jq '.assets[].name' | grep -Fx "$input"
+          gh release download "$tag" -p "$input" -D "$RUNNER_TEMP"
+          ditto -x -k "$RUNNER_TEMP/$input" "$RUNNER_TEMP/ide"
+          studio="$RUNNER_TEMP/ide/KStudio.app"
+          bash scripts/verify-kstudio.sh "$studio"
+          codesign --verify --deep --strict -R='anchor apple generic and identifier "com.kense.kstudio" and certificate leaf[subject.OU] = "5L9P7TS6DM"' "$studio"
+          xcrun stapler validate "$studio"
+          printf 'KSTUDIO_APP=%s\nTAG=%s\nINPUT_NAME=%s\n' "$studio" "$tag" "$input" >> "$GITHUB_ENV"
+      - name: Rebuild Kwork and test its public bundle
+        run: |
+          set -euo pipefail
+          archive=klang-v0.4.1-macos-arm64.tar.gz
+          curl -fsSL --retry 3 "https://github.com/kense-labs/klang/releases/download/v0.4.1/$archive" -o "$RUNNER_TEMP/$archive"
+          (cd "$RUNNER_TEMP" && echo "73347f45d68f94128086a131202ab7458e398951f24501f67d6320fe0edb0797  $archive" | shasum -a 256 -c - && tar -xzf "$archive")
+          export PATH="$RUNNER_TEMP/${archive%.tar.gz}:$PATH"
+          make -j1 check app smoke
+          bash tests/kar_cli_e2e.sh target/Kwork.app/Contents/MacOS/Kwrok
+          bash tests/updates.sh
+          make -j1 plan_payload_test model_menu_test providers_git_test settings_navigation_test voice_test browser_design_test
+      - name: Sign, notarize and staple both the application and the installer
+        env:
+          APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          for name in APPLE_CERTIFICATE_P12 APPLE_CERTIFICATE_PASSWORD APPLE_API_PRIVATE_KEY APPLE_API_KEY_ID APPLE_API_ISSUER_ID APPLE_SIGNING_IDENTITY; do
+            [[ -n "${!name:-}" ]] || { echo "::error::Missing $name"; exit 1; }
+          done
+          tmp="$(mktemp -d "$RUNNER_TEMP/kwork.XXXXXXXX")"
+          export APPLE_SIGNING_KEYCHAIN="$tmp/build.keychain-db"
+          export APPLE_API_KEY_PATH="$tmp/AuthKey.p8"
+          trap 'security delete-keychain "$APPLE_SIGNING_KEYCHAIN" || true; rm -rf "$tmp"' EXIT
+          password="$(openssl rand -hex 32)"
+          security create-keychain -p "$password" "$APPLE_SIGNING_KEYCHAIN"
+          security set-keychain-settings -lut 7200 "$APPLE_SIGNING_KEYCHAIN"
+          security unlock-keychain -p "$password" "$APPLE_SIGNING_KEYCHAIN"
+          printf '%s' "$APPLE_CERTIFICATE_P12" | base64 -D > "$tmp/app.p12"
+          printf '%s' "$APPLE_API_PRIVATE_KEY" | base64 -D > "$APPLE_API_KEY_PATH"
+          security import "$tmp/app.p12" -k "$APPLE_SIGNING_KEYCHAIN" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$APPLE_SIGNING_KEYCHAIN" >/dev/null
+          unset APPLE_CERTIFICATE_PASSWORD APPLE_CERTIFICATE_P12 APPLE_API_PRIVATE_KEY
+          rm "$tmp/app.p12"
+          bash scripts/release-macos.sh
+      - name: Publish verified artifacts from this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "target/release-$TAG/assets"
+          shasum -a 256 -c SHA256SUMS-darwin-arm64.txt
+          test "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          test "$(gh release view "$TAG" --json isDraft,targetCommitish --jq 'select(.isDraft)|.targetCommitish')" = "$GITHUB_SHA"
+          # A retry may encounter artifacts left by an interrupted upload.
+          # Only replace this job's own filenames in this exact draft.
+          files="$RUNNER_TEMP/assets.json"
+          gh release view "$TAG" --json assets > "$files"
+          jq -e --arg input "$INPUT_NAME" '.assets | any(.name == $input)' "$files"
+          while IFS= read -r name; do
+            [[ "$name" == "$INPUT_NAME" || ( "$name" != */* && -f "./$name" ) ]] || exit 1
+          done < <(jq -r '.assets[].name' "$files")
+          gh release upload "$TAG" ./* --clobber
+          gh release view "$TAG" --json assets > "$files"
+          test "$(jq '.assets | length' "$files")" = 7
+          for file in *; do
+            hash="$(shasum -a 256 "$file" | awk '{print $1}')"
+            jq -e --arg name "$file" --arg hash "sha256:$hash" '.assets | any(.name==$name and .digest==$hash)' "$files"
+          done
+          gh release delete-asset "$TAG" "$INPUT_NAME" --yes
+          test "$(gh release view "$TAG" --json assets --jq '.assets | length')" = 6
+          gh release edit "$TAG" --draft=false --latest --title "Kwork $TAG" \
+            --notes "Kwork $TAG (macOS arm64, Developer ID signed & Apple notarized)."

@@ -156,8 +156,13 @@ fn grok_pop_tick(app: AppState&, now: i64) -> bool {
 }
 
 fn sync_grok_pop_anchor(app: AppState&, tree: kgpui::Tree&) -> bool {
+    let reset=app.sidebar_scroll_reset && app.sidebar_scroll.scroll_node(tree)>=0;
+    if reset {
+        app.sidebar_scroll_reset=false;
+        let _=app.sidebar_scroll.scroll_to_top(tree);
+    }
     let k = grok_pop.kind;
-    if k == GROK_POP_NONE || k==GROK_POP_PROMPT { return false; }
+    if k == GROK_POP_NONE || k==GROK_POP_PROMPT { return reset; }
     let node_id = if k == GROK_POP_ACCOUNT { SIDEBAR_TOOLS + 3 }
         else if k == GROK_POP_SIDEBAR { SIDEBAR_TOOLS + 4 }
         else if k == GROK_POP_PROJECT { COMPOSER_PROJECT_BTN + grok_pop.group }
@@ -188,7 +193,7 @@ fn sync_grok_pop_anchor(app: AppState&, tree: kgpui::Tree&) -> bool {
             return true;
         }
     }
-    false
+    reset
 }
 
 fn account_menu_width(app:AppState&) -> f32 {
@@ -388,14 +393,8 @@ fn grok_pop_dispatch(app: AppState&, act: i64, now: i64) -> i64 {
         }
         return if chat_listing_action(app,act,now) { 0 } else { -1 };
     }
-    if clear_filter || (grok_pop.kind==GROK_POP_SIDEBAR && act!=ACT_GROK_ARCHIVED && act!=ACT_GROK_MARK_ALL_READ) {
+    if clear_filter || act==ACT_GROK_ARCHIVED || (grok_pop.kind==GROK_POP_SIDEBAR && act!=ACT_GROK_MARK_ALL_READ) {
         return sidebar_apply(app,act,now);
-    }
-    if act==ACT_GROK_ARCHIVED {
-        sidebar_set_status(app,if app.sidebar_chat_filter==3 { 0 } else { 3 },sidebar_environment_filter(app));
-        let _=save_default_state(app);
-        grok_pop_hide(app,now);
-        return 0;
     }
     if act == ACT_GROK_MARK_ALL_READ {
         var cleared = 0;
@@ -777,7 +776,14 @@ fn sidebar_main_rows(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
         if i==3 {
             grok_pop_divider(ui,parent,th);
             let _=ui.container(parent,kgpui::div(uid()).flex_row().items_center().w_full().h(28).px(8).flex_shrink_0()) { u,cap =>
-                let _=el_nowrap(u,cap,tr(zh,"筛选器","Filters"),13,th.ink_muted,500);
+                let _=el_label_grow(u,cap,tr(zh,"筛选器","Filters"),13,th.ink_muted,500);
+                if sidebar_filtered(app) {
+                    let action=ACT_SB_CLEAR;
+                    let _=u.container(cap,workspace_line(th,action,20).w(if zh { 30 } else { 38 }).px(0).justify_center(),
+                        "Clear sidebar filters") { v,button =>
+                        let _=el_nowrap(v,button,tr(zh,"清除","Clear"),12,th.ink_muted,418);
+                    };
+                }
             };
         }
         let act=ACT_SB_GROUP+i;

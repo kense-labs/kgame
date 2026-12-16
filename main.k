@@ -34,7 +34,7 @@ fn main() {
             return;
         }
         if kwrok::str_eq(flag, "--version") || kwrok::str_eq(flag, "-v") {
-            kwrok::out_line("Kwork 0.3.0 (Pure K Kar Engine + KGPUI v1.0.0 Native Metal)");
+            kwrok::out_line("Kwork 0.3.1 (Pure K Kar Engine + KGPUI v1.0.0 Native Metal)");
             return;
         }
     }

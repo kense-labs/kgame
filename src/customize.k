@@ -152,6 +152,7 @@ fn customize_prepare_skill(app:AppState&,skill:SkillEntry,now:i64) -> bool {
 fn customize_select_tab(app:AppState&,tab:i64) {
     market.managing=true;
     market.panel.editing=false;
+    market.panel.removing=arena_empty();
     market.panel.menu=false;
     market.panel.reveal= -1;
     market.detail= -1;
@@ -363,6 +364,7 @@ fn build_customize_plugins(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme
     if market.panel.tree!=app.active_worktree_id {
         market.panel.tree=app.active_worktree_id;
         market.panel.editing=false;
+        market.panel.removing=arena_empty();
     }
     let edit=market.panel.editing;
     var rows:i64[>..<]=[];
@@ -380,7 +382,7 @@ fn build_customize_plugins(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme
         }
         let _=el_pill_btn(u,hdr,tr(zh,"添加","Add"),ICON_PLUS,th,MARKET_BROWSE,false,false,24,"Add from marketplace");
     };
-    let _=ui.container(parent,settings_card(th)) { u,card =>
+    settings_card_rows(ui,parent,th) { u,card =>
         if rows.len==0 { installed_empty(u,card,th,zh); }
         for j in rows.len {
             let i=rows[j];
@@ -411,7 +413,15 @@ fn build_customize_plugins(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme
                     let _=el_text(w,col,title,14,th.ink_primary,450);
                     let _=el_text(w,col,subtitle,13,th.ink_muted);
                 };
-                if edit && editable {
+                let removable=edit && skill && app.skills[i].from_market && scope==1;
+                let confirming=removable && market.panel.removing==key;
+                if confirming {
+                    let _=el_pill_btn(v,r,tr(zh,"取消","Cancel"),0,th,INSTALLED_CANCEL+i,false,false,26,"Cancel uninstall");
+                    let _=el_pill_btn(v,r,tr(zh,"确认卸载","Uninstall"),0,th,INSTALLED_CONFIRM+i,false,false,26,str("Confirm uninstall ",title));
+                } else if edit && editable {
+                    if removable {
+                        let _=el_pill_btn(v,r,tr(zh,"卸载","Uninstall"),0,th,INSTALLED_REMOVE+i,false,false,26,str("Uninstall ",title));
+                    }
                     let _=el_switch(v,r,enabled,th,INSTALLED_TOGGLE+i,str("Enable ",subtitle," ",title),market.panel.toggles[i],INSTALLED_TOGGLE+i);
                 } else if !enabled {
                     let msg=if edit { tr(zh,"配置已停用","Disabled in config") } else { tr(zh,"已停用","Disabled") };
@@ -475,7 +485,7 @@ fn build_customize_skills(ui: kgpui::Elements&, parent: i64, app: AppState&, th:
         let item_count = if commands_only { max(0, SLASH_TOTAL - 3) } else { SLASH_TOTAL };
         let _ = el_badge(u, hdr, str(item_count, tr(zh, " 项", " items")), th.pill_bg, th.ink_secondary);
     };
-    let _ = ui.container(parent, settings_card(th)) { u, card =>
+    settings_card_rows(ui,parent,th) { u, card =>
         var shown = 0;
         for i in 0..SLASH_TOTAL {
             if commands_only && i < 3 { continue; }
@@ -511,7 +521,7 @@ fn build_customize_skills(ui: kgpui::Elements&, parent: i64, app: AppState&, th:
             let _ = el_label_grow(u, hdr, tr(zh, "已发现的 SKILL.md 技能包", "Discovered SKILL.md Packages"), 13, th.ink_secondary, 500);
             let _ = el_pill_btn(u, hdr, tr(zh, "重新扫描", "Rescan"), ICON_REFRESH, th, MARKET_RESCAN, false, false, 24, "Rescan SKILL.md skills");
         };
-        let _ = ui.container(parent, settings_card(th)) { u, card =>
+        settings_card_rows(ui,parent,th) { u, card =>
             if app.skills.len == 0 {
                 let _ = u.container(card, kgpui::div(uid()).flex_col().w_full().px(14).py(12)) { v, emp =>
                     let _ = el_text(v, emp, tr(zh, "未发现外部技能包。可将 SKILL.md 放入 .kwrok/skills/、.agents/skills/ 或 ~/.kwrok/skills/。",
@@ -612,7 +622,7 @@ fn build_customize_subagents(ui: kgpui::Elements&, parent: i64, app: AppState&, 
             let _ = el_pill_btn(v, acts, tr(zh, "模型设置", "Model Settings"), ICON_SETTINGS, th, ACT_CUSTOMIZE_OPEN_PROVIDERS, true, false, 26, "Configure provider keys");
         };
     };
-    let _ = ui.container(parent, settings_card(th)) { u, card =>
+    settings_card_rows(ui,parent,th) { u, card =>
         var shown:i64=0;
         for b in 0..BACKEND_COUNT {
             if !customize_matches(backend_name(b),if model_configured(app,b) { configured_model(app,b) } else { "" }) { continue; }

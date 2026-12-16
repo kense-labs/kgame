@@ -23,6 +23,7 @@ var web_hit_parent:u64=0;
 struct WebDividerCapture {
     view:u64=0,
     dragging:bool=false,
+    capturing:bool=false,
     left:f64=0,
     right:f64=0,
     console_left:f64=0,
@@ -31,7 +32,7 @@ struct WebDividerCapture {
 var web_divider=WebDividerCapture {..};
 
 export raw "kwork_web_hit_test" fn web_hit_test(view:u64, sel:u64, point:macos::NativePoint) -> u64 {
-    if view==web_divider.view && (web_divider.dragging ||
+    if view==web_divider.view && (web_divider.dragging || web_divider.capturing ||
        (point.x>=web_divider.left && point.x<web_divider.right) ||
        (point.x>=web_divider.console_left && point.x<web_divider.console_right)) { return 0; }
     web_hit_native(web_hit_parent,view,sel,point)
@@ -272,7 +273,13 @@ fn layout_web(app:AppState&, tree:kgpui::Tree&) {
         // only when history suggestions actually overlap this web view.
         let overlap=kgpui::intersection(r,history);
         let covered=app.web_editing==id && overlap.w>0 && overlap.h>0;
-        let show= !blocked && !covered && (!app.web_tabs[i].design.active || app.web_tabs[i].design.interact) && app.web_tabs[i].owner==app.active_worktree_id &&
+        // Bridge the asynchronous snapshot with the same visible, inert
+        // WebKit view. Never replay an older cache after scrolling or zoom.
+        let capturing=app.web_tabs[i].design.request>0 && !app.reduced_motion &&
+            app.web_tabs[i].visible && !app.web_tabs[i].design.queue && !dragging &&
+            r.w==app.web_tabs[i].frame_w && r.h==app.web_tabs[i].frame_h &&
+            current_web(app)==i && web_class!=macos::cls("WKWebView");
+        let show= !blocked && !covered && (!app.web_tabs[i].design.active || app.web_tabs[i].design.interact || capturing) && app.web_tabs[i].owner==app.active_worktree_id &&
             r.w>1 && r.h>1 && app.web_tabs[i].url.len>0;
         if show && app.web_tabs[i].view==0 && !app.web_tabs[i].failed {
             if !web_create(app,i,content) { app.web_tabs[i].failed=true; app.web_dirty=true; continue; }
@@ -284,7 +291,7 @@ fn layout_web(app:AppState&, tree:kgpui::Tree&) {
             let _=web_snapshot(app.web_tabs[i]);
         }
         if show {
-            web_divider=WebDividerCapture {view:view,dragging:dragging,..};
+            web_divider=WebDividerCapture {view:view,dragging:dragging,capturing:capturing,..};
             if divider.w>0 && divider.h>0 {
                 web_divider.left=divider.x-5.0;
                 web_divider.right=divider.x+divider.w+5.0;
@@ -316,7 +323,7 @@ fn layout_web(app:AppState&, tree:kgpui::Tree&) {
         let visible=show && !app.web_tabs[i].failed;
         if !visible && web_divider.view==view { web_divider=WebDividerCapture {..}; }
         let apps_browser = app.apps_panel_open && app.apps_tab == AppsTab.Browser;
-        if web_has_focus(view,win) && (!visible || app.active_editor_id!=ED_NONE || (active_tab_id_for_group(app,app.focused_group)!=id && !apps_browser)) {
+        if web_has_focus(view,win) && (!visible || capturing || app.active_editor_id!=ED_NONE || (active_tab_id_for_group(app,app.focused_group)!=id && !apps_browser)) {
             let _=macos::call(win,"makeFirstResponder:",content);
         }
         if !visible && (app.web_tabs[i].design.active || page_out_of_view(app,i,r)) {

@@ -2,6 +2,8 @@ namespace kwrok;
 import kgpui;
 import kgpui.desktop;
 import math;
+import base64;
+import src.market_logos;
 
 // Crisp pure-K vector icons rasterized once via `kgpui::SvgPath` + `StrokeMask::fill_svg`
 // into Metal GPU textures (`desktop::Images` asset cache) so drawing any icon at any tint
@@ -180,7 +182,9 @@ fn market_brand_name(title:const u8[:],name:const u8[:]) -> bool {
 }
 
 fn market_brand_icon(title:const u8[:]) -> i64 {
-    if str_starts_with(title,"AWS ") { return ICON_MARKET_AWS; }
+    if str_starts_with(title,"AWS ") || title=="Amazon Location Service" { return ICON_MARKET_AWS; }
+    if str_starts_with(title,"Atlassian ") { return 105; }
+    if title=="mongodb-atlas" { return 131; }
     if market_brand_name(title,"GitHub") { return ICON_GITHUB; }
     if market_brand_name(title,"MongoDB Atlas") { return 131; }
     if market_brand_name(title,"Adaption") { return ICON_ADAPTION; }
@@ -204,7 +208,83 @@ fn market_brand_icon(title:const u8[:]) -> i64 {
     if market_brand_name(title,"MongoDB") { return 131; }
     if market_brand_name(title,"Netlify") { return 132; }
     if market_brand_name(title,"Stripe") { return 133; }
+    let name=market_logo_name(title);
+    for i in market_logos.len {
+        if market_brand_name(name,market_logos[i].title) { return ICON_COUNT+i; }
+    }
     0
+}
+
+fn market_logo_name(title:const u8[:]) -> const u8[:] {
+    if title=="browser-use" { return "Browser Use"; }
+    if title=="html-css-to-image" { return "HTML/CSS to Image"; }
+    if title=="pi-security" { return "Pi Security"; }
+    if title=="modern-web-guidance" || title=="Modern Web Guidance" { return "Google Chrome"; }
+    if str_starts_with(title,"NVIDIA ") || title=="Nvidia Skills" { return "NVIDIA"; }
+    if title=="Chrome Devtools for Agents" || title=="chrome-devtools" { return "Google Chrome"; }
+    if title=="Google Cloud BigQuery" { return "Google BigQuery"; }
+    if title=="Dart and Flutter" { return "Flutter"; }
+    if title=="CockroachDB" { return "Cockroach Labs"; }
+    if title=="Snyk API & Web" { return "Snyk"; }
+    if title=="SonarQube" { return "SonarQube Server"; }
+    if title=="Neon Postgres" { return "Neon"; }
+    if title=="Cisco ThousandEyes" { return "Cisco"; }
+    if title=="Grafana Labs" || title=="Grafana Cloud" { return "Grafana"; }
+    if title=="ClickHouse Loom" { return "ClickHouse"; }
+    if title=="Intuit QuickBooks" { return "QuickBooks"; }
+    if title=="TikTok for Business" { return "TikTok"; }
+    if title=="Confidence by Spotify" { return "Spotify"; }
+    if title=="Databricks Genie" { return "Databricks"; }
+    if title=="PostHog MCP" { return "PostHog"; }
+    if title=="Paytm Payment Gateway" { return "Paytm"; }
+    if title=="snowflake-cortex-code" || title=="Observe by Snowflake" { return "Snowflake"; }
+    if title=="Shop by Razorpay" { return "Razorpay"; }
+    if title=="Mastercard Developers" { return "Mastercard"; }
+    if title=="Upstash Redis" { return "Upstash"; }
+    if title=="WordPress Studio" { return "WordPress"; }
+    if title=="X Ads" { return "X"; }
+    if title=="Zoho Desk" || title=="Zoho CRM" { return "Zoho"; }
+    if title=="calcom" { return "Cal.com"; }
+    title
+}
+
+fn market_logo_pixels(index:i64,pixels:u8[>..<]&) -> bool {
+    if index<0 || index>=market_logos.len { return false; }
+    let logo=market_logos[index];
+    if logo.png {
+        var bytes:u8[>..]=[];
+        if !base64::decode(bytes,logo.data) { return false; }
+        let w,h,ok=kgpui::decode_png(pixels,bytes);
+        return ok && w==64 && h==64;
+    }
+    var path=kgpui::SvgPath {..};
+    var mask=kgpui::StrokeMask {..};
+    let scale:f32=64.0/24.0;
+    let origin=if logo.title=="Aikido" { kgpui::Point {3.1133*scale,2*scale} } else { kgpui::Point {0,0} };
+    if !path.svg_path(logo.data,scale,origin) || !mask.reset(64,64) ||
+       !mask.fill_svg(path,kgpui::FillRule.NonZero) { return false; }
+    mask.tint(c_rgb(logo.ink).ink);
+    pixels.clear();
+    pixels.append(mask.rgba);
+    true
+}
+
+// Rasterize only visible brand marks. The window's texture cache owns them.
+fn upload_market_logos(scene:kgpui::Scene&,images:desktop::Images&) {
+    var pixels:u8[>..<]=[];
+    for cmd in scene.commands {
+        match cmd.paint {
+            Asset a => {
+                let i=a.key-ICON_KEY_BASE-ICON_COUNT;
+                if i<0 || i>=market_logos.len { continue; }
+                if images.assets.get(a.key) { continue; }
+                if market_logo_pixels(i,pixels) {
+                    let _=images.upload_asset(kgpui::Asset {a.key,1,64,64},pixels);
+                }
+            },
+            _ => {},
+        }
+    }
 }
 
 fn market_brand_color(layer:i64) -> kgpui::Rgba {
@@ -494,7 +574,11 @@ fn upload_icon_atlas(images: desktop::Images&) -> bool {
 }
 
 fn paint_icon(scene: kgpui::Scene&, mask: kgpui::Rect, rect: kgpui::Rect, icon_id: i64, tint: kgpui::Rgba) {
-    if icon_id <= 0 || icon_id >= ICON_COUNT { return; }
+    if icon_id <= 0 || icon_id >= ICON_COUNT+market_logos.len { return; }
+    if icon_id>=ICON_COUNT {
+        scene.draw(mask,rect,kgpui::gray(255),kgpui::Paint.Asset {key:ICON_KEY_BASE+icon_id,version:1});
+        return;
+    }
     if icon_id>=ICON_MARKET_FIRST && icon_id<ICON_MARKET_END {
         let count=if icon_id==ICON_MARKET_FIGMA { 5 } else if icon_id==ICON_MARKET_DRIVE { 6 }
             else if icon_id==ICON_MARKET_AWS { 2 } else { 1 };

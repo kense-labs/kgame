@@ -70,6 +70,15 @@ fn turn_image_model(backend:i64,model:const u8[:]) -> bool {
     }
     (backend==2 || backend==4) && (str_starts_with(id,"gemini-1.5") || str_starts_with(id,"gemini-2") || str_starts_with(id,"gemini-3"))
 }
+fn turn_image_supported(app:AppState&,b:i64,model:const u8[:]) -> bool {
+    if b==7 {
+        for i in app.codex_models.count {
+            let row=app.codex_models.entries[i];
+            if row.images>=0 && app.txt(row.slug)==model { return row.images==1; }
+        }
+    }
+    turn_image_model(b,model)
+}
 fn turn_endpoint_ok(url:const u8[:]) -> bool {
     if url.len==0 { return true; }
     for c in url { if c<=32 || c==127 || c=='"' || c=='\\' || c=='@' { return false; } }
@@ -110,7 +119,7 @@ fn turn_files_error(app:AppState&,sid:i64,files:const TurnFile[:],data:const u8[
             for c in key { if c<=32 || c==127 || c=='"' || c=='\\' { return unavailable; } }
         }
         let url=if b==5 { app.txt(app.provider_cfg.ollama_url) } else { app.txt(app.provider_cfg.endpoints[b]) };
-        if !turn_endpoint_ok(url) || (b==4 && url.len>0) {
+        if !turn_endpoint_ok(url) {
             return tr(zh,"附件需要受支持的 HTTPS 或本机接口。","Attachments require a supported HTTPS or loopback endpoint.");
         }
     }
@@ -128,7 +137,7 @@ fn turn_files_error(app:AppState&,sid:i64,files:const TurnFile[:],data:const u8[
             if !kgpui::valid_utf8(bytes) { return invalid; }
             for c in bytes { if c==0 { return invalid; } }
         } else if mime=="image/png" {
-            if !turn_image_model(b,model) { return tr(zh,"无法确认当前模型支持图片，请切换到视觉模型。","Choose a model with known image support."); }
+            if !turn_image_supported(app,b,model) { return tr(zh,"无法确认当前模型支持图片，请切换到视觉模型。","Choose a model with known image support."); }
             if bytes.len>8388608 { return tr(zh,"单张图片不能超过 8 MiB。","Each image must be at most 8 MiB."); }
             if !turn_png(bytes) { return invalid; }
         } else { return invalid; }
@@ -235,7 +244,8 @@ fn turn_cli_argv(out:u8[>..]&,dir:const u8[:],b:i64,bin:const u8[:],model:const 
     }
     argv_push(out,bin);
     if b==6 {
-        if model.len>0 { argv_push(out,"--model"); argv_push(out,model); }
+        // The SDK "default" option means use Claude Code's own configured choice.
+        if model.len>0 && model!="default" { argv_push(out,"--model"); argv_push(out,model); }
         if read_only {
             argv_push(out,"--permission-mode"); argv_push(out,"plan");
             if !policy.planning {
@@ -302,7 +312,11 @@ fn run_attached_turn(app:AppState&,sid:i64,prompt:const u8[:],cwd:const u8[:],no
     let last=app.messages.len-1;
     let si=find_session_idx(app,sid);
     var why=turn_files_error(app,sid,files,data);
-    if why.len==0 && (clean.len==0 || clean[0]=='/' || si<0 || last<0 || app.messages[last].id!=user_msg_id ||
+    let cmd=turn_command(clean);
+    let mode=cmd.kind==TurnPrefix.Plan || cmd.kind==TurnPrefix.Goal;
+    if why.len==0 && (clean.len==0 || (clean[0]=='/' && (!mode || cmd.start==clean.len ||
+        (cmd.kind==TurnPrefix.Goal && si>=0 && app.sessions[si].draft_mode==DraftMode.Ask))) ||
+        si<0 || last<0 || app.messages[last].id!=user_msg_id ||
         app.messages[last].kind!=MsgKind.UserPrompt || app.messages[last].session_id!=sid || app.messages[last].kar_turn!=0 ||
         app.txt(app.messages[last].body)!=clean || app.composer_session!=sid ||
         app.active_worktree_id!=app.sessions[si].worktree_id || active_worktree_dir(app)!=cwd) {

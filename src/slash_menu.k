@@ -76,7 +76,7 @@ fn slash_cmd_desc(slot: i64, zh: bool) -> const u8[:] {
     if slot == 8 { return tr(zh, "在当前代码库中快速搜索文本", "Search code across the active repository"); }
     if slot == 9 { return tr(zh, "在当前工作树运行 Git 子命令", "Run any Git subcommand in worktree"); }
     if slot == 10 { return tr(zh, "查看全部内置纯 K 技能与斜杠命令", "Show all built-in skills and slash tools"); }
-    if slot == 11 { return tr(zh, "设定持久长任务目标与 Token 预算守护", "Set persistent /goal objective and token budget"); }
+    if slot == 11 { return tr(zh, "设定目标并开始执行，后续对话保留该目标", "Start a task and keep the goal for follow-ups"); }
     if slot == 12 { return tr(zh, "压缩早期对话上下文，保留摘要释放窗口", "Compact earlier turns into a persistent summary"); }
     if slot == 13 { return tr(zh, "从指定回合分叉到独立工作树与模型", "Fork this conversation & tree into an isolated worktree"); }
     if slot == 14 { return tr(zh, "将当前工作树合并回主分支（支持 --squash/--cleanup）", "Merge active worktree into primary (--squash/--cleanup)"); }
@@ -102,7 +102,7 @@ fn slash_cmd_arg_hint(slot: i64, zh: bool) -> const u8[:] {
     if slot == 7 { return tr(zh, "<路径>", "<path>"); }
     if slot == 8 { return tr(zh, "<关键词>", "<query>"); }
     if slot == 9 { return tr(zh, "<参数>", "<args>"); }
-    if slot == 11 { return tr(zh, "set <目标>", "set <goal>"); }
+    if slot == 11 { return tr(zh, "<目标>", "<goal>"); }
     if slot == 13 { return tr(zh, "[回合]", "[turn]"); }
     if slot == 14 { return "[--squash]"; }
     if slot == 17 { return tr(zh, "<关键词>", "<query>"); }
@@ -314,6 +314,16 @@ fn slash_choose_dispatch(app: AppState&, row: i64, autocomplete_only: bool, now:
         editor_set(ED_COMPOSER,"");
         slash_close(app,now);
         return navigation;
+    }
+    if slot==11 && !autocomplete_only {
+        let si=find_session_idx(app,app.composer_session);
+        // Keep an existing read-only mode in force for typed goal requests.
+        if si>=0 && app.sessions[si].draft_mode==DraftMode.Normal && !active_plan(app.sessions[si]) &&
+           !app.sessions[si].multitask && !session_running(app,app.composer_session) {
+            editor_set(ED_COMPOSER,"");
+            slash_close(app,now);
+            return ACT_GOAL_MODE;
+        }
     }
     if slash_needs_arg(slot) || autocomplete_only {
         let replacement: u8[>..] = if slash_needs_arg(slot) { str(cmd, " ") } else { str(cmd) };

@@ -3,6 +3,7 @@ import kgpui;
 import gfx;
 import std;
 import math;
+import os;
 
 let INSTALLED_SCOPE:i64=88500400;
 let INSTALLED_DISMISS:i64=88500401;
@@ -10,6 +11,9 @@ let INSTALLED_EDIT:i64=88500402;
 let INSTALLED_CHOOSE:i64=88500410;
 let INSTALLED_OPEN:i64=88500500;
 let INSTALLED_TOGGLE:i64=88500600;
+let INSTALLED_REMOVE:i64=88500700;
+let INSTALLED_CANCEL:i64=88500800;
+let INSTALLED_CONFIRM:i64=88500900;
 let INSTALLED_CAP:i64=SKILL_MAX_COUNT+MCP_MAX_SERVERS;
 let INSTALLED_MENU:i64=88513500;
 let INSTALLED_DETAIL:i64=88513600;
@@ -21,6 +25,7 @@ struct InstalledPanel {
     anchor:kgpui::Rect=kgpui::Rect {..},
     motion:MenuMotion=MenuMotion {..},
     editing:bool=false, tree:i64= -1, reveal:i64= -1,
+    removing:Span,
     keys:Span[INSTALLED_CAP]=[Span {0,0};INSTALLED_CAP],
     toggles:ToggleMotion[INSTALLED_CAP]=[ToggleMotion {..};INSTALLED_CAP],
 }
@@ -136,9 +141,76 @@ fn installed_change(app:AppState&,slot:i64,key:Span,now:i64) -> bool {
     true
 }
 
+// Revalidate the document and receipt at confirmation. Move the complete,
+// unmodified installation out of discovery without deleting user files.
+fn market_archive_document(home:const u8[:],name:const u8[:],path:const u8[:]) -> bool {
+    if !market_slug(name) || home.len<=1 || home[0]!='/' ||
+       path!=str(home,"/.kwrok/skills/",name,"/SKILL.md") { return false; }
+    var root:u8[>..]=[];
+    if !realpath(home,root) || root.len<=1 { return false; }
+    let base=str(root,"/.kwrok/skills");
+    let dir=str(base,"/",name);
+    var bytes:u8[>..]=[];
+    var entries:u8[>..]=[];
+    if !market_directory_ok(dir) || !market_read_regular(str(dir,"/SKILL.md"),SKILL_MAX_BYTES,bytes) ||
+       !market_receipt_matches(dir,name,bytes) || !list_dir(dir,entries) { return false; }
+    var start=0;
+    for i in 0..entries.len+1 {
+        if i<entries.len && entries[i]!='\n' { continue; }
+        let entry=entries[start..i];
+        if entry.len>0 && entry!="SKILL.md" && entry!=".kwork-market" { return false; }
+        start=i+1;
+    }
+    market_move(dir,str(base,"/.removed-",name,"-",time_ns()))
+}
+
+fn installed_uninstall(app:AppState&,act:i64,now:i64) -> bool {
+    if !market.panel.editing || app.customize_tab!=0 || app.active_worktree_id!=market.panel.tree { return false; }
+    let action=if act>=INSTALLED_CONFIRM { INSTALLED_CONFIRM } else if act>=INSTALLED_CANCEL { INSTALLED_CANCEL } else { INSTALLED_REMOVE };
+    let slot=act-action;
+    if slot<0 || slot>=app.skills.len || !installed_visible(app,slot) { return false; }
+    let s=app.skills[slot];
+    if s.scope!=1 || !s.from_market || s.path.len==0 || s.path!=market.panel.keys[slot] { return false; }
+    if action==INSTALLED_REMOVE {
+        market.panel.removing=s.path;
+        return true;
+    }
+    if market.panel.removing!=s.path { return false; }
+    market.panel.removing=arena_empty();
+    if action==INSTALLED_CANCEL { return true; }
+    for session in app.sessions {
+        if session_running(app,session.id) {
+            show_toast(app,tr(app.zh_locale,"任务结束后再卸载技能","Wait for running tasks to finish"),true,now);
+            return true;
+        }
+    }
+    var home:u8[>..]=[];
+    if !env("HOME",home) || !market_archive_document(home,app.txt(s.name),app.txt(s.path)) {
+        show_toast(app,tr(app.zh_locale,"技能已变更或不可移动，已保留原文件","Skill changed or could not be moved. Files kept."),true,now);
+    } else {
+        let disabled=integration_disabled(app,app.txt(s.path));
+        if disabled>=0 {
+            let last=app.disabled_integrations[app.disabled_integrations.len-1];
+            let _=app.disabled_integrations.pop();
+            if disabled<app.disabled_integrations.len { app.disabled_integrations[disabled]=last; }
+            let _=save_default_state(app);
+        }
+        var i=app.parked_skills.len;
+        while i>0 {
+            i--;
+            if app.txt(app.parked_skills[i].item.path)!=app.txt(s.path) { continue; }
+            app.parked_skills[i]=app.parked_skills[app.parked_skills.len-1];
+            let _=app.parked_skills.pop();
+        }
+        show_toast(app,tr(app.zh_locale,"已卸载技能","Skill uninstalled"),false,now);
+    }
+    discover_skills(app,str(active_worktree_dir(app)));
+    true
+}
 fn installed_action(app:AppState&,act:i64,now:i64) -> bool {
     if !installed_active(app) { return false; }
     if act==INSTALLED_SCOPE {
+        market.panel.removing=arena_empty();
         let open=!market.panel.menu;
         close_popovers(app);
         market.panel.menu=open;
@@ -156,7 +228,9 @@ fn installed_action(app:AppState&,act:i64,now:i64) -> bool {
         return true;
     }
     if app.customize_tab!=0 { return false; }
+    if act>=INSTALLED_REMOVE { return installed_uninstall(app,act,now); }
     if act==INSTALLED_EDIT {
+        market.panel.removing=arena_empty();
         market.panel.editing=!market.panel.editing;
         app.active_editor_id=ED_NONE;
         return true;

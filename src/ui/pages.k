@@ -33,6 +33,22 @@ fn settings_card(th:Theme) -> kgpui::Element {
         .bg(settings_surface(th)).border_1().border_color(settings_stroke(th))
 }
 
+// KGPUI clips overflow to a rectangle. Match the first and last row fills
+// to the inside of the 17 pt card, including search, hover and press states.
+fn settings_card_rows<F>(ui:kgpui::Elements&,parent:i64,th:Theme,name:const u8[:] = "",role:kgpui::Role=kgpui::Role.Group) {
+    var el=settings_card(th);
+    if name.len>0 { el=el.accessible(role); }
+    let card=ui.child(parent,el,"",name);
+    if card<0 { return; }
+    F(&ui,card);
+    let first=card+1;
+    if first>=ui.records.len || ui.records[first].parent!=card { return; }
+    var last=ui.records.len-1;
+    while last>=first && ui.records[last].parent!=card { last=ui.records[last].parent; }
+    ui.records[first].element=ui.records[first].element.rounded_t(16);
+    if last>=first { ui.records[last].element=ui.records[last].element.rounded_b(16); }
+}
+
 fn settings_divider(ui:kgpui::Elements&,parent:i64,th:Theme) {
     let _=ui.container(parent,kgpui::div(uid()).px(12).w_full().flex_shrink_0()) { u,inset =>
         let _=u.child(inset,kgpui::div(uid()).w_full().h(1).bg(if th.dark { c_rgb(0x292929) } else { th.border_subtle }));
@@ -64,7 +80,7 @@ fn setting_row(id:i64, th:Theme, compact:bool=false) -> kgpui::Element {
 }
 
 fn settings_switches(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,page:i64) {
-    let _=ui.container(parent,settings_card(th)) { u,card =>
+    settings_card_rows(ui,parent,th) { u,card =>
         var first=true;
         for i in settings_rows.len {
             let row=settings_rows[i];
@@ -173,7 +189,7 @@ fn settings_general(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:
     let zh=app.zh_locale;
     let signed=app.github_account.signed_in;
     let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().min_w(0).gap(16)) { u,sec =>
-        let _=u.container(sec,settings_card(th)) { v,card =>
+        settings_card_rows(u,sec,th) { v,card =>
             let _=v.container(card,setting_row(SET_GENERAL+1,th).gap(8)) { w,row =>
                 let _=el_label_grow(w,row,if signed { github_display_name(app) } else { tr(zh,"GitHub 账号","GitHub account") },14,th.ink_primary,418);
                 if signed {
@@ -185,10 +201,19 @@ fn settings_general(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:
         };
         let _=u.container(sec,kgpui::div(uid()).flex_col().w_full().min_w(0).pt(20).gap(12)) { a,section =>
             settings_caption(a,section,tr(zh,"应用","App"),th);
-            let _=a.container(section,settings_card(th)) { v,card =>
+            settings_card_rows(a,section,th) { v,card =>
                 let _=v.container(card,setting_row(uid(),th).gap(8)) { w,row =>
-                    setting_text(w,row,tr(zh,"版本 0.3.0","Version 0.3.0"),"",th);
-                    settings_link(w,row,th,tr(zh,"快捷键","Shortcuts"),SET_KEYS,"View keyboard shortcuts");
+                    let ready=updates.available.len>0;
+                    let checking=updates.pid>=0 && updates.backend<0;
+                    let version=str(tr(zh,"版本 ","Version "),KWORK_VERSION);
+                    setting_text(w,row,version,if ready { updates.available } else { "" },th);
+                    let btn=kgpui::div(uid()).flex_row().items_center().flex_shrink_0().h(28).px(11).rounded(8)
+                        .bg(if ready { th.ink_primary } else if th.dark { c_rgb(0x2c2c2c) } else { th.bg_hover })
+                        .hover(th.bg_active).pressed(th.bg_hover).accessible(kgpui::Role.Button).on_click(SET_UPDATE);
+                    let _=w.container(row,btn,"Check for Updates") { x,button =>
+                        let _=el_nowrap(x,button,if checking { tr(zh,"检查中…","Checking…") } else { tr(zh,"更新","Update") },14,
+                            if ready { th.popover } else if th.dark { c_rgb(0x818181) } else { th.ink_muted },448);
+                    };
                 };
                 settings_divider(v,card,th);
                 let _=v.container(card,setting_row(uid(),th).pb(11).gap(8)) { w,row =>
@@ -199,20 +224,25 @@ fn settings_general(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:
                 settings_quick_switch(v,card,app,th,0);
             };
         };
-        let _=u.container(sec,settings_card(th)) { v,card =>
+        settings_card_rows(u,sec,th) { v,card =>
             let _=v.container(card,setting_row(uid(),th,width<350).min_h(66).gap(8)) { w,row =>
                 setting_text(w,row,tr(zh,"语言","Language"),tr(zh,"选择菜单和消息的首选语言。","Choose the language for menus and messages."),th,width<350);
                 settings_link(w,row,th,if zh { "简体中文" } else { "English" },SET_APPEARANCE+2,"Choose interface language");
             };
         };
-        let _=u.container(sec,settings_card(th)) { v,card =>
+        settings_card_rows(u,sec,th) { v,card =>
             for i in [2,12,13,14,3,15] {
                 if i!=2 { settings_divider(v,card,th); }
                 settings_quick_switch(v,card,app,th,i);
             }
         };
+        settings_card_rows(u,sec,th) { v,card =>
+            settings_quick_switch(v,card,app,th,16);
+            settings_divider(v,card,th);
+            settings_quick_switch(v,card,app,th,17);
+        };
         settings_caption(u,sec,tr(zh,"本地环境","Local environment"),th);
-        let _=u.container(sec,settings_card(th)) { v,card =>
+        settings_card_rows(u,sec,th) { v,card =>
             if signed {
                 let _=v.container(card,setting_row(uid(),th,width<460)) { w,row =>
                     let login=app.txt(app.github_account.login);
@@ -227,6 +257,11 @@ fn settings_general(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:
             let _=v.container(card,setting_row(uid(),th).gap(8)) { w,row =>
                 setting_text(w,row,tr(zh,"默认模型","Default model"),"",th);
                 settings_link(w,row,th,tr(zh,"模型设置","Configure"),SET_MODELS,"Configure default model");
+            };
+            settings_divider(v,card,th);
+            let _=v.container(card,setting_row(uid(),th).gap(8)) { w,row =>
+                setting_text(w,row,tr(zh,"快捷键","Keyboard Shortcuts"),"",th);
+                settings_link(w,row,th,tr(zh,"查看","View"),SET_KEYS,"View keyboard shortcuts");
             };
             settings_divider(v,card,th);
             let _=v.container(card,setting_row(SET_GENERAL+2,th)) { w,row =>
@@ -249,7 +284,7 @@ fn settings_remote(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f
     let zh=app.zh_locale;
     let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().min_w(0).gap(12)) { u,sec =>
         settings_caption(u,sec,tr(zh,"移动端 Web 伴侣与注意力收件箱","Mobile Web Companion & Attention Inbox"),th);
-        let _=u.container(sec,settings_card(th)) { v,card =>
+        settings_card_rows(u,sec,th) { v,card =>
             let _=v.container(card,setting_row(uid(),th,width<540)) { w,row =>
                 let c_desc = if app.companion_running { app.txt(app.companion_web_url) }
                     else { tr(zh,"启用带 128 位配对令牌的移动端 Web 控制面板（支持审批、发送消息与中断）。","Enable a 128-bit token-authenticated mobile web control plane (approve, send, stop).") };
@@ -284,7 +319,7 @@ fn settings_voice(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,compact:
     let count=voice_names(voice_uses_zh(app));
     let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().min_w(0).gap(8)) { u,section =>
         settings_caption(u,section,tr(zh,"语音与听写","Voice & Dictation"),th);
-        let _=u.container(section,settings_card(th)) { v,card =>
+        settings_card_rows(u,section,th) { v,card =>
             for pref in settings_rows {
                 if pref.id<SET_VOICE+1 || pref.id>SET_VOICE+3 { continue; }
                 if pref.id!=SET_VOICE+1 { settings_divider(v,card,th); }
@@ -388,7 +423,7 @@ fn settings_nav(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,active:i64
 
 fn settings_project_links(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
     if app.projects.len==0 { return; }
-    let _=ui.container(parent,settings_card(th)) { v,list =>
+    settings_card_rows(ui,parent,th) { v,list =>
         var first=true;
         for proj in app.projects {
             if proj.id<0 || proj.id>=SET_LIMIT-SET_PROJECT { continue; }
@@ -467,9 +502,27 @@ fn settings_models(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f
     let zh=app.zh_locale;
     let b=settings_backend(app);
     let dirty=settings_dirty(app);
+    settings_location.models.query=ed_settings_model.revision;
+    settings_location.models.prefs=app.model_prefs.revision;
+    settings_location.models.codex=app.codex_models.revision;
+    settings_location.models.claude=app.claude_models.revision;
+    settings_location.models.grok=app.grok_models.revision;
+    settings_model_defaults(ui,parent,app,th,width);
+    // Keep first-time setup in view until at least one provider is usable.
+    var configured=false;
+    for provider in 0..BACKEND_COUNT {
+        if (provider<5 && provider_key_for_backend(app,provider).len>0) || model_provider_verified(app,provider) {
+            configured=true;
+            break;
+        }
+    }
+    if configured {
+        settings_model_list(ui,parent,app,th,width);
+        settings_api_cards(ui,parent,app,th);
+    }
     let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().min_w(0).gap(8)) { u,section =>
         let _=u.container(section,kgpui::div(uid()).flex_row().items_center().w_full().min_w(0).gap(8).pl(4)) { v,bar =>
-            let _=el_label_grow(v,bar,tr(zh,"默认模型服务","Default Provider"),12,th.ink_secondary,500);
+            let _=el_label_grow(v,bar,tr(zh,"模型服务商","Model providers"),13,th.ink_secondary,500);
             let _=el_pill_btn(v,bar,tr(zh,"重新扫描","Rescan"),ICON_REFRESH,th,if dirty || provider_login_busy() { 0 } else { ACT_REFRESH_PROVIDERS },
                 false,false,28,"Rescan Providers",SETTINGS_FRAME+3);
         };
@@ -502,7 +555,7 @@ fn settings_models(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f
                             let _=el_icon(w,row,provider_icon(prov),16,provider_color(prov,th));
                             if width<390 { setting_text(w,row,label,state,th); }
                             else {
-                                let _=el_label_grow(w,row,label,13,th.ink_primary);
+                                let _=el_label_grow(w,row,label,14,th.ink_primary);
                                 let _=el_nowrap(w,row,state,12,if rt.available && (!cli || rt.cli_status==CliStatus.SignedIn) { th.ready } else { th.ink_muted });
                             }
                             if chosen { let _=el_icon(w,row,ICON_CHECK,14,th.ink_primary); }
@@ -517,7 +570,7 @@ fn settings_models(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f
     };
     let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().min_w(0).gap(8)) { u,section =>
         settings_caption(u,section,str(backend_name(b),tr(zh," 配置"," Configuration")),th);
-        let _=u.container(section,settings_card(th).accessible(kgpui::Role.Form),"Provider configuration") { v,card =>
+        settings_card_rows(u,section,th,"Provider configuration",kgpui::Role.Form) { v,card =>
             let fields=[ED_API_KEY,ED_MODEL,ED_BASE_URL];
             let labels=[tr(zh,"API 密钥","API Key"),tr(zh,"默认模型","Default Model"),tr(zh,"服务地址","Base URL")];
             let hints=[tr(zh,"保存在本机 providers.json 中。","Saved locally in providers.json."),
@@ -543,6 +596,10 @@ fn settings_models(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f
             }
         };
     };
+    if !configured {
+        settings_model_list(ui,parent,app,th,width);
+        settings_api_cards(ui,parent,app,th);
+    }
 }
 
 fn settings_provider_actions(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,inset:f32,offset:f32) {
@@ -550,10 +607,10 @@ fn settings_provider_actions(ui:kgpui::Elements&,parent:i64,app:AppState&,th:The
     let b=settings_backend(app);
     let dirty=settings_dirty(app);
     let ready=backend_is_ready(app,b) && (b<6 || usable_model_id(app,b,configured_model(app,b)));
-    let valid=trim_slice(ed_model.text).len>0 && (b!=5 || trim_slice(ed_base_url.text).len>0);
+    let valid=settings_provider_valid(b);
     let selection=b!=app.provider_cfg.active_backend;
     let can_test=ready && !dirty && !selection && valid && find_worktree_idx(app,app.active_worktree_id)>=0;
-    let hint=if !valid { tr(zh,"请输入模型名称和必填地址。","Enter a model ID and any required address.") }
+    let hint=if !valid { tr(zh,"请输入模型 ID 和有效的 HTTPS 或本机服务地址。","Enter a model ID and a valid HTTPS or localhost endpoint.") }
         else if dirty { tr(zh,"修改尚未保存。请先保存或放弃修改，再切换服务或测试。","Save or discard changes before switching providers or testing.") }
         else if selection { tr(zh,"保存后将此服务商设为默认。","Save to use this provider by default.") }
         else if !can_test { tr(zh,"需要可用的模型服务和工作区才能测试。","Testing requires a configured provider and an open workspace.") }
@@ -585,7 +642,7 @@ fn settings_terminals(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
             let _=el_pill_btn(v,bar,tr(zh,"打开终端","Open Terminal"),ICON_TERMINAL,th,if has_workspace { ACT_APPS_SELECT_BASE+3 } else { 0 },
                 true,false,28,"Open Terminal",SET_EDITOR+3);
         };
-        let _=u.container(group,settings_card(th)) { v,card =>
+        settings_card_rows(u,group,th) { v,card =>
             var first=true;
             let tab=apps_find_tab_of_kind(app,PaneKind.Terminal);
             let panel_key=if tab>=0 { selected_shell(app,app.tabs[tab].id) } else { 0 };
@@ -618,7 +675,7 @@ fn settings_terminals(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
 }
 
 fn settings_shortcuts(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32) {
-    let _=ui.container(parent,settings_card(th).accessible(kgpui::Role.List),"Keyboard Shortcuts") { u,list =>
+    settings_card_rows(ui,parent,th,"Keyboard Shortcuts",kgpui::Role.List) { u,list =>
         for i in settings_keys.len {
             if i>0 { settings_divider(u,list,th); }
             let key=settings_keys[i];
@@ -636,7 +693,7 @@ fn settings_shortcuts(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,widt
 
 fn settings_project(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,proj:ProjectInfo) {
     let zh=app.zh_locale;
-    let _=ui.container(parent,settings_card(th)) { u,card =>
+    settings_card_rows(ui,parent,th) { u,card =>
         let _=u.container(card,setting_row(uid(),th)) { v,row =>
             setting_text(v,row,if proj.is_git { tr(zh,"Git 仓库","Git Repository") } else { tr(zh,"本地文件夹","Local Folder") },
                 app.txt(proj.path),th);
@@ -684,7 +741,7 @@ fn settings_content(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,page:S
                     else if page.id==SET_BETA { settings_beta(x,groups,app,th,column); }
                     else if page.id==SET_CONVERSATIONS {
                         settings_switches(x,groups,app,th,SET_CHAT);
-                        let _=x.container(groups,settings_card(th)) { a,card =>
+                        settings_card_rows(x,groups,th) { a,card =>
                             let _=a.container(card,setting_row(uid(),th)) { b,row =>
                                 setting_text(b,row,tr(app.zh_locale,"语音聊天","Voice chat"),"",th);
                                 settings_link(b,row,th,tr(app.zh_locale,"语音设置","Voice settings"),SET_VOICE,"Chat voice settings");
@@ -745,4 +802,5 @@ fn build_settings_shell(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,ef
             };
         }
     };
+    if page.id==SET_MODELS { settings_model_popup(ui,parent,app,th); }
 }

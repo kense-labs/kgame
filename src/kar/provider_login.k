@@ -2,6 +2,7 @@ namespace kwrok;
 import os;
 import slice_pool;
 import std;
+import math;
 
 // The CLIs own their browser redirects and credential storage. Grok's
 // status command can exit 0 when signed out, so also check its banner.
@@ -16,12 +17,16 @@ let GROK_LOGIN_PREFIX="You are logged in with ";
 let GROK_SIGNED_OUT="You are not authenticated.";
 
 var cli_install_paths=slice_pool<u8> {..};
+var cli_catalog_bytes=slice_pool<u8> {..};
 struct CliLoginJob {
     pid:i64= -1,
     deadline:i64=0,
     login:bool=false,
     notify:bool=false,
     authorized:bool=false,
+    catalog:bool=false,
+    output:u8[:]=cli_catalog_bytes.items[..0],
+    output_len:i64=0,
     stdout_done:bool=false,
     stderr_done:bool=false,
     grok_check:bool=false,
@@ -114,8 +119,10 @@ fn provider_cli_find(b:i64,bin:u8[>..]&) -> bool {
     let name=provider_cli_name(b);
     var home:u8[>..]=[];
     if env("HOME",home) && home.len>0 {
+        let managed_update=updated_cli(home,b);
         if b!=7 {
             let managed=str(home,"/.kwrok/bin/",name);
+            if provider_cli_valid(b,managed) && managed_update.len>0 { bin.append(managed_update); return true; }
             if provider_cli_valid(b,managed) { bin.append(managed); return true; }
         }
         if b==GROK_BACKEND {
@@ -124,6 +131,7 @@ fn provider_cli_find(b:i64,bin:u8[>..]&) -> bool {
         }
         let local=str(home,"/.local/bin/",name);
         if provider_cli_valid(b,local) { bin.append(local); return true; }
+        if managed_update.len>0 { bin.append(managed_update); return true; }
     }
     let packaged=provider_packaged_cli(provider_cli_bundle(),b);
     if packaged.len>0 { bin.append(packaged); return true; }
@@ -192,6 +200,7 @@ fn cli_drain_installs(shutdown:bool) {
     }
 }
 fn cli_stop(job:CliLoginJob&) {
+    if job.catalog { cli_catalog_bytes.free_slice(job.output); }
     if job.pid>=0 && job.installing {
         let _=proc_kill(job.pid,15);
         job.deadline=clock_ns()/1000000+1000;
@@ -235,7 +244,8 @@ fn provider_login_recheck(app:AppState&,b:i64,bin:Span,now:i64) {
     }
 }
 
-fn provider_cli_start(app:AppState&,i:i64,login:bool,notify:bool,now:i64,authorized:bool=false,recheck:bool=false) -> bool {
+fn provider_cli_start(app:AppState&,i:i64,login:bool,notify:bool,now:i64,authorized:bool=false,recheck:bool=false,
+                      catalog:bool=false) -> bool {
     let rt=app.runtimes[i];
     let b=rt.backend_id;
     if !provider_login_backend(b) || cli_jobs[b-6].pid>=0 { return false; }
@@ -246,7 +256,15 @@ fn provider_cli_start(app:AppState&,i:i64,login:bool,notify:bool,now:i64,authori
     }
     var args:u8[>..]=[];
     argv_push(args,bin);
-    if b==6 { argv_push(args,"auth"); argv_push(args,if login { "login" } else { "status" }); }
+    // No user event, tools or session: only ask this installation for its choices.
+    let input=if catalog && b==6 { "{\"type\":\"control_request\",\"request_id\":\"kwork\",\"request\":{\"subtype\":\"initialize\"}}\n" } else { "" };
+    if catalog && b==6 {
+        for flag in ["-p","--input-format","stream-json","--output-format","stream-json","--verbose",
+            "--no-session-persistence","--strict-mcp-config","--disable-slash-commands","--tools=",
+            "--setting-sources","user","--settings","{\"disableAllHooks\":true}"] { argv_push(args,flag); }
+    } else if catalog && b==7 {
+        argv_push(args,"debug"); argv_push(args,"models");
+    } else if b==6 { argv_push(args,"auth"); argv_push(args,if login { "login" } else { "status" }); }
     else if b==GROK_BACKEND {
         if login { argv_push(args,"login"); argv_push(args,"--oauth"); }
         else { argv_push(args,"models"); }
@@ -257,13 +275,14 @@ fn provider_cli_start(app:AppState&,i:i64,login:bool,notify:bool,now:i64,authori
     // from masquerading as an interactive CLI login. No shell or project cwd.
     var vars:u8[>..]=[];
     argv_push(vars,provider_cli_path(bin));
+    if catalog && b==6 { argv_push(vars,"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"); }
     for key in ["HOME","USER","LOGNAME","LANG","TMPDIR","CODEX_HOME","CLAUDE_CONFIG_DIR"] {
         if b==GROK_BACKEND && (key=="CODEX_HOME" || key=="CLAUDE_CONFIG_DIR") { continue; }
         var value:u8[>..]=[];
         if env(key,value) && value.len>0 { argv_push(vars,str(key,"=",value)); }
     }
     argv_finish(vars);
-    let pid=proc_spawn_ex(args,"/",vars,false,"",true,true);
+    let pid=proc_spawn_ex(args,"/",vars,false,input,true,true);
     if !recheck { app.runtimes[i].available=false; }
     if pid<0 {
         if !recheck { app.runtimes[i].cli_status=CliStatus.Failed; }
@@ -271,7 +290,7 @@ fn provider_cli_start(app:AppState&,i:i64,login:bool,notify:bool,now:i64,authori
     }
     if b==GROK_BACKEND && !login { grok_pending_ok=false; }
     cli_jobs[b-6]=CliLoginJob {pid:pid,deadline:now+(if login { 300000 } else { CLI_CHECK_MS }),
-        login:login,notify:notify,authorized:authorized,grok_check:b==GROK_BACKEND && !login,recheck:recheck,..};
+        login:login,notify:notify,authorized:authorized,catalog:catalog,grok_check:b==GROK_BACKEND && !login,recheck:recheck,..};
     if !recheck { app.runtimes[i].cli_status=if login { CliStatus.SigningIn } else { CliStatus.Checking }; }
     true
 }
@@ -307,14 +326,22 @@ fn grok_status_code(job:CliLoginJob,code:i32) -> i32 {
     -1
 }
 
-fn provider_cli_poll(job:CliLoginJob&,now:i64) -> i32,bool {
+fn provider_cli_poll(app:AppState&,b:i64,job:CliLoginJob&,now:i64) -> i32,bool {
     var discard:u8[>..]=[];
     for _ in 0..4 {
         let flags=proc_poll(job.pid,0);
         if flags<0 || now>=job.deadline { cli_stop(job); return -1,true; }
         if flags==0 { break; }
         if !job.stdout_done && (flags&1)!=0 {
-            job.stdout_done=proc_read_out(job.pid,discard,8192)<=0;
+            job.stdout_done=proc_read_out(job.pid,discard,if job.catalog { 65536 } else { 8192 })<=0;
+            if job.catalog {
+                let size=job.output_len+discard.len;
+                if size>4194304 { cli_stop(job); return -1,true; }
+                if size>job.output.len {
+                    job.output=cli_catalog_bytes.realloc_slice(job.output,min(4194304,max(size,job.output.len*2)));
+                }
+                for c in discard { job.output[job.output_len]=c; job.output_len++; }
+            }
             if job.grok_check { grok_status_bytes(job,discard); }
         }
         discard.clear();
@@ -324,6 +351,15 @@ fn provider_cli_poll(job:CliLoginJob&,now:i64) -> i32,bool {
             var code=proc_wait(job.pid);
             proc_close(job.pid);
             if job.installing { cli_install_cleanup(job); }
+            if job.catalog {
+                if code==0 {
+                    let replace_default=app.top_view==TopView.Settings && settings_backend(app)==b &&
+                        trim_slice(ed_model.text)==configured_model(app,b);
+                    let _=cli_catalog_response(app,b,job.output[..job.output_len]);
+                    if replace_default { editor_set(ED_MODEL,configured_model(app,b)); }
+                }
+                cli_catalog_bytes.free_slice(job.output);
+            }
             if job.grok_check {
                 grok_draft_flush(job.grok_draft);
                 code=grok_status_code(job,code);
@@ -386,7 +422,7 @@ fn provider_login_tick(app:AppState&,now:i64) -> bool {
         }
         let job=cli_jobs[j];
         if job.pid<0 { continue; }
-        let code,done=provider_cli_poll(cli_jobs[j],now);
+        let code,done=provider_cli_poll(app,b,cli_jobs[j],now);
         if !done { continue; }
         changed=true;
         if job.installing {
@@ -415,14 +451,18 @@ fn provider_login_tick(app:AppState&,now:i64) -> bool {
             }
             continue;
         }
+        let opted_in=enabled || job.authorized;
+        let configured=opted_in || !provider_cli_needs_model(app,b);
+        if !job.login && !job.catalog && code==0 && configured && (b==6 || b==7) &&
+           provider_cli_start(app,i,false,job.notify,now,job.authorized,job.recheck,true) { continue; }
         if job.recheck {
-            if b==GROK_BACKEND && code==0 && grok_pending_ok {
+            if b==GROK_BACKEND && code==0 && grok_pending_ok && configured {
                 grok_pending_ok=false;
                 if grok_catalog_publish(app,grok_pending) && app.provider_cfg.active_backend==b {
                     let _=adopt_blank_chat_default(app,b);
                 }
             }
-            if code==1 && rt.cli_status==CliStatus.SignedIn {
+            if !job.catalog && code==1 && rt.cli_status==CliStatus.SignedIn {
                 app.runtimes[i].available=false;
                 app.runtimes[i].cli_status=CliStatus.SignedOut;
             }
@@ -432,14 +472,18 @@ fn provider_login_tick(app:AppState&,now:i64) -> bool {
             let _=provider_cli_start(app,i,false,true,now,true);
             continue;
         }
-        let ready=!job.login && code==0 && provider_cli_valid(b,app.txt(rt.bin_path));
+        // A failed or unsupported catalogue command is not a failed login.
+        let ready=!job.login && (job.catalog || code==0) && provider_cli_valid(b,app.txt(rt.bin_path));
         app.runtimes[i].available=ready;
         app.runtimes[i].cli_status=if ready { CliStatus.SignedIn }
             else if !job.login && code==1 { CliStatus.SignedOut } else { CliStatus.Failed };
         // A background status check must not opt a user into a detected CLI.
-        if ready && job.authorized { app.enabled_clis |= bit; }
-        let opted_in=enabled || job.authorized;
-        if b==7 && ready && (opted_in || !provider_cli_needs_model(app,b)) {
+        if ready && job.authorized {
+            // A first login can finish after the daily update sweep.
+            if !enabled && app.auto_cli_updates { updates.pending |= bit; }
+            app.enabled_clis |= bit;
+        }
+        if b==7 && ready && configured && !app.codex_models.live {
             let replace_default=app.top_view==TopView.Settings && settings_backend(app)==7 &&
                 trim_slice(ed_model.text)==configured_model(app,7);
             let _=refresh_codex_models(app);
@@ -451,7 +495,7 @@ fn provider_login_tick(app:AppState&,now:i64) -> bool {
             let selected=default_model_span(app,b);
             app.provider_cfg.models[b]=if selected.len>0 { selected } else { app.put_txt(backend_default_model(b)) };
         }
-        if b==GROK_BACKEND && ready && grok_pending_ok {
+        if b==GROK_BACKEND && ready && grok_pending_ok && configured {
             grok_pending_ok=false;
             let _=grok_catalog_publish(app,grok_pending);
         }
@@ -465,7 +509,7 @@ fn provider_login_tick(app:AppState&,now:i64) -> bool {
     }
     // The last probe may report a sign-out, leaving exactly one verified
     // provider. Apply that result only after all enabled probes have settled.
-    if changed && !app.provider_cfg.chosen && app.enabled_clis!=0 {
+    if changed && ((!app.provider_cfg.chosen && app.enabled_clis!=0) || preferred_model(app).backend>=6) {
         let automatic=auto_model_backend(app);
         if provider_login_backend(automatic) { let _=adopt_blank_chat_default(app,automatic); }
     }

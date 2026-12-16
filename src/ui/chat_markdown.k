@@ -121,7 +121,8 @@ fn chat_code_block(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatO
     let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().min_w(0).flex_shrink_0().rounded(12)
         .bg(th.editor_surface).border_1().border_color(th.border).overflow_hidden()) { u,box =>
         var hdr_el=kgpui::div(uid()).flex_row().items_center().w_full().min_w(0).h(34).px(6).gap(6).bg(th.code_bg);
-        if !folded { hdr_el=hdr_el.border_b_1().border_color(th.border_subtle); }
+        if folded { hdr_el=hdr_el.rounded(11); }
+        else { hdr_el=hdr_el.rounded_t(11).border_b_1().border_color(th.border_subtle); }
         let _=u.container(box,hdr_el) { v,hdr =>
             if inert {
                 let _=v.container(hdr,kgpui::div(uid()).flex_row().items_center().min_w(0).flex_1().gap(6).px(5).h(26)) { a,b =>

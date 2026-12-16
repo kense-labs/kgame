@@ -107,7 +107,43 @@ fn choose_first(app:kwrok::AppState&) {
     check(!app.palette_open,"picker stayed open");
 }
 
+fn check_row_edges(name:const u8[:],top:f32,bottom:f32) {
+    let id=node(name).id;
+    let found=tree.ids.get(id);
+    guard found else { abort(str("missing row ",name)); }
+    let row=els.records[found].element;
+    let c=row.corners;
+    check(row.has_hover && row.has_pressed && c.top_left==top && c.top_right==top &&
+        c.bottom_left==bottom && c.bottom_right==bottom,str("highlight outside card ",name));
+}
+
+fn toast_geometry() {
+    var app=kwrok::AppState {viewport_w:320,viewport_h:540,..};
+    app.motion.cur_toast=1;
+    let box=kgpui::Rect {0,0,app.viewport_w,app.viewport_h};
+    for text in ["提示词已复制","A very long notification that should stay clear of the window edges and truncate"] {
+        kwrok::show_toast(app,text,false,now);
+        kwrok::paint_clear();
+        kwrok::reset_frame_uids();
+        check(els.render_elements(tree,host.state,box) { u =>
+            let root=u.child(-1,kgpui::div(1).flex_col().size_full());
+            kwrok::build_toast(u,root,app,kwrok::dark_theme(),kwrok::compute_effective_layout(app));
+            let _=u.measure_fonts(kwrok::live_book.ui_faces,14,2);
+        },"toast fixture");
+        check(els.records.len==4 && els.records[1].element.semantic_role==kgpui::Role.Status,"toast structure");
+        let pill=tree.nodes[1].bounds;
+        let dot=tree.nodes[2].bounds;
+        let label=tree.nodes[3].bounds;
+        check(pill.h==39 && pill.x>=16 && pill.x+pill.w<=box.w-18 && dot.w==10 && dot.h==10 &&
+            label.x-dot.x-dot.w==10 && label.x+label.w<=pill.x+pill.w-14,"toast spacing and narrow window clipping");
+    }
+}
+
 fn browser_settings(app:kwrok::AppState&) {
+    check_row_edges("Dark Theme",0,16);
+    check_row_edges("Reduced Motion",16,0);
+    check_row_edges("Use in-app browser for web links",0,0);
+    check_row_edges("Restore worktree layout on startup",0,16);
     let before=app.browser_links;
     check(before.local && !before.web && before.pull_request && app.restore_workspace,"link & restore defaults");
     let local=["http://localhost:3000","https://LOCALHOST/","http://127.0.0.1:7890","http://127.35.2.9/","https://[::1]:333/","http://[0:0:0:0:0:0:0:0001]/","https://localhost.:8080","http://127.0.0.1."];
@@ -233,6 +269,22 @@ fn layout_sweep(app:kwrok::AppState&) {
         check(pref.w==678 && pref.h==45 && pref.y-origin.y==500+46*i,"general link rows");
     }
     browser_settings(app);
+    let update=target(app,"Check for Updates").bounds;
+    check(update.h==28 && update.w>=48 && update.y<account.y+160,"update button in version row");
+    check(kwrok::release_number("0.10.0")>kwrok::release_number("0.9.21") &&
+        kwrok::release_number("01.2.3")<0 && kwrok::release_number("0.3.2-beta")<0 &&
+        kwrok::release_number("0.0.1/..")<0 && kwrok::release_number("1.0")<0,"stable update version order");
+    check(app.check_updates && app.auto_cli_updates,"updates initially enabled");
+    click(app,"Search Settings");
+    search(app,"自动检查更新",kwrok::SET_GENERAL+8);
+    key(app,"Return");
+    mount(app);
+    click(app,"Check for Kwork updates automatically");
+    click(app,"Automatically update managed CLIs");
+    check(!app.check_updates && !app.auto_cli_updates,"independent update preferences");
+    var prefs=kwrok::AppState {..};
+    check(kwrok::apply_state_json(prefs,kwrok::serialize_state_json(app)) && !prefs.check_updates && !prefs.auto_cli_updates,
+        "update preferences survive restart");
     click(app,"View keyboard shortcuts");
     check(kwrok::settings_current_page(app).id==kwrok::SET_KEYS,"keyboard link");
     click(app,"Settings: Plans & Usage");
@@ -372,7 +424,22 @@ fn settings_search(app:kwrok::AppState&) {
     kwrok::out_line("PASS global/scoped ⌘K, Enter and pointer results, aliases, one-shot reveal, stale/empty guards and persisted switches");
 }
 
+fn provider_hover() {
+    let th=kwrok::dark_theme();
+    let surface:f32=kwrok::settings_surface(th).ink.r;
+    let active:f32=th.bg_active.ink.r;
+    let hover:f32=th.bg_hover.ink.r;
+    let end=surface+(hover-surface)*th.bg_hover.alpha;
+    for t in [0.0,0.25,0.5,0.75,1.0] {
+        let fill=kwrok::button_hover_fill(th.bg_active,th.bg_hover,t as f32);
+        let red:f32=fill.ink.r;
+        let shown=surface+(red-surface)*fill.alpha;
+        check(abs(shown-(active+(end-active)*t))<=0.6,"provider hover color flashed during transition");
+    }
+}
+
 fn models_and_projects(app:kwrok::AppState&,repo:const u8[:]) {
+    provider_hover();
     app.viewport_w=1280;
     app.viewport_h=940;
     app.zh_locale=false;
@@ -392,7 +459,8 @@ fn models_and_projects(app:kwrok::AppState&,repo:const u8[:]) {
         if item.id<kwrok::SET_MODELS+10 || item.id>=kwrok::SET_MODELS+10+kwrok::BACKEND_COUNT { continue; }
         let bounds=kwrok::element_rect(tree,item.id);
         check(item.has_hover && item.corners.top_left>=12 && item.corners.bottom_right>=12 &&
-            bounds.x>=providers.x+4 && bounds.x+bounds.w<=providers.x+providers.w-4,"provider highlight overflow");
+            bounds.x>=providers.x+4 && bounds.x+bounds.w<=providers.x+providers.w-4 &&
+            bounds.y>=providers.y+4 && bounds.y+bounds.h<=providers.y+providers.h-4,"provider highlight overflow");
         rows++;
     }
     check(rows==kwrok::BACKEND_COUNT && !kwrok::ui_action(app,kwrok::CLI_LOGIN+7,now),"missing provider rows or missing binary accepted");
@@ -471,6 +539,72 @@ fn models_and_projects(app:kwrok::AppState&,repo:const u8[:]) {
     kwrok::out_line("PASS provider form isolation, hidden editor focus, named project routing and inactive controls");
 }
 
+fn model_settings_interactions() {
+    var app=kwrok::AppState {..};
+    app.viewport_w=1280;
+    app.viewport_h=940;
+    app.reduced_motion=true;
+    app.zh_locale=true;
+    for b in 0..2 {
+        kwrok::set_provider_key_for_backend(app,b,"fixture-only");
+        app.runtimes.push(kwrok::DetectedRuntime {backend_id:b,name:app.put_txt(kwrok::backend_name(b)),available:true,..});
+    }
+    app.provider_cfg.active_backend=0;
+    app.provider_cfg.active_model=app.put_txt("Alpha");
+    app.provider_cfg.models[1]=app.put_txt("Beta");
+    check(kwrok::settings_action(app,kwrok::SET_MODELS,now),"open model settings");
+    mount(app);
+    let defaults=node("Default models").bounds;
+    let a=target(app,"Default model").bounds;
+    let b=target(app,"Default Explore model").bounds;
+    check(defaults.w==680 && a.h==28 && b.h==28 && b.y-a.y>=67 && b.y-a.y<=69,"model defaults geometry");
+    click(app,"Default model");
+    click(app,"Choose model: Anthropic Alpha");
+    check(kwrok::settings_default_slot(app)==0,"select default model");
+    click(app,"Default Explore model");
+    key(app,"Up");
+    key(app,"Return");
+    check(kwrok::settings_explore_slot(app)==1,"select Explore model");
+    click(app,"Default model");
+    key(app,"Escape");
+    check(app.top_view==kwrok::TopView.Settings && kwrok::settings_location.models.popup==0,"Escape closed the page");
+    let first=target(app,"Toggle model: Anthropic Alpha").bounds;
+    let second=target(app,"Toggle model: OpenAI Beta").bounds;
+    check(second.y-first.y==44 && first.h==43,"model row geometry");
+    click(app,"Toggle model: OpenAI Beta");
+    check(!kwrok::settings_model_enabled(app,1) && kwrok::settings_explore_slot(app)== -1 &&
+        kwrok::settings_default_slot(app)==0,"switch affected an unrelated default");
+    click(app,"Toggle model: OpenAI Beta");
+    click(app,"Add or search models");
+    kwrok::editor_set(kwrok::ED_SETTINGS_MODEL,"Gamma");
+    check(!kwrok::ui_action(app,kwrok::MODEL_SETTINGS_TOGGLE+1,now),"stale search action");
+    mount(app);
+    check(node("Toggle model: OpenAI Beta").id==0,"search did not filter models");
+    click(app,"Add model to OpenAI");
+    check(target(app,"Toggle model: OpenAI Gamma").id>0,"added model did not appear");
+    click(app,"Clear model search");
+    click(app,"Use API key: OpenAI");
+    check(!kwrok::settings_api_enabled(app,1) && node("Toggle model: OpenAI Gamma").id==0 &&
+        kwrok::provider_key_for_backend(app,1)=="fixture-only","switch should disable API without deleting key");
+    click(app,"Use API key: OpenAI");
+    for i in 0..10 {
+        check(kwrok::settings_add_model(app,i%2,str("Extra",i)),"create long catalog");
+    }
+    mount(app);
+    check(node("Toggle model: OpenAI Extra9").id==0,"catalog not collapsed initially");
+    tree.reveal(kwrok::MODEL_SETTINGS_MORE);
+    mount(app);
+    click(app,"Show more models");
+    check(node("Toggle model: OpenAI Extra9").id>0,"expanded catalog missing final entry");
+    tree.reveal(kwrok::MODEL_SETTINGS_API+4);
+    mount(app);
+    click(app,"Use API key: Gemini");
+    check(kwrok::settings_backend(app)==4 && app.active_editor_id==kwrok::ED_API_KEY &&
+        kwrok::settings_visible_field(4,kwrok::SET_MODELS+3) && !kwrok::settings_api_enabled(app,4),
+        "missing-key toggle must reveal the Gemini configuration");
+    kwrok::out_line("PASS model defaults, Explore, search, add, collapse, switches and API configuration");
+}
+
 fn navigation_spacing(book:kwrok::FontBook&) {
     let zh="源代码管理";
     let dir=kgpui::Direction.Ltr;
@@ -544,6 +678,7 @@ fn main() {
     kwrok::live_dpr=2;
     kwrok::load_system_fonts(kwrok::live_book);
     navigation_spacing(kwrok::live_book);
+    toast_geometry();
     var app=kwrok::AppState {..};
     defer kwrok::cancel_git_monitor(app);
     app.kar_store_dir=app.put_txt(str(root,"/kar"));
@@ -556,5 +691,6 @@ fn main() {
     layout_sweep(app);
     settings_search(app);
     models_and_projects(app,repo);
+    model_settings_interactions();
     kwrok::out_line(str("PASS ",clicks," real KGPUI pointer press/release actions, no live network or desktop control"));
 }

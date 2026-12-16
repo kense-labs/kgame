@@ -285,6 +285,10 @@ fn speech_begin_capture() -> i64 {
     if format==0 || speech_frames(msg,format,macos::selector("channelCount"))==0 { return SPEECH_AUDIO_ERROR; }
     let rate=speech_rate(msg,format,macos::selector("sampleRate"));
     if !is_finite(rate) || rate<=0 { return SPEECH_AUDIO_ERROR; }
+    // AVAudioNode's checked tap accepts 100–400 ms, expressed in frames.
+    // 1024 frames on a 48 kHz input is only 21 ms.
+    if rate>768000 { return SPEECH_AUDIO_ERROR; }
+    let buffer_frames=(rate*0.16) as! u32;
     let tap=speech_block(p,c_fn_ptr(speech_tap));
     if tap==0 { return SPEECH_UNAVAILABLE; }
     defer speech_block_drop(speech_api.release,tap);
@@ -293,7 +297,7 @@ fn speech_begin_capture() -> i64 {
     defer speech_block_drop(speech_api.release,result);
     var error:u64=0;
     let selector=macos::selector("installTapOnBus:bufferSize:format:error:block:");
-    if speech_install(msg,node,selector,0,1024,format,error,tap)==0 { return SPEECH_AUDIO_ERROR; }
+    if speech_install(msg,node,selector,0,buffer_frames,format,error,tap)==0 { return SPEECH_AUDIO_ERROR; }
     speech_session.tapped=true;
     // The on-device requirement is never relaxed or retried with a new
     // request. Do the final capability check immediately before dispatch.

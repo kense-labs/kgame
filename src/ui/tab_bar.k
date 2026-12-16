@@ -222,7 +222,8 @@ fn step_composer_hint(h: ComposerHint&, target: i64, action: i64, r: kgpui::Rect
     if h.action != 0 {
         if h.leave >= 0 {
             let dt = now - h.leave;
-            h.opacity = if dt < 100 { 1.0 } else if reduce || dt >= 200 { 0.0 } else { 1.0 - (dt - 100) / 100.0 };
+            let fade:f32=if dt < 100 { 1.0 } else if reduce || dt >= 200 { 0.0 } else { 1.0 - (dt - 100) / 100.0 };
+            if fade<h.opacity { h.opacity=fade; }
             if h.opacity <= 0.001 { h.action = 0; h.opacity = 0; h.leave = -1; }
         } else {
             let dt = now - h.shown_at;
@@ -234,20 +235,34 @@ fn step_composer_hint(h: ComposerHint&, target: i64, action: i64, r: kgpui::Rect
     waiting || h.action != old.action || abs(h.opacity - old.opacity) > 0.001 || h.anchor != old.anchor
 }
 
+// App launchers and tabs share their command IDs with icon buttons.
+// Only the unlabeled controls need the generic app-name hint.
+fn hint_for_control(id:i64,action:i64,width:f32) -> i64 {
+    let slot=action-ACT_APPS_SELECT_BASE;
+    if slot>=1 && slot<=6 {
+        if id!=APPS_TAB_NODE+slot || width>=APPS_TAB_LABEL_WIDTH { return 0; }
+    }
+    if action==VOICE_START || (action==ACT_OPEN_FOLDER && id!=SIDEBAR_TOOLS+15) { return 0; }
+    composer_hint_action(action)
+}
+
 fn step_tab_hint(app: AppState&, tree: kgpui::Tree&, ui: kgpui::Elements&, state: kgpui::State, now: i64) -> bool {
     let blocked = !app.window_focused || app.palette_open || app.create_modal_open ||
         app.model_menu_open || app.permission_menu_open || app.floating_terminal_open ||
         app.file_view.open || composer_menu.open || grok_pop_open() || mention_menu.open ||
         slash_menu.open || talk.settings || app.drag_target != DragTarget.None || state.capture != 0;
+    if blocked {
+        let repaint=composer_hint.action!=0;
+        composer_hint=ComposerHint { .. };
+        return repaint;
+    }
     var ct = 0;
     var ca = 0;
     var cr = kgpui::Rect { .. };
-    if !blocked && state.hover != 0 {
-        let a = composer_hint_action(ui.element_action(tree, state.hover));
-        if a != 0 {
-            cr = element_rect(tree, state.hover);
-            if cr.w > 0 && cr.h > 0 { ct = state.hover; ca = a; }
-        }
+    if state.hover != 0 {
+        cr=element_rect(tree,state.hover);
+        let a=hint_for_control(state.hover,ui.element_action(tree,state.hover),cr.w);
+        if a!=0 && cr.w>0 && cr.h>0 { ct=state.hover; ca=a; }
     }
     step_composer_hint(composer_hint, ct, ca, cr, now, app.reduced_motion)
 }

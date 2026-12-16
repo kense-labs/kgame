@@ -254,6 +254,7 @@ fn detect_real_providers(app: AppState&) {
 }
 
 fn backend_is_ready(app: AppState&, backend: i64) -> bool {
+    if backend>=0 && backend<=4 && (app.model_prefs.disabled_apis & (1<<backend))!=0 { return false; }
     for r in app.runtimes {
         if r.backend_id == backend {
             return r.available && (!provider_login_backend(backend) || r.cli_status==CliStatus.SignedIn);
@@ -262,6 +263,28 @@ fn backend_is_ready(app: AppState&, backend: i64) -> bool {
     if backend >= 0 && backend <= 4 { return provider_key_for_backend(app, backend).len > 0; }
     if backend == 5 { return app.provider_cfg.ollama_online; }
     false
+}
+
+// Gemini's streaming endpoint includes the selected ID. Keep credentials
+// out of the URL on both the initial request and subsequent tool calls.
+fn gemini_stream_url(base:const u8[:],model:const u8[:]) -> u8[>..] {
+    var root=str(if base.len>0 { base } else { "https://generativelanguage.googleapis.com" });
+    while root.len>0 && root[root.len-1]=='/' { let _=root.pop(); }
+    if !str_contains_ci(root,":streamGenerateContent") {
+        if root.len<7 || root[root.len-7..]!="/models" {
+            if (root.len<7 || root[root.len-7..]!="/v1beta") && (root.len<3 || root[root.len-3..]!="/v1") {
+                root.append("/v1beta");
+            }
+            root.append("/models");
+        }
+        root.push('/');
+        root.append(if str_starts_with(model,"models/") { model[7..] } else { model });
+        root.append(":streamGenerateContent");
+    }
+    if !str_contains_ci(root,"alt=sse") {
+        root.append(if str_contains_ci(root,"?") { "&alt=sse" } else { "?alt=sse" });
+    }
+    root
 }
 
 fn runtime_bin_for_backend(app: AppState&, backend: i64) -> const u8[:] {
@@ -1323,9 +1346,10 @@ fn try_handle_slash_tool(app: AppState&, session_id: i64, prompt: const u8[:], c
         return true;
     }
 
-    if str_eq(prompt, "/goal") || str_starts_with(prompt, "/goal ") {
-        let arg = if prompt.len > 6 { prompt[6..] } else { "" };
-        return handle_goal_slash(app, session_id, arg, cwd_path, now_ms);
+    if command_token(prompt,"/goal") {
+        let cmd=turn_command(prompt);
+        if cmd.kind!=TurnPrefix.GoalControl { return false; }
+        return handle_goal_slash(app, session_id, prompt[cmd.start..], cwd_path, now_ms);
     }
 
     if str_eq(prompt, "/compact") || str_starts_with(prompt, "/compact ") {
@@ -1543,6 +1567,49 @@ fn stream_launch_error(app: AppState&, job: LiveAiStream, mi: i64, si: i64, deta
 fn run_assistant_turn(app: AppState&, session_id: i64, prompt: const u8[:], cwd_path: const u8[:], now_ms: i64) -> bool {
     run_turn_impl(app,session_id,prompt,cwd_path,now_ms,-1,[],"")
 }
+
+// Mode prefixes belong to the composer. Never route their body through the
+// local command dispatcher, even if the first word of the task is /sh.
+fn run_mode_turn(app:AppState&,sid:i64,text:const u8[:],cmd:TurnCommand,cwd:const u8[:],now:i64,
+                 mid:i64,files:const TurnFile[:],data:const u8[:]) -> bool {
+    let si=find_session_idx(app,sid);
+    if si<0 { return false; }
+    if cmd.kind==TurnPrefix.InvalidGoal {
+        discard_unsent_prompt(app,sid,text);
+        show_toast(app,tr(app.zh_locale,"请输入目标，预算须为正整数","Enter a goal and use a positive integer for the token budget"),true,now);
+        return false;
+    }
+    if cmd.kind==TurnPrefix.Goal && block_read_only_slash(app,si,text) { return true; }
+    let body=text[cmd.start..];
+    let old=app.sessions[si];
+    if cmd.kind==TurnPrefix.Plan {
+        app.sessions[si].planning=true;
+        app.sessions[si].draft_mode=DraftMode.Normal;
+        if body.len==0 {
+            discard_unsent_prompt(app,sid,text);
+            return true;
+        }
+    } else {
+        app.sessions[si].goal=ChatGoal {status:GoalStatus.Active,objective:app.put_txt(body),token_budget:cmd.budget,..};
+        if old.draft_mode==DraftMode.Goal { app.sessions[si].draft_mode=DraftMode.Normal; }
+    }
+    let last=app.messages.len-1;
+    if last>=0 && app.messages[last].kind==MsgKind.UserPrompt && app.messages[last].kar_turn==0 &&
+       app.messages[last].session_id==sid && trim_slice(app.txt(app.messages[last].body))==text {
+        app.messages[last].body=app.put_txt(body);
+    }
+    if !run_turn_direct(app,sid,body,cwd,now,mid,files,data) {
+        app.sessions[si].goal=old.goal;
+        app.sessions[si].planning=old.planning;
+        app.sessions[si].draft_mode=old.draft_mode;
+        return false;
+    }
+    if cmd.kind==TurnPrefix.Goal && !save_session_goal(app,si) {
+        show_toast(app,tr(app.zh_locale,"消息已发送，目标未能保存","Message sent, but the goal could not be saved"),true,now);
+    }
+    true
+}
+
 fn run_turn_impl(app: AppState&, session_id: i64, prompt: const u8[:], cwd_path: const u8[:], now_ms: i64,
                  user_msg_id:i64,files:const TurnFile[:],data:const u8[:]) -> bool {
     let clean_prompt = trim_slice(prompt);
@@ -1552,7 +1619,11 @@ fn run_turn_impl(app: AppState&, session_id: i64, prompt: const u8[:], cwd_path:
         show_toast(app,tr(app.zh_locale,"此会话正在生成回复","This chat is already running"),false,now_ms);
         return false;
     }
-    // 1. Built-in real pure-K workspace slash tools always work even offline!
+    let cmd=turn_command(clean_prompt);
+    if cmd.kind==TurnPrefix.Plan || cmd.kind==TurnPrefix.Goal || cmd.kind==TurnPrefix.InvalidGoal {
+        return run_mode_turn(app,session_id,clean_prompt,cmd,cwd_path,now_ms,user_msg_id,files,data);
+    }
+    // Built-in workspace slash tools also work offline.
     if files.len == 0 && clean_prompt[0] == '/' {
         if try_handle_workspace_slash_cmd(app, session_id, clean_prompt, cwd_path, now_ms) { return true; }
         if try_handle_slash_tool(app, session_id, clean_prompt, cwd_path, now_ms) { return true; }
@@ -1604,9 +1675,14 @@ fn run_turn_direct(app: AppState&, session_id: i64, prompt: const u8[:], cwd_pat
     // 3. Atomic Kar turn reservation + Git tree_before snapshot (`~/.kar-k/k-v1/chat-<id>/<N>` = status: pending)
     // Text, attachments and continuations resolve the same ID as the picker.
     let model_str = str(menu_model(app,session_id,backend));
-    if backend>=6 && !usable_model_id(app,backend,model_str) {
+    if !usable_model_id(app,backend,model_str) {
         discard_unsent_prompt(app,session_id,clean_prompt);
         show_toast(app,tr(app.zh_locale,"请检查模型 ID","Check the model ID"),true,now_ms);
+        return false;
+    }
+    if backend<=4 && !turn_endpoint_ok(trim_slice(app.txt(app.provider_cfg.endpoints[backend]))) {
+        discard_unsent_prompt(app,session_id,clean_prompt);
+        show_toast(app,tr(app.zh_locale,"请使用 HTTPS 或本机接口","Use HTTPS or a loopback endpoint"),true,now_ms);
         return false;
     }
     let same_provider=app.sessions[sidx].provider==prov;
@@ -1695,13 +1771,22 @@ fn run_turn_direct(app: AppState&, session_id: i64, prompt: const u8[:], cwd_pat
         argv_push(argv,"/usr/bin/env");
         argv_push(argv,path);
     }
+    // API transports include the current goal in their system context. CLI
+    // sessions need the same context on follow-ups, including after switching
+    // providers. Keep the reminder out of the transcript and Kar turn files.
+    let goal=app.sessions[sidx].goal;
+    var contextual:u8[>..]=[];
+    if backend>=6 && goal.status==GoalStatus.Active && goal.objective.len>0 && app.txt(goal.objective)!=clean_prompt {
+        contextual=str("Active user goal:\n",app.txt(goal.objective),"\n\nCurrent user message:\n",clean_prompt);
+    }
+    let cli_prompt=if contextual.len>0 { contextual[..] } else { clean_prompt };
     if rpc {
-        if !codex_start(job,argv,private_dir,bin_str,clean_prompt,files,data) {
+        if !codex_start(job,argv,private_dir,bin_str,cli_prompt,files,data) {
             stream_launch_error(app,job,msg_idx,sidx,"Could not prepare the Codex connection.");
             return false;
         }
     } else if backend>=6 {
-        if !turn_cli_argv(argv,private_dir,backend,bin_str,model_str,thread_str,clean_prompt,files,data,
+        if !turn_cli_argv(argv,private_dir,backend,bin_str,model_str,thread_str,cli_prompt,files,data,
                           job.policy) {
             stream_launch_error(app,job,msg_idx,sidx,"Could not prepare attachments for the CLI.");
             return false;
@@ -1741,10 +1826,8 @@ fn run_turn_direct(app: AppState&, session_id: i64, prompt: const u8[:], cwd_pat
             cfg.append("header = \"content-type: application/json\"\n");
             cfg.append("header = \"Authorization: Bearer "); cfg.append(api_key); cfg.append("\"\n");
         } else if backend == 4 {
-            url.append("https://generativelanguage.googleapis.com/v1beta/models/");
-            url.append(model_str);
-            url.append(":streamGenerateContent?alt=sse&key=");
-            url.append(api_key);
+            url.append(gemini_stream_url(custom_url,model_str));
+            cfg.append("header = "); json::format_string(cfg,str("x-goog-api-key: ",api_key)); cfg.push('\n');
             cfg.append("header = \"content-type: application/json\"\n");
         } else {
             let obase = app.txt(app.provider_cfg.ollama_url);
@@ -1782,6 +1865,9 @@ fn run_turn_direct(app: AppState&, session_id: i64, prompt: const u8[:], cwd_pat
     }
 
     job.proc_id = pid;
+    if app.sessions[sidx].task_group<0 && session_id==app.composer_session {
+        remember_chat_model(app,backend,job.model_name);
+    }
     app.streams.push(job);
     true
 }
@@ -1792,7 +1878,7 @@ fn launch_agent_continuation_step(app: AppState&, loop_idx: i64, now_ms: i64) ->
     if loop_idx < 0 || loop_idx >= app.agent_loops.len { return false; }
     let lp = app.agent_loops[loop_idx];
     let si = find_session_idx(app, lp.session_id);
-    if si < 0 || lp.backend >= 6 { return false; }
+    if si < 0 || lp.backend >= 6 || !backend_is_ready(app,lp.backend) { return false; }
     let cwd_path = str(app.txt(lp.cwd_path));
     let model_str = str(app.txt(lp.model_name));
     let prov = backend_to_provider(lp.backend);
@@ -1852,8 +1938,8 @@ fn launch_agent_continuation_step(app: AppState&, loop_idx: i64, now_ms: i64) ->
         cfg.append("header = \"content-type: application/json\"\nheader = \"Authorization: Bearer ");
         cfg.append(api_key); cfg.append("\"\n");
     } else if lp.backend == 4 {
-        url.append("https://generativelanguage.googleapis.com/v1beta/models/");
-        url.append(model_str); url.append(":streamGenerateContent?alt=sse&key="); url.append(api_key);
+        url.append(gemini_stream_url(custom_url,model_str));
+        cfg.append("header = "); json::format_string(cfg,str("x-goog-api-key: ",api_key)); cfg.push('\n');
         cfg.append("header = \"content-type: application/json\"\n");
     } else {
         let obase = app.txt(app.provider_cfg.ollama_url);

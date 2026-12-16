@@ -247,10 +247,9 @@ fn open_project_member(app:AppState&,index:i64,member:i64,now:i64,spawn:bool=tru
 // stays locked and can be rolled back without touching any existing chat.
 fn project_store_publish(app:AppState&,file:const u8[:],store:const u8[:],title:const u8[:],
                          members:const Span[:],chat:SessionInfo&) -> bool {
-    let b=app.provider_cfg.active_backend;
+    let b=auto_model_backend(app);
     if b<0 || b>=BACKEND_COUNT { return false; }
-    let preference=default_model_span(app,b);
-    let model=if preference.len>0 { str(app.txt(preference)) } else { str(backend_default_model(b)) };
+    let model=str(auto_model_id(app,b));
     let stage=str(store,"/.project-",getpid(),"-",time_ns());
     if stat_kind(stage,false)!=0 || !make_dir(stage) { return false; }
     var cid:u8[>..]=[];

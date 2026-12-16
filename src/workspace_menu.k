@@ -47,6 +47,7 @@ let ACT_SB_PULL:i64=4844;
 let ACT_SB_ENV:i64=4845;
 let ACT_SB_SOURCE:i64=4846;
 let ACT_SB_BACK:i64=4847;
+let ACT_SB_CLEAR:i64=4848;
 let ACT_SB_GROUP_BY:i64=4850; // recent, project, worktree, flat
 let ACT_SB_NEWEST:i64=4854;
 let ACT_SB_OLDEST:i64=4855;
@@ -148,14 +149,16 @@ fn account_main_action(app:AppState&,act:i64) -> bool {
 var workspace_rows:i64[>..<]=[];
 fn sidebar_parent(act:i64) -> bool { act>=ACT_SB_GROUP && act<=ACT_SB_SOURCE }
 fn sidebar_main_action(act:i64) -> bool {
-    sidebar_parent(act) || act==ACT_GROK_ARCHIVED || act==ACT_GROK_MARK_ALL_READ
+    sidebar_parent(act) || act==ACT_SB_CLEAR || act==ACT_GROK_ARCHIVED || act==ACT_GROK_MARK_ALL_READ
 }
 fn sidebar_choices(app:AppState&) {
     let page=sidebar_menu.page;
     sidebar_menu.stacked=page!=0 && !sidebar_flyout_fits(app);
     if sidebar_menu.stacked { workspace_rows.push(ACT_SB_BACK); }
     if page==0 {
-        workspace_rows.append([ACT_SB_GROUP,ACT_SB_SORT,ACT_SB_SHOW,ACT_SB_STATUS,ACT_SB_PULL,ACT_SB_ENV,ACT_SB_SOURCE,
+        workspace_rows.append([ACT_SB_GROUP,ACT_SB_SORT,ACT_SB_SHOW]);
+        if sidebar_filtered(app) { workspace_rows.push(ACT_SB_CLEAR); }
+        workspace_rows.append([ACT_SB_STATUS,ACT_SB_PULL,ACT_SB_ENV,ACT_SB_SOURCE,
             ACT_GROK_ARCHIVED,ACT_GROK_MARK_ALL_READ]);
     }
     else if page==ACT_SB_GROUP { for i in 0..4 { workspace_rows.push(ACT_SB_GROUP_BY+i); } }
@@ -197,8 +200,11 @@ fn sidebar_set_status(app:AppState&,status:i64,env:i64) {
     app.sidebar_environment=if app.sidebar_chat_filter==1 { 0 } else { env };
 }
 fn sidebar_apply(app:AppState&,act:i64,now:i64) -> i64 {
-    if act==ACT_GROK_FILTER_ALL {
-        if grok_pop.kind==GROK_POP_SIDEBAR && sidebar_menu.page==ACT_SB_STATUS {
+    if act==ACT_GROK_ARCHIVED {
+        sidebar_set_status(app,if app.sidebar_chat_filter==3 { 0 } else { 3 },sidebar_environment_filter(app));
+    } else if act==ACT_GROK_FILTER_ALL || act==ACT_SB_CLEAR {
+        if act==ACT_SB_CLEAR && !sidebar_filtered(app) { return -1; }
+        if act==ACT_GROK_FILTER_ALL && grok_pop.kind==GROK_POP_SIDEBAR && sidebar_menu.page==ACT_SB_STATUS {
             sidebar_set_status(app,0,sidebar_environment_filter(app));
         } else {
             sidebar_set_status(app,0,0);
@@ -218,8 +224,16 @@ fn sidebar_apply(app:AppState&,act:i64,now:i64) -> i64 {
         sidebar_set_status(app,if app.sidebar_chat_filter==1 { 0 } else { app.sidebar_chat_filter },env);
     } else if act>=ACT_SB_FROM && act<=ACT_SB_FROM+3 { app.sidebar_source=act-ACT_SB_FROM; }
     else { return -1; }
+    if act!=ACT_GROK_TOGGLE_PROJECTS && act!=ACT_SB_TIME { app.sidebar_scroll_reset=true; }
     let _=save_default_state(app);
-    if act!=ACT_GROK_TOGGLE_PROJECTS && act!=ACT_SB_TIME { grok_pop_hide(app,now); }
+    if grok_pop.kind==GROK_POP_SIDEBAR && (act==ACT_GROK_ARCHIVED || act==ACT_SB_CLEAR) {
+        // Inserting or removing Clear changes the keyboard row indices.
+        let pointer=grok_pop.pointer_cursor;
+        workspace_choices(app);
+        grok_pop.pointer_cursor=pointer;
+        grok_pop.cursor=workspace_row_index(if act==ACT_SB_CLEAR { ACT_SB_STATUS } else { act });
+        grok_pop.reveal=!pointer;
+    } else if act!=ACT_GROK_TOGGLE_PROJECTS && act!=ACT_SB_TIME { grok_pop_hide(app,now); }
     0
 }
 fn project_page_action(act:i64) -> bool {

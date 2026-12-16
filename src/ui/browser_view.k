@@ -33,12 +33,31 @@ fn web_history_rows(ui:kgpui::Elements&, parent:i64, app:AppState&, th:Theme, gr
     }
 }
 
+fn design_progress(m:MenuMotion,show:bool,reduced:bool) -> f32 {
+    if reduced || m.opened!=show { return if show { 1 } else { 0 }; }
+    m.value
+}
+fn design_toolbar_color(th:Theme,d:WebDesign,reduced:bool) -> kgpui::Rgba {
+    let normal=if th.dark { c_rgb(0x191919) } else { th.bg_app_canvas };
+    let active=if th.dark { c_rgb(0x1b2c39) } else { c_rgb(0xe8f4ff) };
+    lerp_rgba(normal,active,design_progress(d.motion.mode,d.active,reduced))
+}
+fn design_outline(ui:kgpui::Elements&,parent:i64,g:i64,d:WebDesign,reduced:bool) {
+    let opacity=design_progress(d.motion.mode,d.active,reduced);
+    if !d.active && opacity<=0 { return; }
+    // On exit WebKit takes focus immediately. Only the tint fades out.
+    var outline=kgpui::div(design_button(g,61)).absolute().top(0).left(0).size_full()
+        .border_2().border_color(c_rgb(0x3a96dd)).rounded(7).rounded_br(16).opacity(opacity);
+    outline.paint_only=!d.active;
+    let _=ui.child(parent,outline);
+}
+
 fn design_toolbar(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,p:WebTab,g:i64,width:f32) {
     let d=p.design;
     let zh=app.zh_locale;
     let blue=if th.dark { c_rgb(0x3a96dd) } else { c_rgb(0x1478bd) };
     let bar=kgpui::div(WEB_TOOLBAR).flex_row().items_center().gap(4).pl(8).pr(12).w_full().h(46).flex_shrink_0()
-        .overflow_hidden().bg(if th.dark { c_rgb(0x1b2c39) } else { c_rgb(0xe8f4ff) })
+        .overflow_hidden().bg(design_toolbar_color(th,d,app.reduced_motion))
         .border_b_1().border_color(blue.with_alpha(0.22)).accessible(kgpui::Role.Toolbar);
     let _=ui.container(parent,bar,"Design Mode") { u,row =>
         let _=u.container(row,kgpui::div(uid()).size(26).flex_shrink_0().flex_row().items_center().justify_center()
@@ -88,7 +107,9 @@ fn design_floating_editor(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,
     let below=image.y+(a.y+a.h)*image.h+12;
     let y=clamp(if above>=bounds.y+5 { above } else { below },bounds.y+5,max(bounds.y+5,bounds.y+bounds.h-47));
     let bg=if th.dark { c_rgb(0x1d1d1d) } else { th.popover };
+    let reveal=design_progress(d.motion.editor,true,app.reduced_motion);
     let card=kgpui::div(design_button(g,60)).absolute().left(x).top(y).w(width).h(42)
+        .opacity(reveal).centered_scale(0.98+0.02*reveal)
         .flex_row().items_center().pl(13).pr(6).rounded(14).bg(bg).outline(c_rgba(0x3a96dd,0.35),1).track_pointer();
     let _=ui.container(parent,el_safe_shadow(card,width,42,5,12,-2,0.24),"Design note editor") { u,row =>
         let _=u.container(row,kgpui::div(uid()).h(20).px(8).max_w(if width<230 { 48 } else { 82 }).flex_row().items_center().rounded(4)
@@ -114,7 +135,8 @@ fn design_floating_editor(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,
     if !d.options { return; }
     let top=if y+88<=h { y+46 } else { max(2.0,y-46) };
     let compact=width<220;
-    let panel=kgpui::div(uid()).absolute().left(x).top(top).w(width).h(40).px(if compact { 3 } else { 8 }).flex_row().gap(if compact { 1 } else { 5 })
+    let more=design_progress(d.motion.options,true,app.reduced_motion);
+    let panel=kgpui::div(uid()).opacity(more).centered_scale(0.98+0.02*more).absolute().left(x).top(top).w(width).h(40).px(if compact { 3 } else { 8 }).flex_row().gap(if compact { 1 } else { 5 })
         .items_center().rounded(11).bg(bg).outline(th.border,1).shadow_sm().track_pointer();
     let _=ui.container(parent,panel,"Selection options") { u,row =>
         let live=d.draft.frame==d.latest && p.view!=0 && !p.loading && !p.pending && !p.failed;
@@ -139,11 +161,13 @@ fn design_floating_editor(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,
 }
 
 fn design_queue(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,d:WebDesign,g:i64,w:f32,h:f32) {
-    let _=ui.child(parent,kgpui::div(uid()).absolute().top(0).left(0).size_full().bg(c_rgba(0x0f1720,0.15))
+    let reveal=design_progress(d.motion.queue,true,app.reduced_motion);
+    let _=ui.child(parent,kgpui::div(uid()).absolute().top(0).left(0).size_full().opacity(reveal).bg(c_rgba(0x0f1720,0.15))
         .on_click(design_button(g,DESIGN_QUEUE),false),"","Close design notes");
     let height=max(48.0,min(42.0+40*d.count,h-10));
     let card_w=min(300.0,w-12);
     let card=el_safe_shadow(kgpui::div(uid()).absolute().right(6).top(5).flex_col().w(card_w).h(height).p(5)
+        .opacity(reveal).centered_scale(0.98+0.02*reveal)
         .rounded(12).bg(th.popover).outline(th.border,1), card_w, height, 10.0, 15.0, -3.0, 0.16).track_pointer().accessible(kgpui::Role.List);
     let zh=app.zh_locale;
     let _=ui.container(parent,card,"Design note queue") { u,box =>
@@ -181,20 +205,22 @@ fn design_queue(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,d:WebDesig
 }
 
 fn design_selection(ui:kgpui::Elements&,parent:i64,app:AppState&,g:i64,d:WebDesign,w:f32,h:f32) {
-    let hovering=!d.editing && d.drag.mode==0;
+    let hovering=design_show_hover(d);
+    let reveal=design_progress(d.motion.selection,true,app.reduced_motion || d.drag.mode!=0);
+    let drawing=d.drag.mode==DESIGN_DRAW && !hovering;
     let a=if hovering { d.hover } else { d.draft.area };
     let x=a.x*w; let y=a.y*h; let sw=a.w*w; let sh=a.h*h;
     if sw<1 || sh<1 { return; }
     let blue=c_rgb(0x3a96dd);
     var frame=kgpui::div(design_button(g,50)).absolute().left(x).top(y).w(sw).h(sh).track_pointer()
-        .bg(blue.with_alpha(0.10)).outline(blue,2,if d.drag.mode==DESIGN_DRAW { kgpui::BorderStyle.Dashed } else { kgpui::BorderStyle.Solid });
+        .opacity(reveal).bg(blue.with_alpha(0.10)).outline(blue,2,if drawing { kgpui::BorderStyle.Dashed } else { kgpui::BorderStyle.Solid });
     frame.cursor=if hovering || d.drag.mode==DESIGN_DRAW { kgpui::CursorStyle.Crosshair } else { kgpui::CursorStyle.Move };
     let _=ui.child(parent,frame);
-    if d.drag.mode!=0 { return; }
+    if d.drag.mode!=0 && !hovering { return; }
     let desc=if hovering { d.caption } else { d.draft.detail };
     if desc.len>0 {
         let _=ui.container(parent,kgpui::div(uid()).absolute().right(max(0.0,w-x-sw)).top(max(0.0,y-23))
-            .h(20).px(7).max_w(min(w,195.0)).flex_row().items_center().rounded(5).bg(c_rgb(0x2d6d9b))) { v,pill =>
+            .opacity(reveal).h(20).px(7).max_w(min(w,195.0)).flex_row().items_center().rounded(5).bg(c_rgb(0x2d6d9b))) { v,pill =>
             let _=el_text(v,pill,app.txt(desc),11,c_rgb(0xd6e9fb),600);
         };
         return;
@@ -205,7 +231,7 @@ fn design_selection(ui:kgpui::Elements&,parent:i64,app:AppState&,g:i64,d:WebDesi
         let left=clamp(x+sw*(j%3)/2-3,0.0,w-6);
         let top=clamp(y+sh*(j/3)/2-3,0.0,h-6);
         var handle=kgpui::div(design_button(g,51+j)).absolute().left(left).top(top).size(6).rounded(2)
-            .bg(c_rgb(0xffffff)).outline(blue,1).track_pointer();
+            .opacity(reveal).bg(c_rgb(0xffffff)).outline(blue,1).track_pointer();
         handle.cursor=if j%3==1 { kgpui::CursorStyle.ResizeUpDown } else if j/3==1 { kgpui::CursorStyle.ResizeLeftRight }
             else if j==0 || j==8 { kgpui::CursorStyle.ResizeUpLeftDownRight } else { kgpui::CursorStyle.ResizeUpRightDownLeft };
         let _=ui.child(parent,handle);
@@ -288,15 +314,19 @@ fn build_web_design(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,page:W
                         design_image(z,frame,app,th,page,g,image.w,image.h);
                     };
                 } else { design_image(v,area,app,th,page,g,image.w,image.h); }
-                if d.editing && d.drag.mode==0 { design_floating_editor(v,area,app,th,page,g,image,w,h); }
+                if d.editing && d.drag.mode==0 && !design_waiting_hit(d) {
+                    design_floating_editor(v,area,app,th,page,g,image,w,h);
+                }
             }
-            else if d.request>0 { let _=el_spinner(v,area,18,th.codex_accent); }
+            else if d.request>0 {
+                let _=v.child(area,slot);
+                let _=el_spinner(v,area,18,th.codex_accent);
+            }
             else if d.cache_full { let _=el_text(v,area,tr(app.zh_locale,"快照缓存已满，请先删除旧批注","Snapshot cache full. Remove older notes."),FS_SMALL,th.ink_secondary); }
             else { let _=el_text(v,area,tr(app.zh_locale,"快照不可用，请退出后重试","Snapshot unavailable. Exit and retry."),FS_SMALL,th.ink_secondary); }
             if d.queue { design_queue(v,area,app,th,d,g,w,h); }
         };
-        let _=u.child(box,kgpui::div(design_button(g,61)).absolute().top(0).left(0).size_full()
-            .border_2().border_color(c_rgb(0x3a96dd)).rounded(7).rounded_br(16));
+        design_outline(u,box,g,d,app.reduced_motion);
     };
 }
 
@@ -320,7 +350,7 @@ fn build_web_pane(ui:kgpui::Elements&, parent:i64, app:AppState&, th:Theme, tab:
     let field_bg=if th.dark { c_rgb(0x2b2b2b) } else { th.bg_composer };
     let root=kgpui::div(uid()).relative().flex_col().flex_1().w_full().h_full().min_h(0).min_w(0).overflow_hidden().bg(th.bg_canvas);
     let _=ui.container(parent,root) { u, body =>
-        let _=u.container(body,kgpui::div(WEB_TOOLBAR).flex_row().items_center().w_full().h(46).pt(1).bg(if th.dark { c_rgb(0x191919) } else { th.bg_app_canvas }).pl(8).pr(12).gap(4).flex_shrink_0().border_b_1().border_color(th.border_subtle)) { v, bar =>
+        let _=u.container(body,kgpui::div(WEB_TOOLBAR).flex_row().items_center().w_full().h(46).pt(1).bg(design_toolbar_color(th,page.design,app.reduced_motion)).pl(8).pr(12).gap(4).flex_shrink_0().border_b_1().border_color(th.border_subtle)) { v, bar =>
             let _=el_icon_btn(v,bar,ICON_ARROW_LEFT,th,if page.back { web_button(g,WEB_BACK) } else { 0 },false,28,14,"Back");
             let _=el_icon_btn(v,bar,ICON_ARROW_RIGHT,th,if page.forward { web_button(g,WEB_FORWARD) } else { 0 },false,28,14,"Forward");
             let _=el_icon_btn(v,bar,if page.loading { ICON_CLOSE } else { ICON_REFRESH },th,
@@ -429,5 +459,6 @@ fn build_web_pane(ui:kgpui::Elements&, parent:i64, app:AppState&, th:Theme, tab:
                 web_history_rows(v,list,app,th,g,ed_address.text,3);
             };
         }
+        design_outline(u,body,g,page.design,app.reduced_motion);
     };
 }

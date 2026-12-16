@@ -53,6 +53,17 @@ fn test_slash(dir:const u8[:]) {
     }
     check(kwrok::try_handle_slash_tool(app,5,"/help",dir,6) && app.sessions[0].permission==kwrok::PermissionMode.FullAccess,
         "Ask mode changed saved permission");
+    check(kwrok::run_assistant_turn(app,5,"/goal /goal blocked",dir,7) &&
+        app.sessions[0].goal.status==kwrok::GoalStatus.None && app.streams.len==0,"goal bypassed Ask");
+    check(kwrok::turn_command("/goals").kind==kwrok::TurnPrefix.None &&
+        kwrok::turn_command("/plan.md").kind==kwrok::TurnPrefix.None,"prefix consumed an unrelated path");
+    let request="/goal\t/goal set --budget 900\n写一篇文章";
+    let parsed=kwrok::turn_command(request);
+    check(parsed.kind==kwrok::TurnPrefix.Goal && parsed.budget==900 && request[parsed.start..]=="写一篇文章",
+        "goal normalization or budget");
+    for bad in ["/goal --budget -5 x","/goal --budget 2k x","/goal --budget 400","/goal set"] {
+        check(kwrok::turn_command(bad).kind==kwrok::TurnPrefix.InvalidGoal,"invalid budget silently became unlimited");
+    }
 }
 fn test_extension_approvals(dir:const u8[:]) {
     var app=kwrok::AppState {..};
@@ -165,6 +176,12 @@ fn test_http(dir:const u8[:],files:const kwrok::TurnFile[:],data:const u8[:]) {
         check(count(body,"private-note")==1 && count(body,"iVBOR")== (if b==3 { 0 } else { 1 }),"missing attachment");
         kwrok::build_chat_payload(app,b,11,"model",dir,body);
         check(count(body,kwrok::plan_instructions())==0 && count(body,"foreign-question")==1,"mode crossed sessions");
+        app.sessions[0].goal=kwrok::ChatGoal {status:kwrok::GoalStatus.Active,objective:app.put_txt("persistent-objective"),..};
+        kwrok::build_chat_payload(app,b,10,"model",dir,body);
+        check(count(body,"persistent-objective")==1 && count(body,kwrok::plan_instructions())==1,"HTTP goal lost plan restrictions");
+        kwrok::build_chat_payload(app,b,11,"model",dir,body);
+        check(count(body,"persistent-objective")==0,"goal leaked to another chat");
+        app.sessions[0].goal=kwrok::ChatGoal {..};
         app.sessions[0].planning=false;
         app.sessions[0].permission=kwrok::PermissionMode.PlanOnly;
         kwrok::build_chat_payload(app,b,10,"model",dir,body);
@@ -239,8 +256,15 @@ fn cli_fixture() {
         check(count(input,plan)==(if planning { 1 } else { 0 }),"Codex mode scope");
     }
     if attached { check(resume && count(input,"private-note")==1,"attached turn must resume"); }
-    let expected=if attached { "附图规划" } else if resume { "普通续聊" } else { "- 初始规划" };
-    check(count(input,expected)==1,"CLI changed question");
+    if count(input,"帮我写一篇作文吧")>0 {
+        check(count(input,"帮我写一篇作文吧")==1 && count(input,"/goal")==0,"duplicate goal or command leaked to CLI");
+        if count(input,"续写第二段")>0 {
+            check(count(input,"续写第二段")==1 && count(input,"Active user goal")==1,"missing follow-up goal context");
+        } else { check(input=="帮我写一篇作文吧","first goal was not executed as the request"); }
+    } else {
+        let expected=if attached { "附图规划" } else if resume { "普通续聊" } else { "- 初始规划" };
+        check(count(input,expected)==1 && count(input,"/plan")==0 && count(input,"Active user goal")==0,"CLI changed question");
+    }
     if claude {
         write_stdout("{\"type\":\"result\",\"session_id\":\"offline-thread\",\"result\":\"ok\"}\n");
     } else {
@@ -270,29 +294,44 @@ fn test_cli(dir:const u8[:],b:i64,files:const kwrok::TurnFile[:],data:const u8[:
     var tree=kgpui::Tree {..};
     let shift_tab=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Tab") as i32,mods:gfx::MOD_SHIFT,down:true,..};
     defer {
-        for name in ["0","1","2","3","preferences.json"] { let _=delete_file(str(store,"/",name)); }
+        for name in ["0","1","2","3","4","5","6","goal.json","usage.json","preferences.json"] { let _=delete_file(str(store,"/",name)); }
         let _=delete_file(str(dir,"/latest"));
         let _=delete_dir(store);
     }
-    for turn in 1..4 {
-        if turn!=2 {
+    for turn in 1..7 {
+        if (turn==1 && b==6) || turn==3 {
             check(kwrok::dispatch_input(app,host,tree,[shift_tab],[],"",false,turn*100),"Shift+Tab");
         }
-        check(kwrok::active_plan(app.sessions[0])==(turn<3) &&
+        check(kwrok::active_plan(app.sessions[0])==(turn==2 || (turn==1 && b==6)) &&
             app.sessions[0].permission==kwrok::PermissionMode.AskBeforeEdits,"mode scope after Shift+Tab");
-        let prompt=if turn==1 { "- 初始规划" } else if turn==2 { "附图规划" } else { "普通续聊" };
+        let prompt=if turn==1 { "- 初始规划" } else if turn==2 { "附图规划" }
+            else if turn==4 { "帮我写一篇作文吧" } else if turn==5 { "续写第二段" } else { "普通续聊" };
         let i=app.messages.len;
         var sent=false;
         if turn==2 {
             let id=kwrok::alloc_id(app);
-            app.messages.push(kwrok::ChatMsg {id:id,session_id:10,kind:kwrok::MsgKind.UserPrompt,body:app.put_txt(prompt),..});
-            sent=kwrok::run_attached_turn(app,10,prompt,dir,1,id,files,data);
+            let draft=str("/plan ",prompt);
+            app.messages.push(kwrok::ChatMsg {id:id,session_id:10,kind:kwrok::MsgKind.UserPrompt,body:app.put_txt(draft),..});
+            sent=kwrok::run_attached_turn(app,10,draft,dir,1,id,files,data);
         } else {
-            kwrok::editor_set(kwrok::ED_COMPOSER,prompt);
+            if turn==4 && b==6 {
+                kwrok::editor_set(kwrok::ED_COMPOSER,"/goal");
+                check(kwrok::slash_show(app,401) && kwrok::slash_choose(app,0,false,402) &&
+                    app.sessions[0].draft_mode==kwrok::DraftMode.Goal && kwrok::ed_composer.text.len==0 &&
+                    app.messages.len==i,"goal selection should enter draft mode without sending");
+            }
+            if turn==6 {
+                check(kwrok::ui_action(app,kwrok::ACT_PAUSE_GOAL,601) &&
+                    app.sessions[0].goal.status==kwrok::GoalStatus.Paused,"goal dismiss did not pause the objective");
+            }
+            let draft=if turn==1 { str("/plan /plan ",prompt) } else if turn==4 && b==7 { str("/goal /goal ",prompt) }
+                else { str(prompt) };
+            kwrok::editor_set(kwrok::ED_COMPOSER,draft);
             sent=kwrok::ui_action(app,kwrok::ACT_SEND_CHAT,turn*100+5);
             check(kwrok::ed_composer.text.len==0,"submitted draft remained visible");
         }
         check(sent && app.streams.len==1 && app.txt(app.streams[0].prompt_text)==prompt,"wrong live prompt");
+        check(app.streams[0].policy.planning==(turn<3),"typed plan was not applied before dispatch");
         let end=clock_ns()+5000000000;
         while app.streams.len>0 && clock_ns()<end {
             let _=kwrok::poll_ai_stream(app,10);
@@ -302,13 +341,32 @@ fn test_cli(dir:const u8[:],b:i64,files:const kwrok::TurnFile[:],data:const u8[:
         check(app.txt(app.messages[i].body)==prompt && app.txt(app.messages[i+1].body)=="ok","CLI transport or prompt");
         var record:u8[>..]=[];
         check(read_file(str(store,"/",turn),record) && count(record,prompt)==1 &&
-            count(record,kwrok::plan_instructions())==0 && count(record,"private-note")==0,"Kar stored transient context");
+            count(record,kwrok::plan_instructions())==0 && count(record,"private-note")==0 &&
+            count(record,"Active user goal")==0 && count(record,"/goal ")==0 && count(record,"/plan ")==0,"Kar stored transient context");
+        if turn>=4 {
+            let g=app.sessions[0].goal;
+            check(app.txt(g.objective)=="帮我写一篇作文吧" && g.turns_run==min(turn-3,2) &&
+                app.sessions[0].draft_mode==kwrok::DraftMode.Normal,"goal was lost or follow-up replaced it");
+            app.sessions[0].goal=kwrok::ChatGoal {..};
+            kwrok::load_session_goal(app,0);
+            check(app.sessions[0].goal.status==g.status && app.txt(app.sessions[0].goal.objective)==app.txt(g.objective),
+                "goal did not persist");
+        }
         var restored=kwrok::AppState {..};
         restored.sessions.push(kwrok::SessionInfo {..});
         kwrok::restore_chat_preferences(restored,0,store);
         check(!restored.sessions[0].planning && restored.sessions[0].permission==kwrok::PermissionMode.AskBeforeEdits,
             "temporary mode persisted over the saved local policy");
     }
+    app.runtimes[0].available=false;
+    for n in 0..2 {
+        let draft=if n==0 { "/goal 新目标" } else { "/plan 未发送" };
+        kwrok::editor_set(kwrok::ED_COMPOSER,draft);
+        check(kwrok::ui_action(app,kwrok::ACT_SEND_CHAT,710) && kwrok::ed_composer.text==draft && app.streams.len==0 &&
+            app.sessions[0].goal.status==kwrok::GoalStatus.Paused && !kwrok::active_plan(app.sessions[0]) &&
+            app.messages[app.messages.len-1].kind==kwrok::MsgKind.SetupHint,"failed request lost draft or changed goal/mode");
+    }
+    kwrok::editor_set(kwrok::ED_COMPOSER,"");
 }
 fn main() {
     let argv=args();

@@ -352,7 +352,9 @@ fn build_left_sidebar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: The
                 if rows.len == 0 && sidebar_filtered(app) {
                     let _ = a.container(chats, kgpui::div(uid()).flex_row().items_center().w_full().h(30).pl(11).pr(8)) { b, row =>
                         let _ = el_nowrap(b, row,
-                            if app.sidebar_chat_filter == 3 { tr(app.zh_locale, "暂无已归档对话", "No archived chats") }
+                            if app.sidebar_chat_filter==3 && app.sidebar_environment==0 && app.sidebar_pull_filter==0 && app.sidebar_source==0 {
+                                tr(app.zh_locale, "暂无已归档对话", "No archived chats")
+                            }
                             else { tr(app.zh_locale, "没有匹配的对话", "No matching chats") },
                             12, th.ink_faint, 400);
                     };

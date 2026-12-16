@@ -72,6 +72,7 @@ struct FlowState {
     run_lock:i32= -1, observing:bool=false, observe_at:i64=0,
     failures:i64=0,
     menu:i64=0, last_menu:i64=0, cursor:i64=0, anchor:kgpui::Rect,
+    menu_id:i64=0, menu_enabled:bool=false,
     pointer:kgpui::Point=kgpui::Point {-1,-1},
     menu_models:Span[BACKEND_COUNT]=[Span {0,-1};BACKEND_COUNT],
     explore:bool=false, filters:bool=false, template_visibility:i64=0,
@@ -685,7 +686,8 @@ let FLOW_TEST_PLAN:i64=3;
 let FLOW_TEMPLATE_COUNT:i64=4;
 let FLOW_EDIT:i64=2600;
 let FLOW_RUN:i64=2700;
-let FLOW_TOGGLE:i64=2800;
+let FLOW_TOGGLE:i64=FLOW_RUN+FLOW_LIMIT;
+let FLOW_MORE:i64=FLOW_TOGGLE+FLOW_LIMIT;
 let FLOW_DETAIL:i64=2900;
 fn flow_label(zh:bool,kind:i64) -> const u8[:] {
     if kind==FLOW_STATUS { return tr(zh,"Git 状态","Git status"); }
@@ -719,6 +721,7 @@ fn flow_reset(app:AppState&) {
     app.flow.invalid=ED_NONE;
     app.flow.menu=0;
     app.flow.last_menu=0;
+    app.flow.menu_id=0;
     app.flow.editing=false;
     app.flow.deleting= -1;
     app.flow.delete_focus=ED_NONE;
@@ -802,6 +805,9 @@ fn flow_commit(app:AppState&,now:i64) -> bool {
 fn flow_action(app:AppState&,act:i64,now:i64) -> bool {
     if app.top_view!=TopView.Automations { return false; }
     if app.flow.menu!=0 { return flow_pick(app,act); }
+    flow_dispatch(app,act,now)
+}
+fn flow_dispatch(app:AppState&,act:i64,now:i64) -> bool {
     if act==FLOW_BACK { flow_reset(app); return true; }
     if (app.flow.readonly || app.flow.observing) && act<FLOW_DETAIL && act!=FLOW_FOCUS+3 &&
        (act<FLOW_FILTER || act>FLOW_CLEAR_QUERY) { return false; }
@@ -910,6 +916,19 @@ fn flow_action(app:AppState&,act:i64,now:i64) -> bool {
         app.flow_reveal=9557;
         return true;
     }
+    if act>=FLOW_MORE && act<FLOW_MORE+app.flows.len {
+        let a=app.flows[act-FLOW_MORE];
+        if !flow_matches(app,a) { return false; }
+        app.active_editor_id=ED_NONE;
+        app.text_drag.id=ED_NONE;
+        app.flow.menu_id=a.id;
+        app.flow.menu_enabled=a.enabled;
+        app.flow.last_menu=act;
+        app.flow.menu=act;
+        app.flow.pointer=kgpui::Point {-1,-1};
+        app.flow.cursor=0;
+        return true;
+    }
     if act>=FLOW_EDIT && act<FLOW_EDIT+app.flows.len { flow_edit(app,act-FLOW_EDIT); return true; }
     if act>=FLOW_RUN && act<FLOW_RUN+app.flows.len {
         let i=act-FLOW_RUN;
@@ -945,7 +964,7 @@ fn flow_action(app:AppState&,act:i64,now:i64) -> bool {
 fn flow_events(app:AppState&,tree:kgpui::Tree&,events:const gfx::Event[:],now:i64) -> bool {
     for e in events {
         let id=app.active_editor_id;
-        let composing=ed_flow_name.composing || ed_flow_time.composing || ed_flow_prompt.composing;
+        let composing=app.flow.editing && (ed_flow_name.composing || ed_flow_time.composing || ed_flow_prompt.composing);
         let down=e.kind==gfx::EVENT_KEY && e.down && !composing;
         let sc=e.scancode;
         if app.flow.menu!=0 {
@@ -1012,7 +1031,17 @@ let FLOW_DISMISS:i64=2552;
 let FLOW_MODEL_CHOOSE:i64=2580; // + backend, independent of sorting or pagination
 let FLOW_MODEL_SETUP:i64=FLOW_MODEL_CHOOSE+BACKEND_COUNT;
 fn flow_option_id(kind:i64,slot:i64) -> i64 {
+    if kind>=FLOW_MORE { return 70806000+(kind-FLOW_MORE)*3+slot; }
     71000000+(kind-FLOW_TARGET)*1000000+slot
+}
+fn flow_anchor_id(kind:i64) -> i64 {
+    if kind>=FLOW_MORE { 70801000+kind-FLOW_MORE } else { 9510+kind-FLOW_TARGET }
+}
+fn flow_row_current(app:AppState&,kind:i64) -> bool {
+    let row=kind-FLOW_MORE;
+    if app.flow.editing || app.flow.explore || app.flow.observing || app.flow.readonly || row<0 || row>=app.flows.len { return false; }
+    let a=app.flows[row];
+    a.id==app.flow.menu_id && a.enabled==app.flow.menu_enabled && flow_matches(app,a)
 }
 fn flow_model_ready(app:AppState&,a:Automation) -> bool {
     model_configured(app,a.backend) && model_id_ok(app.txt(a.model))
@@ -1051,11 +1080,13 @@ fn flow_menu_kind(app:AppState&) -> i64 {
     if app.flow.menu!=0 { app.flow.menu } else { app.flow.last_menu }
 }
 fn flow_options(app:AppState&) -> i64 {
+    if flow_menu_kind(app)>=FLOW_MORE { return 3; }
     if flow_menu_kind(app)==FLOW_DAY { return 7; }
     if flow_menu_kind(app)==FLOW_PROVIDER { return flow_provider_index(app,BACKEND_COUNT); }
     app.worktrees.len
 }
 fn flow_selected(app:AppState&) -> i64 {
+    if flow_menu_kind(app)>=FLOW_MORE { return -1; }
     let a=app.flow.draft;
     if flow_menu_kind(app)==FLOW_DAY { return a.weekday; }
     if flow_menu_kind(app)==FLOW_PROVIDER {
@@ -1100,6 +1131,16 @@ fn flow_pick(app:AppState&,act:i64) -> bool {
     if act<FLOW_CHOOSE || act>=FLOW_CHOOSE+cap { return false; }
     let i=(app.flow.cursor/cap)*cap+act-FLOW_CHOOSE;
     if i>=count { return false; }
+    if app.flow.menu>=FLOW_MORE {
+        let kind=app.flow.menu;
+        let row=kind-FLOW_MORE;
+        app.flow.menu=0;
+        // A refresh while the menu was open must never target a replacement
+        // task, invert a newly changed schedule, or start the same job twice.
+        if !flow_row_current(app,kind) || (i==1 && flow_busy(app,app.flows[row].id)) { return true; }
+        let actions=[FLOW_EDIT,FLOW_RUN,FLOW_TOGGLE];
+        return flow_dispatch(app,actions[i]+row,app.motion.now_ms);
+    }
     if app.flow.menu==FLOW_DAY { app.flow.draft.weekday=i; }
     else { app.flow.draft.dir=app.worktrees[i].path; }
     app.flow.menu=0;
@@ -1107,7 +1148,7 @@ fn flow_pick(app:AppState&,act:i64) -> bool {
 }
 
 fn flow_option_height(app:AppState&) -> f32 {
-    if flow_menu_kind(app)==FLOW_DAY { 32.0 } else { 52.0 }
+    if flow_menu_kind(app)==FLOW_DAY || flow_menu_kind(app)>=FLOW_MORE { 32.0 } else { 52.0 }
 }
 fn flow_clear_filter(app:AppState&) {
     editor_set(ED_FLOW_FILTER,"");

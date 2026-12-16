@@ -92,5 +92,11 @@ fn main() {
     let _ = hover_at(app, els, tree, state, 114, 1600);
     check(kwrok::composer_hint.action == kwrok::ACT_APPS_TOGGLE, "100ms chrome dwell triggers Show Apps hint");
 
+    app.model_menu_open=true;
+    let _=hover_at(app,els,tree,state,114,1601);
+    check(kwrok::composer_hint.action==0 && kwrok::composer_hint.opacity==0,"menu must dismiss the underlying hint immediately");
+    let folder=kwrok::ACT_OPEN_FOLDER;
+    check(kwrok::hint_for_control(kwrok::SIDEBAR_TOOLS+15,folder,28)==folder &&
+        kwrok::hint_for_control(1234,folder,112)==0,"only the folder icon needs a label");
     write_stdout("PASS Grok Build composer & chrome tooltips, shortcuts, dwell, fade and non-interactive layer\n");
 }

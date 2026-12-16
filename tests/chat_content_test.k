@@ -781,6 +781,51 @@ fn exercise_tool_card(root:const u8[:]) {
     kwrok::out_line("PASS generated file links, tool detail, Markdown change card, operation counts and targeted review");
 }
 
+// Inspect the actual RGBA masks that are uploaded for the two fills.
+// A rectangular scissor on the parent alone does not protect these corners.
+fn exercise_git_pill() {
+    var app=kwrok::AppState {..};
+    app.zh_locale=true;
+    app.active_project_id=1; app.active_worktree_id=2;
+    app.projects.push(kwrok::ProjectInfo {id:1,is_git:true,..});
+    app.worktrees.push(kwrok::WorktreeInfo {id:2,project_id:1,branch:app.put_txt("main"),path:app.put_txt("/tmp"),..});
+    app.sessions.push(kwrok::SessionInfo {id:3,worktree_id:2,..});
+    let _=kwrok::ensure_pane_tab(app,0,kwrok::PaneKind.Chat,"Chat",kwrok::ProviderKind.OpenAI,3,-1);
+    app.composer_session=3;
+    check(kwrok::chat_git_default(app)==0,"main branch split button");
+    for dark in [true,false] {
+        let th=kwrok::active_theme(dark);
+        kwrok::reset_frame_uids();
+        check(elements.render_elements(tree,state,kgpui::Rect {0,0,720,100}) { u =>
+            let root=u.child(-1,kgpui::div(1).size_full().flex_col());
+            kwrok::chat_dock_row(u,root,app,th,0,720,0,true);
+            check(u.measure_fonts(kwrok::live_book.ui_faces,14,2),"dock fonts");
+        },"split pill layout");
+        let pill=kwrok::element_rect(tree,kwrok::CHAT_GIT_PILL);
+        check(pill.w==137 && pill.h==28,"commit button geometry");
+        for id in [kwrok::CHAT_GIT_PRIMARY,kwrok::CHAT_GIT_MENU] {
+            let r=kwrok::element_rect(tree,id);
+            check(r.h==26 && tree.hit_target(kgpui::Point {r.x+r.w/2,r.y+13})==id,"git hit target");
+            let left=id==kwrok::CHAT_GIT_PRIMARY;
+            state.hover=id;
+            for press in [false,true] {
+                state.capture=if press { id } else { 0 };
+                check(elements.paint_elements(tree,state,scene,2),"git pill paint");
+                let img=scene.images.get(id);
+                guard img else { abort("missing rounded split button texture"); }
+                let edge=if left { 0 } else { img.width-1 };
+                let seam=img.width-1-edge;
+                for y in [0,img.height-1] {
+                    let row=img.start+4*y*img.width+3;
+                    check(scene.bytes[row+4*edge]==0,"split fill escapes rim");
+                    check(scene.bytes[row+4*seam]>0,"gap in split fill");
+                }
+            }
+        }
+        state.hover=0; state.capture=0;
+    }
+}
+
 fn exercise_chat_dock() {
     var app=kwrok::AppState {..};
     app.active_worktree_id=1;
@@ -1217,6 +1262,7 @@ fn main() {
     kwrok::live_font_scale=2;
     exercise_canvas();
     exercise_attachment_replay(root);
+    exercise_git_pill();
     exercise_chat_dock();
     exercise_tool_card(root);
     var app=kwrok::AppState {..};

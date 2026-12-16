@@ -117,13 +117,15 @@ fn codex_choices(path:const u8[:]) {
         "{\"slug\":\"-bad\",\"visibility\":\"list\",\"priority\":0},",
         "{\"slug\":\"alias-b\",\"display_name\":\"Model Bravo\",\"visibility\":\"list\",\"priority\":4},",
         "{\"slug\":\"alias-b\",\"visibility\":\"list\"},",
-        "{\"slug\":\"gpt-6.3-astra\",\"visibility\":\"list\",\"priority\":1,\"instructions\":\"ignored\"}]}")),
+        "{\"slug\":\"gpt-6.3-astra\",\"visibility\":\"list\",\"priority\":1,\"input_modalities\":[\"text\",\"image\"],\"instructions\":\"ignored\"}]}")),
         "write offline Codex catalogue");
     defer delete_file(path);
     require(kwrok::codex_catalog_refresh(app,path) && app.codex_models.present &&
         app.codex_models.count==2 && kwrok::configured_model(app,7)=="gpt-6.3-astra" &&
         app.txt(app.sessions[0].model)=="gpt-6.3-astra" && app.txt(app.sessions[1].model)=="custom-id" &&
-        kwrok::model_label(app,7,"alias-b")=="Model Bravo","visible, prioritized Codex choices and session isolation");
+        kwrok::model_label(app,7,"alias-b")=="Model Bravo" &&
+        kwrok::turn_image_supported(app,7,"gpt-6.3-astra") && !kwrok::turn_image_supported(app,7,"alias-b"),
+        "visible, prioritized Codex choices, advertised image input and session isolation");
     require(app.txt(app.sessions[2].model)=="gpt-6.3-astra" && app.txt(app.sessions[3].model)==legacy &&
         app.txt(app.sessions[4].model)==legacy,"only migrate an implicit legacy model without a resumable thread");
     let size=app.arena_bytes.len;
@@ -160,11 +162,53 @@ fn codex_choices(path:const u8[:]) {
         app.txt(app.sessions[0].model)=="alias-b","cache refresh replaced a custom preference or explicit chat model");
 }
 
+fn model_preferences() {
+    var app=kwrok::AppState {..};
+    app.provider_cfg.openai_key=app.put_txt("test-key-never-in-ui-state");
+    let first=kwrok::MODEL_CUSTOM_FIRST+kwrok::MODEL_CUSTOM_PER_API;
+    require(!kwrok::settings_add_model(app,4,"not-set-up") && !kwrok::settings_add_model(app,7,"not-a-cli") &&
+        !kwrok::settings_add_model(app,1,"-broken") && kwrok::settings_add_model(app,1,"Team/Beta") &&
+        !kwrok::settings_add_model(app,1,"Team/Beta") && kwrok::settings_model_matches(app,first,"beta"),
+        "custom model IDs must belong to their configured provider");
+    require(kwrok::settings_choose_default(app,first) && kwrok::settings_choose_explore(app,1) &&
+        kwrok::settings_explore_slot(app)==1 && kwrok::settings_default_slot(app)==first &&
+        kwrok::auto_model_backend(app)==1 && kwrok::auto_model_id(app,1)=="Team/Beta","new agent and Explore defaults");
+    require(kwrok::settings_toggle_model(app,1) && !kwrok::settings_model_enabled(app,1) &&
+        !kwrok::settings_choose_explore(app,1) && kwrok::settings_explore_slot(app)<0 &&
+        kwrok::settings_choose_explore(app,first) && kwrok::model_configured(app,1) &&
+        kwrok::available_model_id(app,1)=="Team/Beta","off state or disabled default");
+    open_picker(app,"");
+    require(app.model_menu.count==1 && kwrok::model_slot_id(app,-1,app.model_menu.rows[0])=="Team/Beta",
+        "disabled API model or duplicate leaked into menu");
+    kwrok::close_popovers(app);
+    let state=kwrok::serialize_state_json(app);
+    var restored=kwrok::AppState {..};
+    restored.provider_cfg.openai_key=restored.put_txt("test-key-never-in-ui-state");
+    require(!kwrok::str_contains_ci(state,"test-key-never-in-ui-state") && kwrok::apply_state_json(restored,state) &&
+        !kwrok::settings_model_enabled(restored,1) && kwrok::settings_explore_slot(restored)==first &&
+        kwrok::settings_default_slot(restored)==first && kwrok::settings_model_id(restored,first)=="Team/Beta",
+        "model preferences did not survive relaunch or leaked key material");
+    require(kwrok::settings_toggle_api(restored,1) && !kwrok::provider_turn_ready(restored,1) &&
+        !kwrok::settings_api_enabled(restored,1) && kwrok::settings_toggle_api(restored,1) &&
+        kwrok::provider_turn_ready(restored,1) && kwrok::settings_default_slot(restored)==first &&
+        kwrok::settings_toggle_model(restored,first) && !kwrok::model_configured(restored,1) &&
+        kwrok::settings_toggle_model(restored,1) && kwrok::model_configured(restored,1),
+        "API and model switches must be reversible");
+    kwrok::remember_chat_model(restored,1,restored.put_txt("gpt-4.1"));
+    require(kwrok::settings_choose_default(restored,-1) && kwrok::auto_model_backend(restored)==1 &&
+        kwrok::auto_model_id(restored,1)=="gpt-4.1","last-used model");
+    require(kwrok::gemini_stream_url("https://gateway.example/v1beta/models/","models/preview")==
+        "https://gateway.example/v1beta/models/preview:streamGenerateContent?alt=sse" &&
+        kwrok::gemini_stream_url("http://localhost:3000","preview")==
+        "http://localhost:3000/v1beta/models/preview:streamGenerateContent?alt=sse","Gemini custom endpoint");
+}
+
 fn test_grok_models() {
     let root=kwrok::turn_private_dir();
     require(root.len>0,"private CLI model fixture");
     defer delete_dir(root);
     grok_choices(root);
     codex_choices(str(root,"/models_cache.json"));
+    model_preferences();
     write_stdout("PASS Grok Build provider, chat persistence, automation, filtered Codex cache and explicit models\n");
 }

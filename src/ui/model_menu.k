@@ -217,7 +217,7 @@ fn model_scroller(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,layout:M
                 let _=v.container(line,item,"Auto") { w,row =>
                     let _=el_label_grow(w,row,"Auto",14,th.ink_primary,418);
                     if selected { let _=el_icon(w,row,ICON_CHECK,13,th.ink_muted); }
-                    let _=w.aria_description(row,str(backend_name(b)," · ",model_label(app,b,configured_model(app,b))));
+                    let _=w.aria_description(row,str(backend_name(b)," · ",model_label(app,b,auto_model_id(app,b))));
                 };
             };
         }

@@ -82,7 +82,9 @@ fn build_composer(ui:kgpui::Elements&,root:i64,app:AppState&,th:Theme,group:i64,
     let plan=si>=0 && active_plan(app.sessions[si]);
     let ask=si>=0 && app.sessions[si].draft_mode==DraftMode.Ask;
     let debug=si>=0 && app.sessions[si].draft_mode==DraftMode.Debug;
-    let tag=focused && (multi || plan || ask || debug);
+    let goal_draft=si>=0 && app.sessions[si].draft_mode==DraftMode.Goal;
+    let goal=si>=0 && !multi && !plan && !ask && !debug && (goal_draft || app.sessions[si].goal.status==GoalStatus.Active);
+    let tag=focused && (multi || plan || ask || debug || goal);
     let narrow_tag=available<394;
     let purple=composer_mode_color(th,1);
     let mode_color=composer_mode_color(th,if ask { 8 } else if debug { 7 } else { 0 });
@@ -99,6 +101,7 @@ fn build_composer(ui:kgpui::Elements&,root:i64,app:AppState&,th:Theme,group:i64,
         else if recording && !call_ready { tr(zh,"正在听…","Listening…") } else if multi { tr(zh,"协调任务","Coordinate tasks") }
         else if ask { tr(zh,"提问","Ask a question") }
         else if debug { tr(zh,"调试问题","Debug an issue") }
+        else if goal_draft { tr(zh,"描述你的目标","Describe your goal") }
         else if plan { tr(zh,"规划更改","Plan changes") } else if !entry { tr(zh,"发送后续消息","Send a follow-up") }
         else if compact { tr(zh,"描述你的任务","Describe a task") }
         // Quarter-em spaces keep the inline shortcuts aligned within the CJK hint.
@@ -140,6 +143,7 @@ fn build_composer(ui:kgpui::Elements&,root:i64,app:AppState&,th:Theme,group:i64,
                         let color=if multi { purple } else { mode_color };
                         // A draft label restores focus. Only its trailing × removes the mode.
                         let dismiss=if multi { ACT_TASK_EXIT } else if plan { ACT_PLAN_MODE }
+                            else if goal_draft { ACT_GOAL_MODE } else if goal { ACT_PAUSE_GOAL }
                             else if ask { ACT_ASK_MODE } else { ACT_DEBUG_MODE };
                         let bg=if !th.dark { lerp_rgba(th.bg_composer,color,0.14) }
                             else if multi { c_rgb(0x2d2639) } else if ask { c_rgb(0x222f27) }
@@ -147,10 +151,13 @@ fn build_composer(ui:kgpui::Elements&,root:i64,app:AppState&,th:Theme,group:i64,
                         let _=u6.container(left,kgpui::div(9621).flex_row().items_center().gap(if narrow_tag { 4 } else { 5 })
                             .pl(if narrow_tag { 6 } else { 10 }).pr(5.5).h(28).rounded_full().bg(bg)
                             .on_click(ACT_FOCUS_ED_BASE+ED_COMPOSER),
-                            if multi { "Multitask draft" } else if ask { "Ask (read only)" } else if debug { "Debug" } else { "Plan draft" }) { a,pill =>
-                            let _=el_icon(a,pill,if multi { ICON_MULTI_DRAFT } else if ask { ICON_ASK_DRAFT } else if debug { ICON_BUG } else { ICON_PLAN_DRAFT },16,color);
+                            if multi { "Multitask draft" } else if ask { "Ask (read only)" } else if debug { "Debug" }
+                            else if goal_draft { "Goal draft" } else if goal { "Active goal" } else { "Plan draft" }) { a,pill =>
+                            let _=el_icon(a,pill,if multi { ICON_MULTI_DRAFT } else if ask { ICON_ASK_DRAFT }
+                                else if debug { ICON_BUG } else if goal { ICON_CROSSHAIR } else { ICON_PLAN_DRAFT },16,color);
                             if !narrow_tag {
-                                let title=if multi { tr(zh,"多任务","Multitask") } else if ask { tr(zh,"询问","Ask") } else if debug { tr(zh,"调试","Debug") } else { tr(zh,"计划","Plan") };
+                                let title=if multi { tr(zh,"多任务","Multitask") } else if ask { tr(zh,"询问","Ask") }
+                                    else if debug { tr(zh,"调试","Debug") } else if goal { tr(zh,"目标","Goal") } else { tr(zh,"计划","Plan") };
                                 // The 14pt Chinese labels have full-width advances. Exclude
                                 // the text measurer's extra 2.5pt from the gap before ×.
                                 var text=kgpui::div(uid()).text_size(14).text_color(color).font_weight(500)
@@ -160,7 +167,8 @@ fn build_composer(ui:kgpui::Elements&,root:i64,app:AppState&,th:Theme,group:i64,
                             }
                             let _=a.container(pill,kgpui::div(9622).w(16).h(16).flex_shrink_0().items_center().justify_center().rounded_full()
                                 .hover(lerp_rgba(bg,color,0.12)).pressed(th.pill_pressed).on_click(dismiss),
-                                if dismiss==ACT_PLAN_MODE { "Remove plan mode" } else if ask { "Remove ask mode" } else if debug { "Remove debug mode" } else { "Remove multitask mode" }) { b,close =>
+                                if goal_draft { "Remove goal mode" } else if goal { "Pause goal" }
+                                else if dismiss==ACT_PLAN_MODE { "Remove plan mode" } else if ask { "Remove ask mode" } else if debug { "Remove debug mode" } else { "Remove multitask mode" }) { b,close =>
                                 let _=el_icon(b,close,ICON_CLOSE,13,lerp_rgba(bg,color,if th.dark { 0.52 } else { 0.85 }));
                             };
                         };

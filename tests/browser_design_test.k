@@ -24,6 +24,7 @@ fn now() -> i64 { clock_ns()/1000000 }
 fn mount() {
     let t=now();
     let _=kwrok::step_motion(app.motion,kwrok::build_motion_targets(app,t),t);
+    let _=kwrok::web_design_tick(app,t);
     check(host.render_view(tree,els,kwrok::ui_fonts(book,scale)) { ui => kwrok::build_root_ui(ui,app); },"layout");
     kwrok::layout_web(app,tree);
 }
@@ -52,6 +53,7 @@ fn action_rect(action:i64) -> kgpui::Rect {
     }
     let page=app.web_tabs[0];
     abort(str("missing or obscured control ",action,", group=",app.focused_group,", design=",page.design.active,
+        ", editor=",page.design.editing,", lookup=",page.design.lookup,", notes=",page.design.count,", edit_index=",page.design.edit_index,
         ", visible=",page.visible,", loading=",page.loading,", pending=",page.pending,", dirty=",app.web_dirty));
 }
 fn press(action:i64) {
@@ -140,6 +142,19 @@ fn check_hover() {
     let d=app.web_tabs[0].design;
     check(d.hover.w>0 && app.txt(d.caption)=="div .mx-auto" && abs(d.point.x-0.5)<0.01,
         "hover did not inspect the final point without further motion");
+    // The confirmed outline stays under the pointer across a small press
+    // movement, without a temporary manual crop or a jumping note card.
+    mount();
+    let frame=kwrok::element_rect(tree,kwrok::design_button(0,50));
+    drag(0.50,0.50,0.501,0.501);
+    check(frame.w>0 && kwrok::design_waiting_hit(app.web_tabs[0].design) &&
+        kwrok::element_rect(tree,kwrok::design_button(0,50))==frame &&
+        kwrok::element_rect(tree,kwrok::design_button(0,60)).w==0,"pending click replaced its hover outline");
+    await_element("div");
+    check(kwrok::element_rect(tree,kwrok::design_button(0,60)).w>0,"confirmed DOM click did not reveal the editor");
+    let esc=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Escape") as i32,down:true,..};
+    check(kwrok::web_design_event(app,tree,esc,now()),"leave confirmed DOM selection");
+    mount();
     let _=kwrok::web_design_event(app,tree,gfx::Event {kind:gfx::EVENT_MOUSE_MOTION,x:0,y:0,..},now());
     check(app.web_tabs[0].design.hover.w==0,"hover retained outside the image");
 }
@@ -199,6 +214,7 @@ fn check_fast_selection(up:gfx::Event) {
     design(kwrok::DESIGN_CANCEL);
     drag(0.50,0.50,0.50,0.50);
     let pending=app.web_tabs[0].design.lookup;
+    check(pending>0 && kwrok::element_rect(tree,kwrok::design_button(0,60)).w==0,"provisional editor shown during lookup");
     kwrok::editor_set(kwrok::ED_ADDRESS,"待确认");
     check(kwrok::web_design_save(app,0,now()),"defer pending save");
     app.web_tabs[0].design.lookup_deadline=1;
@@ -206,6 +222,10 @@ fn check_fast_selection(up:gfx::Event) {
         app.web_tabs[0].design.lookup==0 && app.web_tabs[0].design.save_revision<0 &&
         app.web_tabs[0].design.count==0 && kwrok::ed_address.text=="待确认","timed-out lookup discarded a draft");
     check(!kwrok::design_apply_hit(app,0,pending,"") && app.web_tabs[0].design.editing,"late timeout reply");
+    // The poll requests a repaint. The previous tree still represents
+    // the unresolved click and must not have any editor hit targets.
+    mount();
+    check(kwrok::element_rect(tree,kwrok::design_button(0,60)).w>0,"timeout left the fallback crop without a note editor");
     design(kwrok::DESIGN_OPTIONS);
     design(kwrok::DESIGN_CANCEL);
     kwrok::out_line("PASS queued DOM parents, deferred save, changed draft and lookup timeout");
@@ -498,6 +518,60 @@ fn check_tiny_editor() {
     kwrok::out_line("PASS custom portrait and landscape viewport crops and unobscured note controls");
 }
 fn color_at(f:kwrok::DesignFrame,channel:i64) -> i64 { f.rgba[((f.h/2)*f.w+f.w/4)*4+channel] }
+fn check_annotation_motion() {
+    var d=kwrok::WebDesign {active:true,..};
+    check(kwrok::design_motion_step(d,1000,false) && d.motion.mode.value==0,"entry did not start");
+    d.hover=kgpui::Rect {0.25,0.25,0.5,0.5};
+    let _=kwrok::design_motion_step(d,1030,false);
+    check(d.motion.mode.value>0 && d.motion.mode.value<1,"entry skipped intermediate frames");
+    let _=kwrok::design_motion_step(d,1060,false);
+    check(d.motion.selection.value>0 && d.motion.selection.value<1,"hover did not ease in");
+    d.editing=true;
+    d.options=true;
+    d.draft.area=d.hover;
+    let _=kwrok::design_motion_step(d,1080,false);
+    let _=kwrok::design_motion_step(d,1110,false);
+    check(d.motion.mode.value==1 && d.motion.editor.value>0 && d.motion.editor.value<1 &&
+        d.motion.options.value==d.motion.editor.value && d.draft.area==d.hover,"editor reveal mutated the crop");
+    d.drag.mode=kwrok::DESIGN_MOVE;
+    let _=kwrok::design_motion_step(d,1115,false);
+    check(d.motion.selection.value==1,"dragged crop lagged behind pointer");
+    d.active=false;
+    let _=kwrok::design_motion_step(d,1120,false);
+    let _=kwrok::design_motion_step(d,1150,false);
+    let mid=d.motion.mode.value;
+    check(mid>0 && mid<1,"exit did not fade");
+    d.active=true;
+    let _=kwrok::design_motion_step(d,1150,false);
+    check(d.motion.mode.value==mid,"rapid reopen reset the transition");
+    d.drag.mode=0;
+    let _=kwrok::design_motion_step(d,1151,true);
+    check(d.motion.mode.value==1 && d.motion.editor.value==1,"reduced motion delayed entry");
+    d.active=false;
+    let _=kwrok::design_motion_step(d,1152,true);
+    check(d.motion.mode.value==0 && d.motion.editor.value==0 &&
+        !kwrok::design_motion_step(d,1153,true),"reduced motion kept an animation active");
+}
+fn check_animated_capture() {
+    app.reduced_motion=false;
+    press(kwrok::web_button(0,kwrok::WEB_DESIGN));
+    let p=app.web_tabs[0];
+    let f=macos::ax_rect(macos::system.msg,p.view,macos::selector("frame"));
+    let center=macos::NativePoint {f.x+f.w/2,f.y+f.h/2};
+    check(p.visible && p.design.request>0 && kwrok::web_divider.capturing &&
+        kwrok::web_hit_native(macos::system.msg,p.view,macos::selector("hitTest:"),center)==0,
+        "pending snapshot blanked the page or accepted a native click");
+    wait_recapture();
+    mount();
+    let _=image_rect();
+    check(!app.web_tabs[0].visible && !kwrok::web_divider.capturing,"native view obscured the annotation");
+    design(kwrok::DESIGN_EXIT);
+    check(kwrok::web_design_ready(app.web_tabs[0]),"exit delayed WebKit interaction");
+    app.reduced_motion=true;
+    mount();
+    check(kwrok::element_rect(tree,kwrok::design_button(0,61)).w==0,"exit outline survived reduced motion");
+    kwrok::out_line("PASS annotation handoff, pointer isolation, interrupted animations and reduced motion");
+}
 fn check_geometry() {
     let a=kgpui::Rect {0.2,0.3,0.4,0.5};
     let r=kgpui::Rect {0,0,320,420};
@@ -629,6 +703,7 @@ fn check_zoom_snapshot() {
     kwrok::out_line("PASS coalesced page zoom and fresh WebKit overlay image");
 }
 fn main() {
+    check_annotation_motion();
     check_geometry();
     check(host.open("Browser design test",1120,720,false,true),"hidden Metal host");
     defer host.close(images);
@@ -674,6 +749,7 @@ fn main() {
     let tid=app.web_tabs[0].tab;
     wait_page("Red");
     check_zoom_snapshot();
+    check_animated_capture();
     check_design_interaction();
     check_phone_interaction();
     check_tiny_editor();
@@ -719,6 +795,13 @@ fn main() {
     app.active_editor_id=kwrok::ED_ADDRESS;
     check(kwrok::select_tab(app,chat,now()) && kwrok::ed_address.text.len==0 && kwrok::select_tab(app,tid,now()),"park active mark");
     mount();
+    // Switching tabs does not pump WebKit's asynchronous hit test. The
+    // parked draft must survive the reply before its focus target appears.
+    check(kwrok::design_waiting_hit(app.web_tabs[0].design) && kwrok::element_rect(tree,kwrok::design_button(0,60)).w==0 &&
+        app.txt(app.web_tabs[0].design.draft.text)=="不要加入","pending click exposed or lost a parked draft");
+    await_element("section");
+    check(kwrok::ed_address.text.len==0 && app.txt(app.web_tabs[0].design.draft.text)=="不要加入",
+        "DOM completion stole focus or replaced the parked note");
     design(kwrok::DESIGN_FOCUS);
     check(kwrok::ed_address.text=="不要加入" && app.txt(app.web_tabs[0].draft)=="one.html","note leaked into address draft");
     save_note("不要加入");

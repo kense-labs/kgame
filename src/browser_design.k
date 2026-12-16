@@ -49,7 +49,11 @@ struct DesignNote {
 struct DesignDrag {
     mode:i64, start:kgpui::Point, before:kgpui::Rect,
 }
+struct DesignMotion {
+    mode:MenuMotion, selection:MenuMotion, editor:MenuMotion, options:MenuMotion, queue:MenuMotion,
+}
 struct WebDesign {
+    motion:DesignMotion=DesignMotion {..},
     active:bool, queue:bool, editing:bool, edit_index:i64= -1,
     request:i64, started:i64, latest:i64= -1, cache_full:bool,
     count:i64, counter:i64, draft:DesignNote, drag:DesignDrag,
@@ -60,6 +64,45 @@ struct WebDesign {
     hover:kgpui::Rect, caption:Span, caption_capacity:i64,
     notes:DesignNote[DESIGN_LIMIT]=[DesignNote {..};DESIGN_LIMIT],
     frames:DesignFrame[DESIGN_FRAMES]=[DesignFrame {..};DESIGN_FRAMES],
+}
+
+// A press must not flash the provisional point crop between a DOM hover
+// and its confirmed click. Dragging still draws directly under the pointer.
+fn design_waiting_hit(d:WebDesign) -> bool {
+    d.editing && d.lookup!=0 && d.draft.tag.len==0
+}
+fn design_show_hover(d:WebDesign) -> bool {
+    if design_waiting_hit(d) { return true; }
+    !d.editing && (d.drag.mode==0 || (d.drag.mode==DESIGN_DRAW && d.draft.area==d.drag.before))
+}
+fn design_step(m:MenuMotion&,show:bool,now:i64,reduced:bool) -> bool {
+    let old=m.value;
+    let moving=menu_step(m,show,now,reduced);
+    moving || old!=m.value
+}
+fn design_motion_step(d:WebDesign&,now:i64,reduced:bool) -> bool {
+    let canvas=d.active && !d.interact && !d.queue && d.request==0;
+    let editing=canvas && d.editing && !design_waiting_hit(d);
+    let selected=canvas && (editing || d.hover.w>0 || d.drag.mode!=0);
+    let mode=design_step(d.motion.mode,d.active,now,reduced);
+    let selection=design_step(d.motion.selection,selected,now,reduced || d.drag.mode!=0);
+    let editor=design_step(d.motion.editor,editing && d.drag.mode==0,now,reduced);
+    let options=design_step(d.motion.options,editing && d.options,now,reduced);
+    let queue=design_step(d.motion.queue,d.active && d.queue,now,reduced);
+    mode || selection || editor || options || queue
+}
+fn web_design_tick(app:AppState&,now:i64) -> bool {
+    let i=current_web(app);
+    if i<0 { return false; }
+    let d=app.web_tabs[i].design;
+    if !d.active && !d.motion.mode.opened && d.motion.mode.value==0 { return false; }
+    // Drain the final pointer position at frame cadence. Do not wait for
+    // the slower WebKit navigation poll or issue concurrent DOM probes.
+    if d.active && d.hover_pending && d.lookup==0 && !d.editing && !d.queue && !d.interact &&
+        d.drag.mode==0 && app.web_tabs[i].owner==app.active_worktree_id && desktop_surface_open(app) {
+        design_probe_hover(app.web_tabs[i],now);
+    }
+    design_motion_step(app.web_tabs[i].design,now,app.reduced_motion)
 }
 
 fn design_frame(d:WebDesign) -> i64 { if d.editing { d.draft.frame } else { d.latest } }
@@ -217,6 +260,7 @@ fn design_apply_hit(app:AppState&,i:i64,serial:i64,data:const u8[:]) -> bool {
     if serial<=0 || d.lookup!=serial { return false; }
     app.web_tabs[i].design.lookup=0;
     app.web_tabs[i].design.lookup_deadline=0;
+    if d.editing { app.web_tabs[i].design.hover=kgpui::Rect {..}; }
     if d.hover_pending { return false; }
     let hit=design_accept_hit(app,i,data);
     if hit && d.adjust_steps!=0 {
@@ -230,7 +274,7 @@ fn design_apply_hit(app:AppState&,i:i64,serial:i64,data:const u8[:]) -> bool {
     app.web_tabs[i].design.adjust_steps=0;
     app.web_tabs[i].design.save_revision= -1;
     if d.save_revision<0 || !d.editing || app.web_editing!=page.tab || ed_address.revision!=d.save_revision ||
-       ed_address.composing || current_web(app)!=i || !desktop_surface_open(app) { return hit; }
+       ed_address.composing || current_web(app)!=i || !desktop_surface_open(app) { return hit || design_waiting_hit(d); }
     if !hit {
         show_toast(app,tr(app.zh_locale,"未能定位元素，请确认选区后再保存","Check the selected area and save again."),false,app.motion.now_ms);
         return true;
@@ -272,6 +316,7 @@ fn web_design_edit(app:AppState&,i:i64,n:i64,area:kgpui::Rect,now:i64) {
 }
 fn web_design_cancel(app:AppState&,i:i64) {
     design_cancel_lookup(app.web_tabs[i].design);
+    app.web_tabs[i].design.hover=kgpui::Rect {..};
     app.web_tabs[i].design.options=false;
     if app.web_editing==app.web_tabs[i].tab {
         app.web_editing= -1;
@@ -317,7 +362,7 @@ fn web_design_leave(app:AppState&,i:i64,now:i64) -> bool {
 // pointer coordinate even when motion stops before the throttle expires.
 fn design_probe_hover(page:WebTab&,now:i64) {
     let d=page.design;
-    if !d.hover_pending || now-d.probe_at<45 || (d.lookup!=0 && now-d.probe_at<500) { return; }
+    if !d.hover_pending || now-d.probe_at<24 || (d.lookup!=0 && now-d.probe_at<500) { return; }
     page.design.hover_pending=false;
     page.design.lookup=0;
     page.design.probe_at=now;
@@ -762,7 +807,13 @@ fn web_design_event(app:AppState&,tree:kgpui::Tree&,e:gfx::Event,now:i64) -> boo
         }
         if d.drag.mode==0 { continue; }
         var a=design_drag_area(d.drag,p,r);
-        if motion { app.web_tabs[i].design.draft.area=a; return true; }
+        if motion {
+            // Keep the hover steady through normal click jitter.
+            if d.drag.mode==DESIGN_DRAW && a.w*r.w*a.w*r.w+a.h*r.h*a.h*r.h<25 {
+                app.web_tabs[i].design.draft.area=d.drag.before;
+            } else { app.web_tabs[i].design.draft.area=a; }
+            return true;
+        }
         web_design_stop_drag(app.web_tabs[i].design);
         var click=false;
         if d.drag.mode==DESIGN_DRAW {
@@ -786,8 +837,11 @@ fn web_design_event(app:AppState&,tree:kgpui::Tree&,e:gfx::Event,now:i64) -> boo
         }
         else { web_design_edit(app,i,-1,a,now); }
         if click && app.web_tabs[i].design.editing && k==d.latest {
-            let depth=if kgpui::inside(d.hover,p.x,p.y) { d.depth } else { 0 };
-            let _=design_lookup(app.web_tabs[i],p,depth);
+            let hovered=kgpui::inside(d.hover,p.x,p.y);
+            let depth=if hovered { d.depth } else { 0 };
+            if design_lookup(app.web_tabs[i],p,depth) && hovered {
+                app.web_tabs[i].design.hover=d.hover;
+            }
         }
         return true;
     }

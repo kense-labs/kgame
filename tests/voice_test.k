@@ -176,6 +176,71 @@ fn focus_tests(app:kwrok::AppState&) {
     }
     kwrok::out_line("PASS focus loss, permission-sheet deferral and long-press release");
 }
+fn hands_free_tests(app:kwrok::AppState&) {
+    app.window_focused=true;
+    kwrok::editor_set(kwrok::ED_COMPOSER,"");
+    listen(app,true);
+    kwrok::talk.continuous=true;
+    kwrok::talk.changed_at=500;
+    kwrok::talk.last_buffer=1950;
+    kwrok::talk.last_sound=700;
+    check(!kwrok::talk_quiet(1800) && kwrok::talk_quiet(2000) && !kwrok::talk_quiet(3000),
+        "wait for a stable transcript and live audio");
+    kwrok::talk.last_sound=1900;
+    check(!kwrok::talk_quiet(2000),"still speaking");
+    check(kwrok::talk_hands_free(app) && commit(app,"你好") && !commit(app,"late"),"one natural final per started call");
+    kwrok::editor_set(kwrok::ED_COMPOSER,"");
+    listen(app,true);
+    kwrok::talk.continuous=true;
+    check(kwrok::talk_action(app,kwrok::VOICE_MUTE,120) && !kwrok::talk.continuous &&
+        !commit(app,"只写草稿"),"mute must cancel automatic dispatch");
+    kwrok::editor_set(kwrok::ED_COMPOSER,"");
+    listen(app,true);
+    kwrok::talk.continuous=true;
+    kwrok::talk_request_finish(false);
+    check(commit(app,"一次停顿") && !commit(app,"late"),"foreground pause did not send exactly once");
+    for i in 0..4 {
+        kwrok::editor_set(kwrok::ED_COMPOSER,"");
+        listen(app,true);
+        kwrok::talk.continuous=true;
+        kwrok::talk_request_finish(false);
+        if i==0 { app.window_focused=false; }
+        if i==1 { app.active_editor_id=kwrok::ED_SEARCH; }
+        if i==2 { app.model_menu_open=true; }
+        if i==3 { app.permission_menu_open=true; }
+        check(!commit(app,"review") && !kwrok::talk.continuous && !kwrok::talk.finish_send,
+            "late pause result bypassed focus or modal guard");
+        if i==1 { check(app.active_editor_id==kwrok::ED_SEARCH,"voice stole another editor's focus"); }
+        app.window_focused=true;
+        app.model_menu_open=false;
+        app.permission_menu_open=false;
+    }
+    kwrok::editor_set(kwrok::ED_COMPOSER,"");
+    listen(app,true);
+    kwrok::talk.continuous=true;
+    finish(app,true);
+    check(kwrok::talk_action(app,kwrok::VOICE_MUTE,140) && !commit(app,"keep") &&
+        kwrok::ed_composer.text=="keep","mute left a pending send authorized");
+    kwrok::editor_set(kwrok::ED_COMPOSER,"");
+    listen(app,true);
+    kwrok::talk.phase=kwrok::SPEECH_IDLE;
+    kwrok::talk.continuous=true;
+    kwrok::talk.resume_at=600;
+    check(kwrok::talk_action(app,kwrok::VOICE_MUTE,500) && kwrok::talk.resume_at<0 &&
+        !kwrok::talk.continuous && kwrok::talk.muted && !kwrok::talk_listening(),"mute restarted a pending mic");
+    let _=kwrok::talk_tick(app,650);
+    check(!kwrok::talk_listening() && !kwrok::speech_api.loaded,"muted call restarted after delay");
+    for i in 0..2 {
+        kwrok::editor_set(kwrok::ED_COMPOSER,"");
+        listen(app,true);
+        kwrok::talk.continuous=true;
+        let text=if i==0 { "/goal sample" } else { "普通内容" };
+        if i==1 { app.window_focused=false; }
+        check(!commit(app,text) && !kwrok::talk.continuous,"unsafe automatic send");
+        app.window_focused=true;
+    }
+    kwrok::out_line("PASS voice pause, final, mute, focus loss and spoken command guard");
+}
 fn reply_tests(app:kwrok::AppState&) {
     kwrok::editor_set(kwrok::ED_COMPOSER,"");
     listen(app,true);
@@ -391,6 +456,7 @@ fn main() {
     cancel_tests(app);
     focus_tests(app);
     send_tests(app);
+    hands_free_tests(app);
     reply_tests(app);
     voice_ui_tests(app);
     kwrok::talk_release();

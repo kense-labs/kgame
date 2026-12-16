@@ -341,6 +341,7 @@ fn serialize_state_json(app: AppState&) -> u8[>..] {
     out.append("  \"dark_mode\": "); json::format_bool(out, app.dark_mode); out.append(",\n");
     out.append("  \"zh_locale\": "); json::format_bool(out, app.zh_locale); out.append(",\n");
     out.append("  \"enabled_clis\": "); json::format_int(out,app.enabled_clis); out.append(",\n");
+    write_model_preferences(app,out);
     out.append("  \"submit_with_mod\": "); json::format_bool(out,app.submit_with_mod); out.append(",\n");
     out.append("  \"voice_language\": "); json::format_int(out,app.chat.language); out.append(",\n");
     out.append("  \"voice_speed\": "); json::format_int(out,app.chat.speed); out.append(",\n");
@@ -349,6 +350,8 @@ fn serialize_state_json(app: AppState&) -> u8[>..] {
     out.append("  \"in_app_web\": "); json::format_bool(out,app.browser_links.web); out.append(",\n");
     out.append("  \"in_app_pr\": "); json::format_bool(out,app.browser_links.pull_request); out.append(",\n");
     out.append("  \"restore_workspace\": "); json::format_bool(out,app.restore_workspace); out.append(",\n");
+    out.append("  \"check_updates\": "); json::format_bool(out,app.check_updates); out.append(",\n");
+    out.append("  \"auto_cli_updates\": "); json::format_bool(out,app.auto_cli_updates); out.append(",\n");
     out.append("  \"reduced_motion\": "); json::format_bool(out, app.reduced_motion); out.append(",\n");
     out.append("  \"sidebar_open\": "); json::format_bool(out, app.sidebar_open); out.append(",\n");
     // Preserve the integer fields for existing readers and the half-point
@@ -411,6 +414,7 @@ fn apply_state_json(app: AppState&, raw: const u8[:]) -> bool {
     if ok_zh { app.zh_locale = zh; }
     let enabled,has_enabled=json::as_i64(json::member(root,"enabled_clis"));
     if has_enabled && enabled>=0 && enabled<8 { app.enabled_clis=enabled; }
+    read_model_preferences(app,root);
     let modified,has_modified=json::as_bool(json::member(root,"submit_with_mod"));
     let language,has_language=json::as_i64(json::member(root,"voice_language"));
     let speed,has_speed=json::as_i64(json::member(root,"voice_speed"));
@@ -423,6 +427,10 @@ fn apply_state_json(app: AppState&, raw: const u8[:]) -> bool {
     if has_in_app_pr { app.browser_links.pull_request=in_app_pr; }
     let restore_workspace,has_restore_workspace=json::as_bool(json::member(root,"restore_workspace"));
     if has_restore_workspace { app.restore_workspace=restore_workspace; }
+    let check_updates,has_check_updates=json::as_bool(json::member(root,"check_updates"));
+    if has_check_updates { app.check_updates=check_updates; }
+    let auto_cli_updates,has_auto_cli_updates=json::as_bool(json::member(root,"auto_cli_updates"));
+    if has_auto_cli_updates { app.auto_cli_updates=auto_cli_updates; }
     if has_language && language>=0 && language<3 { app.chat.language=language; }
     if has_speed && speed>=0 && speed<4 { app.chat.speed=speed; }
     restore_chat_voice(app,kar_json_field(root,"voice_id"));

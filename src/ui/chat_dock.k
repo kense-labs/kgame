@@ -104,15 +104,18 @@ fn chat_dock_row(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,g:i64,pan
                 let pill=kgpui::div(CHAT_GIT_PILL+g).flex_row().items_center().h(28).w(w).min_w(0).rounded_full()
                     .bg(bg).border_1().border_color(border).overflow_hidden();
                 let _=v.container(line,pill) { a,body =>
+                    // The scissor is rectangular. Match the inner rim of the
+                    // 28 px pill on both painted states, leaving the join flat.
+                    let radius:f32=13;
                     let label=chat_git_label(choice,zh);
                     let _=a.container(body,kgpui::div(CHAT_GIT_PRIMARY+g).flex_1().min_w(0).h(26).flex_row().items_center()
-                        .pl(10).hover(th.bg_hover).pressed(th.bg_active).focus_visible(th.focus_ring)
+                        .pl(10).rounded_l(radius).hover(th.bg_hover).pressed(th.bg_active).focus_visible(th.focus_ring)
                         .on_click(ACT_CHAT_GIT_PRIMARY+g),chat_git_label(choice,false)) { b,action =>
                         let _=el_label_grow(b,action,label,14,ink,418,-0.125);
                     };
                     let open=grok_pop.kind==GROK_POP_GIT && grok_pop.group==g;
                     let _=a.container(body,kgpui::div(CHAT_GIT_MENU+g).w(26).h(26).pr(3).flex_shrink_0().flex_row().items_center()
-                        .justify_center().bg(if open { th.bg_hover } else { rgba(0,0,0,0) }).hover(th.bg_hover)
+                        .justify_center().rounded_r(radius).bg(if open { th.bg_hover } else { rgba(0,0,0,0) }).hover(th.bg_hover)
                         .pressed(th.bg_active).focus_visible(th.focus_ring).aria_expanded(open)
                         .accessible(kgpui::Role.ComboBox).on_click(ACT_CHAT_GIT_MENU+g),"Git actions") { b,btn =>
                         let _=el_icon(b,btn,ICON_CHEVRON_DOWN,15,th.ink_muted);

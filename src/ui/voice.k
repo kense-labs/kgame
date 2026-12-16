@@ -125,6 +125,9 @@ fn voice_notice(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,max_width:
         if talk.error==SPEECH_DENIED || talk.error==SPEECH_MIC_DENIED {
             let _=el_pill_btn(u,row,tr(zh,"打开设置","Open Settings"),0,th,VOICE_PRIVACY,false,false,24,"Open privacy settings");
         }
+        if talk.joined && (talk.error==SPEECH_FAILED || talk.error==SPEECH_AUDIO_ERROR || talk.error==SPEECH_TIMEOUT) {
+            let _=el_pill_btn(u,row,tr(zh,"重试","Retry"),0,th,VOICE_RESUME,false,false,24,"Retry voice chat");
+        }
         let _=el_icon_btn(u,row,ICON_CLOSE,th,VOICE_DISMISS,false,24,13,"Dismiss voice error");
     };
 }
@@ -203,8 +206,8 @@ fn talk_panel_body(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
                 let _=el_label_grow(v,title,model_label(app,talk.voice_backend,app.txt(talk.voice_model)),13,th.ink_muted);
             }
         };
-        if !talk.joined && !talk.transcript {
-            let _=el_text(u,card,tr(zh,"在本机识别语音。点发送后，文字会交给当前模型，回复将自动朗读。","Speech stays on this Mac. Send shares the text with this model. Replies are read aloud."),13,th.ink_muted,400,false);
+        if !talk.joined {
+            let _=el_text(u,card,tr(zh,"本机识别。开始通话后，停顿会自动发送文字给当前模型，朗读回复后继续收听。","On-device recognition. Starting a call sends text on pauses and resumes listening after each spoken reply."),13,th.ink_muted,400,false);
         }
         if talk.transcript { voice_transcript(u,card,app,th); }
         let _=u.container(card,kgpui::div(uid()).flex_row().w_full().min_w(0).items_center().gap(8).h(32)) { v,row =>

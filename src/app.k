@@ -174,6 +174,7 @@ fn build_motion_targets(app: AppState&, now_ms: i64) -> MotionTargets {
         submit_with_mod: app.submit_with_mod,
         browser_links: app.browser_links,
         restore_workspace: app.restore_workspace,
+        check_updates: app.check_updates, auto_cli_updates: app.auto_cli_updates,
         flow_filter_index: app.flow_filter,
         customize_tab_index: app.customize_tab,
         customize_switches_mask: app.customize_plugins,
@@ -552,8 +553,9 @@ fn render_kwrok_frame(host: desktop::Host&, tree: kgpui::Tree&, ui_els: kgpui::E
     if app.model_menu_open { rebuild_model_rows(app); }
     let _=sync_composer_anchors(app,tree);
     if app.flow.menu!=0 {
-        let rect=element_rect(tree,9510+app.flow.menu-FLOW_TARGET);
-        if rect.w>0 { app.flow.anchor=rect; }
+        let rect=element_rect(tree,flow_anchor_id(app.flow.menu));
+        if app.flow.menu>=FLOW_MORE && (rect.w<=0 || !flow_row_current(app,app.flow.menu)) { app.flow.menu=0; }
+        else if rect.w>0 { app.flow.anchor=rect; }
     }
     var tail=chat_tail_layout(app,tree);
     prepare_chat_scroll(app,tree);
@@ -633,6 +635,7 @@ fn render_kwrok_frame(host: desktop::Host&, tree: kgpui::Tree&, ui_els: kgpui::E
         paint_custom_node(app, book, th, canvas, node)
     };
     if !ok_paint { return false; }
+    if app.top_view==TopView.Customize { upload_market_logos(scene,images); }
     host.finish_frame(scene, images, seconds, fonts)
 }
 
@@ -892,7 +895,7 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
     if talk.settings || talk_input_locked() { return false; }
     var dirty = false;
     if app.top_view==TopView.Automations && !app.palette_open {
-        if app.flow.editing { return flow_events(app,tree,events,now_ms); }
+        if app.flow.editing || app.flow.menu!=0 { return flow_events(app,tree,events,now_ms); }
         for event in events {
             if event.kind==gfx::EVENT_MOUSE_BUTTON && event.button==gfx::MOUSE_LEFT && event.down {
                 if hit_element_bounds(tree,9200+ED_FLOW_FILTER,event.x,event.y) {
@@ -1069,6 +1072,19 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
             let alt = (e.mods & gfx::MOD_ALT) != 0;
             let sc = e.scancode;
 
+            if app.top_view==TopView.Settings && !app.palette_open && settings_location.models.popup!=0 &&
+                !cmd && !ctrl && !alt {
+                if sc==gfx::scancode("Up") || sc==gfx::scancode("Down") {
+                    settings_model_move(app,if sc==gfx::scancode("Up") { -1 } else { 1 });
+                    dirty=true;
+                    continue;
+                }
+                if sc==gfx::scancode("Return") || sc==gfx::scancode("KP Enter") {
+                    if !e.repeat && settings_model_action(app,MODEL_SETTINGS_PICK+1+settings_location.models.cursor,now_ms) { dirty=true; }
+                    continue;
+                }
+            }
+
             if !app.palette_open && !app.create_modal_open && !app.github_login_open && !app.floating_terminal_open && app.top_view==TopView.Workspace && !cmd && !ctrl && !alt {
                 let ti=find_tab_idx(app,active_tab_id_for_group(app,app.focused_group));
                 if ti>=0 && app.tabs[ti].kind==PaneKind.Chat && app.active_editor_id==ED_COMPOSER &&
@@ -1084,7 +1100,8 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
                         continue;
                     }
                     if si>=0 && app.sessions[si].draft_mode!=DraftMode.Normal {
-                        let act=if app.sessions[si].draft_mode==DraftMode.Ask { ACT_ASK_MODE } else { ACT_DEBUG_MODE };
+                        let act=if app.sessions[si].draft_mode==DraftMode.Ask { ACT_ASK_MODE }
+                            else if app.sessions[si].draft_mode==DraftMode.Goal { ACT_GOAL_MODE } else { ACT_DEBUG_MODE };
                         if handle_action(app,act,now_ms) { dirty=true; }
                         continue;
                     }
@@ -1875,6 +1892,7 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
     defer cancel_github_login(live_app);
     defer project_github_cancel();
     defer provider_login_stop();
+    defer update_stop();
     defer stop_customize_market();
     defer cancel_git_monitor(live_app);
     defer stop_review(live_app);
@@ -1991,7 +2009,7 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
                     },
                     Focus => {
                         if live_app.github_login_open { continue; }
-                        if ((nid >= 9201 && nid <= 9200+ED_CUSTOMIZE_RULES) || web_responsive_field(nid-9200) ||
+                        if ((nid >= 9201 && nid <= 9200+ED_CUSTOMIZE_RULES) || web_responsive_field(nid-9200) || nid==9200+ED_SETTINGS_MODEL ||
                             (nid==9200+ED_GIT_BRANCH && chat_git_owner(live_app) && live_app.chat_git.choice!=4 && element_rect(live_tree,nid).w>0)) {
                             if !tree_field_visible(live_app,nid-9200) || live_app.remove_target>=0 || live_app.permission_menu_open || (live_app.model_menu_open!=(nid==9217)) { continue; }
                             if web_responsive_field(nid-9200) { web_rp_focus(live_app,current_web(live_app),nid-9200); }
@@ -2003,7 +2021,7 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
                     },
                     Value => {
                         if live_app.github_login_open { continue; }
-                        if ((nid >= 9201 && nid <= 9200+ED_CUSTOMIZE_RULES) || web_responsive_field(nid-9200) ||
+                        if ((nid >= 9201 && nid <= 9200+ED_CUSTOMIZE_RULES) || web_responsive_field(nid-9200) || nid==9200+ED_SETTINGS_MODEL ||
                             (nid==9200+ED_GIT_BRANCH && chat_git_owner(live_app) && live_app.chat_git.choice!=4 && element_rect(live_tree,nid).w>0)) && req.start >= 0 && req.end >= req.start && req.end <= ax_bytes.len {
                             let ed_id = nid - 9200;
                             let val = ax_bytes[req.start..req.end];
@@ -2139,6 +2157,7 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
         if poll_project_dialog(live_app,now_ms) { need_rebuild=true; }
         let prior_clis=live_app.enabled_clis;
         if provider_login_tick(live_app,now_ms) { need_rebuild=true; }
+        if update_tick(live_app,now_ms) { need_rebuild=true; }
         if prior_clis!=live_app.enabled_clis && init_preset.len==0 && !save_default_state(live_app) {
             show_toast(live_app,tr(live_app.zh_locale,"CLI 仅在本次运行中启用","CLI enabled for this session only"),true,now_ms);
         }
@@ -2196,8 +2215,10 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
         if toggle_step(live_app.chat.submit_motion,live_app.submit_with_mod,now_ms,live_app.reduced_motion) ||
             toggle_was!=live_app.chat.submit_motion.thumb { need_rebuild=true; }
         if web_more_tick(live_app,now_ms) { need_rebuild=true; }
+        if web_design_tick(live_app,now_ms) { need_rebuild=true; }
         if composer_menu_tick(live_app,now_ms) { need_rebuild=true; }
         if model_menu_tick(live_app,now_ms) { need_rebuild=true; }
+        if settings_model_tick(live_app,now_ms) { need_rebuild=true; }
         if grok_pop_tick(live_app,now_ms) { need_rebuild=true; }
         if spring_active || was_moving { need_rebuild = true; }
 

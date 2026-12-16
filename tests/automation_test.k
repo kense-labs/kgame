@@ -72,7 +72,13 @@ fn main() {
         !kwrok::poll_automations(app,1,1770000000) && app.flow_runs.len==1,"no restart double run");
     var other=kwrok::AppState {..};
     check_flow(kwrok::load_automations(other,file),"second window");
-    check_flow(kwrok::flow_start(app,0,c,true,2),"manual run");
+    check_flow(kwrok::handle_action(app,kwrok::FLOW_MORE,2) && kwrok::handle_action(app,kwrok::FLOW_CHOOSE+2,2) &&
+        !app.flows[0].enabled && app.flow.menu==0 && kwrok::load_automations(app,file) && !app.flows[0].enabled,
+        "pause from row menu survives reload");
+    check_flow(kwrok::handle_action(app,kwrok::FLOW_MORE,2) && kwrok::handle_action(app,kwrok::FLOW_CHOOSE+2,2) &&
+        app.flows[0].enabled && app.flow.menu==0 && app.flow_runs.len==1,"resume does not start a job");
+    check_flow(kwrok::handle_action(app,kwrok::FLOW_MORE,2) && kwrok::handle_action(app,kwrok::FLOW_CHOOSE+1,2) &&
+        app.flow.menu==0 && app.flow_runs.len==2,"manual run from row menu");
     kwrok::stop_automations(app);
     check_flow(!kwrok::save_automations(other),"reject stale writer");
     write_stdout("PASS local clock, schedules, pause, Git, overlap, cold restart and stale windows\n");
@@ -526,6 +532,7 @@ fn layout_flow_list(app:kwrok::AppState&,tree:kgpui::Tree&,els:kgpui::Elements&,
     check_flow(els.render_elements(tree,state,vp) { u =>
         let root=u.child(-1,kgpui::div(1).flex_col().size_full());
         kwrok::build_automations_page(u,root,app,kwrok::dark_theme(),eff);
+        kwrok::flow_menu(u,root,app,kwrok::dark_theme());
         let _=u.measure_elements() { text,size => kgpui::Size { text.len*4,20 } };
     },"automation library layout");
 }
@@ -552,8 +559,9 @@ fn test_flow_library() {
     let toolbar=kwrok::element_rect(tree,9557);
     check_flow(body.w==1056 && body.x==272 && body.y==108 && create.w==92 && create.h==28 &&
         create.x+create.w==body.x+body.w-8,"automation title margins and primary action");
-    check_flow(first.w>=344 && first.w<=346 && first.y==third.y && fourth.x==first.x && fourth.y>=first.y+first.h &&
-        toolbar.y>fourth.y+fourth.h && toolbar.h==28 && kwrok::element_rect(tree,9558).w==160,
+    check_flow(first.w==346 && first.x==body.x-1 && first.y==219 && first.h==120 && first.y==third.y &&
+        third.x==first.x+712 && fourth.x==first.x && fourth.y==349 &&
+        toolbar.y==524 && toolbar.h==28 && kwrok::element_rect(tree,9558).w==160,
         "desktop three-column grid, tabs and search");
     let daily=els.element_action(tree,tree.hit_target(kgpui::Point {first.x+first.w-36,first.y+24}));
     check_flow(daily==kwrok::FLOW_TEMPLATE+kwrok::FLOW_STATUS && kwrok::handle_action(app,daily,1) &&
@@ -571,6 +579,40 @@ fn test_flow_library() {
         kwrok::ed_flow_name.text=="测试建议" && kwrok::str_contains_ci(kwrok::ed_flow_prompt.text,"请勿修改文件") &&
         app.flows.len==1 && app.flow_runs.len==1 && app.sessions.len==0,"template opens a paused draft without executing");
     let _=kwrok::handle_action(app,kwrok::FLOW_BACK,2);
+    app.viewport_w=1130;
+    layout_flow_list(app,tree,els,state,1130);
+    let more=kwrok::FLOW_MORE;
+    let anchor=kwrok::element_rect(tree,kwrok::flow_anchor_id(more));
+    let row=kwrok::element_rect(tree,70800000);
+    let trigger=els.element_action(tree,tree.hit_target(kgpui::Point {anchor.x+16,anchor.y+16}));
+    check_flow(kwrok::element_rect(tree,9555).x==37 && kwrok::element_rect(tree,70820000).x==36 &&
+        row.y==612 && row.h==62 && anchor.x==1046 && anchor.y==627 && anchor.w==32 &&
+        trigger==more && els.element_action(tree,70800000)==kwrok::FLOW_EDIT && !kwrok::str_contains_ci(els.bytes,"Run: 每日巡检"),
+        "reference panel width, compact trailing actions, whole row still edits");
+    app.flow.anchor=anchor;
+    app.motion.cur_flow_pop=1;
+    check_flow(kwrok::handle_action(app,trigger,2) && !app.flow.editing,"open actions without opening editor");
+    layout_flow_list(app,tree,els,state,1130);
+    let run_row=kwrok::element_rect(tree,kwrok::flow_option_id(more,1));
+    let move=gfx::Event {kind:gfx::EVENT_MOUSE_MOTION,x:run_row.x+12,y:run_row.y+16,..};
+    let esc=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Escape") as i32,down:true,..};
+    let enter=gfx::Event {kind:gfx::EVENT_KEY,scancode:gfx::scancode("Return") as i32,down:true,..};
+    check_flow(run_row.h==32 && els.element_action(tree,tree.hit_target(kgpui::Point {move.x,move.y}))==kwrok::FLOW_CHOOSE+1 &&
+        kwrok::flow_events(app,tree,[move],2) && app.flow.cursor==1 &&
+        kwrok::flow_events(app,tree,[esc],2) && app.flow.menu==0 && app.flow_runs.len==1,"hover and Escape never start a job");
+    check_flow(kwrok::handle_action(app,more,2) && kwrok::flow_events(app,tree,[enter],2) &&
+        app.flow.editing && app.flow.draft.id==11 && kwrok::handle_action(app,kwrok::FLOW_BACK,2),"Enter edits the selected task");
+    let _=kwrok::handle_action(app,more,2);
+    app.flows[0].id=12;
+    check_flow(kwrok::handle_action(app,kwrok::FLOW_CHOOSE,2) && app.flow.menu==0 && !app.flow.editing,
+        "a refreshed row must not redirect actions");
+    app.flows[0].id=11;
+    let _=kwrok::handle_action(app,more,2);
+    app.flow_runs[0].pending=true;
+    check_flow(kwrok::handle_action(app,kwrok::FLOW_CHOOSE+1,2) && app.flow.menu==0 && app.flow_runs.len==1,
+        "a job started while the menu was open cannot run twice");
+    app.flow_runs[0].pending=false;
+    app.motion.cur_flow_pop=0;
     app.viewport_w=820;
     app.viewport_h=540;
     layout_flow_list(app,tree,els,state,606);
@@ -584,7 +626,8 @@ fn test_flow_library() {
     check_flow(kwrok::handle_action(app,kwrok::FLOW_CLEAR_QUERY,5) && app.flow_filter==1 && kwrok::ed_flow_filter.text.len==0,
         "clearing search should preserve a status filter");
     check_flow(kwrok::handle_action(app,kwrok::FLOW_EXPLORE,6) && app.active_editor_id==kwrok::ED_NONE &&
-        !kwrok::handle_action(app,kwrok::FLOW_RUN,7) && !kwrok::handle_action(app,kwrok::FLOW_TOGGLE,7),
+        !kwrok::handle_action(app,kwrok::FLOW_RUN,7) && !kwrok::handle_action(app,kwrok::FLOW_TOGGLE,7) &&
+        !kwrok::handle_action(app,kwrok::FLOW_MORE,7),
         "explore rejects hidden task actions");
     layout_flow_list(app,tree,els,state,606);
     check_flow(els.element_action(tree,70804002)==kwrok::ACT_QUICK_SLASH_BASE+2 &&

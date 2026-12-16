@@ -39,6 +39,12 @@ fn launcher_layout(width:f32, height:f32, cols:i64, tile_h:f32, with_tabs:bool) 
             str("launcher card ",slot," at width ",width," is misplaced or clipped"));
         let hit=tree.hit_target(kgpui::Point {tile.x+60,tile.y+tile_h/2});
         require(els.element_action(tree,hit)==kwrok::ACT_APPS_SELECT_BASE+slot,"launch card hit target");
+        let command=kwrok::ACT_APPS_SELECT_BASE+slot;
+        require(kwrok::hint_for_control(hit,command,tile.w)==0 &&
+            kwrok::hint_for_control(kwrok::CHAT_SHORTCUTS+slot,command,148)==0 &&
+            kwrok::hint_for_control(kwrok::APPS_TAB_NODE+slot,command,120)==0 &&
+            kwrok::hint_for_control(kwrok::APPS_TAB_NODE+slot,command,38)==command,
+            "only icon-only app tabs should repeat the app label");
     }
     if with_tabs {
         let tab=kwrok::element_rect(tree,kwrok::APPS_TAB_NODE+2);

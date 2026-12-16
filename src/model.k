@@ -17,7 +17,7 @@ let GROK_BACKEND:i64=8;
 // Keep the existing Shell discriminant. Provider indices are mapped below.
 enum ProviderKind { Anthropic, OpenAI, OpenRouter, DeepSeek, Gemini, Ollama, ClaudeCli, CodexCli, Shell, GrokCli }
 enum PermissionMode { FullAccess, AskBeforeEdits, PlanOnly }
-enum DraftMode { Normal, Ask, Debug }
+enum DraftMode { Normal, Ask, Debug, Goal }
 enum AgentStatus { Idle, Working, NeedsYou, Ready, Error }
 enum CreateFromTab { Smart, GitHub, Branch, Name }
 enum DiffLineKind { Context, Added, Removed, Image, HunkHeader }
@@ -237,8 +237,10 @@ root struct AppState {
     hover_active: bool = false,
     motion: MotionState = MotionState { .. },
     provider_cfg: ProviderConfig = ProviderConfig { .. },
+    model_prefs:ModelPreferences=ModelPreferences {..},
     enabled_clis:i64=0,
     codex_models: CodexCatalog = CodexCatalog { .. },
+    claude_models: CodexCatalog = CodexCatalog { .. },
     grok_models: GrokCatalog = GrokCatalog { .. },
 
     // Core visual & shell preferences (pure Grok Build)
@@ -249,6 +251,8 @@ root struct AppState {
     submit_with_mod: bool = false,
     browser_links: BrowserLinks = BrowserLinks {..},
     restore_workspace: bool = true,
+    check_updates: bool = true,
+    auto_cli_updates: bool = true,
     chat: ChatPrefs = ChatPrefs {..},
     sidebar_open: bool = true,
     sidebar_width: f32 = 248.0,
@@ -525,6 +529,7 @@ root struct AppState {
 
     // Scroll handles for smooth independent scrolling per pane
     sidebar_scroll: kgpui::ScrollHandle = kgpui::scroll_handle(9001),
+    sidebar_scroll_reset:bool=false,
     chat0_scroll: kgpui::ScrollHandle = kgpui::scroll_handle(9002),
     chat1_scroll: kgpui::ScrollHandle = kgpui::scroll_handle(9003),
     chat2_scroll: kgpui::ScrollHandle = kgpui::scroll_handle(9004),

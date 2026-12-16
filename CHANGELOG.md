@@ -1,11 +1,19 @@
-# Changelog
+# Kwork changelog
+
+## [0.3.1] - Unreleased
+
+- Start a real agent turn from Goal or Plan. Repeated slash prefixes are removed. Plan keeps tool execution read-only.
+- Discover models from configured CLIs and APIs. Choose defaults, filter the model picker and configure compatible endpoints in Settings.
+- Check GitHub Releases for Kwork updates and verify vendor updates for managed CLIs.
+- Improve speech recognition, hands-free turn taking and mute behavior. Recheck the target chat and window before sending.
+- Keep browser annotation drafts while switching tabs. Refine automation templates, archive filters, resize handles and hover labels.
+- Install verified skill documents from Kwork Marketplace and manage installed entries.
+
+# Upstream Kantor history
 
 All notable changes to Kantor are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/) (before 1.0, minor versions may break things).
-
-The release workflow (`.github/workflows/release.yml`) uses the section for a tag as
-that GitHub Release's notes, so every `v*` tag needs a `## [x.y.z]` heading here.
 
 ## [Unreleased]
 

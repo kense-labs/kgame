@@ -5,6 +5,7 @@ import json;
 import os;
 import std;
 import math;
+import src.model_preferences;
 
 // Rows 0..BACKEND_COUNT refer to the chat's current or configured ID.
 // Extra slots are menu-local. They must never become persisted backend IDs.
@@ -12,8 +13,10 @@ let CODEX_MODEL_LIMIT:i64=48;
 let GROK_MODEL_LIMIT:i64=16;
 let MODEL_GROK_FIRST:i64=BACKEND_COUNT;
 let MODEL_CODEX_FIRST:i64=MODEL_GROK_FIRST+GROK_MODEL_LIMIT;
-let MODEL_SAVED_FIRST:i64=MODEL_CODEX_FIRST+CODEX_MODEL_LIMIT;
-let MODEL_SLOT_COUNT:i64=MODEL_SAVED_FIRST+BACKEND_COUNT;
+let MODEL_CLAUDE_FIRST:i64=MODEL_CODEX_FIRST+CODEX_MODEL_LIMIT;
+let MODEL_SAVED_FIRST:i64=MODEL_CLAUDE_FIRST+CODEX_MODEL_LIMIT;
+let MODEL_CUSTOM_FIRST:i64=MODEL_SAVED_FIRST+BACKEND_COUNT;
+let MODEL_SLOT_COUNT:i64=MODEL_CUSTOM_FIRST+MODEL_CUSTOM_LIMIT;
 
 // Keep provider and catalogue targets distinct from the worktree dialogue.
 let MODEL_ROW:i64=24000;
@@ -61,6 +64,8 @@ struct ModelMenu {
     rows:i64[MODEL_SLOT_COUNT]=[0;MODEL_SLOT_COUNT],
     defaults:Span[BACKEND_COUNT]=[Span {0,0};BACKEND_COUNT],
     catalog_revision:i64= -1,
+    claude_revision:i64= -1,
+    prefs_revision:i64= -1,
     unfiltered:i64=0,
     count:i64=0,
 }
@@ -79,10 +84,11 @@ fn model_id_ok(value:const u8[:]) -> bool {
 
 struct CodexModel {
     slug:Span, label:Span, priority:i64=0,
+    images:i64= -1, // -1 not reported, 0 text only, 1 image input
 }
 struct CodexCatalog {
     entries:CodexModel[CODEX_MODEL_LIMIT]=[CodexModel {..};CODEX_MODEL_LIMIT],
-    count:i64=0, revision:i64=0, present:bool=false, automatic:Span,
+    count:i64=0, revision:i64=0, present:bool=false, automatic:Span, live:bool=false,
 }
 
 // This runs after CLI verification, never from a layout or paint callback.
@@ -94,19 +100,38 @@ fn codex_read_catalog(path:const u8[:],catalog:CodexCatalog&,data:u8[>..]&) {
     var raw:u8[>..]=[];
     if kind!=1 || stat_size(path,false)>4194304 || !read_file(path,raw) ||
        raw.len>4194304 || !kgpui::valid_utf8(raw) { return; }
+    cli_catalog_json(7,raw,catalog,data);
+}
+
+fn model_image_capability(item:json::Node?) -> i64 {
+    let modes=json::member(item,"input_modalities");
+    guard modes else { return -1; }
+    match modes.val { Arr => {}, _ => { return -1; }, }
+    var mode=modes.first;
+    while mode {
+        let name,ok=json::as_string(mode);
+        if ok && name=="image" { return 1; }
+        mode .= mode.next;
+    }
+    0
+}
+fn cli_catalog_json(b:i64,raw:const u8[:],catalog:CodexCatalog&,data:u8[>..]&) {
     var nodes:json::Node[>..]=[];
     var decoded:u8[>..]=[];
     let root,err=json::parse(raw,nodes,decoded);
     if err.len>0 { return; }
-    let models=json::member(root,"models");
+    let response=json::member(root,"response");
+    if b==6 && (kar_json_field(root,"type")!="control_response" ||
+       kar_json_field(response,"request_id")!="kwork" || kar_json_field(response,"subtype")!="success") { return; }
+    let models=if b==6 { json::member(json::member(response,"response"),"models") } else { json::member(root,"models") };
     guard models else { return; }
     match models.val { Arr => {}, _ => { return; }, }
     var item=models.first;
     while item {
-        let slug=kar_json_field(item,"slug");
-        if kar_json_field(item,"visibility")=="list" && model_id_ok(slug) {
+        let slug=kar_json_field(item,if b==6 { "value" } else { "slug" });
+        if (b==6 || kar_json_field(item,"visibility")=="list") && model_id_ok(slug) {
             let rank,known=json::as_i64(json::member(item,"priority"));
-            let priority=if known { rank } else { 2147483647 };
+            let priority=if b==6 && slug=="default" { -1 } else if known { rank } else { 2147483647 };
             var pos=catalog.count;
             var duplicate=false;
             for i in catalog.count {
@@ -115,7 +140,7 @@ fn codex_read_catalog(path:const u8[:],catalog:CodexCatalog&,data:u8[>..]&) {
                 if pos==catalog.count && priority<prior.priority { pos=i; }
             }
             if !duplicate && pos<CODEX_MODEL_LIMIT {
-                let original=kar_json_field(item,"display_name");
+                let original=kar_json_field(item,if b==6 { "displayName" } else { "display_name" });
                 let display=trim_slice(original);
                 var safe=display.len<=128 && display!=slug;
                 for c in display { if c<32 || c==127 { safe=false; break; } }
@@ -126,7 +151,7 @@ fn codex_read_catalog(path:const u8[:],catalog:CodexCatalog&,data:u8[>..]&) {
                 catalog.count=min(CODEX_MODEL_LIMIT,catalog.count+1);
                 var j=catalog.count-1;
                 while j>pos { catalog.entries[j]=catalog.entries[j-1]; j--; }
-                catalog.entries[pos]=CodexModel {id,name,priority};
+                catalog.entries[pos]=CodexModel {id,name,priority,model_image_capability(item)};
             }
         }
         item .= item.next;
@@ -134,10 +159,36 @@ fn codex_read_catalog(path:const u8[:],catalog:CodexCatalog&,data:u8[>..]&) {
 }
 
 fn codex_catalog_refresh(app:AppState&,path:const u8[:]) -> bool {
+    if app.codex_models.live { return false; }
     var next=CodexCatalog {..};
     var data:u8[>..]=[];
     codex_read_catalog(path,next,data);
-    let old=app.codex_models;
+    cli_catalog_publish(app,7,next,data)
+}
+
+// Only a complete response from the CLI may supersede a working catalogue.
+// Claude emits several JSONL events. Ignore everything except the reply to
+// our initialization request, including any system and account metadata.
+fn cli_catalog_response(app:AppState&,b:i64,raw:const u8[:]) -> bool {
+    if raw.len==0 || raw.len>4194304 || !kgpui::valid_utf8(raw) { return false; }
+    var next=CodexCatalog {present:true,live:true,..};
+    var data:u8[>..]=[];
+    if b==7 { cli_catalog_json(b,raw,next,data); }
+    else if b==6 {
+        var start=0;
+        for i in 0..raw.len+1 {
+            if i<raw.len && raw[i]!=10 { continue; }
+            if i>start { cli_catalog_json(b,raw[start..i],next,data); }
+            if next.count>0 { break; }
+            start=i+1;
+        }
+    }
+    if next.count==0 { return false; }
+    cli_catalog_publish(app,b,next,data)
+}
+
+fn cli_catalog_publish(app:AppState&,b:i64,next:CodexCatalog&,data:const u8[:]) -> bool {
+    let old=if b==6 { app.claude_models } else { app.codex_models };
     var changed=next.present!=old.present || next.count!=old.count;
     for i in next.count {
         let row=next.entries[i];
@@ -146,45 +197,50 @@ fn codex_catalog_refresh(app:AppState&,path:const u8[:]) -> bool {
         let prev=old.entries[i];
         if i<old.count && app.txt(prev.slug)==id && app.txt(prev.label)==label {
             next.entries[i]=prev;
+            if prev.images!=row.images {
+                next.entries[i].images=row.images;
+                changed=true;
+            }
         } else {
-            next.entries[i]=CodexModel {app.put_txt(id),app.put_txt(label),row.priority};
+            next.entries[i]=CodexModel {app.put_txt(id),app.put_txt(label),row.priority,row.images};
             changed=true;
         }
     }
-    let prior=default_model_span(app,7);
+    let prior=default_model_span(app,b);
     var legacy_visible=false;
     for i in next.count {
-        if app.txt(next.entries[i].slug)==backend_default_model(7) { legacy_visible=true; break; }
+        if app.txt(next.entries[i].slug)==backend_default_model(b) { legacy_visible=true; break; }
     }
     // Never rewrite a saved deployment or an explicit chat selection. The
     // legacy built-in default is only a fallback when the cache is absent.
-    if prior.len==0 || app.txt(prior)==backend_default_model(7) ||
+    if prior.len==0 || app.txt(prior)==backend_default_model(b) ||
        (prior.start==old.automatic.start && prior.len==old.automatic.len) {
         if next.count>0 { next.automatic=next.entries[0].slug; }
         else if !next.present {
-            next.automatic=if app.txt(prior)==backend_default_model(7) { prior } else { app.put_txt(backend_default_model(7)) };
+            next.automatic=if app.txt(prior)==backend_default_model(b) { prior } else { app.put_txt(backend_default_model(b)) };
         }
         let selected=next.automatic;
         if app.txt(prior)!=app.txt(selected) { changed=true; }
-        app.provider_cfg.models[7]=selected;
-        if app.provider_cfg.active_backend==7 { app.provider_cfg.active_model=selected; }
+        app.provider_cfg.models[b]=selected;
+        if app.provider_cfg.active_backend==b { app.provider_cfg.active_model=selected; }
         if selected.len>0 {
             for si in app.sessions.len {
                 let s=app.sessions[si];
-                if s.provider!=ProviderKind.CodexCli || s.model_mode==2 || session_running(app,s.id) ||
+                if s.provider!=backend_to_provider(b) || s.model_mode==2 || session_running(app,s.id) ||
                    chat_has_draft(app,s) { continue; }
                 // A failed first attempt can leave a turn record but no
                 // resumable thread. Retire only its unavailable built-in ID.
                 if s.kar_turns>0 && (s.kar_thread_id.len>0 || legacy_visible || next.count==0 ||
-                    app.txt(s.model)!=backend_default_model(7)) { continue; }
-                if s.model.len==0 || app.txt(s.model)==backend_default_model(7) || app.txt(s.model)==app.txt(old.automatic) {
+                    app.txt(s.model)!=backend_default_model(b)) { continue; }
+                if s.model.len==0 || app.txt(s.model)==backend_default_model(b) || app.txt(s.model)==app.txt(old.automatic) {
                     app.sessions[si].model=selected;
                 }
             }
         }
     }
     next.revision=old.revision+(if changed { 1 } else { 0 });
-    app.codex_models=next;
+    if b==6 { app.claude_models=next; }
+    else { app.codex_models=next; }
     changed
 }
 
@@ -461,6 +517,8 @@ fn menu_model(app:AppState&,sid:i64,b:i64) -> const u8[:] {
 // An explicitly enabled first CLI can serve a new chat before the user
 // chooses a default. Discovery alone and an expired default never qualify.
 fn auto_model_backend(app:AppState&) -> i64 {
+    let item=preferred_model(app);
+    if settings_ref_slot(app,item)>=0 { return item.backend; }
     let b=app.provider_cfg.active_backend;
     if app.provider_cfg.chosen || b>=6 || app.enabled_clis==0 || model_configured(app,b) { return b; }
     var available:i64= -1;
@@ -500,8 +558,10 @@ fn adopt_blank_chat_default(app:AppState&,b:i64) -> bool {
     if s.model_mode==0 && old!=b && model_configured(app,old) { return false; }
     if s.model_mode==0 && s.model.len>0 && app.txt(s.model)!=backend_default_model(old) &&
         app.txt(s.model)!=configured_model(app,old) { return false; }
-    if old==b && app.txt(s.model)==configured_model(app,b) { return false; }
+    let chosen=str(auto_model_id(app,b));
+    if old==b && app.txt(s.model)==chosen { return false; }
     if !set_chat_backend(app,sid,b) { return false; }
+    if app.txt(app.sessions[si].model)!=chosen { app.sessions[si].model=app.put_txt(chosen); }
     app.sessions[si].model_mode=1;
     if save_model_choice(app,si) { return true; }
     // Another writer may already have advanced the on-disk conversation.
@@ -516,12 +576,15 @@ fn adopt_blank_chat_default(app:AppState&,b:i64) -> bool {
 fn model_auto_selected(app:AppState&,sid:i64) -> bool {
     let b=chat_backend(app,sid);
     let id=menu_model(app,sid,b);
-    if b!=auto_model_backend(app) || id!=configured_model(app,b) { return false; }
+    if b!=auto_model_backend(app) || id!=auto_model_id(app,b) { return false; }
     let si=find_session_idx(app,sid);
     if si>=0 && app.sessions[si].model_mode!=0 { return app.sessions[si].model_mode==1; }
     id==backend_default_model(b)
 }
 fn usable_model_id(app:AppState&,b:i64,id:const u8[:]) -> bool {
+    model_hidden_index(app,b,id)<0 && verified_model_id(app,b,id)
+}
+fn verified_model_id(app:AppState&,b:i64,id:const u8[:]) -> bool {
     if !model_id_ok(id) { return false; }
     if !provider_login_backend(b) { return true; }
     // A saved conversation can override the configured ID, but it cannot
@@ -538,10 +601,13 @@ fn usable_model_id(app:AppState&,b:i64,id:const u8[:]) -> bool {
 // API keys (including environment keys) configure their provider. A local
 // executable or an answering Ollama server alone does not configure a model.
 fn model_configured(app:AppState&,b:i64) -> bool {
+    model_provider_verified(app,b) && available_model_id(app,b).len>0
+}
+fn model_provider_verified(app:AppState&,b:i64) -> bool {
     if b<0 || b>=BACKEND_COUNT || !backend_is_ready(app,b) { return false; }
     if b==5 && app.provider_cfg.models[b].len==0 &&
         !(app.provider_cfg.chosen && app.provider_cfg.active_backend==b && app.provider_cfg.active_model.len>0) { return false; }
-    usable_model_id(app,b,configured_model(app,b))
+    verified_model_id(app,b,configured_model(app,b))
 }
 
 // Keep deployment IDs opaque outside this presentation helper. Recognize
@@ -590,7 +656,12 @@ fn model_choice_label(app:AppState&,sid:i64) -> u8[>..] {
     model_label(app,b,menu_model(app,sid,b))
 }
 fn model_label(app:AppState&,b:i64,id:const u8[:]) -> u8[>..] {
-    if b==7 {
+    if b==6 {
+        for i in app.claude_models.count {
+            let row=app.claude_models.entries[i];
+            if row.label.len>0 && app.txt(row.slug)==id { return str(app.txt(row.label)); }
+        }
+    } else if b==7 {
         for i in app.codex_models.count {
             let row=app.codex_models.entries[i];
             if row.label.len>0 && app.txt(row.slug)==id { return str(app.txt(row.label)); }
@@ -601,17 +672,29 @@ fn model_label(app:AppState&,b:i64,id:const u8[:]) -> u8[>..] {
 
 fn model_slot_backend(slot:i64) -> i64 {
     if slot<0 || slot>=MODEL_SLOT_COUNT { return -1; }
+    if slot>=MODEL_CUSTOM_FIRST { return (slot-MODEL_CUSTOM_FIRST)/MODEL_CUSTOM_PER_API; }
     if slot>=MODEL_SAVED_FIRST { return slot-MODEL_SAVED_FIRST; }
+    if slot>=MODEL_CLAUDE_FIRST { return 6; }
     if slot>=MODEL_CODEX_FIRST { return 7; }
     if slot>=BACKEND_COUNT { return GROK_BACKEND; }
     slot
 }
 fn model_slot_id(app:AppState&,sid:i64,slot:i64) -> const u8[:] {
     if slot<0 || slot>=MODEL_SLOT_COUNT { return ""; }
-    if slot>=MODEL_SAVED_FIRST { return configured_model(app,slot-MODEL_SAVED_FIRST); }
     if slot<BACKEND_COUNT {
         let id=menu_model(app,sid,slot);
-        return if usable_model_id(app,slot,id) { id } else { configured_model(app,slot) };
+        return if usable_model_id(app,slot,id) { id } else { available_model_id(app,slot) };
+    }
+    catalog_slot_id(app,slot)
+}
+fn catalog_slot_id(app:AppState&,slot:i64) -> const u8[:] {
+    if slot<BACKEND_COUNT || slot>=MODEL_SLOT_COUNT { return ""; }
+    if slot>=MODEL_CUSTOM_FIRST { return app.txt(app.model_prefs.custom[slot-MODEL_CUSTOM_FIRST]); }
+    if slot>=MODEL_SAVED_FIRST { return configured_model(app,slot-MODEL_SAVED_FIRST); }
+    if slot>=MODEL_CLAUDE_FIRST {
+        let k=slot-MODEL_CLAUDE_FIRST;
+        if k>=app.claude_models.count { return ""; }
+        return app.txt(app.claude_models.entries[k].slug);
     }
     if slot>=MODEL_CODEX_FIRST {
         let k=slot-MODEL_CODEX_FIRST;
@@ -625,12 +708,14 @@ fn model_slot_id(app:AppState&,sid:i64,slot:i64) -> const u8[:] {
 fn model_add_option(app:AppState&,sid:i64,slot:i64,q:const u8[:]) {
     let b=model_slot_backend(slot);
     let id=model_slot_id(app,sid,slot);
-    if id.len==0 || (slot>=BACKEND_COUNT && id==model_slot_id(app,sid,b)) { return; }
+    if id.len==0 || !usable_model_id(app,b,id) || (slot>=BACKEND_COUNT && id==model_slot_id(app,sid,b)) { return; }
     // The chat override occupies the provider's first row. Keep its saved
-    // default searchable, without duplicating a Grok or Codex catalogue row.
-    if slot>=MODEL_SAVED_FIRST {
-        let first=if b==7 { MODEL_CODEX_FIRST } else { MODEL_GROK_FIRST };
-        let count=if b==7 { app.codex_models.count } else if b==GROK_BACKEND { app.grok_models.count } else { 0 };
+    // default searchable, without duplicating a CLI catalogue row.
+    if slot>=MODEL_CUSTOM_FIRST && id==configured_model(app,b) { return; }
+    if slot>=MODEL_SAVED_FIRST && slot<MODEL_CUSTOM_FIRST {
+        let first=if b==6 { MODEL_CLAUDE_FIRST } else if b==7 { MODEL_CODEX_FIRST } else { MODEL_GROK_FIRST };
+        let count=if b==6 { app.claude_models.count } else if b==7 { app.codex_models.count }
+            else if b==GROK_BACKEND { app.grok_models.count } else { 0 };
         for k in count { if id==model_slot_id(app,sid,first+k) { return; } }
     }
     app.model_menu.unfiltered++;
@@ -670,7 +755,7 @@ fn cycle_chat_model(app:AppState&,now:i64) -> bool {
     let b=chat_backend(app,sid);
     for i in 1..BACKEND_COUNT {
         let next=(b+i)%BACKEND_COUNT;
-        if model_configured(app,next) { return choose_model(app,sid,next,configured_model(app,next),now); }
+        if model_configured(app,next) { return choose_model(app,sid,next,available_model_id(app,next),now); }
     }
     show_toast(app,tr(app.zh_locale,"没有其他可用模型","No other model is ready"),false,now);
     true
@@ -698,11 +783,15 @@ fn rebuild_model_rows(app:AppState&) {
     let automatic=auto_model_backend(app);
     if !changed && app.model_menu.query_revision==ed_model_filter.revision && app.model_menu.configured==mask &&
        app.model_menu.auto_backend==automatic &&
+       app.model_menu.prefs_revision==app.model_prefs.revision &&
+       app.model_menu.claude_revision==app.claude_models.revision &&
        app.model_menu.catalog_revision==app.codex_models.revision &&
        app.model_menu.grok_revision==app.grok_models.revision { return; }
     app.model_menu.configured=mask;
     app.model_menu.auto_backend=automatic;
+    app.model_menu.prefs_revision=app.model_prefs.revision;
     app.model_menu.catalog_revision=app.codex_models.revision;
+    app.model_menu.claude_revision=app.claude_models.revision;
     app.model_menu.grok_revision=app.grok_models.revision;
     app.model_menu.query_revision=ed_model_filter.revision;
     let sid=app.model_menu.owner;
@@ -730,6 +819,10 @@ fn rebuild_model_rows(app:AppState&) {
             for k in app.grok_models.count { model_add_option(app,sid,MODEL_GROK_FIRST+k,q); }
         } else if i==7 {
             for k in app.codex_models.count { model_add_option(app,sid,MODEL_CODEX_FIRST+k,q); }
+        } else if i==6 {
+            for k in app.claude_models.count { model_add_option(app,sid,MODEL_CLAUDE_FIRST+k,q); }
+        } else if i<6 {
+            for k in 0..MODEL_CUSTOM_PER_API { model_add_option(app,sid,MODEL_CUSTOM_FIRST+i*MODEL_CUSTOM_PER_API+k,q); }
         }
     }
 }
@@ -835,6 +928,8 @@ fn model_in_view(app:AppState&,i:i64) -> bool {
 fn model_options_current(app:AppState&,b:i64) -> bool {
     model_configured(app,b) && app.model_menu.query_revision==ed_model_filter.revision &&
         app.model_menu.defaults[b]==default_model_span(app,b) &&
+        app.model_menu.prefs_revision==app.model_prefs.revision &&
+        app.model_menu.claude_revision==app.claude_models.revision &&
         app.model_menu.catalog_revision==app.codex_models.revision &&
         app.model_menu.grok_revision==app.grok_models.revision
 }
@@ -886,7 +981,7 @@ fn model_pick(app:AppState&,slot:i64,automatic:bool,now:i64) -> bool {
     let sid=app.model_menu.owner;
     let b=model_slot_backend(slot);
     if !model_configured(app,b) { return false; }
-    let id=if automatic { configured_model(app,b) } else { model_slot_id(app,sid,slot) };
+    let id=if automatic { auto_model_id(app,b) } else { model_slot_id(app,sid,slot) };
     choose_model(app,sid,b,id,now,automatic)
 }
 fn model_action(app:AppState&,act:i64,now:i64) -> bool {

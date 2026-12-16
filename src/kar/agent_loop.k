@@ -280,7 +280,7 @@ fn append_agent_tools_schema(app: AppState&, backend: i64, plan_only: bool, out:
             "{\"type\":\"object\",\"properties\":{\"url\":{\"type\":\"string\"}},\"required\":[\"url\"]}",
             first, out);
         append_one_tool_schema(backend, "orchestrate_task",
-            "Spawn a parallel child worker task in an isolated Git worktree and return its worker ID.",
+            "Spawn a parallel child worker task in an isolated Git worktree and return its worker ID. Use role explore for read-only investigation.",
             "{\"type\":\"object\",\"properties\":{\"prompt\":{\"type\":\"string\"},\"role\":{\"type\":\"string\"}},\"required\":[\"prompt\"]}",
             first, out);
 

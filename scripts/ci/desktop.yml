@@ -1,0 +1,42 @@
+name: Native desktop
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  workbench:
+    runs-on: macos-15
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install the verified K compiler
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          archive=klang-v0.4.1-macos-arm64.tar.gz
+          curl -fsSL --retry 3 "https://github.com/kense-labs/klang/releases/download/v0.4.1/$archive" -o "$archive"
+          echo "73347f45d68f94128086a131202ab7458e398951f24501f67d6320fe0edb0797  $archive" | shasum -a 256 -c -
+          tar -xzf "$archive"
+          echo "$PWD/${archive%.tar.gz}" >> "$GITHUB_PATH"
+      - name: Check and package Kwork
+        run: |
+          k --version
+          make -j1 check app
+          plutil -lint target/Kwork.app/Contents/Info.plist
+          codesign --verify --deep --strict target/Kwork.app
+      - name: Test the packaged Kar CLI
+        run: bash tests/kar_cli_e2e.sh target/Kwork.app/Contents/MacOS/Kwrok
+      - name: Run the isolated Kar and provider suites
+        run: |
+          set -euo pipefail
+          suites=()
+          for file in tests/kar_*_test.k; do
+            suites+=("$(basename "$file" .k)")
+          done
+          make -j1 "${suites[@]}" providers_git_test

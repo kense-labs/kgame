@@ -14,7 +14,74 @@ fn settle(app:kwrok::AppState&) {
     abort("Grok fixture did not settle");
 }
 
+// Exercise the exact no-prompt metadata protocols, then a normal request
+// to the same isolated executable. No real credentials or services.
+fn test_live_models(store:const u8[:]) {
+    let dir=str(store,"/CLI models");
+    require(make_dir(dir),"create model probe directory");
+    defer kwrok::provider_login_stop();
+    let script=str("#!/bin/sh\nset -eu\n",
+        "case \"$1\" in\n",
+        "  login|auth) [ \"$2\" = status ] && exit 0; exit 1 ;;\n",
+        "  debug) [ \"$2\" = models ] && [ \"$PWD\" = / ] || exit 3\n",
+        "    [ ! -f \"$0.failed\" ] || exit 1\n",
+        "    echo '{\"models\":[{\"slug\":\"not-visible\",\"visibility\":\"hide\"},{\"slug\":\"Team-B\",\"priority\":2,\"display_name\":\"Beta\",\"visibility\":\"list\"},{\"slug\":\"Team-A\",\"priority\":1,\"visibility\":\"list\",\"instructions\":\"not-for-chat\"}]}' ;;\n",
+        "  -p) [ \"$2\" = --input-format ] && [ \"$3\" = stream-json ] && [ \"$PWD\" = / ] || exit 3\n",
+        "    read -r init; case \"$init\" in *control_request*initialize*) ;; *) exit 4 ;; esac\n",
+        "    if read -r extra; then exit 5; fi\n",
+        "    if [ -f \"$0.failed\" ]; then echo '{'; exit 0; fi\n",
+        "    echo '{\"type\":\"system\",\"account\":\"not-for-chat\"}'\n",
+        "    echo '{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"kwork\",\"response\":{\"models\":[{\"value\":\"default\",\"displayName\":\"Recommended\"},{\"value\":\"Team-B\",\"displayName\":\"Beta\"},{\"value\":\"Team-B\"},{\"value\":\"-bad\"}]}}}' ;;\n",
+        "  --model) [ \"$2\" = Team-B ] && [ \"$4\" = offline ] || exit 6\n",
+        "    echo '{\"type\":\"result\",\"session_id\":\"fixture\",\"result\":\"verified\"}' ;;\n",
+        "  app-server) read -r init; echo '{\"id\":1,\"result\":{}}'\n",
+        "    read -r ready; read -r open; case \"$open\" in *thread/start*Team-B*) ;; *) exit 7 ;; esac\n",
+        "    echo '{\"id\":2,\"result\":{\"thread\":{\"id\":\"fixture\"}}}'\n",
+        "    read -r turn; case \"$turn\" in *turn/start*offline*) ;; *) exit 8 ;; esac\n",
+        "    echo '{\"id\":3,\"result\":{\"turn\":{\"id\":\"turn\"}}}'\n",
+        "    echo '{\"method\":\"item/completed\",\"params\":{\"threadId\":\"fixture\",\"item\":{\"type\":\"agentMessage\",\"text\":\"verified\"}}}'\n",
+        "    echo '{\"method\":\"turn/completed\",\"params\":{\"threadId\":\"fixture\",\"turn\":{\"status\":\"completed\"}}}' ;;\n",
+        "  *) exit 9 ;;\nesac\n");
+    for b in 6..8 {
+        let exe=str(dir,"/",kwrok::provider_cli_name(b));
+        require(write_file(exe,script) && chmod(exe,448),"write model probe");
+        var app=kwrok::AppState {..};
+        app.enabled_clis=1<<(b-6);
+        app.active_worktree_id=3;
+        app.kar_store_dir=app.put_txt(dir);
+        app.runtimes.push(kwrok::DetectedRuntime {backend_id:b,bin_path:app.put_txt(exe),cli_status:kwrok::CliStatus.Pending,..});
+        app.sessions.push(kwrok::SessionInfo {id:212,worktree_id:3,provider:kwrok::backend_to_provider(b),
+            model:app.put_txt(kwrok::backend_default_model(b)),permission:kwrok::PermissionMode.FullAccess,..});
+        let _=kwrok::ensure_pane_tab(app,0,kwrok::PaneKind.Chat,"Test",kwrok::backend_to_provider(b),212,-1);
+        settle(app);
+        let expected=if b==6 { "default" } else { "Team-A" };
+        let slot=if b==6 { kwrok::MODEL_CLAUDE_FIRST+1 } else { kwrok::MODEL_CODEX_FIRST+1 };
+        require(kwrok::model_configured(app,b) && kwrok::configured_model(app,b)==expected &&
+            kwrok::settings_model_matches(app,slot,"beta") && kwrok::settings_model_id(app,slot)=="Team-B" &&
+            !kwrok::str_contains_ci(app.arena_bytes,"not-visible") && !kwrok::str_contains_ci(app.arena_bytes,"not-for-chat"),
+            "catalogue, priority, login or metadata isolation");
+        kwrok::begin_model_menu(app);
+        require(app.model_menu.count==2 && kwrok::choose_model(app,212,b,kwrok::settings_model_id(app,slot),2000),
+            "discover and choose a real CLI slug");
+        require(write_file(str(exe,".failed"),"1") && kwrok::settings_refresh_models(app,2100),"start offline refresh");
+        settle(app);
+        require(kwrok::model_configured(app,b) && kwrok::settings_model_id(app,slot)=="Team-B" &&
+            kwrok::menu_model(app,212,b)=="Team-B" && kwrok::run_assistant_turn(app,212,"offline",dir,2200),
+            "failed refresh discarded selection or login");
+        for i in 0..300 {
+            let _=kwrok::poll_ai_stream(app,2201+i*10);
+            if app.streams.len==0 { break; }
+            sleep_ms(5);
+        }
+        require(app.streams.len==0 && app.sessions[0].status==kwrok::AgentStatus.Ready &&
+            app.messages.len>0 && app.txt(app.messages[app.messages.len-1].body)=="verified",
+            "selected CLI model did not reach a completed turn");
+    }
+    kwrok::out_line("PASS live Claude/Codex probe protocols, offline refresh and selected models through a local turn");
+}
+
 fn test_grok_login(store:const u8[:]) {
+    test_live_models(store);
     let b=kwrok::GROK_BACKEND;
     var banner=kwrok::CliLoginJob {..};
     kwrok::grok_status_bytes(banner,"You are log");
@@ -80,6 +147,7 @@ fn test_grok_login(store:const u8[:]) {
     require(!kwrok::model_configured(app,b) && app.provider_cfg.models[b].len==0 &&
         delete_file(skip) && kwrok::ui_action(app,login,200),"Grok trusted login exit code alone");
     settle(app);
+    require((kwrok::updates.pending&4)!=0,"newly enabled Grok must join the update queue");
     require(kwrok::model_configured(app,b) && kwrok::configured_model(app,b)=="grok-4.7" &&
         app.grok_models.count==2 && app.txt(app.grok_models.entries[1].slug)=="grok-4.5" &&
         !kwrok::usable_model_id(app,b,"grok-4.6") && kwrok::cli_model_error("unknown model id") &&
@@ -87,6 +155,13 @@ fn test_grok_login(store:const u8[:]) {
         app.provider_cfg.active_backend==0 && app.github_account.signed_in &&
         !kwrok::str_contains_ci(app.arena_bytes,"private-grok-output"),"Grok model, account isolation or output privacy");
     var restored=kwrok::AppState {..};
+    restored.top_view=kwrok::TopView.Settings;
+    restored.settings_section=kwrok::SettingsSection.Providers;
+    restored.runtimes.push(kwrok::DetectedRuntime {backend_id:b,bin_path:restored.put_txt(exe),cli_status:kwrok::CliStatus.Pending,..});
+    settle(restored);
+    require(kwrok::backend_is_ready(restored,b) && !kwrok::model_configured(restored,b) &&
+        restored.grok_models.count==0 && restored.enabled_clis==0,"passive discovery activated Grok");
+    restored.runtimes.clear();
     require(kwrok::apply_state_json(restored,kwrok::serialize_state_json(app)) &&
         restored.enabled_clis==4 && restored.provider_cfg.models[b].len==0,"remember only enabled CLI flags");
     restored.runtimes.push(kwrok::DetectedRuntime {backend_id:b,bin_path:restored.put_txt(exe),cli_status:kwrok::CliStatus.Pending,..});

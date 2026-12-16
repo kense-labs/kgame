@@ -228,6 +228,10 @@ fn orch_spawn_worker(app: AppState&, run_id: i64, role: const u8[:], prompt: con
 
     let wid = alloc_id(app);
     let eff_role = if role.len > 0 { role } else { "worker" };
+    if role=="explore" || role=="Explore" {
+        permission=PermissionMode.PlanOnly;
+        mode=DraftMode.Ask;
+    }
     let slug = str("orch-", run_id, "-", wid);
     var wt_id = run.parent_worktree_id;
     var wt_path: u8[>..] = [];
@@ -479,8 +483,13 @@ fn orch_agent_tool_spawn(app: AppState&, parent_sid: i64, cwd_path: const u8[:],
     if run_id < 0 {
         run_id = orch_create_run(app, proj_id, wt_id, parent_sid, prompt[..utf8_limit(prompt, 120)], now_ms);
     }
-    let bk = chat_backend(app, parent_sid);
-    let model = str(menu_model(app, parent_sid, bk));
+    let explore=(role=="explore" || role=="Explore") && app.model_prefs.explore.backend>=0;
+    if explore && settings_explore_slot(app)<0 {
+        out.append("error: the configured Explore model is unavailable");
+        return false;
+    }
+    let bk = if explore { app.model_prefs.explore.backend } else { chat_backend(app, parent_sid) };
+    let model = if explore { str(app.txt(app.model_prefs.explore.id)) } else { str(menu_model(app, parent_sid, bk)) };
     var wid: i64 = -1;
     if !orch_spawn_worker(app, run_id, role, prompt, bk, model, now_ms, wid) {
         out.append("error: failed to spawn orchestrated worker");

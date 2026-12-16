@@ -406,6 +406,10 @@ fn flow_observed(raw:const u8[:],idx:i64,expect:const u8[:],name:const u8[:],val
     if idx==31 || idx==12 || idx==11 || idx==15 || idx==13 || idx==19 || idx==23 { return flow_value(raw,name,"1"); }
     if idx==26 || idx==37 || idx==43 { return kwrok::str_contains_ci(raw,"notes.txt"); }
     if idx==27 { return !kwrok::str_contains_ci(raw,"notes.txt"); }
+    if idx==24 || idx==28 || idx==29 || idx==34 || idx==35 || idx==42 {
+        return find_control(raw,"Automation choices",false).len==0 &&
+            kwrok::str_contains_ci(raw,if idx==28 || idx==34 { "09:37  ·  已启用" } else { "09:37  ·  已暂停" });
+    }
     if idx==52 || idx==22 || idx==14 { return find_control(raw,"Automation choices",false).len==0; }
     return true;
 }
@@ -451,15 +455,16 @@ fn flow_step(tool:const u8[:],win:const u8[:],dir:const u8[:],idx:i64,
     if idx==62 && !flow_value(raw,"Automation name","每日工作树检查") { abort("Incorrect status template"); }
     if idx==64 && !flow_value(raw,"Automation name","每周变更摘要") { abort("Incorrect diff template"); }
     if idx==66 && !kwrok::str_contains_ci(raw,"请勿修改文件") { abort("Missing template prompt"); }
-    if idx==46 && find_control(raw,"Edit: 变更巡检",false).len>0 { abort("Deleted item still visible"); }
+    if idx==46 && find_control(raw,"Automation actions: 变更巡检",false).len>0 { abort("Deleted item still visible"); }
     if (idx==14 || idx==22 || idx==52) && find_control(raw,"Automation choices",false).len>0 { abort("Menu did not close"); }
     if idx==23 && find_control(raw,"Automation prompt",false).len>0 { abort("Hidden prompt still visible"); }
     write_stdout(str("PASS ",idx," ",name," -> ",expect,"\n"));
 }
 fn automation_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:],restart:bool) {
     if restart {
-        flow_step(tool,win,dir,42,"Automations","Resume: 变更巡检");
+        flow_step(tool,win,dir,42,"Automations","Automation actions: 变更巡检");
         flow_step(tool,win,dir,43,"Run details 2","Run details 2");
+        flow_step(tool,win,dir,76,"Automation actions: 变更巡检","Resume: 变更巡检");
         flow_step(tool,win,dir,44,"Edit: 变更巡检","Delete automation");
         flow_step(tool,win,dir,45,"Delete automation","Confirm deletion");
         flow_step(tool,win,dir,46,"Confirm deletion","New automation");
@@ -504,26 +509,33 @@ fn automation_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:],restart:
         flow_step(tool,win,dir,68,"Automation model","Provider: Anthropic");
         flow_step(tool,win,dir,22,"Provider: Anthropic","Automation prompt");
         flow_step(tool,win,dir,23,"Git 状态","Enable schedule");
-        flow_step(tool,win,dir,24,"Save automation","Resume: 每日巡检");
+        flow_step(tool,win,dir,24,"Save automation","Automation actions: 每日巡检");
         flow_step(tool,win,dir,55,"Search automations","没有匹配的自动化","no-match-abc");
-        flow_step(tool,win,dir,56,"Clear automation search","Run: 每日巡检");
+        flow_step(tool,win,dir,56,"Clear automation search","Automation actions: 每日巡检");
         flow_step(tool,win,dir,57,"Enabled automations","没有匹配的自动化");
-        flow_step(tool,win,dir,58,"Reset automation filters","Run: 每日巡检");
-        flow_step(tool,win,dir,59,"Paused automations","Run: 每日巡检");
-        flow_step(tool,win,dir,60,"All automations","Run: 每日巡检");
+        flow_step(tool,win,dir,58,"Reset automation filters","Automation actions: 每日巡检");
+        flow_step(tool,win,dir,59,"Paused automations","Automation actions: 每日巡检");
+        flow_step(tool,win,dir,60,"All automations","Automation actions: 每日巡检");
+        flow_step(tool,win,dir,69,"Automation actions: 每日巡检","Run: 每日巡检");
         flow_step(tool,win,dir,25,"Run: 每日巡检","已完成");
         flow_step(tool,win,dir,26,"Run details 1","Run details 1");
         flow_step(tool,win,dir,27,"Run details 1","Run details 1");
-        flow_step(tool,win,dir,28,"Resume: 每日巡检","Pause: 每日巡检");
-        flow_step(tool,win,dir,29,"Pause: 每日巡检","Resume: 每日巡检");
+        flow_step(tool,win,dir,70,"Automation actions: 每日巡检","Resume: 每日巡检");
+        flow_step(tool,win,dir,28,"Resume: 每日巡检","Automation actions: 每日巡检");
+        flow_step(tool,win,dir,71,"Automation actions: 每日巡检","Pause: 每日巡检");
+        flow_step(tool,win,dir,29,"Pause: 每日巡检","Automation actions: 每日巡检");
+        flow_step(tool,win,dir,72,"Automation actions: 每日巡检","Resume: 每日巡检");
         flow_step(tool,win,dir,30,"Edit: 每日巡检","Delete automation");
         flow_step(tool,win,dir,31,"变更摘要","Enable schedule");
         flow_step(tool,win,dir,32,"Automation name","Save automation","变更巡检");
         flow_step(tool,win,dir,33,"Enable schedule","Save automation");
-        flow_step(tool,win,dir,34,"Save automation","Pause: 变更巡检");
-        flow_step(tool,win,dir,35,"Pause: 变更巡检","Resume: 变更巡检");
+        flow_step(tool,win,dir,34,"Save automation","Automation actions: 变更巡检");
+        flow_step(tool,win,dir,73,"Automation actions: 变更巡检","Pause: 变更巡检");
+        flow_step(tool,win,dir,35,"Pause: 变更巡检","Automation actions: 变更巡检");
+        flow_step(tool,win,dir,74,"Automation actions: 变更巡检","Resume: 变更巡检");
         flow_step(tool,win,dir,36,"Run: 变更巡检","Run details 2");
         flow_step(tool,win,dir,37,"Run details 2","Run details 2");
+        flow_step(tool,win,dir,75,"Automation actions: 变更巡检","Edit: 变更巡检");
         flow_step(tool,win,dir,38,"Edit: 变更巡检","Delete automation");
         flow_step(tool,win,dir,39,"Delete automation","Confirm deletion");
         flow_step(tool,win,dir,40,"Cancel deletion","Save automation");
@@ -994,7 +1006,8 @@ fn workspace_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:],restart:b
         desktop_step(tool,win,dir,422,"Chat options: 设计复核","Unpin chat");
         desktop_step(tool,win,dir,423,"Archive chat","Chat Composer","","Session: 设计复核");
         desktop_step(tool,win,dir,424,"Customize Sidebar","Sidebar Filter Archived");
-        desktop_step(tool,win,dir,425,"Sidebar Filter Archived","Chat options: 设计复核");
+        desktop_step(tool,win,dir,425,"Sidebar Filter Archived","Clear sidebar filters");
+        desktop_step(tool,win,dir,429,"Dismiss Popover","Chat options: 设计复核","","Sidebar Filter Archived");
         desktop_step(tool,win,dir,426,"Chat options: 设计复核","Unarchive chat");
         desktop_step(tool,win,dir,427,"Unarchive chat","Clear chat filter","","Session: 设计复核");
         desktop_step(tool,win,dir,428,"Clear chat filter","Session: 设计复核","","Clear chat filter");

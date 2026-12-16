@@ -102,7 +102,7 @@ struct MotionState {
     cur_customize_tab_pos: f32 = 0.0,
     flow_filter_pos: kgpui::AnimatedValue = kgpui::AnimatedValue { .. },
     cur_flow_filter_pos: f32 = 0.0,
-    preferences:ToggleMotion[16]=[ToggleMotion {..};16],
+    preferences:ToggleMotion[18]=[ToggleMotion {..};18],
     customize_switches:ToggleMotion[24]=[ToggleMotion {..};24],
     task_policy_pos: kgpui::AnimatedValue = kgpui::AnimatedValue { .. },
     cur_task_policy_pos: f32 = 0.0,
@@ -169,7 +169,7 @@ fn init_motion(m: MotionState&, sidebar_open: bool, sidebar_target: f32, right_o
     let _ = m.customize_tab_pos.follow(0.0, 0.0, 0, true);
     let _ = m.flow_filter_pos.follow(0.0, 0.0, 0, true);
     let _ = m.task_policy_pos.follow(0.0, 0.0, 0, true);
-    let initial=[true,true,false,true,false,false,false,true,false,false,true,false,true,false,true,true];
+    let initial=[true,true,false,true,false,false,false,true,false,false,true,false,true,false,true,true,true,true];
     for i in initial.len { let _=toggle_step(m.preferences[i],initial[i],0,true); }
     let _=toggle_step(m.sw_create_more,false,0,true);
     let _ = m.view_fade.follow(1.0, 0.0, 0, true);
@@ -234,6 +234,8 @@ struct MotionTargets {
     submit_with_mod: bool = false,
     browser_links: BrowserLinks = BrowserLinks {..},
     restore_workspace: bool = true,
+    check_updates: bool = true,
+    auto_cli_updates: bool = true,
     flow_filter_index: f32 = 0.0,
     customize_tab_index: f32 = 0.0,
     customize_switches_mask: i64 = 0x1f,
@@ -334,7 +336,7 @@ fn step_motion(m: MotionState&, t: MotionTargets, now_ms: i64) -> bool {
 
     let prefs=[t.dark_mode,t.zh_locale,t.reduced_motion,t.auto_save,t.final_newline,t.diff_wrap,
         t.diff_side_by_side,t.diff_numbers,t.diff_spaces,t.diff_collapse,t.diff_tree,t.submit_with_mod,
-        t.browser_links.local,t.browser_links.web,t.browser_links.pull_request,t.restore_workspace];
+        t.browser_links.local,t.browser_links.web,t.browser_links.pull_request,t.restore_workspace,t.check_updates,t.auto_cli_updates];
     for i in prefs.len {
         if toggle_step(m.preferences[i],prefs[i],now_ms,red) { active=true; }
     }
@@ -445,6 +447,15 @@ fn button_sample(track: ButtonMotion&, hovered: bool, now: i64, reduced: bool) -
     let running=menu_step(track.amount,hovered,now,reduced,duration);
     track.strength=track.amount.value;
     running
+}
+
+// Interpolate premultiplied color so an opaque selection fading to a
+// translucent hover never flashes brighter than either endpoint.
+fn button_hover_fill(base:kgpui::Rgba,highlight:kgpui::Rgba,strength:f32) -> kgpui::Rgba {
+    let t=clamp(strength,0.0,1.0);
+    let alpha=base.alpha*(1.0-t)+highlight.alpha*t;
+    if alpha<=0 { return base.with_alpha(0); }
+    lerp_rgba(base,highlight,highlight.alpha*t/alpha).with_alpha(alpha)
 }
 
 fn update_button_feedback(app: AppState&, tree: kgpui::Tree&, ui: kgpui::Elements&, state: kgpui::State, rebuilt: bool = true) -> bool {
@@ -562,8 +573,7 @@ fn update_button_feedback(app: AppState&, tree: kgpui::Tree&, ui: kgpui::Element
                 keep = running || over;
                 if running {
                     active = true;
-                    let start = if base.alpha <= 0 { highlight.with_alpha(0.0) } else { base };
-                    let fill = lerp_rgba(start,highlight,app.hover_tracks[i].strength);
+                    let fill=button_hover_fill(base,highlight,app.hover_tracks[i].strength);
                     if over { ui.records[idx].element.hover_fill = fill; }
                     else { ui.records[idx].element.background.first = fill; }
                 }

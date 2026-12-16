@@ -50,6 +50,8 @@ struct TalkState {
     wave:f32[160]=[0;160], head:i64=0, peak:f32=0, wave_at:i64= -1,
     voice_backend:i64= -1, voice_model:Span, voice_endpoint:Span, options:MenuMotion,
     finish_more:bool=false,
+    continuous:bool=false, resume_at:i64= -1, changed_at:i64= -1,
+    last_sound:i64= -1, last_buffer:i64= -1, empty_retries:i64=0,
 }
 var talk=TalkState {..};
 struct TalkExit {
@@ -94,6 +96,7 @@ fn talk_close(app:AppState&,now:i64) {
 fn talk_failure(app:AppState&,code:i64,now:i64) {
     if talk_listening() { speech_cancel(); }
     talk.phase=SPEECH_IDLE;
+    talk.continuous=false; talk.resume_at= -1;
     talk.error=code;
     talk.finish_send=false;
     talk.finish_more=false;
@@ -129,6 +132,7 @@ fn talk_capture(app:AppState&,now:i64) {
     talk.revision=ed_composer.revision;
     talk.selection=ed_composer.selection;
     talk.pending=now;
+    talk.resume_at= -1; talk.changed_at= -1; talk.last_sound= -1; talk.last_buffer= -1;
     talk.recording= -1;
     talk.muted=false;
     talk.error=0;
@@ -187,8 +191,25 @@ fn talk_request_finish(send:bool) {
     speech_finish();
     talk.phase=SPEECH_FINISHING;
 }
-// Returns true only for an explicit send, with a matching owner. Voice
-// transcription can never implicitly activate slash commands.
+fn talk_delivery_open(app:AppState&) -> bool {
+    !talk.settings && app.window_focused && !app.pty_focused &&
+        (app.active_editor_id==ED_NONE || app.active_editor_id==ED_COMPOSER) &&
+        app.top_view==TopView.Workspace && !app.palette_open && !app.create_modal_open &&
+        !app.github_login_open && !app.file_view.open && !app.floating_terminal_open &&
+        !composer_menu.open && !app.model_menu_open && !app.permission_menu_open
+}
+// A started call can finish one utterance on a pause. Plain dictation
+// still needs an explicit Send. Never include text typed before a voice turn.
+fn talk_hands_free(app:AppState&) -> bool {
+    talk.call && talk.joined && talk.continuous && talk_delivery_open(app) &&
+        ed_composer.text.len==0 && talk_can_submit(app)
+}
+fn talk_quiet(now:i64) -> bool {
+    talk.phase==SPEECH_LISTENING && talk.changed_at>=0 && now-talk.changed_at>=1400 &&
+        talk.last_buffer>=talk.changed_at && now-talk.last_buffer<800 &&
+        (talk.last_sound<0 || now-talk.last_sound>=900) && trim_slice(heard).len>0
+}
+// Require the final recognition result and a matching owner. No slash commands.
 fn talk_commit(app:AppState&,text:const u8[:],now:i64) -> bool {
     if talk.phase!=SPEECH_LISTENING && talk.phase!=SPEECH_FINISHING { return false; }
     let final=trim_slice(text);
@@ -197,11 +218,16 @@ fn talk_commit(app:AppState&,text:const u8[:],now:i64) -> bool {
     }
     let more=talk.finish_more && talk.phase==SPEECH_FINISHING;
     if final.len==0 && !more { talk_failure(app,SPEECH_FAILED,now); return false; }
+    // A pause requests a final transcript, never unconditional delivery.
+    // Recheck hands-free eligibility before inserting the recognized text.
+    let natural=talk_hands_free(app);
+    let foreground=talk_delivery_open(app);
     if final.len>0 && !ed_composer.insert_text(final) { talk_failure(app,SPEECH_FAILED,now); return false; }
     let clean=trim_slice(ed_composer.text);
-    let send=!more && !talk.settings && talk.phase==SPEECH_FINISHING && talk.finish_send &&
+    let send=!more && foreground && (natural || (talk.phase==SPEECH_FINISHING && talk.finish_send)) &&
         clean.len>0 && clean[0]!='/' && talk_can_submit(app);
-    if talk.finish_send && !send {
+    if !send { talk.continuous=false; }
+    if (natural || talk.finish_send) && !send {
         show_toast(app,tr(app.zh_locale,"已保留文字，请检查后手动发送","Text kept. Review it before sending."),false,now);
     }
     talk.phase=SPEECH_IDLE;
@@ -210,7 +236,7 @@ fn talk_commit(app:AppState&,text:const u8[:],now:i64) -> bool {
     talk.recording= -1;
     talk.delay_call=now+500;
     talk.muted=true;
-    app.active_editor_id=ED_COMPOSER;
+    if foreground { app.active_editor_id=ED_COMPOSER; }
     heard.clear();
     if !talk.call { talk_close(app,now); }
     if more && app.window_focused && !composer_menu.open && !talk.settings {
@@ -273,6 +299,7 @@ fn talk_action(app:AppState&,act:i64,now:i64) -> bool {
     }
     if act==DICTATE_DISCARD {
         if talk.call {
+            talk.continuous=false; talk.resume_at= -1;
             speech_cancel(); talk.phase=SPEECH_IDLE; talk.muted=true;
             talk.finish_send=false; talk.finish_more=false; heard.clear(); app.active_editor_id=ED_COMPOSER;
         } else { talk_close(app,now); }
@@ -280,6 +307,7 @@ fn talk_action(app:AppState&,act:i64,now:i64) -> bool {
     }
     if act==DICTATE_KEEP || act==DICTATE_SEND || act==DICTATE_MORE {
         if talk.phase!=SPEECH_LISTENING { return false; }
+        if act!=DICTATE_SEND { talk.continuous=false; }
         talk.finish_more=act==DICTATE_MORE;
         talk_request_finish(act==DICTATE_SEND); return true;
     }
@@ -291,17 +319,24 @@ fn talk_action(app:AppState&,act:i64,now:i64) -> bool {
         return true;
     }
     if act==VOICE_REPLAY {
+        talk.continuous=false; talk.resume_at= -1;
         if talk.reading { voice_silence(); talk.reading=false; }
         else { talk_read(app,talk.last_reply,now); }
         return true;
     }
     if act==VOICE_CANCEL_REPLY && talk.waiting>=0 {
+        talk.continuous=false; talk.resume_at= -1;
         let ji=stream_index(app,talk.owner);
         if ji>=0 && app.streams[ji].msg_id==talk.waiting { stop_live_ai_stream(app,talk.owner,now); }
         talk.waiting= -1;
         return true;
     }
-    if act==VOICE_MUTE && talk_listening() {
+    if act==VOICE_MUTE && (talk_listening() || talk.resume_at>=0 || talk.waiting>=0 || talk.reading) {
+        talk.continuous=false; talk.resume_at= -1;
+        talk.finish_send=false;
+        talk.muted=true;
+        if !talk_listening() { return true; }
+        if heard.len==0 { return talk_action_cancel_pending(app); }
         if talk.phase==SPEECH_PENDING { return talk_action_cancel_pending(app); }
         talk_request_finish(false); return true;
     }
@@ -309,6 +344,8 @@ fn talk_action(app:AppState&,act:i64,now:i64) -> bool {
         if talk.waiting>=0 || talk_listening() { return false; }
         if !talk_can_submit(app) { talk_failure(app,-8,now); return true; }
         if !talk.joined { talk.started=now; talk.joined=true; }
+        talk.continuous=ed_composer.text.len==0;
+        talk.empty_retries=0;
         talk_capture(app,now);
         return true;
     }
@@ -354,7 +391,12 @@ fn talk_tick(app:AppState&,now:i64) -> bool {
             return true;
         }
     }
-    if !app.window_focused && talk_listening() {
+    if talk.continuous && !talk_delivery_open(app) && talk.phase!=SPEECH_PENDING {
+        talk.continuous=false; talk.resume_at= -1;
+        talk.finish_send=false;
+        if !talk_listening() { talk.muted=true; }
+    }
+    if (!app.window_focused || app.top_view!=TopView.Workspace) && talk_listening() {
         // macOS permission sheets temporarily own focus. Do not start the
         // engine while the user is in a different window.
         if talk.phase==SPEECH_PENDING && now-talk.pending<120000 { return false; }
@@ -371,8 +413,19 @@ fn talk_tick(app:AppState&,now:i64) -> bool {
         dirty=true;
     }
     if talk.reading {
-        if !talk.read_pending && !voice_speaking() { voice_silence(); talk.reading=false; dirty=true; }
+        if !talk.read_pending && !voice_speaking() {
+            voice_silence(); talk.reading=false; dirty=true;
+            if talk_hands_free(app) { talk.resume_at=now+350; }
+        }
         talk.read_pending=false;
+    }
+    if talk.resume_at>=0 && now>=talk.resume_at {
+        talk.resume_at= -1;
+        if talk_hands_free(app) && !talk.reading && !talk_listening() {
+            talk_capture(app,now);
+            return true;
+        }
+        talk.continuous=false; talk.muted=true;
     }
     if talk_listening() {
         let phase=speech_poll(speech_sample,speech_levels);
@@ -387,15 +440,36 @@ fn talk_tick(app:AppState&,now:i64) -> bool {
             return true;
         }
         if phase<0 || phase==SPEECH_IDLE {
-            talk_failure(app,if phase<0 { phase } else { SPEECH_FAILED },now);
+            // The recognizer ends an idle segment even while audio flows.
+            // Re-arm a started foreground call, never a muted or failed input.
+            if phase==SPEECH_FAILED && talk.phase==SPEECH_LISTENING && heard.len==0 &&
+               talk.last_buffer>=0 && now-talk.last_buffer<1200 && talk.recording>=0 &&
+               now-talk.recording>=3000 && talk.empty_retries<2 && talk_hands_free(app) {
+                talk.phase=SPEECH_IDLE; talk.resume_at=now+350; talk.empty_retries++;
+                return true;
+            }
+            let missing_audio=talk.phase==SPEECH_LISTENING && talk.recording>=0 &&
+                now-talk.recording>=3500 && talk.last_buffer<0 && heard.len==0;
+            talk_failure(app,if missing_audio { SPEECH_AUDIO_ERROR } else if phase<0 { phase } else { SPEECH_FAILED },now);
             return true;
         }
         if phase==SPEECH_LISTENING && talk.recording<0 { talk.recording=now; }
         if phase!=talk.phase || !str_eq(heard,speech_sample) { dirty=true; }
         talk.phase=phase;
-        if !str_eq(heard,speech_sample) { heard.clear(); heard.append(speech_sample); }
+        if !str_eq(heard,speech_sample) {
+            heard.clear(); heard.append(speech_sample);
+            talk.changed_at=now; talk.empty_retries=0;
+        }
         let wave_at=talk.wave_at;
-        for level in speech_levels { talk_wave(now,level); }
+        for level in speech_levels {
+            talk.last_buffer=now;
+            if level>=0.18 { talk.last_sound=now; }
+            talk_wave(now,level);
+        }
+        if talk_quiet(now) && talk_hands_free(app) && talk_matches_draft(app) {
+            talk_request_finish(false);
+            return true;
+        }
         if wave_at!=talk.wave_at || (!app.reduced_motion && talk.recording>=0) { dirty=true; }
         if talk.phase==SPEECH_PENDING && now-talk.pending<360 { dirty=true; }
     }

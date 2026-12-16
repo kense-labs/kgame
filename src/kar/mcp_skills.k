@@ -20,6 +20,7 @@ struct SkillEntry {
     path: Span,
     scope: i64 = 0, // 0=project, 1=global
     enabled: bool = true,
+    from_market:bool=false,
 }
 
 struct McpServerCfg {
@@ -225,11 +226,14 @@ fn scan_skills_root(app: AppState&, root_dir: const u8[:], scope: i64,previous:c
                 if str_eq(app.txt(existing.name), name) { dup = true; break; }
             }
             if dup { continue; }
+            let managed=scope==1 && str_eq(entry,name) && market_receipt_matches(sub,name,raw);
             // Revisit unchanged packages without growing the app's text arena.
             var reused=false;
             for old in previous {
                 if old.scope==scope && app.txt(old.path)==skill_file && app.txt(old.name)==name && app.txt(old.desc)==desc {
-                    app.skills.push(old);
+                    var unchanged=old;
+                    unchanged.from_market=managed;
+                    app.skills.push(unchanged);
                     reused=true;
                     break;
                 }
@@ -241,6 +245,7 @@ fn scan_skills_root(app: AppState&, root_dir: const u8[:], scope: i64,previous:c
                 path: app.put_txt(skill_file),
                 scope: scope,
                 enabled: integration_disabled(app,skill_file)<0,
+                from_market:managed,
             });
         }
     }
@@ -487,7 +492,7 @@ fn mcp_stdio_rpc(cmd: const u8[:], args_json: const u8[:], cwd_path: const u8[:]
     argv_finish(argv);
 
     var stdin_buf: u8[>..] = [];
-    stdin_buf.append("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"kwork-kar\",\"version\":\"0.3.0\"}}}\n");
+    stdin_buf.append("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"kwork-kar\",\"version\":\"0.3.1\"}}}\n");
     stdin_buf.append("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n");
     stdin_buf.append("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":");
     json::format_string(stdin_buf, method);

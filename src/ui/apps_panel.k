@@ -23,6 +23,7 @@ let ACT_APPS_END: i64 = 4840;
 let APPS_LAST_SLOT:i64=6;
 let APPS_PANEL_NODE: i64 = 9640;
 let APPS_HEADER_RULE:i64=9641;
+let APPS_TAB_LABEL_WIDTH:f32=80;
 let APPS_TAB_NODE: i64 = 9645;               // + 1..6
 let APPS_CLOSE_NODE: i64 = 9655;             // + 1..6
 let APPS_LAUNCH_NODE: i64 = 9670;            // + 1..6
@@ -603,7 +604,7 @@ fn build_apps_panel(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme
                 let strip_avail = rw - pl_inset - right_inset - ctrls_w - launcher_w - 2.0 * max(0,open_cnt-1);
                 let tab_w = clamp(floor(2.0 * strip_avail / max(1,open_cnt)) / 2.0,33.0,200.0);
                 let tight = tab_w < 40;
-                let icon_only = tab_w < 80;
+                let icon_only = tab_w < APPS_TAB_LABEL_WIDTH;
                 // A click in the middle always selects the tab. Even the
                 // narrowest icon-only tab has room for a separate 16pt X.
                 let tab_px: f32 = if tight { 0.0 } else if icon_only { 3.0 } else { 8.0 };

@@ -15,6 +15,7 @@ let ED_COMMIT: i64        = 6;
 let ED_GIT_BRANCH: i64        = 28;
 let ED_API_KEY: i64       = 7;
 let ED_MODEL: i64         = 8;
+let ED_SETTINGS_MODEL: i64         = 29;
 let ED_CREATE_NAME: i64   = 9;
 let ED_BASE_URL: i64      = 10;
 let ED_GREP: i64          = 11;
@@ -44,6 +45,7 @@ var ed_commit: kgpui::Editor        = kgpui::Editor { .. };
 var ed_git_branch: kgpui::Editor        = kgpui::Editor { .. };
 var ed_api_key: kgpui::Editor       = kgpui::Editor { .. };
 var ed_model: kgpui::Editor         = kgpui::Editor { .. };
+var ed_settings_model: kgpui::Editor         = kgpui::Editor { .. };
 var ed_create_name: kgpui::Editor   = kgpui::Editor { .. };
 var ed_base_url: kgpui::Editor      = kgpui::Editor { .. };
 var ed_grep: kgpui::Editor          = kgpui::Editor { .. };
@@ -72,6 +74,7 @@ var tl_commit: kgpui::TextLayout        = kgpui::TextLayout { .. };
 var tl_git_branch: kgpui::TextLayout        = kgpui::TextLayout { .. };
 var tl_api_key: kgpui::TextLayout       = kgpui::TextLayout { .. };
 var tl_model: kgpui::TextLayout         = kgpui::TextLayout { .. };
+var tl_settings_model: kgpui::TextLayout         = kgpui::TextLayout { .. };
 var tl_create_name: kgpui::TextLayout   = kgpui::TextLayout { .. };
 var tl_base_url: kgpui::TextLayout      = kgpui::TextLayout { .. };
 var tl_grep: kgpui::TextLayout          = kgpui::TextLayout { .. };
@@ -93,7 +96,7 @@ var tl_github_token: kgpui::TextLayout     = kgpui::TextLayout { .. };
 
 // The same logical offset is used for glyphs, selection, IME and clicks.
 // Preserve the current view until the caret would leave the field.
-var field_offsets:f32[ED_GIT_BRANCH+1]=[0;ED_GIT_BRANCH+1];
+var field_offsets:f32[ED_SETTINGS_MODEL+1]=[0;ED_SETTINGS_MODEL+1];
 fn reveal_field(id:i64, width:f32, line:f32, x:f32, focused:bool) -> f32 {
     let span=max(1.0,width-3.0);
     let max_left=max(0.0,line-span);
@@ -108,7 +111,7 @@ fn reveal_field(id:i64, width:f32, line:f32, x:f32, focused:bool) -> f32 {
 fn init_editors() {
     inline_reset();
     reset_composer_scroll();
-    field_offsets=[0;ED_GIT_BRANCH+1];
+    field_offsets=[0;ED_SETTINGS_MODEL+1];
     let _ = ed_composer.load_text("");
     let _ = ed_terminal.load_text("");
     let _ = ed_search.load_text("");
@@ -118,6 +121,7 @@ fn init_editors() {
     let _ = ed_git_branch.load_text("");
     let _ = ed_api_key.load_text("");
     let _ = ed_model.load_text("claude-sonnet-4-5");
+    let _ = ed_settings_model.load_text("");
     let _ = ed_create_name.load_text("");
     let _ = ed_base_url.load_text("");
     let _ = ed_grep.load_text("");
@@ -155,6 +159,7 @@ fn editor_set(id: i64, text: const u8[:]) {
     else if id == ED_GIT_BRANCH { editor_set_one(ed_git_branch, text); }
     else if id == ED_API_KEY { editor_set_one(ed_api_key, text); }
     else if id == ED_MODEL { editor_set_one(ed_model, text); }
+    else if id == ED_SETTINGS_MODEL { editor_set_one(ed_settings_model, text); }
     else if id == ED_CREATE_NAME { editor_set_one(ed_create_name, text); }
     else if id == ED_BASE_URL { editor_set_one(ed_base_url, text); }
     else if id == ED_GREP { editor_set_one(ed_grep, text); }
@@ -187,6 +192,7 @@ fn editor_text_copy(id: i64, out: u8[>..]&) {
     else if id == ED_GIT_BRANCH { out.append(ed_git_branch.text); }
     else if id == ED_API_KEY { out.append(ed_api_key.text); }
     else if id == ED_MODEL { out.append(ed_model.text); }
+    else if id == ED_SETTINGS_MODEL { out.append(ed_settings_model.text); }
     else if id == ED_CREATE_NAME { out.append(ed_create_name.text); }
     else if id == ED_BASE_URL { out.append(ed_base_url.text); }
     else if id == ED_GREP { out.append(ed_grep.text); }
@@ -218,6 +224,7 @@ fn editor_len(id: i64) -> i64 {
     if id == ED_GIT_BRANCH { return ed_git_branch.text.len; }
     if id == ED_API_KEY { return ed_api_key.text.len; }
     if id == ED_MODEL { return ed_model.text.len; }
+    if id == ED_SETTINGS_MODEL { return ed_settings_model.text.len; }
     if id == ED_CREATE_NAME { return ed_create_name.text.len; }
     if id == ED_BASE_URL { return ed_base_url.text.len; }
     if id == ED_GREP { return ed_grep.text.len; }
@@ -242,7 +249,7 @@ fn editor_len(id: i64) -> i64 {
 
 fn editor_is_single_line(id: i64) -> bool {
     id == ED_TERMINAL || id == ED_TERM_FIND || id == ED_SEARCH || id == ED_COMMIT || id == ED_GIT_BRANCH || id == ED_API_KEY ||
-    id == ED_MODEL || id == ED_CREATE_NAME || id == ED_BASE_URL || id == ED_GREP || id == ED_FIND || id == ED_REPLACE || id == ED_ADDRESS || id == ED_WEB_FIND || id == ED_WEB_WIDTH || id == ED_WEB_HEIGHT || id == ED_MODEL_FILTER || id == ED_FLOW_NAME || id == ED_FLOW_TIME || id == ED_FLOW_FILTER || id == ED_CANVAS || id == ED_GITHUB_TOKEN
+    id == ED_MODEL || id == ED_SETTINGS_MODEL || id == ED_CREATE_NAME || id == ED_BASE_URL || id == ED_GREP || id == ED_FIND || id == ED_REPLACE || id == ED_ADDRESS || id == ED_WEB_FIND || id == ED_WEB_WIDTH || id == ED_WEB_HEIGHT || id == ED_MODEL_FILTER || id == ED_FLOW_NAME || id == ED_FLOW_TIME || id == ED_FLOW_FILTER || id == ED_CANVAS || id == ED_GITHUB_TOKEN
 }
 
 fn editor_ax_name(id: i64) -> const u8[:] {
@@ -255,6 +262,7 @@ fn editor_ax_name(id: i64) -> const u8[:] {
     if id == ED_GIT_BRANCH { return "New Branch Name"; }
     if id == ED_API_KEY { return "API Key"; }
     if id == ED_MODEL { return "Model ID"; }
+    if id == ED_SETTINGS_MODEL { return "Add or search models"; }
     if id == ED_CREATE_NAME { return "Worktree Name"; }
     if id == ED_BASE_URL { return "Base URL"; }
     if id == ED_GREP { return "Repository Search"; }
@@ -288,6 +296,7 @@ fn editor_edit_events(id: i64, events: const gfx::Event[:]) -> bool {
     if id == ED_GIT_BRANCH { return desktop::edit_batch(ed_git_branch, events, single); }
     if id == ED_API_KEY { return desktop::edit_batch(ed_api_key, events, single); }
     if id == ED_MODEL { return desktop::edit_batch(ed_model, events, single); }
+    if id == ED_SETTINGS_MODEL { return desktop::edit_batch(ed_settings_model, events, single); }
     if id == ED_CREATE_NAME { return desktop::edit_batch(ed_create_name, events, single); }
     if id == ED_BASE_URL { return desktop::edit_batch(ed_base_url, events, single); }
     if id == ED_GREP { return desktop::edit_batch(ed_grep, events, single); }
@@ -324,6 +333,7 @@ fn editor_apply_mark(id: i64, mark: desktop::Mark, bytes: const u8[:]) -> bool {
     if id == ED_GIT_BRANCH { return desktop::apply_mark(ed_git_branch, mark, bytes); }
     if id == ED_API_KEY { return desktop::apply_mark(ed_api_key, mark, bytes); }
     if id == ED_MODEL { return desktop::apply_mark(ed_model, mark, bytes); }
+    if id == ED_SETTINGS_MODEL { return desktop::apply_mark(ed_settings_model, mark, bytes); }
     if id == ED_CREATE_NAME { return desktop::apply_mark(ed_create_name, mark, bytes); }
     if id == ED_BASE_URL { return desktop::apply_mark(ed_base_url, mark, bytes); }
     if id == ED_GREP { return desktop::apply_mark(ed_grep, mark, bytes); }
@@ -554,6 +564,7 @@ fn paint_editor_by_id(app: AppState&, id: i64, faces: const kgpui::TrueTypeFace[
     else if id == ED_GIT_BRANCH { paint_one_editor(ed_git_branch, tl_git_branch, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on, id); }
     else if id == ED_API_KEY { paint_one_editor(ed_api_key, tl_api_key, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on, id, true); }
     else if id == ED_MODEL { paint_one_editor(ed_model, tl_model, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on, id); }
+    else if id == ED_SETTINGS_MODEL { paint_one_editor(ed_settings_model, tl_settings_model, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on, id); }
     else if id == ED_CREATE_NAME { paint_one_editor(ed_create_name, tl_create_name, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on, id); }
     else if id == ED_BASE_URL { paint_one_editor(ed_base_url, tl_base_url, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on, id); }
     else if id == ED_GREP { paint_one_editor(ed_grep, tl_grep, faces, scene, mask, box, font_size, line_h, ink, placeholder_ink, highlight, placeholder, focused, caret_on, id); }
@@ -755,8 +766,10 @@ fn point_in_editor(app: AppState&, tree: kgpui::Tree&, x: f32, y: f32, clicks: i
         return false;
     }
     if app.top_view == TopView.Settings {
+        if settings_location.models.popup!=0 { return false; }
         if text_pointer(app,tree,ED_API_KEY,ed_api_key,tl_api_key,x,y,clicks,extend) ||
            text_pointer(app,tree,ED_MODEL,ed_model,tl_model,x,y,clicks,extend) ||
+           text_pointer(app,tree,ED_SETTINGS_MODEL,ed_settings_model,tl_settings_model,x,y,clicks,extend) ||
            text_pointer(app,tree,ED_BASE_URL,ed_base_url,tl_base_url,x,y,clicks,extend) {
             let _=handle_action(app,ACT_FOCUS_ED_BASE+app.text_drag.id,app.motion.now_ms);
             return true;
@@ -814,6 +827,7 @@ fn drag_text(app: AppState&, tree: kgpui::Tree&, x: f32, y: f32) -> bool {
     if id==ED_NOTE { return text_pointer(app,tree,id,ed_note,tl_note,x,y,0,false); }
     if id==ED_API_KEY { return text_pointer(app,tree,id,ed_api_key,tl_api_key,x,y,0,false); }
     if id==ED_MODEL { return text_pointer(app,tree,id,ed_model,tl_model,x,y,0,false); }
+    if id==ED_SETTINGS_MODEL { return text_pointer(app,tree,id,ed_settings_model,tl_settings_model,x,y,0,false); }
     if id==ED_BASE_URL { return text_pointer(app,tree,id,ed_base_url,tl_base_url,x,y,0,false); }
     if id==ED_CUSTOMIZE_RULES { return text_pointer(app,tree,id,ed_customize_rules,tl_customize_rules,x,y,0,false); }
     if id==ED_GITHUB_TOKEN { return text_pointer(app,tree,id,ed_github_token,tl_github_token,x,y,0,false); }

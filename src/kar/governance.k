@@ -179,8 +179,7 @@ fn save_session_goal(app: AppState&, sidx: i64) -> bool {
     let g = app.sessions[sidx].goal;
     let path = str(dir, "/goal.json");
     if g.status == GoalStatus.None {
-        let _ = delete_file(path);
-        return true;
+        return !file_exists(path) || delete_file(path);
     }
     var out: u8[>..] = [];
     out.append("{\"status\":"); json::format_string(out, goal_status_str(g.status));
@@ -244,70 +243,100 @@ fn goal_budget_exceeded(app: AppState&, sid: i64) -> bool {
     g.status == GoalStatus.Active && g.token_budget > 0 && g.tokens_used >= g.token_budget
 }
 
+// Positions refer to the trimmed draft, not to the text arena. Match whole
+// tokens so paths like /plans and a slash in the objective stay untouched.
+enum TurnPrefix { None, Plan, Goal, GoalControl, InvalidGoal }
+struct TurnCommand {
+    kind:TurnPrefix=TurnPrefix.None,
+    start:i64=0,
+    budget:i64=0,
+}
+fn command_token(text:const u8[:],token:const u8[:]) -> bool {
+    str_starts_with(text,token) && (text.len==token.len || text[token.len]==' ' ||
+        text[token.len]=='\t' || text[token.len]=='\n' || text[token.len]=='\r')
+}
+fn turn_command(text:const u8[:]) -> TurnCommand {
+    let plan=command_token(text,"/plan");
+    if !plan && !command_token(text,"/goal") { return TurnCommand {..}; }
+    let cmd=if plan { "/plan" } else { "/goal" };
+    var rest=text;
+    while command_token(rest,cmd) { rest=trim_slice(rest[cmd.len..]); }
+    if plan { return TurnCommand {kind:TurnPrefix.Plan,start:text.len-rest.len,..}; }
+    if rest.len==0 || rest=="status" || rest=="pause" || rest=="resume" || rest=="complete" || rest=="clear" {
+        return TurnCommand {kind:TurnPrefix.GoalControl,start:text.len-rest.len,..};
+    }
+    if command_token(rest,"set") { rest=trim_slice(rest[3..]); }
+    var budget=0;
+    if command_token(rest,"--budget") {
+        rest=trim_slice(rest[8..]);
+        var i=0;
+        while i<rest.len && rest[i]>='0' && rest[i]<='9' {
+            if i>=18 { return TurnCommand {kind:TurnPrefix.InvalidGoal,..}; }
+            budget=budget*10+rest[i]-48;
+            i++;
+        }
+        if budget<=0 || i==rest.len || rest[i]>32 { return TurnCommand {kind:TurnPrefix.InvalidGoal,..}; }
+        rest=trim_slice(rest[i..]);
+    }
+    if rest.len==0 { return TurnCommand {kind:TurnPrefix.InvalidGoal,..}; }
+    TurnCommand {kind:TurnPrefix.Goal,start:text.len-rest.len,budget:budget}
+}
+
 fn handle_goal_slash(app: AppState&, session_id: i64, arg_str: const u8[:], cwd_path: const u8[:], now_ms: i64) -> bool {
     let si = find_session_idx(app, session_id);
     if si < 0 { return false; }
-    let _ = ensure_session_kar_chat(app, si, cwd_path);
-    let arg = trim_slice(arg_str);
-    var reply: u8[>..] = [];
-
-    if arg.len == 0 || str_eq(arg, "status") {
-        let g = app.sessions[si].goal;
-        if g.status == GoalStatus.None {
-            reply.append("No active goal. Use `/goal set [--budget <tokens>] <objective>`.");
+    let zh=app.zh_locale;
+    let arg=trim_slice(arg_str);
+    let g=app.sessions[si].goal;
+    var reply:u8[>..]=[];
+    if arg.len==0 || arg=="status" {
+        if g.status==GoalStatus.None {
+            reply.append(tr(zh,"还没有目标。输入 /goal 和任务内容即可开始。","No goal yet. Enter /goal followed by a task to begin."));
         } else {
-            reply.append(str("Goal [", goal_status_str(g.status), "]: ", app.txt(g.objective),
-                             "\nTokens used: ", g.tokens_used,
-                             if g.token_budget > 0 { str(" / ", g.token_budget) } else { str(" (unlimited)") },
-                             " · Turns: ", g.turns_run));
+            let status=if g.status==GoalStatus.Active { tr(zh,"进行中","Active") }
+                else if g.status==GoalStatus.Paused { tr(zh,"已暂停","Paused") }
+                else if g.status==GoalStatus.Complete { tr(zh,"已完成","Complete") }
+                else { tr(zh,"已达预算上限","Budget reached") };
+            reply.append(str(status," · ",app.txt(g.objective),"\n",tr(zh,"已用 ","Used "),g.tokens_used,
+                if g.token_budget>0 { str(" / ",g.token_budget) } else { str("") }," tokens · ",
+                g.turns_run,tr(zh," 轮对话"," turns")));
         }
-    } else if str_eq(arg, "pause") {
-        if app.sessions[si].goal.status != GoalStatus.None {
-            app.sessions[si].goal.status = GoalStatus.Paused;
-            let _ = save_session_goal(app, si);
-            reply.append("Goal paused.");
-        } else { reply.append("No goal to pause."); }
-    } else if str_eq(arg, "resume") {
-        if app.sessions[si].goal.status != GoalStatus.None {
-            app.sessions[si].goal.status = GoalStatus.Active;
-            let _ = save_session_goal(app, si);
-            reply.append("Goal resumed.");
-        } else { reply.append("No goal to resume."); }
-    } else if str_eq(arg, "complete") {
-        if app.sessions[si].goal.status != GoalStatus.None {
-            app.sessions[si].goal.status = GoalStatus.Complete;
-            let _ = save_session_goal(app, si);
-            reply.append("Goal marked complete.");
-        } else { reply.append("No goal to complete."); }
-    } else if str_eq(arg, "clear") {
-        app.sessions[si].goal = ChatGoal { .. };
-        let _ = save_session_goal(app, si);
-        reply.append("Goal cleared.");
+    } else if arg=="clear" {
+        app.sessions[si].goal=ChatGoal {..};
+        reply.append(tr(zh,"目标已清除","Goal cleared"));
+    } else if arg=="pause" || arg=="resume" || arg=="complete" {
+        if g.status==GoalStatus.None {
+            reply.append(tr(zh,"当前没有目标","No current goal"));
+        } else if arg=="resume" && g.token_budget>0 && g.tokens_used>=g.token_budget {
+            reply.append(tr(zh,"已达预算上限，请重新设置目标和预算","Budget reached. Set a new goal and budget."));
+        } else if arg=="resume" {
+            app.sessions[si].goal.status=GoalStatus.Active;
+            reply.append(tr(zh,"目标已恢复","Goal resumed"));
+        } else if arg=="pause" {
+            app.sessions[si].goal.status=GoalStatus.Paused;
+            reply.append(tr(zh,"目标已暂停","Goal paused"));
+        } else {
+            app.sessions[si].goal.status=GoalStatus.Complete;
+            reply.append(tr(zh,"目标已标记为完成","Goal marked complete"));
+        }
     } else {
-        var rest = if str_starts_with(arg, "set ") { trim_slice(arg[4..]) } else { arg };
-        var budget: i64 = 0;
-        if str_starts_with(rest, "--budget ") {
-            let after = trim_slice(rest[9..]);
-            budget = parse_i64_prefix(after);
-            var sp: i64 = 0;
-            while sp < after.len && after[sp] != ' ' { sp++; }
-            rest = trim_slice(after[sp..]);
-        }
-        if rest.len == 0 {
-            reply.append("Usage: `/goal set [--budget <tokens>] <objective>`");
-        } else {
-            app.sessions[si].goal = ChatGoal {
-                status: GoalStatus.Active,
-                objective: app.put_txt(rest),
-                token_budget: max(0, budget),
-                tokens_used: 0,
-                turns_run: 0,
-            };
-            let _ = save_session_goal(app, si);
-            reply.append(str("Goal activated: ", rest, if budget > 0 { str(" (budget: ", budget, " tokens)") } else { str("") }));
+        // Direct offline callers can still seed a budget before launching
+        // a turn. User-submitted objectives go through run_mode_turn.
+        if !command_token(arg,"set") { return false; }
+        let text=str("/goal ",arg);
+        let cmd=turn_command(text);
+        if cmd.kind!=TurnPrefix.Goal { return false; }
+        app.sessions[si].goal=ChatGoal {status:GoalStatus.Active,objective:app.put_txt(text[cmd.start..]),token_budget:cmd.budget,..};
+        reply.append(tr(zh,"目标已保存","Goal saved"));
+    }
+    if g.status!=app.sessions[si].goal.status || g.objective!=app.sessions[si].goal.objective {
+        let _=ensure_session_kar_chat(app,si,cwd_path);
+        if !save_session_goal(app,si) {
+            app.sessions[si].goal=g;
+            show_toast(app,tr(zh,"无法保存目标","Could not save the goal"),true,now_ms);
+            return true;
         }
     }
-
     app.messages.push(ChatMsg {
         id: alloc_id(app), session_id: session_id, kar_turn: 0, kind: MsgKind.SystemNote,
         provider: app.sessions[si].provider,

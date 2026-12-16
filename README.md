@@ -1,4 +1,4 @@
-# Kwork v0.3.0
+# Kwork v0.3.1
 
 Kwork is a macOS workbench written in [K](https://kense.ai) with [KGPUI](vendor/kgpui) and Metal. It combines Kar chat history, an interactive zsh terminal, Git worktrees, source control, a text editor and per-worktree browser tabs.
 
@@ -32,7 +32,7 @@ Return sends a message. Shift+Return adds a line. To use ⌘Return to send, clic
 
 Click **+** to choose Plan, Debug, Multitask or Ask, attach files or search the configured MCP servers. Click Manage to open MCP settings. Ask keeps the current request read-only even if you change modes while a reply is in progress. Debug focuses on the cause of a problem and respects the current permissions. Search the menu for **Mention file**, **Permission mode** or **Switch worktree**.
 
-The microphone button starts on-device dictation. Use ⇧⌘Space to toggle or hold Control+M. Stop or Esc keeps the text. Cancel discards it. Send waits for the final transcript. The wave button opens voice chat. Check the displayed model and press **Start call** to start listening. Sending shares text with that model. Replies are read aloud using an installed system voice. Unmute to speak again. The voice panel and Chat settings share voice, speed and language choices.
+The microphone button starts on-device dictation. Use ⇧⌘Space to toggle or hold Control+M. Stop or Esc keeps the text. Cancel discards it. Send waits for the final transcript. The wave button opens voice chat. Check the displayed model and press **Start call** to start listening. A pause in the call sends the final transcript to the displayed model. Listening resumes after the spoken reply. Muting, changing chats or leaving the window stops continuous listening. The voice panel and Chat settings share voice, speed and language choices.
 
 The microphone requires a signed app bundle with usage descriptions, macOS 27 or later, microphone and speech recognition permissions, and local recognition support for the selected language. A recording ends after 55 seconds at most. Changing chats cancels capture. Audio is processed on this Mac.
 
@@ -42,9 +42,15 @@ In a new chat, click the project name to choose a workspace or the Git branch na
 
 Click the model name, then hover over or select **Model** to search configured models by provider, display name or ID. Auto uses the default provider’s model. If you have no saved default and the current provider is unavailable, an empty chat can use the only CLI you enabled once it passes the sign-in check. Changing the default preserves existing conversations and drafts. Requests use the original ID behind the display name. Use ↑/↓ and Return to select, Esc to go back and ⌘↵ to edit the ID for this chat.
 
+Use **Settings → Models** to search, enable and hide configured models. Choose the default for new chats and the Explore agent. Refresh queries authorized CLIs. Enter the exact model ID and service endpoint for a custom API.
+
+Use `/goal objective` to start a task and retain its goal across turns. Use `/plan request` to get a read-only plan.
+
 **More models** opens model settings. The Apple Silicon app includes Codex CLI. For personal use on your own Mac, `KWORK_PRIVATE_CLI=1 make app` also stages verified Claude Code and Grok Build executables. Sign-in and cloud inference still require network access. Keep this build private. If Claude Code or Grok Build is missing, choose **Install and sign in**. Kwork downloads the provider’s native binary, checks its digest and Apple signature and installs it under `~/.kwrok/bin`. Your shell PATH stays unchanged. Leaving model settings during the download skips automatic sign-in. You can also sign in with an existing installation. If you signed in from Terminal, click **Enable** to choose a model. Kwork rechecks sign-in on launch. To change the default, select the provider and save. CLI authorization is separate from GitHub sign-in. The provider determines model access.
 
-**Customize** searches the bundled marketplace catalog offline. Cursor entries link to their official listings. Matching titles and identifiers also link to the corresponding Grok Build skills. For supported xAI skills, preview a specific revision of `SKILL.md` from GitHub. After reviewing the document, you can install it under `~/.kwrok/skills/`. Use **Load into chat** to fill an empty draft with the skill command. You decide when to send it. Additional scripts, dependencies and connections require separate setup.
+Choose **Update** beside the version in General to check stable GitHub releases. When an update is available the button opens its release page. You can switch off automatic checks and automatic CLI upgrades independently. Kwork only upgrades enabled CLIs it manages. Downloaded binaries must pass integrity and vendor signature checks before activation on restart. Manage external installations using their original installer.
+
+**Customize** searches the bundled marketplace catalog offline. External listings open on their source websites. Matching entries also link to skills in Kwork Market. For supported skills, preview a specific revision of `SKILL.md` from GitHub. After reviewing the document, you can install it under `~/.kwrok/skills/`. Use **Load into chat** to fill an empty draft with the skill command. You decide when to send it. Additional scripts, dependencies and connections require separate setup.
 
 In **Customize → Manage**, filter by global or project scope and select a row to jump to its skill or MCP server. Choose **Edit** to enable or disable individual integrations. Kwork stores these choices locally and leaves source files intact. Disabling a global integration affects every worktree. If a server is disabled in its source file, enable it there first. After enabling a server, use **Refresh** in the MCP tab to load its tools.
 

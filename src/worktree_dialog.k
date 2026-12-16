@@ -42,6 +42,10 @@ fn tree_field_visible(app:AppState&,id:i64) -> bool {
             term_find_key!=0 && term_find_key==active_terminal_key(app) && terminal_find_open(term_find_key);
     }
     if id==ED_COMPOSER && (talk_input_locked() || task_review_open(app,app.composer_session)) { return false; }
+    if id==ED_SETTINGS_MODEL {
+        return app.top_view==TopView.Settings && app.settings_section==SettingsSection.Providers &&
+            !settings_location.menu && settings_location.models.popup==0 && !app.create_modal_open && !app.palette_open;
+    }
     if id==ED_FLOW_FILTER {
         return app.top_view==TopView.Automations && !app.flow.editing && app.flows.len>0 && !app.create_modal_open && !app.palette_open;
     }

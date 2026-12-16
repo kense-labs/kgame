@@ -12,7 +12,7 @@ fi
 OUTPUT="${ROOT_DIR}/target/${APP_NAME}.app"
 BIN_SRC="${ROOT_DIR}/target/kwrok"
 ICON_SRC="${ROOT_DIR}/assets/icons/Kwork.icns"
-VERSION="0.3.0"
+VERSION="0.3.1"
 
 if [ ! -x "${BIN_SRC}" ]; then
   echo "error: ${BIN_SRC} not found. Run 'make build' first." >&2
@@ -75,6 +75,9 @@ cp "${ROOT_DIR}/GITHUB_LOGIN.zh.md" "${APP_DIR}/Contents/Resources/GITHUB_LOGIN.
 
 # Preserve each vendor's signature. Public builds keep Claude and Grok
 # on demand. For a private local build, stage the pinned native CLIs too.
+if [[ "$APP_NAME" == Kwork ]]; then
+  /usr/bin/install -m 755 "$ROOT_DIR/scripts/kwork-update.sh" "$APP_DIR/Contents/Resources/kwork-update.sh"
+fi
 CLI_STAGE="$ROOT_DIR/scripts/kwork-cli-codex.sh"
 /bin/bash "$CLI_STAGE" --stage "$APP_DIR/Contents"
 case "${KWORK_PRIVATE_CLI:-0}" in

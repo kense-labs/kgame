@@ -43,6 +43,8 @@ let ACT_FOCUS_ED_BASE: i64         = 200; // + ED_*
 let ACT_PLAN_MODE:i64=864;
 let ACT_ASK_MODE:i64=4051;
 let ACT_DEBUG_MODE:i64=4052;
+let ACT_GOAL_MODE:i64=4053;
+let ACT_PAUSE_GOAL:i64=4054;
 let ACT_SEND_CHAT: i64             = 220;
 let ACT_STOP_CHAT: i64             = 221;
 let ACT_TOGGLE_PERM_MENU: i64      = 224;
@@ -221,8 +223,7 @@ fn new_chat(app: AppState&, now_ms: i64, backend: i64 = -1) -> bool {
     let dir = str(active_worktree_dir(app));
     let store = str(app.txt(app.kar_store_dir));
     let b = if backend<0 { auto_model_backend(app) } else { backend };
-    let model=default_model_span(app,b);
-    let model_s = if model.len > 0 { str(app.txt(model)) } else { str(backend_default_model(b)) };
+    let model_s = if backend<0 { str(auto_model_id(app,b)) } else { str(available_model_id(app,b)) };
     var cid: u8[>..] = [];
     if !kar_create_chat(store, backend_name(b), runtime_bin_for_backend(app, b), dir, model_s, cid) {
         show_toast(app,tr(app.zh_locale,"无法保存新会话","Could not save the new chat"),true,now_ms);
@@ -534,7 +535,8 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         if next<=0 { return next==0; }
         act=next;
     }
-    if act==ACT_PLAN_MODE || act==ACT_ASK_MODE || act==ACT_DEBUG_MODE || act==ACT_MULTITASK || act==ACT_TASK_EXIT {
+    if act==ACT_PLAN_MODE || act==ACT_ASK_MODE || act==ACT_DEBUG_MODE || act==ACT_GOAL_MODE ||
+       act==ACT_PAUSE_GOAL || act==ACT_MULTITASK || act==ACT_TASK_EXIT {
         if talk_input_locked() { return false; }
         if session_running(app,app.composer_session) {
             show_toast(app,tr(app.zh_locale,"请在当前回复结束后切换模式","Wait for this turn to finish before switching modes"),false,now_ms);
@@ -653,6 +655,12 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         }
     }
     if act==ACT_CLOSE_MODALS && app.top_view==TopView.Settings && !app.create_modal_open {
+        if settings_location.models.popup!=0 { settings_location.models.popup=0; return true; }
+        if app.active_editor_id==ED_SETTINGS_MODEL {
+            if ed_settings_model.text.len>0 { editor_set(ED_SETTINGS_MODEL,""); }
+            else { app.active_editor_id=ED_NONE; }
+            return true;
+        }
         if app.chat.picker { app.chat.picker=false; return true; }
         if settings_location.menu { return settings_action(app,SET_CATEGORIES,now_ms); }
         act=SET_CLOSE;
@@ -757,6 +765,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         return github_auth_dispatch(app, act, now_ms);
     }
     if act>=CLI_LOGIN && act<CLI_ACTION_END { return provider_login_action(app,act,now_ms); }
+    if act>=MODEL_SETTINGS_BASE && act<MODEL_SETTINGS_END { return settings_model_action(app,act,now_ms); }
     if act>=SET_GENERAL && act<SET_LIMIT { return settings_action(app,act,now_ms); }
     if act>=CHAT_CONTENT_BASE && act<CHAT_CONTENT_END {
         chat_retry_pending_send=false;
@@ -1058,7 +1067,9 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         close_popovers(app);
         return true;
     }
-    if (act >= ACT_FOCUS_ED_BASE && act < ACT_FOCUS_ED_BASE + 20) || act==ACT_FOCUS_ED_BASE+ED_CANVAS {
+    if act==ACT_FOCUS_ED_BASE+ED_SETTINGS_MODEL && !tree_field_visible(app,ED_SETTINGS_MODEL) { return false; }
+    if (act >= ACT_FOCUS_ED_BASE && act < ACT_FOCUS_ED_BASE + 20) || act==ACT_FOCUS_ED_BASE+ED_CANVAS ||
+       act==ACT_FOCUS_ED_BASE+ED_SETTINGS_MODEL {
         if act==ACT_FOCUS_ED_BASE+ED_CANVAS && (!app.apps_panel_open || app.apps_tab!=AppsTab.Canvas ||
            app.top_view!=TopView.Workspace || app.canvas.message>=0) { return false; }
         if act == ACT_FOCUS_ED_BASE + ED_TERMINAL {
@@ -1117,11 +1128,23 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         var request:u8[>..]=[];
         if canvas {
             request=canvas_request(subject,app.zh_locale);
+        } else if sidx>=0 && app.sessions[sidx].draft_mode==DraftMode.Goal && !command_token(subject,"/goal") {
+            request=str("/goal ",subject);
         }
-        let clean=if canvas { request[..] } else { subject };
+        let clean=if request.len>0 { request[..] } else { subject };
+        let cmd=turn_command(clean);
+        let mode=cmd.kind==TurnPrefix.Goal || cmd.kind==TurnPrefix.Plan;
+        let body=if mode { clean[cmd.start..] } else { subject };
+        if cmd.kind==TurnPrefix.Plan && body.len==0 && sidx>=0 {
+            if app.sessions[sidx].multitask { task_mode(app,sidx,false,now_ms); }
+            app.sessions[sidx].planning=true;
+            app.sessions[sidx].draft_mode=DraftMode.Normal;
+            editor_set(ED_COMPOSER,"");
+            return true;
+        }
         var files:TurnFile[>..<]=[];
         var data:u8[>..]=[];
-        if attached && !attachment_prepare(app,sid,clean,files,data,now_ms) { return true; }
+        if attached && !attachment_prepare(app,sid,body,files,data,now_ms) { return true; }
         if sidx>=0 && task_command(clean) {
             let cmd="/multitask";
             task_mode(app,sidx,true,now_ms);
@@ -1142,9 +1165,9 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         let mid=app.messages[app.messages.len-1].id;
         if run_attached_turn(app,sid,clean,dir,now_ms,mid,files,data) {
             if canvas { app.sessions[sidx].canvas_pending=false; }
-            if first_turn && !app.sessions[sidx].custom_title && (clean.len == 0 || clean[0] != '/') {
-                let lim = utf8_limit(subject, 38);
-                let title_sp = app.put_txt(subject[..lim]);
+            if first_turn && !app.sessions[sidx].custom_title && body.len>0 && body[0]!='/' {
+                let lim = utf8_limit(body, 38);
+                let title_sp = app.put_txt(body[..lim]);
                 app.sessions[sidx].title = title_sp;
                 for ti in app.tabs.len {
                     if app.tabs[ti].kind == PaneKind.Chat && app.tabs[ti].session_id == sid {
@@ -1190,11 +1213,23 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         if next { begin_model_menu(app); }
         return true;
     }
-    if act==ACT_PLAN_MODE || act==ACT_ASK_MODE || act==ACT_DEBUG_MODE {
+    if act==ACT_PAUSE_GOAL {
+        let i=task_owner(app);
+        if i<0 || ed_composer.composing || app.sessions[i].goal.status!=GoalStatus.Active { return false; }
+        app.sessions[i].goal.status=GoalStatus.Paused;
+        if !save_session_goal(app,i) {
+            app.sessions[i].goal.status=GoalStatus.Active;
+            show_toast(app,tr(app.zh_locale,"无法暂停目标","Could not pause the goal"),true,now_ms);
+        }
+        app.active_editor_id=ED_COMPOSER;
+        return true;
+    }
+    if act==ACT_PLAN_MODE || act==ACT_ASK_MODE || act==ACT_DEBUG_MODE || act==ACT_GOAL_MODE {
         let i=task_owner(app);
         if i<0 || ed_composer.composing || task_review_open(app,app.composer_session) { return false; }
         let next=act==ACT_PLAN_MODE && !active_plan(app.sessions[i]);
-        let mode=if act==ACT_ASK_MODE { DraftMode.Ask } else if act==ACT_DEBUG_MODE { DraftMode.Debug } else { DraftMode.Normal };
+        let mode=if act==ACT_ASK_MODE { DraftMode.Ask } else if act==ACT_DEBUG_MODE { DraftMode.Debug }
+            else if act==ACT_GOAL_MODE { DraftMode.Goal } else { DraftMode.Normal };
         close_popovers(app);
         if app.sessions[i].multitask { task_mode(app,i,false,now_ms); }
         // A draft mode affects the provider turn and local tools, never the
@@ -1396,7 +1431,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
            (app.settings_section!=SettingsSection.Providers || settings_location.menu)) { return false; }
         let b=settings_backend(app);
         let previous=app.provider_cfg;
-        if trim_slice(ed_model.text).len==0 || (b==5 && trim_slice(ed_base_url.text).len==0) { return false; }
+        if !settings_provider_valid(b) { return false; }
         if previous.active_backend!=b && (previous.chosen || previous.active_backend<5) {
             app.provider_cfg.models[previous.active_backend]=previous.active_model;
         }
@@ -1408,7 +1443,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         if trim_slice(mod_b).len > 0 { app.provider_cfg.active_model = app.put_txt(trim_slice(mod_b)); }
         if b == 5 {
             if trim_slice(url_b).len > 0 { app.provider_cfg.ollama_url = app.put_txt(trim_slice(url_b)); }
-        } else if b < 4 {
+        } else if b <= 4 {
             app.provider_cfg.endpoints[b] = app.put_txt(trim_slice(url_b));
         }
         app.provider_cfg.models[b] = app.provider_cfg.active_model;

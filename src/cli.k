@@ -30,7 +30,7 @@ fn cli_arg(argv: const u8[:][:], idx: i64) -> u8[>..] {
 fn run_cli(start_idx: i64) -> i32 {
     let argv = args();
     if start_idx >= argv.len {
-        out_line("Kwork v0.3.0 (Pure K Kar Engine + KGPUI v1.0.0)");
+        out_line("Kwork v0.3.1 (Pure K Kar Engine + KGPUI v1.0.0)");
         out_line("Usage:");
         out_line("  kwrok --cli status [--json]");
         out_line("  kwrok --cli providers [--json]");
@@ -113,7 +113,7 @@ fn run_cli(start_idx: i64) -> i32 {
             write_stdout(js);
             return 0;
         }
-        out_line("Kwork v0.3.0 — Pure K Kar Engine + KGPUI Native Metal");
+        out_line("Kwork v0.3.1 — Pure K Kar Engine + KGPUI Native Metal");
         out_line(str("  Kar Store: ", app.txt(app.kar_store_dir), " (", app.kar_total_chats, " chats)"));
         out_line(str("  Projects:  ", app.projects.len));
         out_line(str("  Worktrees: ", app.worktrees.len));

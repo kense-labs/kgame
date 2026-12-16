@@ -128,7 +128,7 @@ fn flow_table(th:Theme,r:f32) -> kgpui::Element {
         .border_1().border_color(th.border_subtle)
 }
 fn flow_rule(ui:kgpui::Elements&,parent:i64,th:Theme) {
-    let _=ui.child(parent,kgpui::div(uid()).h(1).w_full().flex_shrink_0().bg(th.border_subtle));
+    let _=ui.child(parent,kgpui::div(uid()).h(1).w_full().flex_shrink_0().bg(if th.dark { th.bg_elevated } else { th.border_subtle }));
 }
 fn flow_section(ui:kgpui::Elements&,parent:i64,th:Theme,title:const u8[:],id:i64=0) {
     let _=ui.container(parent,kgpui::div(if id>0 { id } else { uid() }).flex_row().px(8).w_full().items_center().min_h(28)) { u,row =>
@@ -159,9 +159,11 @@ fn flow_templates(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f3
     let zh=app.zh_locale;
     let expanded=flow_templates_visible(app);
     let cols=if width>=840 { 3 } else if width>=462 { 2 } else { 1 };
-    let cell_width=(width-10.0*(cols-1))/cols;
     let compact=app.viewport_h<660 || width<600;
-    let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().min_w(0).gap(if compact { 8 } else { 12 }).flex_shrink_0()) { u,section =>
+    // The template borders sit one point outside the list on each side.
+    let bleed:f32=if compact { 0 } else { 1 };
+    let cell_width=(width+2*bleed-10.0*(cols-1))/cols;
+    let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().min_w(0).gap(if compact { 8 } else { 11 }).flex_shrink_0()) { u,section =>
         let _=u.container(section,kgpui::div(9556).flex_row().w_full().items_center().h(20).px(8).gap(6)) { v,head =>
             let _=el_label_grow(v,head,tr(zh,"来自 Kwork","From Kwork"),14,th.ink_muted);
             let _=v.container(head,kgpui::div(uid()).flex_row().h(20).items_center().gap(4).on_click(FLOW_SHOW_TEMPLATES),
@@ -171,7 +173,7 @@ fn flow_templates(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f3
             };
         };
         if expanded {
-            let _=u.container(section,kgpui::div(uid()).flex_col().w_full().min_w(0).gap(10).flex_shrink_0()) { v,grid =>
+            let _=u.container(section,kgpui::div(uid()).flex_col().self_stretch().mx(-bleed).min_w(0).gap(10).flex_shrink_0()) { v,grid =>
                 for j in 0..((FLOW_TEMPLATE_COUNT+cols-1)/cols) {
                     let _=v.container(grid,kgpui::div(uid()).flex_row().w_full().min_w(0).gap(10).flex_shrink_0()) { w,row =>
                         for k in cols {
@@ -180,17 +182,18 @@ fn flow_templates(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f3
                             let act=flow_template_action(app,i);
                             let ax=if i==FLOW_TEST_PLAN { "Test suggestions" } else { flow_label(false,i) };
                             var cell=kgpui::div(70820000+i).relative().flex_col().w(cell_width).min_w(0).p(if compact { 12 } else { 16 })
-                                .rounded(12).bg(th.bg_surface).border_1().border_color(th.border_subtle).hover(th.bg_elevated).pressed(th.bg_active);
+                                .rounded(12).bg(th.bg_surface).border_1().border_color(if th.dark { c_rgb(0x292929) } else { th.border_subtle })
+                                .hover(th.bg_elevated).pressed(th.bg_active);
                             cell=el_maybe_click(cell,act);
                             let _=w.container(row,cell,str("Template: ",ax)) { x,card =>
                                 let _=x.aria_description(card,flow_template_note(zh,i));
                                 let size:f32=if compact { 26 } else { 32 };
                                 let _=x.container(card,kgpui::div(uid()).flex_row().items_center().justify_center().size(size).rounded_full()
-                                    .bg(th.bg_active).mb(if compact { 6 } else { 12 }).flex_shrink_0()) { y,head =>
+                                    .bg(if th.dark { c_rgb(0x313131) } else { th.bg_active }).mb(if compact { 6 } else { 12 }).flex_shrink_0()) { y,head =>
                                     let _=el_icon(y,head,flow_template_icon(i),if compact { 15 } else { 17 },th.ink_muted);
                                 };
                                 let _=x.container(card,kgpui::div(uid()).absolute().right(12).top(12).flex_row().items_center().justify_center()
-                                    .w(if zh { 54 } else { 60 }).h(if compact { 24 } else { 28 }).rounded_full().bg(th.accent_bg)) { y,pill =>
+                                    .w(if zh { 53.5 } else { 60 }).h(if compact { 24 } else { 28 }).rounded_full().bg(th.accent_bg)) { y,pill =>
                                     let _=el_nowrap(y,pill,tr(zh,"使用","Use"),14,th.accent_fg,500);
                                 };
                                 let _=x.container(card,kgpui::div(uid()).flex_row().items_center().w_full().min_w(0).gap(8).h(20)) { y,line =>
@@ -198,7 +201,7 @@ fn flow_templates(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f3
                                         flow_template_title(zh,i));
                                     if width/cols>=280 { let _=el_nowrap(y,line,if i<FLOW_AGENT { tr(zh,"只读","Read only") } else { tr(zh,"模型任务","Agent task") },14,th.ink_muted); }
                                 };
-                                let _=x.child(card,kgpui::div(uid()).w_full().min_w(0).mt(2).text_left().text_size(14).line_height(20).text_color(th.ink_secondary)
+                                let _=x.child(card,kgpui::div(uid()).w_full().min_w(0).mt(2).text_left().text_size(14).line_height(20).text_color(th.ink_muted)
                                     .whitespace_normal(),flow_template_note(zh,i));
                             };
                         }
@@ -210,7 +213,7 @@ fn flow_templates(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f3
 }
 fn flow_search(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32) {
     let enabled=app.flows.len>0;
-    var field=kgpui::div(9558).flex_row().items_center().min_w(0).h(28).px(7).gap(4).rounded(8).bg(th.bg_surface)
+    var field=kgpui::div(9558).flex_row().items_center().min_w(0).h(28).px(7).gap(4).rounded(8).bg(if th.dark { c_rgb(0x1e1e1e) } else { th.bg_surface })
         .border_1().border_color(if app.active_editor_id==ED_FLOW_FILTER { th.border_strong } else { th.border });
     if width<430 { field=field.w_full(); } else { field=field.w(if width<510 { 124 } else { 160 }); }
     let _=ui.container(parent,field) { u,box =>
@@ -218,20 +221,21 @@ fn flow_search(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32) 
         let hint=tr(app.zh_locale,"搜索…","Search…");
         if enabled {
             let _=u.container(box,kgpui::div(uid()).flex_1().min_w(0)) { v,input =>
-                let _=el_editor_box(v,input,ED_FLOW_FILTER,app,th,hint,26,13,rgba(0,0,0,0),false);
+                let _=el_editor_box(v,input,ED_FLOW_FILTER,app,th,hint,26,14,rgba(0,0,0,0),false);
             };
             if ed_flow_filter.text.len>0 { let _=el_icon_btn(u,box,ICON_CLOSE,th,FLOW_CLEAR_QUERY,false,18,11,"Clear automation search"); }
-        } else { let _=el_label_grow(u,box,hint,13,th.ink_faint); }
+        } else { let _=el_label_grow(u,box,hint,14,search_hint_ink(th)); }
     };
 }
 fn flow_toolbar(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32) {
     let zh=app.zh_locale;
     let mine=!app.flow.explore;
-    let _=ui.container(parent,kgpui::div(9557).flex_row().w_full().items_center().gap(8).pr(8).h(28).flex_shrink_0()) { u,bar =>
+    let _=ui.container(parent,kgpui::div(9557).flex_row().self_stretch().ml(-2).items_center().gap(8).pr(8).h(28).flex_shrink_0()) { u,bar =>
         for i in 0..2 {
             let selected=mine==(i==0);
-            let _=u.container(bar,kgpui::div(9560+i).flex_row().items_center().justify_center().h(28).px(10).rounded_full()
-                .bg(if selected { th.bg_tab_active } else { rgba(0,0,0,0) }).hover(if selected { th.bg_active_hover } else { th.bg_hover })
+            let _=u.container(bar,kgpui::div(9560+i).flex_row().items_center().justify_center().h(28).px(8.5).rounded_full()
+                .bg(if selected { if th.dark { c_rgb(0x2a2a2a) } else { th.bg_tab_active } } else { rgba(0,0,0,0) })
+                .hover(if selected { th.bg_active_hover } else { th.bg_hover })
                 .pressed(th.pill_pressed).accessible(kgpui::Role.Tab).aria_selected(selected).on_click(FLOW_MINE+i),
                 if i==0 { "My automations" } else { "Explore automations" }) { v,tab =>
                 let _=el_nowrap(v,tab,if i==0 { tr(zh,"我的","Mine") } else { tr(zh,"探索","Explore") },
@@ -282,11 +286,11 @@ fn flow_recent_runs(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,id:i64
         slots[14-n]=i;
         n++;
     }
-    let _=ui.container(parent,kgpui::div(uid()).flex_row().items_center().w(132).gap(3).flex_shrink_0()) { u,strip =>
+    let _=ui.container(parent,kgpui::div(uid()).flex_row().items_end().w(132).h(20).gap(4).flex_shrink_0()) { u,strip =>
         for idx in slots {
             let ink=if idx<0 { th.border_strong } else if app.flow_runs[idx].pending { th.ink_muted }
                 else if app.flow_runs[idx].ok { th.ready } else { th.danger };
-            let _=u.child(strip,kgpui::div(uid()).w(6).h(if idx<0 { 2 } else { 6 }).rounded(1).bg(ink));
+            let _=u.child(strip,kgpui::div(uid()).w(5).h(if idx<0 { 2 } else { 6 }).rounded(1).bg(ink));
         }
     };
 }
@@ -295,15 +299,16 @@ fn flow_rows(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32) {
     let wide=width>=880;
     let medium=width>=620;
     let read_only=app.flow.readonly || app.flow.observing;
+    let ops_width:f32=if wide { 72 } else { 32 };
     let _=ui.container(parent,flow_table(th,12)) { u,list =>
         let _=u.container(list,kgpui::div(uid()).flex_row().items_center().h(42).w_full().min_w(0).gap(12).px(8)) { v,row =>
             flow_text(v,row,tr(zh,"标题","Title"),th.ink_muted,0,true);
             if medium { flow_text(v,row,tr(zh,"模型","Model"),th.ink_muted,154,true); }
             if wide {
-                flow_text(v,row,tr(zh,"工具","Tools"),th.ink_muted,220,true);
+                flow_text(v,row,tr(zh,"工具","Tools"),th.ink_muted,244,true);
                 let _=v.child(row,kgpui::div(uid()).w(132).flex_shrink_0());
             }
-            let _=v.child(row,kgpui::div(uid()).w(96).flex_shrink_0());
+            let _=v.child(row,kgpui::div(uid()).w(ops_width).flex_shrink_0());
         };
         var count=0;
         for i in app.flows.len {
@@ -316,8 +321,13 @@ fn flow_rows(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32) {
             let _=u.container(list,kgpui::div(70800000+i).flex_row().items_center().w_full().min_w(0).px(8).gap(12).rounded(6)
                 .hover(th.bg_hover).pressed(th.bg_active).on_click(if read_only { 0 } else { FLOW_EDIT+i }),str("Automation: ",label)) { v,row =>
                 let status=if busy { tr(zh,"运行中","Running") } else if a.enabled { tr(zh,"已启用","Active") } else { tr(zh,"已暂停","Paused") };
-                let _=v.container(row,kgpui::div(uid()).flex_row().flex_1().items_center().min_w(0).px(2).gap(14).py(10)) { w,item =>
-                    if width>=420 { let _=el_icon(w,item,flow_template_icon(a.kind),18,th.ink_muted); }
+                let _=v.container(row,kgpui::div(uid()).flex_row().flex_1().items_center().min_w(0).px(2).gap(12).py(10)) { w,item =>
+                    if width>=420 {
+                        let _=w.container(item,kgpui::div(uid()).size(24).flex_row().items_center().justify_center().flex_shrink_0()) { x,icon =>
+                            if busy { let _=el_spinner(x,icon,14,th.codex_accent); }
+                            else { let _=el_icon(x,icon,ICON_AGENT_TASK,16,th.ink_muted); }
+                        };
+                    }
                     let _=w.container(item,kgpui::div(uid()).flex_col().flex_1().min_w(0).gap(2)) { x,info =>
                         let _=x.child(info,kgpui::div(uid()).w_full().min_w(0).text_left().text_size(14).line_height(20).text_color(th.ink_primary).truncate(),label);
                         let _=x.child(info,kgpui::div(uid()).w_full().min_w(0).text_left().text_size(13).line_height(20).text_color(th.ink_muted).truncate(),
@@ -330,19 +340,12 @@ fn flow_rows(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32) {
                     else { flow_text(v,row,tr(zh,"需配置模型","Model setup needed"),th.ink_muted,154); }
                 }
                 if wide {
-                    flow_text(v,row,str(flow_label(zh,a.kind),"  ·  ",path_basename(app.txt(a.dir))),th.ink_secondary,220);
+                    flow_text(v,row,str(flow_label(zh,a.kind),"  ·  ",path_basename(app.txt(a.dir))),th.ink_secondary,244);
                     flow_recent_runs(v,row,app,th,a.id);
                 }
-                let _=v.container(row,kgpui::div(uid()).flex_row().items_center().w(96).flex_shrink_0().gap(8)) { w,ops =>
-                    if busy {
-                        let _=w.container(ops,kgpui::div(70801000+i).flex_row().items_center().justify_center().w(24).h(24).rounded(6).accessible(kgpui::Role.Button),str("Run: ",label)) { x,sp =>
-                            let _=el_spinner(x,sp,14,th.codex_accent);
-                        };
-                    } else {
-                        let _=el_icon_btn(w,ops,ICON_PLAY,th,if read_only { 0 } else { FLOW_RUN+i },false,24,14,str("Run: ",label),70801000+i);
-                    }
-                    let _=el_icon_btn(w,ops,ICON_EDIT,th,if read_only { 0 } else { FLOW_EDIT+i },false,24,14,str("Edit: ",label),70802000+i);
-                    let _=el_switch(w,ops,a.enabled,th,if read_only { 0 } else { FLOW_TOGGLE+i },str(if a.enabled { "Pause: " } else { "Resume: " },label),app.motion.flow_switch[i],70900000+i);
+                let _=v.container(row,kgpui::div(uid()).flex_row().items_center().justify_end().w(ops_width).flex_shrink_0()) { w,ops =>
+                    let _=el_icon_btn(w,ops,ICON_MORE_H,th,if read_only { 0 } else { FLOW_MORE+i },app.flow.menu==FLOW_MORE+i,
+                        32,13.5,str("Automation actions: ",label),flow_anchor_id(FLOW_MORE+i));
                 };
             };
         }
@@ -447,7 +450,7 @@ fn flow_list(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32) {
         let _=el_text(ui,parent,tr(zh,"配置文件读取失败，已停止定时任务并保留原文件。","Could not read the settings file. Schedules are suspended and the file is unchanged."),13,th.danger,400,false);
     }
     flow_templates(ui,parent,app,th,width);
-    let inset:f32=if !short && flow_templates_visible(app) { 26 } else { 0 };
+    let inset:f32=if !short && flow_templates_visible(app) { if width>=600 { 27 } else { 26 } } else { 0 };
     let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().min_w(0).mt(inset).gap(if short { 8 } else { 12 }).flex_shrink_0()) { u,area =>
         flow_toolbar(u,area,app,th,width);
         if app.flow.explore { flow_discover(u,area,app,th,width); }
@@ -459,7 +462,7 @@ fn flow_list(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32) {
 }
 fn build_automations_page(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,eff:EffectiveLayout) {
     let edit=app.flow.editing;
-    let inset:f32=if eff.center_w<480 { 16 } else if eff.center_w<840 { 24 } else { 48 };
+    let inset:f32=if eff.center_w<480 { 16 } else if eff.center_w<840 { 24 } else if edit { 48 } else { 36 };
     let width=min(1056.0,eff.center_w-2*inset);
     let short=app.viewport_h<660;
     let top:f32=if edit || short { 12 } else if app.viewport_w<=639 { 24 } else { 64 };
@@ -476,11 +479,36 @@ fn build_automations_page(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,
     };
 }
 
+fn flow_row_choice(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,kind:i64,i:i64,act:i64) {
+    let idx=kind-FLOW_MORE;
+    let a=app.flows[idx];
+    let zh=app.zh_locale;
+    let busy=i==1 && flow_busy(app,a.id);
+    let title=if i==0 { tr(zh,"编辑","Edit") } else if i==1 {
+        if busy { tr(zh,"运行中","Running") } else { tr(zh,"立即运行","Run now") }
+    } else if a.enabled { tr(zh,"暂停","Pause") } else { tr(zh,"启用","Enable") };
+    let label=str(if i==0 { "Edit: " } else if i==1 { "Run: " } else if a.enabled { "Pause: " } else { "Resume: " },app.txt(a.name));
+    var el=kgpui::div(flow_option_id(kind,i)).flex_row().items_center().w_full().h(32).min_w(0).gap(8).px(8).rounded(8)
+        .bg(if app.flow.cursor==i && !busy { th.bg_active } else { rgba(0,0,0,0) }).pressed(th.bg_active);
+    el=el_maybe_click(el,if busy { 0 } else { act });
+    let _=ui.container(parent,el.accessible(kgpui::Role.MenuItem),label) { v,row =>
+        if busy { let _=el_spinner(v,row,14,th.ink_muted); }
+        else { let _=el_icon(v,row,if i==0 { ICON_EDIT } else if i==1 { ICON_PLAY } else { ICON_CALENDAR_CLOCK },15,th.ink_muted); }
+        let _=el_label_grow(v,row,title,14,th.ink_primary,500);
+        if i==2 {
+            let _=el_switch(v,row,a.enabled,th,act,tr(zh,"启用计划","Enable schedule"),app.motion.flow_switch[idx],70900000+idx);
+        }
+    };
+}
+
 fn flow_menu(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
-    if app.top_view!=TopView.Automations || !app.flow.editing || app.palette_open { return; }
+    if app.top_view!=TopView.Automations || app.palette_open { return; }
     let kind=flow_menu_kind(app);
     let open=app.flow.menu!=0;
     if kind==0 || (!open && app.motion.cur_flow_pop<=0.001) { return; }
+    let actions=kind>=FLOW_MORE;
+    if actions==app.flow.editing { return; }
+    if actions && (kind-FLOW_MORE>=app.flows.len || app.flows[kind-FLOW_MORE].id!=app.flow.menu_id) { return; }
     let count=flow_options(app);
     let cap=flow_capacity(app);
     let start=clamp(app.flow.cursor,0,max(0,count-1))/cap*cap;
@@ -492,7 +520,7 @@ fn flow_menu(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
     let height:f32=14+(if setup { 1 } else { end-start })*row_h+(if count>cap { 34 } else { 0 });
     // Keep the menu on the same side of its trigger on shorter pages.
     let extra_height:f32=if count>cap { (cap-end+start)*row_h } else { 0 };
-    let pop=chat_popup(9515,app.flow.anchor,height+extra_height,app,th,app.motion.cur_flow_pop,if kind==FLOW_DAY { 200 } else { 320 },open);
+    let pop=chat_popup(9515,app.flow.anchor,height+extra_height,app,th,app.motion.cur_flow_pop,if actions { 180 } else if kind==FLOW_DAY { 200 } else { 320 },open);
     let _=ui.container(parent,pop,"Automation choices") { u,box =>
         if setup {
             let _=u.container(box,kgpui::div(uid()).flex_row().items_center().w_full().h(row_h).min_w(0).gap(9).px(8).rounded(8)
@@ -503,6 +531,10 @@ fn flow_menu(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
             };
         }
         for i in start..end {
+            if actions {
+                flow_row_choice(u,box,app,th,kind,i,FLOW_CHOOSE+i-start);
+                continue;
+            }
             let day=kind==FLOW_DAY;
             let model=kind==FLOW_PROVIDER;
             let slot=if model { flow_provider_at(app,i) } else { i };

@@ -32,6 +32,9 @@ let SET_INTELLIGENCE:i64=95000921;
 let SET_USAGE:i64      = 95000922;
 let SET_BETA:i64       = 95000923;
 let SET_REINDEX:i64    = 95000924;
+let SET_UPDATE:i64     = 95000925;
+let SET_CHECK_UPDATES:i64 = 95000926;
+let SET_CLI_UPDATES:i64 = 95000927;
 let SET_PROJECT:i64    = 95001000; // + stable project ID
 let SET_LIMIT:i64      = 96000000;
 
@@ -109,6 +112,10 @@ let settings_rows = [
         "", "", "github pull requests GitHub PR 拉取请求 浏览器" },
     SettingRow { SET_GENERAL+7, SET_RESTORE_LAYOUT, "Restore worktree layout on startup", "启动时恢复工作区布局", "Restore worktree layout on startup",
         "", "", "restore tabs layout 工作树 启动 恢复 标签页 窗口" },
+    SettingRow { SET_GENERAL+8, SET_CHECK_UPDATES, "Check for Kwork updates automatically", "自动检查更新", "Automatically Check for Updates",
+        "", "", "GitHub release new version 更新 新版本" },
+    SettingRow { SET_GENERAL+9, SET_CLI_UPDATES, "Automatically update managed CLIs", "自动更新 Kwork 管理的 CLI", "Automatically Update Kwork-managed CLIs",
+        "", "", "Codex Claude Grok CLI update 自动更新" },
     SettingRow { SET_VOICE+1, ACT_VOICE_PICKER, "Choose installed voice", "智能体音色", "Agent Voice",
         "选择这台 Mac 上安装的音色。", "Choose a voice installed on this Mac.", "voice picker dictation speech 语音与听写 朗读 声音" },
     SettingRow { SET_VOICE+2, ACT_VOICE_SPEED, "Speech rate", "语速", "Voice Speed",
@@ -121,6 +128,8 @@ fn setting_enabled(app:AppState&, action:i64) -> bool {
     if action==SET_LOCAL_LINKS { return app.browser_links.local; }
     if action==SET_WEB_LINKS { return app.browser_links.web; }
     if action==SET_PR_LINKS { return app.browser_links.pull_request; }
+    if action==SET_CHECK_UPDATES { return app.check_updates; }
+    if action==SET_CLI_UPDATES { return app.auto_cli_updates; }
     if action==SET_RESTORE_LAYOUT { return app.restore_workspace; }
     if action==ACT_TOGGLE_THEME { return app.dark_mode; }
     if action==ACT_TOGGLE_LANG { return app.zh_locale; }
@@ -181,6 +190,7 @@ fn settings_key(k:SettingsKey, mod_submit:bool) -> const u8[:] {
 // section remain on AppState, including entry from native menus.
 struct SettingsLocation {
     target:i64=0, reveal:bool=false, menu:bool=false, displayed:i64=0,
+    models:ModelSettingsView=ModelSettingsView {..},
     editing_backend:i64= -1, draft_backend:i64= -1, nav_height:f32=0,
 }
 var settings_location = SettingsLocation {..};
@@ -189,6 +199,8 @@ fn enter_settings(app:AppState&) {
     if app.top_view!=TopView.Settings {
         app.settings_origin=app.top_view;
         settings_location.draft_backend= -1;
+        settings_location.models=ModelSettingsView {..};
+        editor_set(ED_SETTINGS_MODEL,"");
     }
     app.top_view=TopView.Settings;
 }
@@ -234,14 +246,14 @@ fn settings_dirty(app:AppState&) -> bool {
     let b=settings_backend(app);
     if trim_slice(ed_model.text)!=configured_model(app,b) { return true; }
     if b<=4 && trim_slice(ed_api_key.text)!=provider_key_for_backend(app,b) { return true; }
-    if b<4 { return trim_slice(ed_base_url.text)!=app.txt(app.provider_cfg.endpoints[b]); }
+    if b<=4 { return trim_slice(ed_base_url.text)!=app.txt(app.provider_cfg.endpoints[b]); }
     b==5 && trim_slice(ed_base_url.text)!=app.txt(app.provider_cfg.ollama_url)
 }
 
 fn settings_visible_field(b:i64,id:i64) -> bool {
     if id==SET_MODELS+1 { return b<=4; }
     if id==SET_MODELS+2 { return true; }
-    id==SET_MODELS+3 && (b<4 || b==5)
+    id==SET_MODELS+3 && b<=5
 }
 fn settings_valid_target(app:AppState&,id:i64) -> bool {
     if id<SET_GENERAL || id>=SET_LIMIT { return false; }
@@ -272,6 +284,26 @@ fn settings_action(app:AppState&, act:i64, now:i64) -> bool {
         }
         return true;
     }
+    if act>=SET_UPDATE && act<=SET_CLI_UPDATES {
+        if !here || settings_location.menu || settings_current_page(app).id!=SET_GENERAL { return false; }
+        if act==SET_UPDATE { update_action(app,now); return true; }
+        let old_app=app.check_updates;
+        let old_cli=app.auto_cli_updates;
+        if act==SET_CHECK_UPDATES { app.check_updates=!old_app; }
+        else { app.auto_cli_updates=!old_cli; }
+        if !save_default_state(app) {
+            app.check_updates=old_app;
+            app.auto_cli_updates=old_cli;
+            show_toast(app,tr(app.zh_locale,"设置保存失败","Could not save setting"),true,now);
+        } else if act==SET_CLI_UPDATES {
+            updates.next_cli=now;
+            if !app.auto_cli_updates && updates.backend>=0 { update_stop(); }
+        } else {
+            updates.next_app=now;
+            if !app.check_updates && updates.backend<0 && !updates.manual { update_stop(); }
+        }
+        return true;
+    }
     if act>=SET_LOCAL_LINKS && act<=SET_RESTORE_LAYOUT {
         if !here || settings_location.menu || settings_current_page(app).id!=SET_GENERAL { return false; }
         let old=app.browser_links;
@@ -296,6 +328,7 @@ fn settings_action(app:AppState&, act:i64, now:i64) -> bool {
     if act==SET_CATEGORIES {
         if !here || app.viewport_w>=636 { return false; }
         settings_location.menu=!settings_location.menu;
+        settings_location.models.popup=0;
         app.active_editor_id=ED_NONE;
         app.text_drag.id=ED_NONE;
         app.chat.picker=false;
@@ -323,6 +356,7 @@ fn settings_action(app:AppState&, act:i64, now:i64) -> bool {
     }
     for page in settings_pages { if page.id==id { app.settings_section=page.section; break; } }
     settings_location.target=target;
+    settings_location.models.popup=0;
     settings_location.menu=false;
     settings_location.reveal=true;
     enter_settings(app);
@@ -352,6 +386,12 @@ fn reveal_settings_row(app:AppState&, tree:kgpui::Tree&) {
     settings_location.nav_height=nav.h;
     if settings_location.menu { return; }
     if page==SET_MODELS {
+        settings_location.models.primary=element_rect(tree,MODEL_SETTINGS_DEFAULT);
+        settings_location.models.explore=element_rect(tree,MODEL_SETTINGS_EXPLORE);
+        if settings_location.models.popup!=0 && settings_location.models.reveal {
+            tree.reveal(MODEL_SETTINGS_PICK+1+settings_location.models.cursor);
+            settings_location.models.reveal=false;
+        }
         let b=settings_backend(app);
         if settings_location.displayed==page && settings_location.editing_backend!=b {
             settings_location.target=SET_MODELS+2;

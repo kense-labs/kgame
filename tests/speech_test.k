@@ -68,7 +68,7 @@ export raw "fixture_stride" fn stride(o:u64,s:u64) -> u64 { 2 }
 export raw "fixture_append" fn append_input(o:u64,s:u64,item:u64) { appends++; }
 export raw "fixture_tap" fn install(o:u64,s:u64,bus:u64,frames:u32,fmt:u64,err:u64,handler:u64) -> u8 {
     if fail_tap { return 0; }
-    if bus!=0 || frames==0 || fmt!=o || err==0 { return 0; }
+    if bus!=0 || frames<4800 || frames>19200 || fmt!=o || err==0 { return 0; }
     fake_input=kwrok::speech_block_clone(kwrok::speech_api.copy,handler);
     installations++;
     1

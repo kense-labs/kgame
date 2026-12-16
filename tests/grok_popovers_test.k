@@ -78,7 +78,8 @@ fn check_rows(tree:kgpui::Tree&,els:kgpui::Elements&) {
     for act in kwrok::workspace_rows {
         let id=kwrok::WORKSPACE_ROW+act;
         let r=kwrok::element_rect(tree,id);
-        check(r.w>0 && r.h>=28 && r.x>=panel.x && r.y>=panel.y && r.x+r.w<=panel.x+panel.w &&
+        let valid_height=if act==kwrok::ACT_SB_CLEAR { r.h==20 } else { r.h>=28 };
+        check(r.w>0 && valid_height && r.x>=panel.x && r.y>=panel.y && r.x+r.w<=panel.x+panel.w &&
             r.y+r.h<=panel.y+panel.h,str("clipped or missing popover row ",act," y ",r.y," h ",r.h," end ",panel.y+panel.h));
         check(els.element_action(tree,tree.hit_target(kgpui::Point {r.x+r.w/2,r.y+r.h/2}))==act,str("wrong handler ",act));
     }
@@ -478,13 +479,47 @@ fn main() {
     mount(app, tree, els, state, scene, book);
     check(kwrok::element_rect(tree, kwrok::SIDEBAR_SESSION_NODE+20).h > 0 &&
         kwrok::element_rect(tree, kwrok::SIDEBAR_SESSION_NODE+21).h == 0, "unread filter hid idle archived chat");
+    // Make both lists scrollable. A clamped short list would mask a missing reset.
+    let old_motion=app.reduced_motion;
+    app.reduced_motion=true;
+    for j in 0..68 {
+        app.sessions.push(kwrok::SessionInfo {id:1000+j,worktree_id:10,title:app.put_txt("filter fixture"),
+            unread:true,archived:j%2==0,..});
+    }
+    mount(app,tree,els,state,scene,book);
+    check(app.sidebar_scroll.set_offset(tree,kgpui::Point {0,-96}) && app.sidebar_scroll.offset(tree).y<0,
+        "sidebar scroll fixture");
     check(kwrok::handle_action(app, kwrok::ACT_GROK_SIDEBAR, 692), "reopen for archived filter");
     let _=kwrok::grok_pop_tick(app, 694);
-    check(kwrok::handle_action(app, kwrok::ACT_GROK_ARCHIVED, 695) && app.sidebar_chat_filter == 3, "filter archived");
+    mount(app,tree,els,state,scene,book);
+    click(app,tree,els,state,kwrok::WORKSPACE_ROW+kwrok::ACT_GROK_ARCHIVED,695);
+    mount(app,tree,els,state,scene,book);
+    check(kwrok::grok_pop.kind==kwrok::GROK_POP_SIDEBAR && app.sidebar_chat_filter==3 &&
+        app.sidebar_scroll.max_offset(tree).y>0 && app.sidebar_scroll.offset(tree).y==0,
+        "archive dismissed the menu or retained a previous list offset");
+    for _ in 0..68 { let _=app.sessions.pop(); }
     mount(app, tree, els, state, scene, book);
     check(kwrok::element_rect(tree, kwrok::SIDEBAR_SESSION_NODE+20).h == 0 &&
         kwrok::element_rect(tree, kwrok::SIDEBAR_SESSION_NODE+21).h > 0, "archived filter hid live chats");
-    check(kwrok::handle_action(app, kwrok::ACT_GROK_FILTER_ALL, 698) && app.sidebar_chat_filter == 0, "restore all chats");
+    let clear_id=kwrok::WORKSPACE_ROW+kwrok::ACT_SB_CLEAR;
+    let clear=kwrok::element_rect(tree,clear_id);
+    let panel=kwrok::element_rect(tree,kwrok::GROK_POP_NODE);
+    let status_row=kwrok::element_rect(tree,kwrok::WORKSPACE_ROW+kwrok::ACT_SB_STATUS);
+    check(clear.w==30 && clear.h==20 && clear.x+clear.w==panel.x+panel.w-14 &&
+        clear.y+clear.h==status_row.y-4 && kwrok::workspace_rows.len==10,
+        "clear control displaced sidebar rows");
+    check_rows(tree,els);
+    app.sidebar_environment=1;
+    mount(app,tree,els,state,scene,book);
+    check(kwrok::str_contains_ci(els.bytes,"没有匹配的对话") && !kwrok::str_contains_ci(els.bytes,"暂无已归档对话"),
+        "combined filters incorrectly reported an empty archive");
+    click(app,tree,els,state,clear_id,696);
+    mount(app,tree,els,state,scene,book);
+    check(!kwrok::sidebar_filtered(app) && kwrok::grok_pop_open() && kwrok::workspace_rows.len==9 &&
+        kwrok::element_rect(tree,clear_id).w==0 && !kwrok::ui_action(app,kwrok::ACT_SB_CLEAR,697),
+        "clear filters left a stale action or closed the menu");
+    check(kwrok::handle_action(app,kwrok::ACT_GROK_DISMISS,698),"dismiss after clearing filters");
+    app.reduced_motion=old_motion;
     app.sessions[1].archived=false;
     mount(app, tree, els, state, scene, book);
 

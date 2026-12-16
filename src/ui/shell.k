@@ -207,7 +207,7 @@ fn build_root_ui(ui: kgpui::Elements&, app: AppState&) {
                     if frosted { sidebar_theme.bg_shell=th.bg_shell.with_alpha(if th.dark { 0.87 } else { 0.82 }); }
                     build_left_sidebar(u2, body, app, sidebar_theme, eff);
                     var ldiv = kgpui::div(ID_DIV_LEFT).w(1).h_full()
-                        .bg(if app.drag_target == DragTarget.LeftSidebar { th.focus_ring } else if th.dark { c_rgb(0x232323) } else { th.border_subtle })
+                        .bg(if th.dark { c_rgb(0x232323) } else { th.border_subtle })
                         .hover(th.border_strong).flex_shrink_0().track_pointer();
                     ldiv.cursor = kgpui::CursorStyle.ResizeColumn;
                     let _ = u2.child(body, ldiv);
@@ -227,7 +227,7 @@ fn build_root_ui(ui: kgpui::Elements&, app: AppState&) {
                 if right_open {
                     if !app.apps_fullscreen {
                         var rdiv = kgpui::div(ID_DIV_RIGHT).w(1).h_full()
-                            .bg(if app.drag_target == DragTarget.RightSidebar { th.focus_ring } else { th.border_subtle })
+                            .bg(th.border_subtle)
                             .hover(th.border_strong).flex_shrink_0().track_pointer();
                         rdiv.cursor = kgpui::CursorStyle.ResizeColumn;
                         let _ = u2.child(body, rdiv);

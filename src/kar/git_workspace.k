@@ -512,9 +512,15 @@ fn activity_target(dir:const u8[:],path:const u8[:]) -> u8[>..] {
     if actual!=path { return str(""); }
     str(actual)
 }
-fn restore_turn_activity(app:AppState&,sid:i64,turn:i64,dir:const u8[:],provider:ProviderKind,log:KarActivity&) {
+fn restore_turn_activity(app:AppState&,sid:i64,turn:i64,dir:const u8[:],provider:ProviderKind,log:KarActivity&,user_only:bool=false) {
     for i in log.rows.len {
         let row=log.rows[i];
+        if activity_get(log,row.kind)=="steer" {
+            app.messages.push(ChatMsg {id:alloc_id(app),session_id:sid,kar_turn:turn,kind:MsgKind.UserPrompt,provider:provider,
+                title:app.put_txt("You"),body:app.put_txt(activity_get(log,row.subject)),expanded:true,tool_offset:row.offset,..});
+            continue;
+        }
+        if user_only { continue; }
         let path=activity_target(dir,activity_get(log,row.path));
         app.messages.push(ChatMsg {
             id:alloc_id(app),session_id:sid,kar_turn:turn,kind:MsgKind.ToolRow,provider:provider,
@@ -602,12 +608,12 @@ fn load_kar_chats_for_worktree(app: AppState&, wt_id: i64, wt_path: const u8[:])
                             provider: backend_to_provider(latest_backend),
                             title: app.put_txt("You"), body: app.put_txt(tp), meta: app.put_txt(str("#", t)),
                             delta_add: 0, delta_del: 0, timestamp: if str_eq(tst,"completed") && !str_eq(ttl,"stopped_by_user") && !str_eq(ttl,"provider_error") { app.put_txt(str("turn ", t)) } else { app.put_txt("error") },
-                            expanded: true, approval_cmd: arena_empty(), approval_state: 0, attachment_total:attachment_total,
-                            attachment_caption:caption,
+                            expanded:true,goal_prompt:timeline.goal_prompt,plan_prompt:timeline.plan_prompt,approval_cmd:arena_empty(),approval_state:0,
+                            attachment_total:attachment_total,attachment_caption:caption,
                         });
                     }
+                    let display=timeline.rows.len>0 && same_directory(tcwd,wt_path);
                     if ta.len > 0 {
-                        let display=timeline.rows.len>0 && same_directory(tcwd,wt_path);
                         let canvas=canvas_result(tp,ta,tst,ttl) && !canvas_hidden(cdir,t,ta);
                         app.messages.push(ChatMsg {
                             id: alloc_id(app), session_id: sid, kar_turn: t, kind: MsgKind.AssistantText,
@@ -616,10 +622,10 @@ fn load_kar_chats_for_worktree(app: AppState&, wt_id: i64, wt_path: const u8[:])
                             title: arena_empty(), body: app.put_txt(ta), meta: app.put_txt(latest_model),
                             delta_add: 0, delta_del: 0, timestamp: if str_eq(ttl,"stopped_by_user") { app.put_txt("stopped") } else if str_eq(ttl,"provider_error") { app.put_txt("error") } else { app.put_txt(tst) },
                             expanded:true,worked_ms:if display { timeline.worked_ms } else { -1 },
-                            approval_cmd:arena_empty(),approval_state:0,canvas:canvas,..
+                            plan_result:timeline.plan_result,approval_cmd:arena_empty(),approval_state:0,canvas:canvas,..
                         });
-                        if display { restore_turn_activity(app,sid,t,wt_path,backend_to_provider(latest_backend),timeline); }
                     }
+                    if display { restore_turn_activity(app,sid,t,wt_path,backend_to_provider(latest_backend),timeline,ta.len==0); }
                 }
 
                 if title_buf.len == 0 {

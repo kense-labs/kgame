@@ -93,25 +93,61 @@ fn model_surface(id:i64,rect:kgpui::Rect,th:Theme,p:f32,open:bool,reduce:bool) -
     el
 }
 
+fn tuning_row(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,c:ModelControls,i:i64) {
+    let m=app.model_menu;
+    let act=c.rows[i];
+    let fast=act==MODEL_FAST;
+    let on=c.tuning.fast==1;
+    let name=if fast { "Fast" } else if act==MODEL_CONTEXT { "Context" } else { "Effort" };
+    let focus=m.control==act || (m.keyboard && m.root_cursor==i);
+    var row=kgpui::div(72000000+act).flex_row().w_full().h(32).flex_shrink_0().px(8).gap(8).items_center().rounded(8)
+        .bg(if focus { th.bg_hover } else { rgba(0,0,0,0) }).hover(th.bg_hover).pressed(th.bg_active)
+        .on_click(act).focus_visible(th.focus_ring);
+    if fast { row=row.accessible(kgpui::Role.Switch,if on { 1 } else { 0 }); }
+    else { row=row.accessible(kgpui::Role.MenuItem).aria_expanded(m.control==act); }
+    let _=ui.container(parent,row,name) { u,line =>
+        let _=el_label_grow(u,line,name,14,th.ink_primary,418);
+        if fast {
+            let pos=if on { 1.0 } else { 0.0 };
+            let moving=m.fast_motion.ready && !app.reduced_motion;
+            let track=lerp_rgba(th.bg_active,th.cta_blue,if moving { m.fast_motion.track } else { pos });
+            let x=2.0+10.0*(if moving { m.fast_motion.thumb } else { pos });
+            let _=u.container(line,kgpui::div(uid()).w(26).h(16).rounded_full().bg(track)) { v,t =>
+                let _=v.child(t,kgpui::div(uid()).absolute().top(2).left(x).w(12).h(12).rounded_full().bg(c_rgb(0xffffff)));
+            };
+        } else {
+            let value=if act==MODEL_CONTEXT { context_label(c.window) } else { str(effort_label(c.level)) };
+            let _=el_nowrap(u,line,value,14,th.ink_muted,418);
+            let _=el_icon(u,line,ICON_CHEVRON_RIGHT,14,th.ink_muted);
+        }
+    };
+}
+
 fn model_summary(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
     let m=app.model_menu;
     let zh=app.zh_locale;
     let b=chat_backend(app,m.owner);
     let label=model_choice_label(app,m.owner);
     let ready=model_configured(app,b) && usable_model_id(app,b,menu_model(app,m.owner,b));
-    let note=if !ready {
-        str(tr(zh,"选择已配置的模型，或在更多模型中添加。","Choose a configured model or add one in More models."))
-    } else { str(backend_name(b),tr(zh," · 当前对话使用的模型"," · Model for this chat")) };
+    let c=model_controls(app);
     let pop=model_surface(MODEL_POPOVER,model_root_rect(app),th,app.motion.cur_model_pop,app.model_menu_open,app.reduced_motion);
     let _=ui.container(parent,pop,"Model Menu") { u,box =>
         picker_shadow(u,box,th);
-        let _=u.container(box,kgpui::div(uid()).flex_col().w_full().h(58).pt(6).px(8).flex_shrink_0().overflow_hidden()) { v,text =>
-            let _=v.child(text,kgpui::div(uid()).w_full().min_w(0).text_left().text_size(14).line_height(20).font_weight(418)
-                .text_color(th.ink_primary).whitespace_normal(),note);
-        };
+        if c.count==0 {
+            let note=if !ready {
+                str(tr(zh,"选择已配置的模型，或在更多模型中添加。","Choose a configured model or add one in More models."))
+            } else { str(backend_name(b),tr(zh," · 当前对话使用的模型"," · Model for this chat")) };
+            let _=u.container(box,kgpui::div(uid()).flex_col().w_full().h(58).pt(6).px(8).flex_shrink_0().overflow_hidden()) { v,text =>
+                let _=v.child(text,kgpui::div(uid()).w_full().min_w(0).text_left().text_size(14).line_height(20).font_weight(418)
+                    .text_color(th.ink_primary).whitespace_normal(),note);
+            };
+        } else {
+            for i in c.count { tuning_row(u,box,app,th,c,i); }
+            let _=u.child(box,kgpui::div(uid()).h(6).flex_shrink_0());
+        }
         let _=u.child(box,kgpui::div(uid()).mx(8).mb(6).h(1).flex_shrink_0().bg(th.border_subtle));
         let entry=kgpui::div(72000000+MODEL_OPEN).flex_row().w_full().h(32).px(8).gap(8).items_center().rounded(8)
-            .bg(if m.choices { th.bg_hover } else { rgba(0,0,0,0) }).hover(th.bg_hover).pressed(th.bg_active)
+            .bg(if m.choices || (m.keyboard && m.root_cursor==c.count) { th.bg_hover } else { rgba(0,0,0,0) }).hover(th.bg_hover).pressed(th.bg_active)
             .accessible(kgpui::Role.MenuItem).aria_expanded(m.choices).on_click(MODEL_OPEN).focus_visible(th.focus_ring);
         let trigger=u.container(box,entry,"Choose model") { v,row =>
             let _=el_label_grow(v,row,tr(zh,"模型","Model"),14,th.ink_primary,500);
@@ -175,15 +211,17 @@ fn model_option(u:kgpui::Elements&,box:i64,app:AppState&,th:Theme,i:i64,y:f32) {
     let current=b==chat_backend(app,m.owner) && id==menu_model(app,m.owner,b);
     let name=backend_name(b);
     let label=model_label(app,b,id);
+    let badge=model_badge(app,m.owner,b,id);
+    let detail=if badge.len>0 { str(badge) } else { str(name) };
     let pinned=m.edit_target==slot;
     let edit=ed_model_filter.text.len>0 || pinned;
     let _=u.container(box,kgpui::div(uid()).absolute().left(0).top(y).flex_row().items_center().w_full().h(32)) { v,line =>
         let item=model_list_item(MODEL_ROW+slot,th,m.keyboard && i==m.cursor && m.tab_action==0).pr(14.5)
             .aria_selected(current).aria_position_in_set(i+1).aria_size_of_set(m.count);
         let _=v.container(line,item,str("Model: ",name," · ",label)) { w,row =>
-            let _=w.child(row,kgpui::div(uid()).min_w(0).max_w(model_id_width(app,name,current,edit)).text_color(th.ink_primary).text_size(14).line_height(20)
+            let _=w.child(row,kgpui::div(uid()).min_w(0).max_w(model_id_width(app,detail,current,edit)).text_color(th.ink_primary).text_size(14).line_height(20)
                 .font_weight(418).whitespace_nowrap().truncate(),label);
-            let _=el_nowrap(w,row,name,14,th.ink_muted);
+            let _=el_nowrap(w,row,detail,14,th.ink_muted);
             if current {
                 let _=w.child(row,kgpui::div(uid()).flex_1().min_w(0));
                 let _=el_icon(w,row,ICON_CHECK,13,th.ink_muted);
@@ -238,29 +276,36 @@ fn model_scroller(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,layout:M
     };
 }
 
-// Show information we actually know about the selected provider. A model ID
-// alone doesn't tell us a quota, a context window or a reasoning budget.
-fn model_hint(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,rect:kgpui::Rect,layout:ModelList) {
+fn tuning_popup(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
     let m=app.model_menu;
-    if !app.model_menu_open || !m.choices || !m.tooltip || m.hover<0 || m.hover>=m.count || !model_in_view(app,m.hover) { return; }
+    let c=model_controls(app);
+    let index=control_index(c,m.control);
+    let choices=control_choices(c,m.control);
+    if index<0 || choices.len==0 { return; }
     let root=model_root_rect(app);
-    let right=rect.x>root.x;
-    let x=if right { rect.x+rect.w } else { rect.x-199 };
-    if x<8 || x+199>app.viewport_w-8 { return; }
-    let slot=m.rows[m.hover];
-    let b=model_slot_backend(slot);
-    let id=model_slot_id(app,m.owner,slot);
-    let zh=app.zh_locale;
-    let y=clamp(rect.y+46+model_offset(layout,m.hover,m.count)-m.scroll,8.0,app.viewport_h-122.0);
-    var card=kgpui::div(uid()).absolute().left(x).top(y).w(199).h(114).flex_col().p(9).gap(6)
-        .rounded(14).bg(th.popover).border_1().border_color(th.border).overflow_hidden();
-    card.paint_only=true;
-    let _=ui.container(parent,card) { u,box =>
+    let w=min(200.0,max(1.0,app.viewport_w-16.0));
+    let h:f32=12+32*choices.len;
+    let right=root.x+root.w-4;
+    let x=if right+w<=app.viewport_w-8 { right } else { root.x-w+4 };
+    let rect=kgpui::Rect {clamp(x,8.0,max(8.0,app.viewport_w-w-8.0)),
+        clamp(root.y+index*32,8.0,max(8.0,app.viewport_h-h-12.0)),w,h};
+    let p=if app.reduced_motion { 1.0 } else { m.control_motion.value };
+    let pop=model_surface(MODEL_CHOICES,rect,th,p*app.motion.cur_model_pop,app.model_menu_open,app.reduced_motion);
+    let _=ui.container(parent,pop,if m.control==MODEL_EFFORT { "Effort options" } else { "Context options" }) { u,box =>
         picker_shadow(u,box,th);
-        let _=el_text(u,box,model_label(app,b,id),14,th.ink_primary,600);
-        let _=el_text(u,box,backend_name(b),14,th.ink_primary);
-        let _=el_text(u,box,id,13,th.ink_secondary);
-        let _=el_text(u,box,tr(zh,"⌘↵ 编辑模型 ID","⌘↵ Edit model ID"),13,th.ink_muted);
+        for i in choices.len {
+            let act=choices[i];
+            let selected=control_checked(c,act);
+            let label=if m.control==MODEL_EFFORT { str(effort_label(act-MODEL_LEVEL)) }
+                else { context_label(if act==MODEL_SMALL_WINDOW { c.caps.context } else { c.caps.max_context }) };
+            let row=kgpui::div(72000000+act).flex_row().w_full().h(32).flex_shrink_0().px(8).gap(8).items_center().rounded(8)
+                .bg(if m.keyboard && m.control_cursor==i { th.bg_hover } else { rgba(0,0,0,0) })
+                .hover(th.bg_hover).pressed(th.bg_active).accessible(kgpui::Role.MenuItem).aria_selected(selected).on_click(act);
+            let _=u.container(box,row,label) { v,line =>
+                let _=el_label_grow(v,line,label,14,th.ink_primary,418);
+                if selected { let _=el_icon(v,line,ICON_CHECK,14,th.ink_muted); }
+            };
+        }
     };
 }
 
@@ -268,6 +313,7 @@ fn model_popup(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
     model_place(app);
     model_summary(ui,parent,app,th);
     let m=app.model_menu;
+    if m.control!=0 && !m.choices { tuning_popup(ui,parent,app,th); return; }
     let p=if app.reduced_motion { if m.choices { 1.0 } else { 0.0 } } else { m.list_motion.value };
     if !m.choices && p<=0.001 { return; }
     let layout=model_list(app);
@@ -289,5 +335,4 @@ fn model_popup(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
             model_scroller(u,box,app,th,layout);
         }
     };
-    if m.editing<0 { model_hint(ui,parent,app,th,rect,layout); }
 }

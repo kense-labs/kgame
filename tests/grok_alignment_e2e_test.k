@@ -307,8 +307,10 @@ fn main() {
     let slash_first=kwrok::element_rect(tree,kwrok::SLASH_ROW+11);
     let slash_second=kwrok::element_rect(tree,kwrok::SLASH_ROW+19);
     let slash_menu=kwrok::element_rect(tree,kwrok::SLASH_MENU);
-    check(kwrok::slash_menu.rows[0]==11 && slash_first.h==32 && slash_second.y==slash_first.y+32 && slash_first.w==slash_menu.w-16 &&
-        slash_first.y-slash_menu.y<=5 && kwrok::slash_hit(tree,slash_first.x+16,slash_first.y+16)==0,"command row size, order or hit target");
+    // The 608 pt composer reference has a 600 pt row with 4 pt insets.
+    check(kwrok::slash_menu.rows[0]==11 && slash_first.h==32 && slash_second.y==slash_first.y+32 &&
+        slash_first.w==slash_menu.w-8 && slash_first.x==slash_menu.x+4 && slash_first.y==slash_menu.y+4 &&
+        kwrok::slash_hit(tree,slash_first.x+16,slash_first.y+16)==0,"command row size, order or hit target");
     kwrok::slash_close(app,645);
     kwrok::editor_set(kwrok::ED_COMPOSER, "/re");
     app.active_editor_id = kwrok::ED_COMPOSER;

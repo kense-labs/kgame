@@ -492,7 +492,7 @@ fn mcp_stdio_rpc(cmd: const u8[:], args_json: const u8[:], cwd_path: const u8[:]
     argv_finish(argv);
 
     var stdin_buf: u8[>..] = [];
-    stdin_buf.append("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"kwork-kar\",\"version\":\"0.3.1\"}}}\n");
+    stdin_buf.append("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"kwork-kar\",\"version\":\"0.3.2\"}}}\n");
     stdin_buf.append("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n");
     stdin_buf.append("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":");
     json::format_string(stdin_buf, method);

@@ -4,18 +4,19 @@ import kgpui;
 import math;
 
 let CHAT_GENERATED:i64=16;
+let CHAT_READ_LINK:i64=64;
 struct GeneratedRun {
-    start:i64, end:i64, label:Span, dest:Span,
+    start:i64, end:i64, label:Span, dest:Span, read:bool,
 }
 fn chat_written(app:AppState&,m:ChatMsg) -> bool {
     m.kind==MsgKind.ToolRow && tool_change_title(app.txt(m.title)) &&
         (if m.tool_item.len>0 { app.txt(m.timestamp)=="done" } else { app.txt(m.meta)=="ok" })
 }
 
-// Match only explicit references to a successful write in this reply. A
+// Match only explicit references to a successful read or write in this reply. A
 // normal Markdown link still goes through preview and confirmation. Never
 // interpret a basename as the path of some other file in a nested directory.
-fn chat_written_index(app:AppState&,o:ChatOwner,text:const u8[:]) -> i64 {
+fn chat_document_index(app:AppState&,o:ChatOwner,text:const u8[:]) -> i64 {
     if o.kind!=MsgKind.AssistantText || o.turn<=0 || text.len==0 || text.len>4095 { return -1; }
     let root=active_worktree_dir(app);
     let dest=if str_starts_with(text,"./") { text[2..] }
@@ -27,8 +28,11 @@ fn chat_written_index(app:AppState&,o:ChatOwner,text:const u8[:]) -> i64 {
         i--;
         let m=app.messages[i];
         if m.session_id!=o.session || m.kar_turn!=o.turn { continue; }
-        if m.kind==MsgKind.UserPrompt { break; }
-        if m.tool_path.len==dest.len && chat_written(app,m) && app.txt(m.tool_path)==dest { return i; }
+        if m.kind==MsgKind.UserPrompt && m.tool_offset<0 { break; }
+        if m.tool_path.len!=dest.len || m.kind!=MsgKind.ToolRow || app.txt(m.tool_path)!=dest { continue; }
+        if chat_written(app,m) { return i; }
+        if app.txt(m.title)=="read_file" &&
+            (if m.tool_item.len>0 { app.txt(m.timestamp)=="done" } else { app.txt(m.meta)=="ok" }) { return i; }
     }
     -1
 }
@@ -68,8 +72,9 @@ fn chat_generated_runs(app:AppState&,o:ChatOwner,s:const u8[:],files:GeneratedRu
         let path=s[dest.start..dest.start+dest.len];
         let title=s[label.start..label.start+label.len];
         if title!=path && title!=path_basename(path) { continue; }
-        if chat_written_index(app,o,path)<0 { continue; }
-        files.push(GeneratedRun {start,i,label,dest});
+        let index=chat_document_index(app,o,path);
+        if index<0 { continue; }
+        files.push(GeneratedRun {start,i,label,dest,app.txt(app.messages[index].title)=="read_file"});
     }
 }
 fn chat_generated_open(app:AppState&,m:ChatMsg,now:i64) -> bool {

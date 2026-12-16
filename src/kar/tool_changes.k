@@ -157,3 +157,89 @@ fn tool_message_delta(result:json::Node?) -> ToolChange {
     if has_before && has_after { return tool_delta(before,after); }
     counts
 }
+
+// A CLI may report only a completed command for a redirected file. Keep
+// one literal candidate, never the command, its arguments, or its output.
+// Ambiguous targets, descriptors, expansions and appends stay commands.
+fn literal_output_target(command:const u8[:]) -> const u8[:] {
+    if command.len>8192 { return ""; }
+    var source=trim_slice(command);
+    for prefix in ["/bin/zsh -lc '","/bin/bash -lc '","/bin/sh -c '"] {
+        if str_starts_with(source,prefix) && source.len>prefix.len && source[source.len-1]==39 {
+            source=source[prefix.len..source.len-1];
+            break;
+        }
+    }
+    var quote=0;
+    var pos= -1;
+    for i in source.len {
+        let c=source[i];
+        if c==39 || c==34 {
+            if quote==0 { quote=c; }
+            else if c==quote { quote=0; }
+            continue;
+        }
+        if quote!=0 { continue; }
+        if c=='\\' || c=='#' || c==96 || c=='|' || c=='&' || c==';' || c==10 || c=='$' { return ""; }
+        if c!='>' { continue; }
+        if pos>=0 || i==0 || source[i-1]>32 { return ""; }
+        pos=i+1;
+    }
+    if pos<0 || quote!=0 { return ""; }
+    let rest=trim_slice(source[pos..]);
+    var end=0;
+    while end<rest.len {
+        let c=rest[end];
+        if !(c>=128 || (c>='a' && c<='z') || (c>='A' && c<='Z') ||
+             (c>='0' && c<='9') || c=='.' || c=='/' || c=='_' || c=='-') { return ""; }
+        end++;
+    }
+    let name=rest[..end];
+    let path=if str_starts_with(name,"./") { name[2..] } else { name };
+    if path.len==0 || path.len>2048 || path[0]=='/' || path[0]=='-' || path[0]=='.' ||
+       str_contains_ci(path,"/.") || str_contains_ci(path,"//") || !kgpui::valid_utf8(path) { return ""; }
+    path
+}
+
+fn command_creation_confirmed(cwd:const u8[:],before:const u8[:],after:const u8[:],path:const u8[:],reply:const u8[:]) -> i64 {
+    if !ckpt_valid_sha(before) || !ckpt_valid_sha(after) || before==after || path.len==0 { return 0; }
+    let mention=str("`",path,"`");
+    let link=str("](",path,")");
+    var exact=false;
+    for i in reply.len {
+        if (reply[i]==96 && str_starts_with(reply[i..],mention)) ||
+           (reply[i]==']' && str_starts_with(reply[i..],link)) { exact=true; break; }
+    }
+    if !exact { return 0; }
+    var out:u8[>..]=[];
+    var err:u8[>..]=[];
+    if run_cmd_sync(["/usr/bin/git","--literal-pathspecs","diff","--no-renames","--no-ext-diff",
+        "--no-textconv","--diff-filter=A","--numstat","-z",before,after,"--",path],cwd,out,err,1500)!=0 { return 0; }
+    var counts=dictionary<const u8[:],ChangeStats> {..};
+    change_counts(out,counts);
+    let found=counts.get(path);
+    if found && found.added>0 && found.added<=2097152 && found.deleted==0 { return found.added; }
+    0
+}
+
+fn reconcile_command_creation(app:AppState&,job:LiveAiStream,answer:const u8[:],after:const u8[:],now:i64) {
+    let path=str(app.txt(job.codex.redirected));
+    let cwd=str(app.txt(job.cwd_path));
+    if job.tool_rows>=128 || job.tool_boundary<0 || job.tool_boundary>=answer.len ||
+       tool_document(app,job.session_id,cwd,path)!=path { return; }
+    for other in app.streams {
+        if other.session_id!=job.session_id && same_directory(cwd,app.txt(other.cwd_path)) { return; }
+    }
+    for m in app.messages {
+        if m.session_id==job.session_id && m.kar_turn==job.kar_turn && m.kind==MsgKind.ToolRow &&
+           tool_change_title(app.txt(m.title)) { return; }
+    }
+    let count=command_creation_confirmed(cwd,app.txt(job.start_tree),after,path,answer[job.tool_boundary..]);
+    if count<=0 { return; }
+    var inferred=job;
+    let id=str(app.txt(job.codex.redirect_item));
+    if cli_activity(app,inferred,id,"create_file",path,"done",now,0,0,job.tool_boundary,1,
+                    ToolChange {created:true,add:count,..}) && same_directory(cwd,active_worktree_dir(app)) {
+        schedule_git_refresh(app,now);
+    }
+}

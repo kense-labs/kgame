@@ -295,7 +295,8 @@ fn worktree_step(tool:const u8[:],win:const u8[:],dir:const u8[:],idx:i64,
     let initial=visual_ready(tool,win,"Project: TreeFixture",false);
     if name=="New worktree" {
         if find_control(initial,"New project",true).len==0 { abort("Expected project navigation"); }
-        let _=run([tool,"press","cmd+alt+n","--window-id",win,"--app","KworkReview"]);
+        // This shortcut, unlike AXPress, requires keyboard focus on the fixture.
+        let _=run([tool,"press","cmd+alt+n","--window-id",win,"--app","KworkReview","--headed"]);
     } else if name.len>0 {
         let ref=find_control(initial,name,true);
         if ref.len==0 { write_stdout(str("Missing control ",name,"\n")); abort("Unavailable worktree action"); }
@@ -1077,12 +1078,16 @@ fn turns_scenario(tool:const u8[:],win:const u8[:],dir:const u8[:]) {
     select_loopback_model(tool,win,dir,529);
     desktop_step(tool,win,dir,501,"规划新想法","Remove plan mode");
     desktop_step(tool,win,dir,502,"Chat Composer","Send Message","fixture-plan");
-    desktop_step(tool,win,dir,503,"Send Message","收起代码","","Stop Streaming");
-    desktop_step(tool,win,dir,504,"收起代码","展开代码");
-    desktop_step(tool,win,dir,505,"展开代码","收起代码");
+    desktop_step(tool,win,dir,503,"Send Message","Collapse plan","","Stop Streaming");
+    desktop_step(tool,win,dir,536,"Collapse plan","Toggle plan","","Collapse plan");
+    desktop_step(tool,win,dir,537,"Toggle plan","Collapse plan");
+    desktop_step(tool,win,dir,538,"View plan","Back to canvases");
+    desktop_step(tool,win,dir,539,"Hide Apps","Remove plan mode","","Back to canvases");
     desktop_step(tool,win,dir,506,"Remove plan mode","Chat Composer","","Remove plan mode");
     desktop_step(tool,win,dir,507,"Chat Composer","Send Message","fixture-follow-up");
     desktop_step(tool,win,dir,508,"Send Message","Offline follow-up complete","","Stop Streaming");
+    desktop_step(tool,win,dir,504,"收起代码","展开代码");
+    desktop_step(tool,win,dir,505,"展开代码","收起代码");
     desktop_step(tool,win,dir,524,"Choose branch","Pick branch: main");
     desktop_step(tool,win,dir,525,"Pick branch: main","Offline follow-up complete","","Branch Picker Menu");
     desktop_step(tool,win,dir,520,"Review Changes","Enter Full Screen","","Review changed files");
@@ -1265,6 +1270,10 @@ fn main() {
             }
         }
         if i==16 {
+            // Launching Changes schedules a Git refresh. Wait for the fixture
+            // diff and its transition before resolving a new AX toggle target.
+            let _=visual_ready(tool,win,"Line 2",false);
+            sleep_ms(360);
             let changes=visual_ready(tool,win,"Toggle Changes List",true);
             if find_control(changes,"Review All Changes",true).len==0 {
                 let _=run([tool,"click",find_control(changes,"Toggle Changes List",true)]);

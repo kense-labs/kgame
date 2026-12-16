@@ -8,6 +8,7 @@ let CHAT_STRONG:i64=1;
 let CHAT_EM:i64=2;
 let CHAT_MONO:i64=4;
 let CHAT_STRIKE:i64=8;
+let CHAT_GOAL:i64=32;
 let CHAT_CODE_SIZE:f32=13;
 let CHAT_CODE_LEADING:f32=20;
 let PAINT_CHAT_CODE:i64=17;
@@ -125,7 +126,7 @@ recursive fn chat_inline(s:const u8[:],a:i64,b:i64,marks:i64,link:Span,runs:Chat
     if b>start { runs.push(ChatRun {start,b,marks,link}); }
 }
 
-enum ChatFlow { Prose, Literal, Code }
+enum ChatFlow { Prose, Literal, Code, Goal }
 struct ChatStyle {
     size:f32=15, weight:i64=418, flow:ChatFlow=ChatFlow.Prose, grammar:Grammar=Grammar.Plain,
 }
@@ -220,7 +221,7 @@ fn chat_measure(s:const u8[:],run:ChatRun,index:i64,style:ChatStyle,flags:const 
             var w=if ok && k<advances.len { advances[k] } else if s[at]<128 { size*0.66 } else { size };
             if (run.marks&CHAT_GENERATED)!=0 {
                 if at==run.first { w+=19; }
-            } else if mono && style.flow!=ChatFlow.Code {
+            } else if mono && style.flow!=ChatFlow.Code && (run.marks&CHAT_READ_LINK)==0 {
                 if at==run.first { w+=4; }
                 if next==run.end { w+=4; }
             }
@@ -293,10 +294,14 @@ fn chat_layout_line(group:i64,raw:const u8[:],wrap:f32,style:ChatStyle,files:con
         var at=0;
         for ref in files {
             chat_inline(s,at,ref.start,0,arena_empty(),runs,budget);
-            runs.push(ChatRun {ref.label.start,ref.label.start+ref.label.len,CHAT_MONO|CHAT_GENERATED,ref.dest});
+            let mark=if ref.read { CHAT_READ_LINK } else { CHAT_GENERATED };
+            runs.push(ChatRun {ref.label.start,ref.label.start+ref.label.len,CHAT_MONO|mark,ref.dest});
             at=ref.end;
         }
         chat_inline(s,at,s.len,0,arena_empty(),runs,budget);
+    } else if style.flow==ChatFlow.Goal && str_starts_with(s,"Goal ") {
+        runs.push(ChatRun {0,4,CHAT_GOAL,arena_empty()});
+        runs.push(ChatRun {4,s.len,0,arena_empty()});
     } else if s.len>0 {
         runs.push(ChatRun {0,s.len,if code { CHAT_MONO } else { 0 },arena_empty()});
     }
@@ -363,7 +368,7 @@ fn paint_chat_code(scene:kgpui::Scene&,th:Theme,mask:kgpui::Rect,box:kgpui::Rect
                 if top>=mask.y+mask.h { break; }
                 if top+height<=mask.y { continue; }
                 let x=if !inline_code { p.x } else if j>0 && line.pieces[j-1].end==p.first { 0.0 }
-                    else if (p.marks&CHAT_GENERATED)!=0 { 19.0 } else { 4.0 };
+                    else if (p.marks&CHAT_GENERATED)!=0 { 19.0 } else if (p.marks&CHAT_READ_LINK)!=0 { 0.0 } else { 4.0 };
                 let rect=kgpui::Rect {box.x+x,top,p.width+3,height};
                 scene.label(mask,rect,token_color(p.tone,th.dark,slot.color.ink),s[p.first..p.end],chat_size(line.style,p.marks),true);
                 scene.commands[scene.commands.len-1].monospace=true;

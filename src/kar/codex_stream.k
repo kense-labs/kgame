@@ -4,6 +4,7 @@ import os;
 import json;
 import std;
 import math;
+import kgpui;
 
 // A dedicated stdio connection per turn. No shared socket, user prompt in
 // argv, or global sink that could mix deltas from different worktrees.
@@ -15,6 +16,10 @@ struct CodexConnection {
     input:StreamBuffer,
     stage:i64=0, message_start:i64=0, deltas:i64=0,
     turn_id:Span,
+    // IDs 1..3 are initialize, thread/start (or resume) and turn/start.
+    // Keep at most one steer unacknowledged on this connection.
+    steer_id:i64=3, steer_body:Span, steer_at:i64=0, steer_warned:bool=false,
+    redirected:Span, redirect_item:Span,
 }
 fn codex_close(c:CodexConnection&) {
     if c.fd>=0 { let _=kar_c_close(c.fd); c.fd= -1; }
@@ -29,6 +34,80 @@ fn codex_flush(c:CodexConnection&) {
     let buf=c.pending.data[c.sent..min(c.sent+16384,c.pending.len)];
     let n=pty_write(c.fd,ffi::slice_ptr(buf),buf.len as u64);
     if n>0 { c.sent+=n; }
+}
+
+fn codex_steer_pending(app:AppState&,sid:i64) -> bool {
+    let i=stream_index(app,sid);
+    i>=0 && app.streams[i].codex.steer_body.len>0
+}
+fn codex_steer_ready(app:AppState&,sid:i64) -> bool {
+    let i=stream_index(app,sid);
+    let si=find_session_idx(app,sid);
+    if i<0 || si<0 { return false; }
+    let job=app.streams[i];
+    let c=job.codex;
+    if job.backend!=7 || job.failed || job.out_eof || !c.active || c.fd<0 || c.completed ||
+       c.stage!=2 || c.turn_id.len==0 || job.thread_id.len==0 || c.steer_body.len>0 ||
+       c.sent!=c.pending.len { return false; }
+    let s=app.sessions[si];
+    if s.provider!=ProviderKind.CodexCli || app.txt(s.kar_thread_id)!=app.txt(job.thread_id) ||
+       s.canvas_pending || s.multitask || attachment_count(app,sid)>0 { return false; }
+    // The live thread owns the sandbox. A steer cannot tighten it in place.
+    if job.policy.permission==PermissionMode.FullAccess && local_permission(s)!=PermissionMode.FullAccess { return false; }
+    true
+}
+
+// Reuse the original thread and require its active turn. No new turn,
+// cwd, permissions, model override or transcript entry on submission.
+fn codex_steer(app:AppState&,sid:i64,text:const u8[:],now:i64) -> bool {
+    let clean=trim_slice(text);
+    if clean.len==0 || clean.len>8192 || clean[0]=='/' || !kgpui::valid_utf8(clean) ||
+       !codex_steer_ready(app,sid) { return false; }
+    let i=stream_index(app,sid);
+    let job=app.streams[i];
+    var rows=1;
+    var bytes=clean.len+9;
+    var at=app.messages.len;
+    while at>0 && app.messages[at-1].id!=job.msg_id {
+        at--;
+        let m=app.messages[at];
+        if m.session_id==sid && m.kar_turn==job.kar_turn && m.kind==MsgKind.UserPrompt && m.tool_offset>=0 {
+            rows++;
+            bytes+=m.body.len+9;
+        }
+    }
+    if rows>128 || bytes>32768 { return false; }
+    let id=app.streams[i].codex.steer_id+1;
+    var line=str("{\"id\":",id,",\"method\":\"turn/steer\",\"params\":{\"threadId\":",
+        kar_json_quote(app.txt(app.streams[i].thread_id)),",\"expectedTurnId\":",
+        kar_json_quote(app.txt(app.streams[i].codex.turn_id)),",\"input\":[{\"type\":\"text\",\"text\":");
+    json::format_string(line,clean);
+    line.append("}]}}");
+    let body=app.put_txt(str(clean));
+    app.streams[i].codex.steer_body=body;
+    app.streams[i].codex.steer_id=id;
+    app.streams[i].codex.steer_at=now;
+    app.streams[i].codex.steer_warned=false;
+    codex_queue(app.streams[i].codex,line);
+    true
+}
+
+fn codex_steer_unconfirmed(app:AppState&,now:i64) {
+    show_toast(app,tr(app.zh_locale,"Codex 未确认引导，输入已保留","Codex did not confirm the steer. Your draft was kept."),true,now);
+}
+
+fn codex_steer_reply(app:AppState&,job:LiveAiStream&,root:json::Node?,id:i64,now:i64) -> bool {
+    let body=job.codex.steer_body;
+    if body.len==0 || id!=job.codex.steer_id { return false; }
+    job.codex.steer_body=arena_empty();
+    let turn=kar_json_field(json::member(root,"result"),"turnId");
+    if json::member(root,"error") || turn.len==0 || turn!=app.txt(job.codex.turn_id) {
+        codex_steer_unconfirmed(app,now);
+        return true;
+    }
+    job.last_progress_ms=now;
+    accept_chat_steer(app,job,body,now);
+    true
 }
 fn codex_start(job:LiveAiStream&,argv:u8[>..]&,dir:const u8[:],bin:const u8[:],
                prompt:const u8[:],files:const TurnFile[:],data:const u8[:]) -> bool {
@@ -59,7 +138,7 @@ fn codex_start(job:LiveAiStream&,argv:u8[>..]&,dir:const u8[:],bin:const u8[:],
     stream_append(job.codex.input,input);
     for arg in ["/bin/sh","-c","exec \"$@\" < \"$0\"",pipe,bin,"app-server","--stdio"] { argv_push(argv,arg); }
     argv_finish(argv);
-    codex_queue(job.codex,"{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"kwork\",\"title\":\"Kwork\",\"version\":\"0.3.1\"}}}");
+    codex_queue(job.codex,"{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"kwork\",\"title\":\"Kwork\",\"version\":\"0.3.2\"}}}");
     true
 }
 
@@ -169,7 +248,18 @@ fn codex_activity(app:AppState&,job:LiveAiStream&,item:json::Node?,kind:const u8
     }
     else if kind=="mcpToolCall" || kind=="mcp_tool_call" { title=str("mcp"); }
     else if kind!="dynamicToolCall" && kind!="dynamic_tool_call" { return false; }
-    cli_activity(app,job,id,title,file,state,now,first,last)
+    let updated=cli_activity(app,job,id,title,file,state,now,first,last);
+    if updated && title=="command" && state=="done" && job.policy.permission==PermissionMode.FullAccess &&
+       !job.policy.planning && job.codex.redirected.len==0 {
+        let source=kar_json_field(item,"command");
+        let path=literal_output_target(source);
+        let cwd=kar_json_field(item,"cwd");
+        if path.len>0 && (cwd.len==0 || same_directory(cwd,app.txt(job.cwd_path))) {
+            job.codex.redirected=app.put_txt(path);
+            job.codex.redirect_item=app.put_txt(id);
+        }
+    }
+    updated
 }
 
 // Older installations already stream exec --json over a dedicated pipe.
@@ -207,6 +297,9 @@ fn codex_event(app:AppState&,job:LiveAiStream&,root:json::Node?,text:u8[>..]&,th
     let params=json::member(root,"params");
     let id,number=json::as_i64(json::member(root,"id"));
     let result=json::member(root,"result");
+    // A rejected or late steer is independent of the active generation.
+    // A server request with the same numeric ID still needs approval.
+    if method.len==0 && number && id>=4 { return codex_steer_reply(app,job,root,id,now); }
     if method.len==0 && json::member(root,"error") {
         return codex_fail(job,"Codex could not start this turn. Check the selected model, login and session.");
     }
@@ -220,6 +313,7 @@ fn codex_event(app:AppState&,job:LiveAiStream&,root:json::Node?,text:u8[>..]&,th
         var line=str("{\"id\":2,\"method\":\"thread/",if resume { "resume" } else { "start" },"\",\"params\":{\"cwd\":",kar_json_quote(app.txt(job.cwd_path)),
             ",\"model\":",kar_json_quote(app.txt(job.model_name)));
         if resume { line.append(str(",\"threadId\":",kar_json_quote(app.txt(job.thread_id)))); }
+        if job.tuning.context>0 { line.append(str(",\"config\":{\"model_context_window\":",job.tuning.context,"}")); }
         if job.policy.permission!=PermissionMode.FullAccess || job.policy.mode==DraftMode.Ask || job.policy.planning {
             line.append(",\"sandbox\":\"read-only\",\"approvalPolicy\":\"never\"");
         } else {
@@ -239,7 +333,14 @@ fn codex_event(app:AppState&,job:LiveAiStream&,root:json::Node?,text:u8[>..]&,th
         }
         thread.append(tid);
         var line=str("{\"id\":3,\"method\":\"turn/start\",\"params\":{\"threadId\":",kar_json_quote(tid),",\"input\":");
-        line.append(job.codex.input.data[..job.codex.input.len]); line.append("}}");
+        line.append(job.codex.input.data[..job.codex.input.len]);
+        let effort=effort_name(job.tuning.effort);
+        if effort.len>0 { line.append(str(",\"effort\":",kar_json_quote(effort))); }
+        // Apply speed only to this turn so a later model cannot inherit
+        // a paid tier it never advertised. Explicit off overrides CLI Fast.
+        if job.tuning.fast==1 { line.append(",\"serviceTierForTurn\":\"priority\""); }
+        if job.tuning.fast==0 { line.append(",\"serviceTierForTurn\":\"default\""); }
+        line.append("}}");
         codex_queue(job.codex,line);
         job.codex.stage=2;
         return true;
@@ -247,14 +348,14 @@ fn codex_event(app:AppState&,job:LiveAiStream&,root:json::Node?,text:u8[>..]&,th
     if job.codex.stage<2 { return false; }
     if number && result && id==3 {
         let turn=kar_json_field(json::member(result,"turn"),"id");
-        if model_id_ok(turn) { job.codex.turn_id=app.put_txt(turn); }
+        if job.codex.turn_id.len==0 && model_id_ok(turn) { job.codex.turn_id=app.put_txt(turn); return true; }
         return false;
     }
     let tid=kar_json_field(params,"threadId");
     if tid.len==0 || tid!=app.txt(job.thread_id) || !codex_turn_matches(app,job,params) { return false; }
     if method=="turn/started" {
         let turn=kar_json_field(json::member(params,"turn"),"id");
-        if job.codex.turn_id.len==0 && model_id_ok(turn) { job.codex.turn_id=app.put_txt(turn); }
+        if job.codex.turn_id.len==0 && model_id_ok(turn) { job.codex.turn_id=app.put_txt(turn); return true; }
         return false;
     }
     if method=="error" {

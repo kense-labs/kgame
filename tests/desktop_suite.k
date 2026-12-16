@@ -180,7 +180,8 @@ fn respond(listener:i64,seen:i64&) -> bool {
     if bit==0 || (seen & bit)!=0 { return false; }
     if bit>=4 && !kwrok::str_contains_ci(request,".kwrok-worktrees/") { return false; }
     let text=if bit==1 { "## Offline plan\n\n- Inspect **context**\n- Check `notes.txt`\n\n```k\nlet ready = true;\n```" }
-        else if bit==2 { "Offline follow-up complete" } else if bit==4 { "Alpha result" } else { "Beta result" };
+        else if bit==2 { "Offline follow-up complete\n\n```k\nlet ready = true;\n```" }
+        else if bit==4 { "Alpha result" } else { "Beta result" };
     let body=str("data: {\"choices\":[{\"delta\":{\"content\":",kwrok::kar_json_quote(text),"}}]}\n\ndata: [DONE]\n\n");
     let response=str("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: ",body.len,"\r\nConnection: close\r\n\r\n",body);
     if !net::write_all(client,response) { return false; }

@@ -115,7 +115,7 @@ fn companion_build_state_json(app: AppState&, out: u8[>..]&) {
     var inbox: InboxItem[>..<] = [];
     collect_attention_inbox(app, inbox);
 
-    out.append("{\"app\":\"Kwork\",\"version\":\"0.3.1\",\"active_worktree\":");
+    out.append("{\"app\":\"Kwork\",\"version\":\"0.3.2\",\"active_worktree\":");
     format(out, app.active_worktree_id);
     out.append(",\"inbox_count\":"); format(out, inbox.len);
     out.append(",\"inbox\":[");
@@ -212,7 +212,7 @@ fn companion_handle_http(app: AppState&, client: i64, req: const u8[:], now_ms: 
     // Public loopback status check (100% compatible with existing providers_git_test.k!)
     if str_eq(method, "GET") && str_eq(path, "/status") {
         var body: u8[>..] = [];
-        body.append("{\"app\":\"Kwork\",\"version\":\"0.3.1\",\"engine\":\"kar-pure-k\",\"projects\":");
+        body.append("{\"app\":\"Kwork\",\"version\":\"0.3.2\",\"engine\":\"kar-pure-k\",\"projects\":");
         format(body, app.projects.len);
         body.append(",\"worktrees\":"); format(body, app.worktrees.len);
         body.append(",\"sessions\":"); format(body, app.sessions.len);

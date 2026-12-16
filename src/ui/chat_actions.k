@@ -11,7 +11,7 @@ let CHAT_CONTENT_BASE:i64=92000000;
 let CHAT_CONTENT_END:i64=93000000;
 let CHAT_CONTROL:i64=500000000;
 
-enum ChatOp { None, CopyMessage, CopyCode, ToggleCode, TogglePrompt, ToggleDetail,
+enum ChatOp { None, CopyMessage, CopyCode, ToggleCode, TogglePrompt, ToggleDetail, OpenPlan, TogglePlan, BuildPlan,
               PreviewLink, CopyLink, OpenLink, AskRollback, ConfirmRollback, Dismiss,
               SpeakMessage, RetryTurn, ForkTurn, ReviewFile, ReviewChanges,
               Upvote, Downvote, ToggleReactions, QuoteReply, ToggleWork, ToggleReads, OpenToolFile, OpenGenerated, ToggleWrite, ChangeDiff }
@@ -178,6 +178,21 @@ fn chat_action_with_clipboard<F>(app:AppState&,act:i64,now:i64) -> bool {
         let m=app.messages[i];
         if m.id!=o.message || m.session_id!=o.session { continue; }
         if chat_owner(app,o.group,m,ji)!=o { return false; }
+        if op==ChatOp.OpenPlan || op==ChatOp.TogglePlan || op==ChatOp.BuildPlan {
+            if o.live || !m.plan_result || o.kind!=MsgKind.AssistantText || o.group!=app.focused_group { return false; }
+            if op==ChatOp.OpenPlan {
+                canvas_sync(app);
+                app.canvas.plan_message=m.id;
+                apps_open_tab(app,AppsTab.Canvas,now);
+                return true;
+            }
+            if op==ChatOp.TogglePlan {
+                if latest_plan(app,o.session)!=i { return false; }
+                chat_toggle_fold(cmd);
+                return true;
+            }
+            return build_local_plan(app,i,now);
+        }
         if op==ChatOp.ReviewFile || op==ChatOp.ReviewChanges {
             if o.live || o.kind!=MsgKind.AssistantText || o.group!=app.focused_group ||
                session_running(app,o.session) || ed_composer.composing || app.diff_files.len==0 { return false; }
@@ -199,7 +214,7 @@ fn chat_action_with_clipboard<F>(app:AppState&,act:i64,now:i64) -> bool {
         if op==ChatOp.OpenGenerated {
             let body=chat_body(app,m,ji);
             if cmd.span.len<1 || cmd.span.start<0 || cmd.span.start+cmd.span.len>body.len { return false; }
-            let at=chat_written_index(app,o,body[cmd.span.start..cmd.span.start+cmd.span.len]);
+            let at=chat_document_index(app,o,body[cmd.span.start..cmd.span.start+cmd.span.len]);
             if at<0 { return false; }
             return chat_generated_open(app,app.messages[at],now);
         }
@@ -219,7 +234,7 @@ fn chat_action_with_clipboard<F>(app:AppState&,act:i64,now:i64) -> bool {
         }
         if op==ChatOp.ToggleWork || op==ChatOp.ToggleReads {
             if op==ChatOp.ToggleWork && (m.kind!=MsgKind.AssistantText || m.worked_ms<0 || o.live) { return false; }
-            if op==ChatOp.ToggleReads && (m.kind!=MsgKind.ToolRow || app.txt(m.title)!="read_file") { return false; }
+            if op==ChatOp.ToggleReads && !chat_is_read(app,m) { return false; }
             chat_toggle_fold(cmd);
             return true;
         }
@@ -281,7 +296,7 @@ fn chat_action_with_clipboard<F>(app:AppState&,act:i64,now:i64) -> bool {
             while k>0 {
                 k--;
                 let pm=app.messages[k];
-                if pm.session_id==o.session && pm.kind==MsgKind.UserPrompt && (o.turn<=0 || pm.kar_turn==o.turn) {
+                if pm.session_id==o.session && pm.kind==MsgKind.UserPrompt && pm.tool_offset<0 && (o.turn<=0 || pm.kar_turn==o.turn) {
                     source=k;
                     break;
                 }
@@ -290,8 +305,12 @@ fn chat_action_with_clipboard<F>(app:AppState&,act:i64,now:i64) -> bool {
             let pm=app.messages[source];
             let raw=app.txt(pm.body);
             let canvas=canvas_end(raw)>0;
-            let prompt_txt=if pm.attachment_caption.len>0 { app.txt(pm.attachment_caption) } else { canvas_user_text(raw) };
-            if prompt_txt.len==0 { return false; }
+            let original=if pm.attachment_caption.len>0 { app.txt(pm.attachment_caption) } else { canvas_user_text(raw) };
+            if original.len==0 { return false; }
+            let planning=pm.plan_prompt || m.plan_result;
+            // Preserve a literal slash at the start of a stripped plan body.
+            // Otherwise Retry could dispatch a local command instead.
+            let prompt_txt=if planning && !canvas && str_starts_with(trim_slice(original),"/") { str("/plan ",original) } else { str(original) };
             let expected=max(pm.attachment_total,attachment_count(app,o.session,pm.id));
             let legacy=pm.attachment_total<0 && (pm.attachment_caption.len>0 ||
                 prompt_txt=="请查看附件。" || prompt_txt=="Please review the attached files.");
@@ -303,6 +322,13 @@ fn chat_action_with_clipboard<F>(app:AppState&,act:i64,now:i64) -> bool {
                 return true;
             }
             app.sessions[si].canvas_pending=canvas;
+            if pm.goal_prompt && !active_plan(app.sessions[si]) && app.sessions[si].draft_mode==DraftMode.Normal {
+                app.sessions[si].draft_mode=DraftMode.Goal;
+            }
+            if planning {
+                app.sessions[si].draft_mode=DraftMode.Normal;
+                app.sessions[si].planning=true;
+            }
             app.active_editor_id=ED_COMPOSER;
             app.pty_focused=false;
             if legacy || (expected>0 && !attachment_retry_text(app,pm,now)) {

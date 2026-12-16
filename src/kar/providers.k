@@ -79,9 +79,12 @@ struct LiveAiStream {
     in_tokens: i64 = 0,
     out_tokens: i64 = 0,
     policy:TurnPolicy,
+    tuning:ModelTuning=ModelTuning {..},
     codex:CodexConnection=CodexConnection {..},
     messages_cli:CliMessages=CliMessages {..},
     tool_rows:i64=0, active_tools:i64=0,
+    tool_boundary:i64=0,
+    start_tree:Span,
 }
 
 fn stream_index(app: AppState&, sid: i64) -> i64 {
@@ -531,13 +534,16 @@ fn build_chat_payload(app: AppState&, backend: i64, session_id: i64, model: cons
 // A mode belongs to the current request. Keep it out of the transcript,
 // the Kar reservation and the prompt used to commit the completed turn.
 fn plan_instructions() -> const u8[:] {
-    "For this turn only, provide an implementation plan in the user's language. Describe the steps and how to verify them. Do not implement the plan, execute commands, modify files, or change any external state."
+    "For this turn only, prepare a plan in the user's language. Respect the user's requested scope. If essential information is missing, ask a focused question instead of inventing requirements. Otherwise start directly with a short Markdown # title, then a one-sentence summary, then concrete steps with numbered items or ## headings and how to verify them. Wait for explicit approval. Do not implement the plan, execute commands, modify files, or change any external state."
 }
 fn turn_instructions(p:TurnPolicy) -> const u8[:] {
     if p.mode==DraftMode.Ask {
         return "For this turn only, answer the question directly in the language of the user. Use read-only inspection if needed. Do not implement changes, edit files, run commands, delegate work, or change external state.";
     }
     if p.planning { return plan_instructions(); }
+    if p.mode==DraftMode.Goal {
+        return "The user set the following goal. Work toward it now within the existing permissions. Check the result against the requested outcome. If blocked, explain what remains. Respect the requested response format.";
+    }
     if p.mode==DraftMode.Debug {
         return "For this turn only, investigate the reported failure. Establish the symptoms, test hypotheses against evidence, identify the root cause and explain how to verify a minimal fix. Distinguish observations from assumptions. Only act within existing permissions and request any required approval before editing or running commands.";
     }
@@ -556,7 +562,7 @@ fn build_turn_payload(app:AppState&,backend:i64,session_id:i64,model:const u8[:]
     let instruction=turn_instructions(policy);
     let read_only = si >= 0 && turn_permission(policy,app.sessions[si]) == PermissionMode.PlanOnly;
     let compact_cutoff = if si >= 0 { app.sessions[si].compacted_through_turn } else { 0 };
-    if si >= 0 && app.sessions[si].goal.status == GoalStatus.Active && app.sessions[si].goal.objective.len > 0 {
+    if si >= 0 && policy.mode!=DraftMode.Goal && app.sessions[si].goal.status == GoalStatus.Active && app.sessions[si].goal.objective.len > 0 {
         sys_prompt.append("\n\nActive Persistent Goal: ");
         sys_prompt.append(app.txt(app.sessions[si].goal.objective));
     }
@@ -648,6 +654,7 @@ fn cleanup_stream(app: AppState&, job: LiveAiStream) {
     if job.codex.fd>=0 { let _=kar_c_close(job.codex.fd); }
     stream_bytes.free_slice(job.codex.input.data);
     stream_bytes.free_slice(job.codex.pending.data);
+    stream_bytes.free_slice(job.messages_cli.read_args.data);
     if job.turn_dir.len>0 { turn_cleanup(app.txt(job.turn_dir)); }
     stream_bytes.free_slice(job.line_buf.data);
     stream_bytes.free_slice(job.err_buf.data);
@@ -712,8 +719,8 @@ fn capture_kar_files(app:AppState&,sid:i64,turn:i64,answer:const u8[:],worked:i6
 }
 
 fn capture_turn_activity(app:AppState&,job:LiveAiStream,answer:const u8[:],worked:i64,log:KarActivity&) {
-    if answer.len==0 { return; }
-    if job.tool_rows==0 {
+    if answer.len==0 && !job.codex.active { return; }
+    if job.tool_rows==0 && !job.codex.active {
         if job.backend<6 { capture_kar_files(app,job.session_id,job.kar_turn,answer,worked,log); }
         return;
     }
@@ -722,16 +729,34 @@ fn capture_turn_activity(app:AppState&,job:LiveAiStream,answer:const u8[:],worke
     var at=app.messages.len;
     while at>0 && app.messages[at-1].id!=job.msg_id { at--; }
     if at==0 { return; }
+    // Reserve room for the user's acknowledged messages before filling
+    // the bounded history with optional tool metadata.
+    var pending_rows=0;
+    var pending_bytes=0;
+    if job.codex.active {
+        for i in at..app.messages.len {
+            let m=app.messages[i];
+            if m.session_id==job.session_id && m.kar_turn==job.kar_turn && m.kind==MsgKind.UserPrompt && m.tool_offset>=0 {
+                pending_rows++;
+                pending_bytes+=m.body.len+9;
+            }
+        }
+    }
     for i in at..app.messages.len {
         let m=app.messages[i];
-        if m.session_id!=job.session_id || m.kar_turn!=job.kar_turn || m.kind!=MsgKind.ToolRow ||
+        if m.session_id==job.session_id && m.kar_turn==job.kar_turn && m.kind==MsgKind.UserPrompt && m.tool_offset>=0 {
+            pending_rows--;
+            pending_bytes-=m.body.len+9;
+            let _=activity_steer(log,answer,app.txt(m.body),utf8_limit(answer,m.tool_offset));
+            continue;
+        }
+        if answer.len==0 || m.session_id!=job.session_id || m.kar_turn!=job.kar_turn || m.kind!=MsgKind.ToolRow ||
            m.tool_item.len==0 || m.tool_offset<0 { continue; }
         let offset=utf8_limit(answer,m.tool_offset);
-        if !activity_add(log,answer,app.txt(m.title),app.txt(m.timestamp),app.txt(m.tool_subject),
-                         app.txt(m.tool_path),m.tool_line,m.tool_last,offset,m.delta_add,m.delta_del) {
-            log.rows.clear();
-            return;
-        }
+        let bytes=m.title.len+m.timestamp.len+m.tool_subject.len+m.tool_path.len;
+        if log.rows.len+pending_rows>=128 || log.bytes.len+pending_bytes+bytes>32768 { continue; }
+        let _=activity_add(log,answer,app.txt(m.title),app.txt(m.timestamp),app.txt(m.tool_subject),
+                           app.txt(m.tool_path),m.tool_line,m.tool_last,offset,m.delta_add,m.delta_del);
     }
     log.worked_ms=worked;
 }
@@ -829,16 +854,29 @@ fn finish_stream(app: AppState&, index: i64, now_ms: i64, stopped: bool, exit_co
     else if failed { tools_meta.append("provider_error"); }
     else if li_done >= 0 && app.agent_loops[li_done].tools_log.len > 0 { tools_meta.append(app.txt(app.agent_loops[li_done].tools_log)); }
 
-    let store = app.txt(app.kar_store_dir);
-    let cid = app.txt(job.chat_id);
+    let store = str(app.txt(app.kar_store_dir));
+    let cid = str(app.txt(job.chat_id));
     let tree_after = if answer.len > 0 && !stopped { capture_worktree_tree_sha(cwd_str, store) } else { str("") };
     let worked=if !stopped && !failed && now_ms>=started { now_ms-started } else { -1 };
+    if !stopped && !failed && job.backend==7 && job.codex.redirected.len>0 {
+        reconcile_command_creation(app,job,answer,tree_after,now_ms);
+    }
     var activity=KarActivity {..};
     capture_turn_activity(app,job,answer,worked,activity);
+    activity.plan_prompt=job.policy.planning;
+    if job.policy.planning && !stopped && !failed && canvas_end(app.txt(job.prompt_text))<0 {
+        activity.plan_result=plan_ready(answer);
+    }
+    for m in app.messages {
+        if m.session_id==job.session_id && m.kar_turn==job.kar_turn && m.kind==MsgKind.UserPrompt {
+            activity.goal_prompt=m.goal_prompt;
+            break;
+        }
+    }
     let saved = if answer.len > 0 {
         kar_complete_turn_activity(store, cid, job.kar_turn, app.txt(job.runtime_name), app.txt(job.bin_name),
             cwd_str, model_str, app.txt(job.thread_id), app.txt(job.prompt_text), answer, tools_meta, tree_after,activity)
-    } else { kar_acknowledge_uncertain(store, cid, job.kar_turn) };
+    } else { kar_acknowledge_activity(store, cid, job.kar_turn,activity) };
     agent_loop_clear(app, job.session_id);
 
     if sidx >= 0 {
@@ -876,6 +914,7 @@ fn finish_stream(app: AppState&, index: i64, now_ms: i64, stopped: bool, exit_co
         }
         if app.messages[i].id != job.msg_id { continue; }
         app.messages[i].worked_ms=worked;
+        app.messages[i].plan_result=saved && activity.plan_result;
         app.messages[i].canvas=canvas_done;
         if answer.len > 0 { app.messages[i].body = app.put_txt(answer); }
         else if stopped { app.messages[i].body = app.put_txt(tr(app.zh_locale,"已停止生成","Stopped generating")); }
@@ -906,6 +945,7 @@ fn finish_stream(app: AppState&, index: i64, now_ms: i64, stopped: bool, exit_co
     if !saved { show_toast(app,tr(app.zh_locale,"会话记录未写入磁盘","Could not save this turn to disk"),true,now_ms); }
     else if stopped { show_toast(app,tr(app.zh_locale,"已停止生成","Stopped generating"),false,now_ms); }
     else if issue.len>0 { show_toast(app,issue,true,now_ms); }
+    if job.codex.steer_body.len>0 && !job.codex.steer_warned { codex_steer_unconfirmed(app,now_ms); }
     if recheck { provider_login_recheck(app,job.backend,job.bin_name,now_ms); }
     cleanup_stream(app,job);
     let last = app.streams.len - 1;
@@ -1581,8 +1621,13 @@ fn run_mode_turn(app:AppState&,sid:i64,text:const u8[:],cmd:TurnCommand,cwd:cons
         show_toast(app,tr(app.zh_locale,"请输入目标，预算须为正整数","Enter a goal and use a positive integer for the token budget"),true,now);
         return false;
     }
+    if cmd.kind==TurnPrefix.Goal && active_plan(app.sessions[si]) {
+        discard_unsent_prompt(app,sid,text);
+        show_toast(app,tr(app.zh_locale,"请先退出计划模式，再设置目标","Leave Plan mode before starting a goal"),false,now);
+        return false;
+    }
     if cmd.kind==TurnPrefix.Goal && block_read_only_slash(app,si,text) { return true; }
-    let body=text[cmd.start..];
+    let body=text[cmd.start..cmd.end];
     let old=app.sessions[si];
     if cmd.kind==TurnPrefix.Plan {
         app.sessions[si].planning=true;
@@ -1592,13 +1637,20 @@ fn run_mode_turn(app:AppState&,sid:i64,text:const u8[:],cmd:TurnCommand,cwd:cons
             return true;
         }
     } else {
-        app.sessions[si].goal=ChatGoal {status:GoalStatus.Active,objective:app.put_txt(body),token_budget:cmd.budget,..};
-        if old.draft_mode==DraftMode.Goal { app.sessions[si].draft_mode=DraftMode.Normal; }
+        // Retrying the stripped Goal bubble must not silently reset its budget.
+        if cmd.budget==0 && old.goal.token_budget>0 && app.txt(old.goal.objective)==body &&
+           old.goal.status!=GoalStatus.Complete {
+            app.sessions[si].goal.status=GoalStatus.Active;
+        } else {
+            app.sessions[si].goal=ChatGoal {status:GoalStatus.Active,objective:app.put_txt(body),token_budget:cmd.budget,..};
+        }
+        app.sessions[si].draft_mode=DraftMode.Goal;
     }
     let last=app.messages.len-1;
     if last>=0 && app.messages[last].kind==MsgKind.UserPrompt && app.messages[last].kar_turn==0 &&
        app.messages[last].session_id==sid && trim_slice(app.txt(app.messages[last].body))==text {
         app.messages[last].body=app.put_txt(body);
+        app.messages[last].goal_prompt=cmd.kind==TurnPrefix.Goal;
     }
     if !run_turn_direct(app,sid,body,cwd,now,mid,files,data) {
         app.sessions[si].goal=old.goal;
@@ -1606,8 +1658,13 @@ fn run_mode_turn(app:AppState&,sid:i64,text:const u8[:],cmd:TurnCommand,cwd:cons
         app.sessions[si].draft_mode=old.draft_mode;
         return false;
     }
-    if cmd.kind==TurnPrefix.Goal && !save_session_goal(app,si) {
-        show_toast(app,tr(app.zh_locale,"消息已发送，目标未能保存","Message sent, but the goal could not be saved"),true,now);
+    if cmd.kind==TurnPrefix.Goal {
+        // The submitted job owns this turn's mode. Future drafts are plain
+        // messages and carry the saved objective as context until paused.
+        app.sessions[si].draft_mode=DraftMode.Normal;
+        if !save_session_goal(app,si) {
+            show_toast(app,tr(app.zh_locale,"消息已发送，目标未能保存","Message sent, but the goal could not be saved"),true,now);
+        }
     }
     true
 }
@@ -1634,7 +1691,7 @@ fn run_turn_impl(app: AppState&, session_id: i64, prompt: const u8[:], cwd_path:
 }
 
 fn run_turn_direct(app: AppState&, session_id: i64, prompt: const u8[:], cwd_path: const u8[:], now_ms: i64,
-                   user_msg_id:i64,files:const TurnFile[:],data:const u8[:]) -> bool {
+                   user_msg_id:i64,files:const TurnFile[:],data:const u8[:],approved_plan:Span=Span {0,0}) -> bool {
     let clean_prompt = trim_slice(prompt);
     if clean_prompt.len == 0 { return false; }
     if session_running(app,session_id) {
@@ -1719,12 +1776,14 @@ fn run_turn_direct(app: AppState&, session_id: i64, prompt: const u8[:], cwd_pat
        app.messages[last_i].kind == MsgKind.UserPrompt && app.messages[last_i].kar_turn == 0 &&
        str_eq(trim_slice(app.txt(app.messages[last_i].body)), clean_prompt) {
         app.messages[last_i].kar_turn = reserved_turn;
+        app.messages[last_i].plan_prompt=active_plan(app.sessions[sidx]);
         app.messages[last_i].attachment_total=files.len;
     } else if backend < 6 {
         app.messages.push(ChatMsg {
             id: alloc_id(app), session_id: session_id, kar_turn: reserved_turn, kind: MsgKind.UserPrompt, sent_at_s:time_ns()/1000000000,
             provider: prov, title: app.put_txt("You"), body: app.put_txt(clean_prompt),
-            timestamp: app.put_txt("now"), expanded: true, attachment_total:files.len, ..
+            timestamp: app.put_txt("now"), expanded: true,
+            goal_prompt:app.sessions[sidx].draft_mode==DraftMode.Goal, plan_prompt:active_plan(app.sessions[sidx]), attachment_total:files.len, ..
         });
     }
 
@@ -1739,12 +1798,16 @@ fn run_turn_direct(app: AppState&, session_id: i64, prompt: const u8[:], cwd_pat
     });
     app.sessions[sidx].status = AgentStatus.Working;
 
+    // Validate once against this model's latest CLI catalogue. Settings
+    // changed while waiting for initialize must not alter an in-flight job.
+    let tuning=model_tuning(app,session_id,backend,model_str);
     var job = LiveAiStream {
         backend: backend, session_id: session_id, msg_id: app.messages[msg_idx].id,
         kar_turn: reserved_turn, started_ms: now_ms, chat_id: app.sessions[sidx].kar_chat_id,
         runtime_name: app.put_txt(rt_name), bin_name: app.put_txt(bin_str),
         cwd_path: app.put_txt(cwd_path), model_name: app.sessions[sidx].model,
-        prompt_text: app.put_txt(clean_prompt), thread_id: app.sessions[sidx].kar_thread_id, policy:turn_policy(app.sessions[sidx]), ..
+        prompt_text: app.put_txt(clean_prompt), thread_id: app.sessions[sidx].kar_thread_id,
+        policy:turn_policy(app.sessions[sidx]), tuning:tuning, start_tree:app.put_txt(tree_before), ..
     };
 
     var argv: u8[>..] = [];
@@ -1778,7 +1841,10 @@ fn run_turn_direct(app: AppState&, session_id: i64, prompt: const u8[:], cwd_pat
     // providers. Keep the reminder out of the transcript and Kar turn files.
     let goal=app.sessions[sidx].goal;
     var contextual:u8[>..]=[];
-    if backend>=6 && goal.status==GoalStatus.Active && goal.objective.len>0 && app.txt(goal.objective)!=clean_prompt {
+    if backend>=6 && approved_plan.len>0 && thread_str.len==0 {
+        // A newly selected CLI cannot resume another provider's thread.
+        contextual=str(clean_prompt,"\n\n",plan_document(app.txt(approved_plan)));
+    } else if backend>=6 && goal.status==GoalStatus.Active && goal.objective.len>0 && app.txt(goal.objective)!=clean_prompt {
         contextual=str("Active user goal:\n",app.txt(goal.objective),"\n\nCurrent user message:\n",clean_prompt);
     }
     let cli_prompt=if contextual.len>0 { contextual[..] } else { clean_prompt };
@@ -1789,7 +1855,7 @@ fn run_turn_direct(app: AppState&, session_id: i64, prompt: const u8[:], cwd_pat
         }
     } else if backend>=6 {
         if !turn_cli_argv(argv,private_dir,backend,bin_str,model_str,thread_str,cli_prompt,files,data,
-                          job.policy) {
+                          job.policy,false,job.tuning) {
             stream_launch_error(app,job,msg_idx,sidx,"Could not prepare attachments for the CLI.");
             return false;
         }
@@ -2045,10 +2111,10 @@ fn process_stream_lines(app: AppState&, job: LiveAiStream&, chunk: const u8[:],n
         }
     }
     stream_append(job.line_buf,chunk[start..]);
-    if job.failed || job.active_tools>0 || job.tool_rows>0 || job.reasoning_since_ms>=0 {
+    if job.failed || job.active_tools>0 || job.reasoning_since_ms>=0 {
         chat_reveal_cancel(app,job.session_id);
     } else if job.answer.len>before {
-        chat_reveal_batch(app,job.session_id,job.msg_id,job.kar_turn,job.answer.data[..job.answer.len],before,now_ms);
+        chat_reveal_batch(app,job.session_id,job.msg_id,job.kar_turn,job.answer.data[..job.answer.len],before,now_ms,job.tool_boundary);
     }
     updated
 }
@@ -2094,7 +2160,16 @@ fn poll_ai_stream(app: AppState&, now_ms: i64) -> bool {
             app.streams[i] = job;
             finish_stream(app,i,now_ms,false,code);
             dirty = true;
-        } else { app.streams[i] = job; }
+        } else {
+            // A slow acknowledgement is not a failed turn. Keep the request
+            // outstanding until its reply or EOF, without replaying any bytes.
+            if job.codex.steer_body.len>0 && !job.codex.steer_warned && now_ms-job.codex.steer_at>=15000 {
+                job.codex.steer_warned=true;
+                codex_steer_unconfirmed(app,now_ms);
+                changed=true;
+            }
+            app.streams[i] = job;
+        }
         if dirty {
             let si = find_session_idx(app,job.session_id);
             if si >= 0 { app.sessions[si].new_output = true; }

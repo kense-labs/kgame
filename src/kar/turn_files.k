@@ -207,7 +207,7 @@ fn turn_cleanup(dir:const u8[:]) {
 // Attachment contents never appear in the script or argument list.
 fn turn_cli_argv(out:u8[>..]&,dir:const u8[:],b:i64,bin:const u8[:],model:const u8[:],thread:const u8[:],
                  prompt:const u8[:],files:const TurnFile[:],data:const u8[:],policy:TurnPolicy,
-                 allow_default_model:bool=false) -> bool {
+                 allow_default_model:bool=false,tuning:ModelTuning=ModelTuning {..}) -> bool {
     // /adapter can explicitly defer to the CLI's own configuration. A
     // model selected for a normal turn must still pass the original check.
     if b<6 || b>=BACKEND_COUNT || (!(allow_default_model && model.len==0) && !model_id_ok(model)) ||
@@ -216,6 +216,7 @@ fn turn_cli_argv(out:u8[>..]&,dir:const u8[:],b:i64,bin:const u8[:],model:const 
     // Non-interactive CLIs cannot show a Kwork edit-approval card.
     let read_only=policy.permission!=PermissionMode.FullAccess || policy.mode==DraftMode.Ask || policy.planning;
     let attached=files.len>0;
+    let effort=effort_name(tuning.effort);
     let path=str(dir,"/input");
     if b==GROK_BACKEND {
         if dir.len==0 { return false; }
@@ -227,6 +228,7 @@ fn turn_cli_argv(out:u8[>..]&,dir:const u8[:],b:i64,bin:const u8[:],model:const 
         if !turn_write(path,question) { return false; }
         argv_push(out,bin);
         if model.len>0 { argv_push(out,"--model"); argv_push(out,model); }
+        if effort.len>0 { argv_push(out,"--reasoning-effort"); argv_push(out,effort); }
         for arg in ["--output-format","streaming-messages-json",
             "--include-partial-messages","--no-memory","--no-subagents"] { argv_push(out,arg); }
         if read_only {
@@ -246,6 +248,7 @@ fn turn_cli_argv(out:u8[>..]&,dir:const u8[:],b:i64,bin:const u8[:],model:const 
     if b==6 {
         // The SDK "default" option means use Claude Code's own configured choice.
         if model.len>0 && model!="default" { argv_push(out,"--model"); argv_push(out,model); }
+        if effort.len>0 { argv_push(out,"--effort"); argv_push(out,effort); }
         if read_only {
             argv_push(out,"--permission-mode"); argv_push(out,"plan");
             if !policy.planning {

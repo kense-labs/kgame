@@ -37,11 +37,17 @@ fn mount() {
     let r=rect(kwrok::MODEL_POPOVER);
     let a=app.model_anchor;
     let gap=if app.model_menu.side>0 { r.y-a.y-a.h } else { a.y-r.y-r.h };
-    check(abs(r.w-230)<0.01 && abs(r.h-109)<0.01 && abs(r.x+r.w-a.x-a.w)<0.01 && abs(gap-4)<0.01,"popup moved off anchor");
+    let controls=kwrok::model_controls(app);
+    let height=if controls.count==0 { 109 } else { 57+32*controls.count };
+    check(abs(r.w-230)<0.01 && abs(r.h-height)<0.01 && abs(r.x+r.w-a.x-a.w)<0.01 && abs(gap-4)<0.01,"popup moved off anchor");
     check(r.y>=7.99 && r.y+r.h<=app.viewport_h-7.99,"menu clipped");
     let entry=rect(72000000+kwrok::MODEL_OPEN);
-    check(abs(entry.h-32)<0.01 && abs(entry.y-r.y-71)<0.01,"model summary geometry");
-    if app.model_menu.choices {
+    check(abs(entry.h-32)<0.01 && abs(entry.y-r.y-r.h+38)<0.01,"model summary geometry");
+    if app.model_menu.control!=0 {
+        let child=rect(kwrok::MODEL_CHOICES);
+        check(child.w==200 && child.x>=8 && child.x+child.w<=app.viewport_w-8 && child.y>=8 &&
+            child.y+child.h<=app.viewport_h-8 && !app.model_menu.choices,"tuning popup bounds");
+    } else if app.model_menu.choices {
         let list=rect(kwrok::MODEL_CHOICES);
         check(list.w==245 && list.x>=8 && list.x+list.w<=app.viewport_w-8 &&
             list.y>=8 && list.y+list.h<=app.viewport_h-8,"child menu clipped");
@@ -125,7 +131,9 @@ fn run_at(y:f32) {
     mount();
     check(app.model_menu.cursor==1 && rect(row_id)==row && tree.hit_target(point)==row_id,"pencil stole selection");
     let _=kwrok::model_menu_tick(app,app.motion.now_ms+300);
-    check(app.model_menu.tooltip && kwrok::element_rect(tree,kwrok::MODEL_GUTTER+1).w==0,"hover did not show model details");
+    mount();
+    check(app.model_menu.editing<0 && app.model_menu.control==0 && rect(row_id)==row &&
+        kwrok::element_rect(tree,kwrok::MODEL_GUTTER+1).w==0 && tree.hit_target(point)==row_id,"hover exposed ID editing");
     let wheel=gfx::Event {kind:gfx::EVENT_MOUSE_WHEEL,y: -1,..};
     for i in 0..8 { let _=kwrok::menu_events(app,tree,[wheel],1010); mount(); }
     let offset=app.model_menu.scroll;
@@ -134,7 +142,7 @@ fn run_at(y:f32) {
     let list=rect(kwrok::MODEL_CHOICES);
     let hit=tree.hit_target(kgpui::Point {more.x+10,more.y+16});
     check(more.y+32==list.y+list.h-6 && elements.element_action(tree,hit)==kwrok::MODEL_MORE,"More models footer");
-    check(!kwrok::model_in_view(app,-1) && !app.model_menu.tooltip,"retired row or stale tooltip");
+    check(!kwrok::model_in_view(app,-1),"retired row visible");
     let visible=rect(72000000+kwrok::MODEL_ROW+7);
     kwrok::menu_pointer(app,tree,visible.x+12,visible.y+16);
     let cursor=app.model_menu.cursor;
@@ -504,6 +512,66 @@ fn blank_chat_defaults() {
     let _=delete_dir(dir);
     let _=delete_dir(store);
 }
+fn controls() {
+    let catalog=str("{\"models\":[{\"slug\":\"gpt-6.3-astra\",\"display_name\":\"GPT-6.3-Astra\",\"visibility\":\"list\",",
+        "\"additional_speed_tiers\":[\"fast\"],\"context_window\":500000,\"max_context_window\":872000,",
+        "\"supported_reasoning_levels\":[{\"effort\":\"low\"},{\"effort\":\"medium\"},{\"effort\":\"high\"},{\"effort\":\"xhigh\"}]}]}");
+    check(kwrok::cli_catalog_response(app,7,catalog),"read model options");
+    let id="gpt-6.3-astra";
+    check(kwrok::choose_model(app,90,7,id,2000) && kwrok::model_choice_label(app,90)=="GPT-6.3 Astra","catalogue model name");
+    app.model_anchor=kgpui::Rect {160,550,120,28};
+    kwrok::begin_model_menu(app);
+    mount();
+    let root=rect(kwrok::MODEL_POPOVER);
+    let fast=rect(72000000+kwrok::MODEL_FAST);
+    let context=rect(72000000+kwrok::MODEL_CONTEXT);
+    let effort=rect(72000000+kwrok::MODEL_EFFORT);
+    check(root.h==153 && fast.y==root.y+6 && fast.w==218 && fast.h==32 &&
+          context.y==fast.y+32 && effort.y==context.y+32,"model settings pitch");
+    kwrok::menu_pointer(app,tree,effort.x+10,effort.y+16);
+    mount();
+    let sub=rect(kwrok::MODEL_CHOICES);
+    check(sub.h==140 && sub.y==effort.y-6 && sub.x==root.x+226,"effort alignment");
+    let high=rect(72000000+kwrok::MODEL_LEVEL+4);
+    let hit=tree.hit_target(kgpui::Point {high.x+20,high.y+16});
+    check(elements.element_action(tree,hit)==kwrok::MODEL_LEVEL+4,"effort row hit");
+    action(kwrok::MODEL_LEVEL+4);
+    check(app.model_menu_open && app.model_menu.control==kwrok::MODEL_EFFORT &&
+        kwrok::model_badge(app,90,7,id)=="High","click failed to update badge in place");
+    check(!kwrok::model_action(app,kwrok::MODEL_LEVEL+7,2000),"unsupported effort accepted");
+    kwrok::menu_pointer(app,tree,context.x+10,context.y+16);
+    mount();
+    check(rect(kwrok::MODEL_CHOICES).h==76 && kwrok::element_rect(tree,72000000+kwrok::MODEL_LEVEL+4).w==0,
+        "overlapping submenus");
+    key("Down");
+    key("Return");
+    check(kwrok::model_tuning(app,90,7,id).context==872000,"keyboard context choice");
+    key("Escape");
+    check(app.model_menu_open && app.model_menu.control==0,"Escape skipped root");
+    action(kwrok::MODEL_FAST);
+    let badge=kwrok::model_badge(app,90,7,id);
+    check(badge=="872K High Fast" && kwrok::model_tuning(app,91,7,id).fast==1 &&
+          kwrok::model_tuning(app,90,7,"other").fast== -1 && kwrok::model_tuning(app,90,6,id).effort==0,
+          "per-model tuning leaked across providers or IDs");
+    var restored=kwrok::AppState {..};
+    check(kwrok::load_default_state(restored) && kwrok::cli_catalog_response(restored,7,catalog) &&
+        kwrok::model_badge(restored,91,7,id)==badge,"saved model preferences");
+    key("Escape");
+    kwrok::begin_model_menu(app);
+    key("Down");
+    key("Down");
+    key("Down");
+    key("Right");
+    key("Up");
+    key("Return");
+    check(kwrok::model_tuning(app,90,7,id).effort==3,"keyboard effort selection");
+    query("astra");
+    check(app.model_menu.control==0 && app.model_menu.choices && kwrok::model_count(app)==1,"typing while tuning");
+    check(kwrok::cli_catalog_response(app,7,"{\"models\":[{\"slug\":\"gpt-6.3-astra\",\"visibility\":\"list\"}]}"),
+        "capability refresh");
+    check(!kwrok::model_action(app,kwrok::MODEL_FAST,2010) && kwrok::model_badge(app,90,7,id).len==0,"stale options survived");
+    kwrok::close_popovers(app);
+}
 fn main() {
     kwrok::load_system_fonts(book);
     kwrok::init_editors();
@@ -540,6 +608,7 @@ fn main() {
         mount();
         check(app.model_menu.side>0,"flipped when crossing the old height threshold");
     }
+    controls();
     check(app.streams.len==0 && app.messages.len==0,"a menu launched a model");
     kwrok::out_line("PASS two-level concrete model menu, provider setup, fixed search, scroll, editing, keyboard, resize and persistence");
 }

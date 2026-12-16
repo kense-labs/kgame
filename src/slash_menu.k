@@ -315,11 +315,16 @@ fn slash_choose_dispatch(app: AppState&, row: i64, autocomplete_only: bool, now:
         slash_close(app,now);
         return navigation;
     }
-    if slot==11 && !autocomplete_only {
+    if slot==11 {
         let si=find_session_idx(app,app.composer_session);
+        if si>=0 && app.sessions[si].draft_mode==DraftMode.Goal {
+            editor_set(ED_COMPOSER,"");
+            slash_close(app,now);
+            return 0;
+        }
         // Keep an existing read-only mode in force for typed goal requests.
         if si>=0 && app.sessions[si].draft_mode==DraftMode.Normal && !active_plan(app.sessions[si]) &&
-           !app.sessions[si].multitask && !session_running(app,app.composer_session) {
+           !app.sessions[si].multitask && !app.sessions[si].canvas_pending && !session_running(app,app.composer_session) {
             editor_set(ED_COMPOSER,"");
             slash_close(app,now);
             return ACT_GOAL_MODE;
@@ -332,6 +337,7 @@ fn slash_choose_dispatch(app: AppState&, row: i64, autocomplete_only: bool, now:
         return 0;
     }
     slash_close(app, now);
+    if (slot==0 || slot==1) && session_running(app,app.composer_session) { return 0; }
     if slot == 0 {
         editor_set(ED_COMPOSER, "");
         return ACT_PLAN_MODE;
@@ -375,8 +381,8 @@ fn slash_hit(tree: kgpui::Tree&, x: f32, y: f32) -> i64 {
     -1
 }
 
-fn slash_events(app: AppState&, tree: kgpui::Tree&, events: const gfx::Event[:], now: i64) -> bool {
-    if !slash_menu.open { return false; }
+fn slash_consume(app: AppState&, tree: kgpui::Tree&, events: const gfx::Event[:], now: i64) -> i64 {
+    if !slash_menu.open { return 0; }
     let _ = slash_sync(app, now);
     var at = 0;
     while at < events.len && slash_menu.open {
@@ -417,7 +423,12 @@ fn slash_events(app: AppState&, tree: kgpui::Tree&, events: const gfx::Event[:],
         }
         if e.kind == gfx::EVENT_KEY && e.down && !ed_composer.composing {
             let sc = e.scancode;
-            if sc == gfx::scancode("Escape") { slash_close(app, now); return true; }
+            if sc == gfx::scancode("Escape") { slash_close(app, now); break; }
+            if sc==gfx::scancode("Tab") && (e.mods & gfx::MOD_SHIFT)!=0 {
+                slash_close(app,now);
+                if !e.repeat { let _=handle_action(app,ACT_PLAN_MODE,now); }
+                break;
+            }
             let n = slash_menu.count;
             if n > 0 && (sc == gfx::scancode("Up") || sc == gfx::scancode("Down")) {
                 slash_menu.cursor = (slash_menu.cursor + n + (if sc == gfx::scancode("Up") { -1 } else { 1 })) % n;
@@ -425,12 +436,12 @@ fn slash_events(app: AppState&, tree: kgpui::Tree&, events: const gfx::Event[:],
                 continue;
             }
             if n > 0 && sc == gfx::scancode("Tab") && (e.mods & gfx::MOD_SHIFT) == 0 {
-                let _ = slash_choose(app, slash_menu.cursor, true, now);
-                return true;
+                if !e.repeat { let _ = slash_choose(app, slash_menu.cursor, true, now); }
+                break;
             }
             if n > 0 && (sc == gfx::scancode("Return") || sc == gfx::scancode("KP Enter")) && (e.mods & gfx::MOD_SHIFT) == 0 {
-                let _ = slash_choose(app, slash_menu.cursor, false, now);
-                return true;
+                if !e.repeat { let _ = slash_choose(app, slash_menu.cursor, false, now); }
+                break;
             }
         }
         if (e.kind == gfx::EVENT_KEY && e.down) || e.kind == gfx::EVENT_TEXT {
@@ -440,7 +451,11 @@ fn slash_events(app: AppState&, tree: kgpui::Tree&, events: const gfx::Event[:],
             let _ = slash_sync(app, now);
         }
     }
-    events.len > 0
+    at
+}
+
+fn slash_events(app: AppState&, tree: kgpui::Tree&, events: const gfx::Event[:], now: i64) -> bool {
+    slash_consume(app,tree,events,now)>0
 }
 
 fn build_slash_menu(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme) {
@@ -458,7 +473,7 @@ fn build_slash_menu(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme
     menu.paint_only = !slash_menu.open;
     let _ = ui.container(parent, menu, "Skills & Commands") { u, box =>
         picker_shadow(u,box,th);
-        let list_w = b.w - 16.0;
+        let list_w = b.w - 2*SLASH_INSET;
         let list_h = max(12.0, b.h - 2*SLASH_INSET);
         slash_menu.scroll=clamp(slash_menu.scroll,0.0,max(0.0,slash_menu.count*SLASH_LINE-list_h));
         let _ = u.container(box, kgpui::div(uid()).absolute().left(SLASH_INSET).top(SLASH_INSET).w(list_w).h(list_h).overflow_hidden()) { v, list =>
@@ -488,8 +503,8 @@ fn build_slash_menu(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme
                         let _=el_icon(a,row,if slot==19 || installed { ICON_MODEL_CUBE } else { ICON_PROJECT_BOX },12,
                             if slot==19 || installed { th.ink_muted } else { th.ink_primary });
                         let _=a.child(row,kgpui::div(uid()).max_w(max(18.0,list_w*0.58)).min_w(0).flex_shrink_0()
-                            .text_size(14).font_weight(418).text_color(th.ink_primary).text_left().truncate(),title);
-                        let _=el_label_grow(a,row,desc,14,th.ink_muted,400);
+                            .text_size(14).font_weight(418).text_color(if slot==11 { goal_token_color(th) } else { th.ink_primary }).text_left().truncate(),title);
+                        if slot!=11 { let _=el_label_grow(a,row,desc,14,th.ink_muted,400); }
                     };
                 }
             }

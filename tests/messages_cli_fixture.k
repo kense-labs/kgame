@@ -118,6 +118,45 @@ fn exercise_tools(backend:i64) {
         app.txt(app.messages[0].timestamp)=="done","stopping a parallel tool affected another session");
 }
 
+fn exercise_grok_reads() {
+    var app=kwrok::AppState {..};
+    let provider=kwrok::backend_to_provider(kwrok::GROK_BACKEND);
+    app.active_worktree_id=1;
+    app.sessions.push(kwrok::SessionInfo {id:11,worktree_id:1,provider:provider,..});
+    let _=kwrok::ensure_pane_tab(app,0,kwrok::PaneKind.Chat,"Reply",provider,11,-1);
+    var job=kwrok::LiveAiStream {backend:kwrok::GROK_BACKEND,session_id:11,msg_id:41,kar_turn:1,..};
+    defer kwrok::cleanup_stream(app,job);
+    let thinking="{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_start\",\"content_block\":{\"type\":\"thinking\"}}}\n";
+    let progress="{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_start\",\"content_block\":{\"type\":\"text\",\"text\":\"读取 *资料*\"}}}\n";
+    let start="{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"tool_use\",\"name\":\"read_file\",\"id\":\"a\",\"input\":{}}}}\n";
+    let arg="{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":";
+    let stop="{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_stop\",\"index\":2}}\n";
+    let _=kwrok::process_stream_lines(app,job,thinking,100);
+    let _=kwrok::process_stream_lines(app,job,str(progress,start,arg,kwrok::kar_json_quote("{\"target_file\":\"private-dir/文"),"}}}\n"),1200);
+    let before=job.answer.len;
+    let _=kwrok::process_stream_lines(app,job,str(arg,kwrok::kar_json_quote("稿.md\",\"offset\":2,\"limit\":500}"),"}}}\n",stop),1210);
+    require(app.messages.len==2 && app.messages[0].reasoning_ms==1100 && app.txt(app.messages[1].tool_subject)=="文稿.md" &&
+        app.messages[1].tool_line==2 && app.messages[1].tool_last==0 && job.active_tools==1,
+        "fragmented Grok read lost its filename, guessed a range or ended prematurely");
+    let snapshot="{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"a\",\"name\":\"read_file\",\"input\":{\"target_file\":\"private-dir/文稿.md\"}},{\"type\":\"tool_use\",\"id\":\"b\",\"name\":\"list_dir\",\"input\":{\"target_directory\":\"private-dir/Kwork\"}}]}}\n";
+    let _=kwrok::process_stream_lines(app,job,snapshot,1300);
+    require(job.active_tools==2 && app.messages.len==3 && app.messages[2].tool_offset==before &&
+        job.tool_boundary==before && app.txt(app.messages[2].title)=="list_files" &&
+        app.txt(app.messages[2].tool_subject)=="Kwork" && app.messages[2].tool_path.len==0,
+        "Grok list_dir lost its directory or acquired a file link");
+    let result=kwrok::kar_json_quote("{\"FileContent\":{\"offset\":2,\"total_lines\":10,\"content\":\"2→private-text\\n3→private-body\"}}");
+    let packet=str("{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"b\"},{\"type\":\"tool_result\",\"tool_use_id\":\"a\",\"content\":",result,"}]}}\n");
+    let _=kwrok::process_stream_lines(app,job,str(packet,thinking),1400);
+    require(job.active_tools==0 && app.messages.len==4 && app.messages[1].tool_last==3 &&
+        app.messages[3].id==job.think_id && !kwrok::str_contains_ci(app.arena_bytes,"private-"),
+        "Grok result range, phase placement or activity privacy");
+    let _=kwrok::process_stream_lines(app,job,"{\"type\":\"result\",\"result\":\"\\n\\n已读完。\"}\n",3600);
+    require(job.reasoning_ms==2200,"post-tool thinking inherited an earlier phase");
+    require(job.answer.data[..job.answer.len]=="读取 *资料*\n\n已读完。","post-tool text replayed the preface");
+    require(kwrok::chat_reveal_end(app,11,41,1,job.answer.len)==before+2+3,
+        "post-tool text skipped its first frame");
+}
+
 fn exercise_reveal(backend:i64) {
     var app=kwrok::AppState {..};
     let provider=kwrok::backend_to_provider(backend);
@@ -174,6 +213,7 @@ fn exercise_reveal(backend:i64) {
 }
 
 fn test_messages_cli() {
+    exercise_grok_reads();
     for backend in [1,6,7,kwrok::GROK_BACKEND] { exercise_reveal(backend); }
     kwrok::out_line("PASS CLI snapshot presentation, Unicode, reduced motion and interruption");
     require(kwrok::cli_auth_error("401 Unauthorized") && kwrok::cli_auth_error("Please log out and sign in again.") &&

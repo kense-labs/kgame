@@ -194,6 +194,7 @@ fn apps_open_tab(app: AppState&, tab: AppsTab, now: i64) {
 fn apps_close_tab(app: AppState&, slot: i64, now: i64) {
     if slot < 1 || slot > APPS_LAST_SLOT { return; }
     if slot==5 { app.context_panel.report= -1; }
+    if slot==6 { app.canvas.plan_message= -1; }
     let active = apps_tab_slot(app.apps_tab);
     apps_sync_order(app,active);
     var index = 0;
@@ -321,6 +322,8 @@ fn apps_tab_title(app: AppState&, slot: i64) -> u8[>..] {
     if slot == 5 { return str(tr(zh,"上下文用量","Context usage")); }
     if slot == 6 {
         if app.canvas.owner==app.active_worktree_id {
+            let plan=canvas_plan_index(app);
+            if plan>=0 { return str(plan_excerpt(app.txt(app.messages[plan].body),false)); }
             let mi=canvas_index(app,app.canvas.message);
             if mi>=0 { return str(canvas_title(app,mi)); }
         }
@@ -626,7 +629,8 @@ fn build_apps_panel(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme
                         .hover(if on { th.bg_active_hover } else { th.bg_hover }).pressed(th.bg_active)
                         .focus_visible(th.focus_ring).accessible(kgpui::Role.Tab).aria_selected(on).on_click(ACT_APPS_SELECT_BASE + slot);
                     let _ = u3.container(strip, tab_el, str("App Tab: ", title)) { a, pill =>
-                        let _ = el_icon(a,pill,if slot==2 && md { ICON_MARKDOWN } else { apps_tab_icon(slot) },
+                        let _ = el_icon(a,pill,if slot==2 && md { ICON_MARKDOWN }
+                            else if slot==6 && canvas_plan_index(app)>=0 { ICON_PLAN_DRAFT } else { apps_tab_icon(slot) },
                             16,if slot==2 && md { th.ink_muted } else { ink });
                         if !icon_only {
                             let _ = a.child(pill, kgpui::div(uid()).flex_1().min_w(0).text_size(14).line_height(20).font_weight(418)

@@ -31,6 +31,7 @@ let CANVAS_DOCUMENT:i64=74610004;
 struct CanvasState {
     owner:i64= -1,
     message:i64= -1,
+    plan_message:i64= -1,
     library:bool=false,
     collapsed:bool=false,
     source:bool=false,
@@ -129,6 +130,7 @@ fn canvas_rows(app:AppState&,rows:CanvasEntry[>..<]&,sidebar:bool=false) {
 fn canvas_select(app:AppState&,id:i64) -> bool {
     if canvas_index(app,id)<0 { return false; }
     canvas_sync(app);
+    app.canvas.plan_message= -1;
     app.canvas.message=id;
     app.canvas.source=false;
     if app.active_editor_id==ED_CANVAS { app.active_editor_id=ED_NONE; }
@@ -346,8 +348,54 @@ fn canvas_start(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32)
     };
 }
 
+// A plan is a read-only transcript document. Reuse the Markdown view without
+// inserting a fake file into the repository or the user's canvas history.
+fn canvas_plan_index(app:AppState&) -> i64 {
+    if app.canvas.plan_message<0 || app.canvas.owner!=app.active_worktree_id { return -1; }
+    for i in app.messages.len {
+        let m=app.messages[i];
+        if m.id!=app.canvas.plan_message || !m.plan_result || m.kind!=MsgKind.AssistantText { continue; }
+        let si=find_session_idx(app,m.session_id);
+        if si>=0 && app.sessions[si].worktree_id==app.active_worktree_id && !app.sessions[si].archived { return i; }
+    }
+    -1
+}
+fn canvas_plan_detail(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32,mi:i64) {
+    let m=app.messages[mi];
+    let text=plan_document(app.txt(m.body));
+    let frame=kgpui::div(uid()).flex_col().w_full().h_full().min_w(0).min_h(0).overflow_hidden()
+        .bg(if th.dark { c_rgb(0x191919) } else { th.editor_surface });
+    let _=ui.container(parent,frame,"Plan") { u,panel =>
+        let _=u.container(panel,kgpui::div(CANVAS_HEADER).flex_row().items_center().w_full().h(45).px(8)
+            .flex_shrink_0().gap(6).border_b_1().border_color(th.border_subtle)) { v,bar =>
+            let _=el_icon_btn(v,bar,ICON_ARROW_LEFT,th,ACT_PLAN_DETAIL_BACK,false,24,14,"Back to canvases");
+            let _=el_label_grow(v,bar,plan_excerpt(text,false),14,th.ink_secondary,418);
+            if local_plan_available(app,mi) {
+                if width>=420 {
+                    let _=v.child(bar,kgpui::div(uid()).max_w(width*0.40).text_size(14).text_color(th.ink_muted)
+                        .truncate(),model_choice_label(app,m.session_id));
+                }
+                plan_build_button(v,bar,app,th,PLAN_BUILD+PANE_LIMIT,ACT_PLAN_DETAIL_BUILD,true);
+            }
+        };
+        let scroll=kgpui::div(CANVAS_DOCUMENT).track_scroll().flex_col().items_center()
+            .flex_1().w_full().min_w(0).min_h(0).overflow_hidden();
+        let _=u.container(panel,scroll,"Plan document") { v,view =>
+            let content=min(764.0,max(40.0,width-(if width>=420 { 96.0 } else { 32.0 })));
+            let _=v.container(view,kgpui::div(uid()).flex_col().w(content).min_w(0).flex_shrink_0().pt(48).pb(32)) { w,col =>
+                chat_begin(REVIEW_CHAT_LANE);
+                review_note_body(w,col,app,th,app.focused_group,text,content+18);
+                chat_end(REVIEW_CHAT_LANE);
+            };
+        };
+    };
+}
+
 fn build_canvas(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32) {
     canvas_sync(app);
+    let plan=canvas_plan_index(app);
+    if plan>=0 { canvas_plan_detail(ui,parent,app,th,width,plan); return; }
+    app.canvas.plan_message= -1;
     let zh=app.zh_locale;
     let mi=canvas_index(app,app.canvas.message);
     if mi<0 { app.canvas.message= -1; app.canvas.source=false; }

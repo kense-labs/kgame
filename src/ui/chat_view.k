@@ -16,7 +16,7 @@ struct ChatNoteLine {
     first:i64, end:i64, tag:Span, text:Span, tag_width:f32,
 }
 fn chat_prompt_layout(app:AppState&,o:ChatOwner,body:const u8[:],width:f32,
-                      notes:ChatNoteLine[>..<]&) -> i64,f32 {
+                      notes:ChatNoteLine[>..<]&,goal:bool=false) -> i64,f32 {
     let style=ChatStyle {size:15,flow:ChatFlow.Literal,..};
     var cursor=0;
     var rows=0;
@@ -25,8 +25,8 @@ fn chat_prompt_layout(app:AppState&,o:ChatOwner,body:const u8[:],width:f32,
         if f.message!=o.message || f.sid!=o.session || f.worktree!=o.tree || !f.image ||
            f.note_start<cursor || f.note_size<=0 || f.note_start+f.note_size>body.len || f.note_text.len==0 { continue; }
         let prior=trim_slice(body[cursor..f.note_start]);
-        if prior.len>0 {
-            let n,w=chat_literal_lines(o.group,prior,width,style);
+        if prior.len>0 || (goal && cursor==0) {
+            let n,w=chat_literal_lines(o.group,prior,width,style,goal && cursor==0);
             rows+=n;
             widest=max(widest,w);
         }
@@ -46,7 +46,7 @@ fn chat_prompt_layout(app:AppState&,o:ChatOwner,body:const u8[:],width:f32,
         cursor=f.note_start+f.note_size;
     }
     if notes.len==0 {
-        let n,w=chat_literal_lines(o.group,body,width,style);
+        let n,w=chat_literal_lines(o.group,body,width,style,goal);
         return n,w;
     }
     let tail=trim_slice(body[cursor..]);
@@ -158,7 +158,7 @@ fn chat_review_files(app:AppState&,owner:ChatOwner) -> ChatReviewFiles {
         first--;
         let m=app.messages[first];
         if m.session_id!=owner.session { continue; }
-        if m.kind==MsgKind.UserPrompt { first++; break; }
+        if m.kind==MsgKind.UserPrompt && m.tool_offset<0 { first++; break; }
         if m.kind!=MsgKind.AssistantText { continue; }
         if found_owner && owner.turn<=0 { first++; break; }
         if !found_owner {
@@ -466,13 +466,16 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
             let overlay=phase<=0.001 && !context_open && !short_pane && talk.owner!=session_id;
             let overlap:f32=if overlay { 60.0 } else { 0.0 };
             let git=overlay && changes.count>0 && is_focused_group && chat_git_available(app,group);
+            let proposal=if overlay && is_focused_group && sidx>=0 && active_plan(app.sessions[sidx]) &&
+                !app.sessions[sidx].canvas_pending && h-editor_h>=380 { latest_plan(app,session_id) } else { -1 };
+            let plan_space=if proposal>=0 && !chat_folded(plan_toggle(app,group,proposal)) { 136.0 } else { 0.0 };
             let _ = u.container(root, kgpui::div(uid()).relative().flex_col().flex_1().w_full().min_w(0).min_h(0)
                 .mb(-overlap).overflow_hidden()) { u_rel, rel_box =>
             let _ = u_rel.container(rel_box, kgpui::div(sc_id).track_scroll(sc_handle)
                 .flex_col().items_center().flex_1().w_full().min_w(0).min_h(0).px(inset).overflow_hidden()
                 .accessible(kgpui::Role.Region).on_click(ACT_FOCUS_GROUP_BASE + group), "Chat Transcript") { u2, sc_wrap =>
                 let _ = u2.container(sc_wrap, kgpui::div(uid())
-                    .flex_col().w_full().max_w(764).min_w(0).gap(16).pt(16).pb(16+overlap+(if git { 30.0 } else { 0.0 })).flex_shrink_0()) { u3, feed =>
+                    .flex_col().w_full().max_w(764).min_w(0).gap(16).pt(16).pb(16+overlap+plan_space+(if git || proposal>=0 { 30.0 } else { 0.0 })).flex_shrink_0()) { u3, feed =>
                     var work=ChatWork {..};
                     for pos in order.len {
                         let m=app.messages[order[pos]];
@@ -507,7 +510,7 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                                 while work.offset<original.len && (original[work.offset]=='\n' || original[work.offset]=='\r') { work.offset++; }
                             }
                         }
-                        if work.hidden && pos!=work.answer { continue; }
+                        if work.hidden && pos!=work.answer && m.kind!=MsgKind.UserPrompt { continue; }
                         if chat_written(app,m) && m.tool_subject.len>0 {
                             work.read_end=chat_write_block(u3,feed,app,th,group,ji,transcript_w,order,pos,work.end);
                             continue;
@@ -524,7 +527,7 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                         let m_meta = app.txt(m.meta);
 
                         match m.kind {
-                            UserPrompt => chat_prompt(u3,feed,app,th,owner,m_body,transcript_w,sidx,m.sent_at_s,m.attachment_total),
+                            UserPrompt => chat_prompt(u3,feed,app,th,owner,m_body,transcript_w,sidx,m.sent_at_s,m.attachment_total,m.goal_prompt),
                             ReasoningFold => chat_detail(u3,feed,app,th,owner,m,m_body,transcript_w),
                             ToolRow => chat_detail(u3,feed,app,th,owner,m,m_body,transcript_w),
                             ToolApproval => {
@@ -615,13 +618,13 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                                 let begin=if pos==work.answer && fixed.len==0 { min(m_body.len,work.offset) } else { 0 };
                                 if begin>0 && begin==m_body.len && owner.live {
                                     if app.streams[ji].active_tools==0 && app.streams[ji].reasoning_since_ms<0 {
-                                        chat_pending_row(u3,feed,app,th,if transcript_w>=400 { 12.0 } else { 0.0 });
+                                        chat_pending_row(u3,feed,app,th,if transcript_w>=400 { 12.0 } else { 0.0 },ji);
                                     }
                                     continue;
                                 }
                                 let local_output=!owner.live && m.kar_turn==0 && pos>0 && app.messages[order[pos-1]].kind==MsgKind.ToolRow;
                                 let retry_ok=!is_streaming && !local_output && pos==last_assistant_pos && is_focused_group;
-                                chat_answer(u3,feed,app,th,owner,m_body,app.txt(m.timestamp),transcript_w,local_output || fixed.len>0,retry_ok,m.sent_at_s,m.feedback,m.reaction,begin);
+                                chat_answer(u3,feed,app,th,owner,m_body,app.txt(m.timestamp),transcript_w,local_output || fixed.len>0,retry_ok,m.sent_at_s,m.feedback,m.reaction,begin,m.plan_result);
                             },
                         }
                     }
@@ -632,7 +635,7 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                 };
             };
             chat_edge_layers(u_rel,rel_box,th,group,overlap);
-            chat_dock_row(u_rel,rel_box,app,th,group,pane_w,overlap,git);
+            chat_dock_row(u_rel,rel_box,app,th,group,pane_w,overlap,git,proposal);
             };
             chat_end(group);
         }

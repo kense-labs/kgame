@@ -183,10 +183,13 @@ fn write_model_preferences(app:AppState&,out:u8[>..]&) {
     for i in 0..MODEL_CUSTOM_LIMIT {
         write_model_ref(app,out,"custom",ModelRef {i/MODEL_CUSTOM_PER_API,app.model_prefs.custom[i]});
     }
-    out.append("]},\n");
+    out.push(']');
+    write_model_tuning(app,out);
+    out.append("},\n");
 }
 fn read_model_preferences(app:AppState&,root:json::Node?) {
     let prefs=json::member(root,"model_preferences");
+    read_model_tuning(app,prefs);
     guard prefs else { return; }
     app.model_prefs=ModelPreferences {revision:app.model_prefs.revision+1,..};
     let bits,ok=json::as_i64(json::member(prefs,"disabled_apis"));

@@ -1,4 +1,4 @@
-# Kwork v0.3.1
+# Kwork v0.3.2
 
 Kwork is a macOS workbench written in [K](https://kense.ai) with [KGPUI](vendor/kgpui) and Metal. It combines Kar chat history, an interactive zsh terminal, Git worktrees, source control, a text editor and per-worktree browser tabs.
 
@@ -44,7 +44,11 @@ Click the model name, then hover over or select **Model** to search configured m
 
 Use **Settings → Models** to search, enable and hide configured models. Choose the default for new chats and the Explore agent. Refresh queries authorized CLIs. Enter the exact model ID and service endpoint for a custom API.
 
-Use `/goal objective` to start a task and retain its goal across turns. Use `/plan request` to get a read-only plan.
+Click the model name to adjust Effort, Context or Fast where supported by the CLI and model. Kwork remembers the choices separately for each provider and model and applies them to the next request. Fast may incur additional usage charges. Hovering a model never opens its ID editor.
+
+Use `/goal objective --budget 10000` to retain an objective across turns. The optional token budget is checked after each model request. Use `/goal status`, `/goal pause`, `/goal resume` or `/goal complete` to manage the goal.
+
+Use `/plan request` or Shift+Tab for a read-only plan. Review the proposal before starting a local build with your workspace's current permissions. When an active Codex turn accepts steering, type a plain-text adjustment and press Enter. Kwork keeps your draft until Codex acknowledges the change.
 
 **More models** opens model settings. Choose **Install and sign in** for Claude Code, Codex or Grok Build. No vendor CLI is bundled or downloaded on first launch. The selected native CLI is verified and installed under `~/.kwrok` without modifying your PATH. **Terminal CLIs** offers separate installs for Gemini, OpenCode, GitHub Copilot, Qwen Code, Pi and Kilo with a private Node.js runtime shared on first use. Aider and Cursor Agent have installation guides. Open these tools in their own terminal to sign in and select a model, or use `/adapter <id> <prompt>` after setup. Only native chat providers appear in the model picker. Leaving model settings during the download skips automatic sign-in. You can also sign in with an existing installation. If you signed in from Terminal, click **Enable** to choose a model. Kwork rechecks sign-in on launch. To change the default, select the provider and save. CLI authorization is separate from GitHub sign-in. The provider determines model access.
 

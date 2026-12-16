@@ -22,7 +22,7 @@ KSTUDIO_REQUIRED=1 KSTUDIO_VERSION=2.0.0 \
 - 使用 App Store Connect 团队 API 密钥时，设置 `APPLE_API_KEY_PATH`、`APPLE_API_KEY_ID` 和 `APPLE_API_ISSUER_ID`。密钥文件应放在仓库和打包目录之外。
 
 ```bash
-TAG=v0.3.1 bash scripts/release-macos.sh
+TAG=v0.3.2 bash scripts/release-macos.sh
 ```
 
 如指定 `TAG`，其值必须与当前版本一致。外层 Kwork 启用加固运行时和[音频输入权限](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.device.audio-input)。内置 KStudio 保留原签名。应用及 DMG 分别签名并提交 [Apple 公证](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)，均需通过票据和 Gatekeeper 检查。ZIP 包含已装订票据的应用。DMG 由解压验证后的同一应用和“应用程序”目录链接制作。

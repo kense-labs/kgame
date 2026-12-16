@@ -278,8 +278,9 @@ fn provider_cli_start(app:AppState&,i:i64,login:bool,notify:bool,now:i64,authori
     var vars:u8[>..]=[];
     argv_push(vars,provider_cli_path(bin));
     if catalog && b==6 { argv_push(vars,"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"); }
-    for key in ["HOME","USER","LOGNAME","LANG","TMPDIR","CODEX_HOME","CLAUDE_CONFIG_DIR"] {
+    for key in ["HOME","USER","LOGNAME","LANG","TMPDIR","CODEX_HOME","CLAUDE_CONFIG_DIR","GROK_HOME"] {
         if b==GROK_BACKEND && (key=="CODEX_HOME" || key=="CLAUDE_CONFIG_DIR") { continue; }
+        if b!=GROK_BACKEND && key=="GROK_HOME" { continue; }
         var value:u8[>..]=[];
         if env(key,value) && value.len>0 { argv_push(vars,str(key,"=",value)); }
     }

@@ -1,6 +1,12 @@
 # Kwork changelog
 
-## [0.3.1] - Unreleased
+## [0.3.2] - Unreleased
+
+- Show supported Effort, Context and Fast controls for the active model. Keep selections per model and remove the hover editor.
+- Keep Goal instructions across turns, review a read-only plan before building, and steer an active Codex turn without losing a pending draft.
+- Group file reads and searches, link real file paths, and keep streaming text in order around tool events.
+
+## [0.3.1] - 2026-12-16
 
 - Start a real agent turn from Goal or Plan. Repeated slash prefixes are removed. Plan keeps tool execution read-only.
 - Discover models from configured CLIs and APIs. Choose defaults, filter the model picker and configure compatible endpoints in Settings.

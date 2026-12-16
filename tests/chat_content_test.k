@@ -416,9 +416,32 @@ fn exercise_activity(app:kwrok::AppState&) {
     press(app,kwrok::ChatOp.ToggleWork,88);
     mount(app,800,640);
     check(frame_contains("Notes.md L1-4"),"read expansion lost on parent fold");
+    app.messages[1].tool_last=1;
+    app.messages[2].title=app.put_txt("list_files");
+    app.messages[2].tool_subject=app.put_txt("Kwork");
+    app.messages[2].tool_line=0;
+    app.messages[2].tool_last=0;
+    mount(app,800,640);
+    check(frame_contains("Guide.md, 1 次搜索") && frame_contains("Guide.md L1-1") &&
+        frame_contains("已搜索文件") && frame_contains("* in Kwork"),"combined directory and single-line read");
+    press(app,kwrok::ChatOp.ToggleReads,89);
+    mount(app,800,640);
+    check(frame_contains("Guide.md, 1 次搜索") && !frame_contains("已搜索文件") &&
+        !frame_contains("思考了"),"collapsed exploration leaked directory or timing");
+    press(app,kwrok::ChatOp.ToggleReads,89);
+    mount(app,800,640);
     press(app,kwrok::ChatOp.OpenToolFile,89);
     check(app.apps_panel_open && app.apps_tab==kwrok::AppsTab.Files && kwrok::markdown_previewing(app) &&
         kwrok::apps_tab_title(app,2)=="Guide.md","read row did not open the document");
+    app.apps_panel_open=false;
+    kwrok::park_document(app);
+    kwrok::release_documents(app);
+    app.markdown=kwrok::MarkdownPanel {..};
+    app.messages[0].body=app.put_txt(str(progress,"\n\n完成，见 `Guide.md`。"));
+    mount(app,800,640);
+    press(app,kwrok::ChatOp.OpenGenerated,88);
+    check(app.apps_panel_open && kwrok::markdown_previewing(app) &&
+        kwrok::apps_tab_title(app,2)=="Guide.md","read reference did not open its source");
     app.apps_panel_open=false;
     kwrok::park_document(app);
     kwrok::release_documents(app);
@@ -434,7 +457,13 @@ fn exercise_prompt_hover(app:kwrok::AppState&) {
         sent_at_s:time_ns()/1000000000,body:app.put_txt("short prompt"),..});
     app.messages.push(kwrok::ChatMsg {id:32,session_id:11,kar_turn:1,kind:kwrok::MsgKind.AssistantText,
         body:app.put_txt("short answer"),..});
+    app.messages[0].goal_prompt=true;
     mount(app,800,640);
+    check(label_style("Goal",15,418) && frame_contains("short prompt") && app.txt(app.messages[0].body)=="short prompt",
+        "goal prefix must be a separate display run");
+    app.messages[0].goal_prompt=false;
+    mount(app,800,640);
+    check(!frame_contains("Goal"),"goal prefix leaked into a normal prompt");
     let cp=action(kwrok::ChatOp.CopyMessage,31);
     let bubble=kwrok::element_rect(tree,kwrok::CHAT_PROMPT_NODE+cp);
     let button=tree.ids.get(kwrok::CHAT_CONTROL+cp);
@@ -574,22 +603,34 @@ fn exercise_pending(app:kwrok::AppState&) {
         timestamp:app.put_txt("streaming"),..});
     app.streams.push(kwrok::LiveAiStream {session_id:11,msg_id:41,kar_turn:1,started_ms:100,..});
     mount(app,800,640);
-    check(label_style("正在规划下一步",15,418) && !has_chat_sweep("正在规划下一步") &&
-        !frame_contains("思考中") && action(kwrok::ChatOp.CopyMessage,41)==0,
+    check(label_style("思考中",15,418) && !has_chat_sweep("思考中") &&
+        !frame_contains("正在规划下一步") && action(kwrok::ChatOp.CopyMessage,41)==0,
         "initial wait must be a static, non-copyable status with reduced motion");
     app.reduced_motion=false;
     app.zh_locale=false;
     mount(app,320,640);
-    check(has_chat_sweep("Planning next steps") && !frame_contains("Thinking"),"localized pending sweep");
+    check(has_chat_sweep("Thinking") && !frame_contains("Planning next steps"),"localized pending sweep");
     app.window_focused=false;
     mount(app,320,640);
-    check(label_style("Planning next steps",15,418) && !has_chat_sweep("Planning next steps"),
+    check(label_style("Thinking",15,418) && !has_chat_sweep("Thinking"),
         "unfocused window kept the pending animation running");
     app.window_focused=true;
     app.zh_locale=true;
+    for mode in [kwrok::DraftMode.Goal,kwrok::DraftMode.Ask,kwrok::DraftMode.Debug] {
+        app.streams[0].policy.mode=mode;
+        mount(app,800,640);
+        check(has_chat_sweep("思考中") && !frame_contains("正在规划下一步"),"non-plan draft showed planning");
+    }
+    app.streams[0].policy.mode=kwrok::DraftMode.Normal;
+    app.streams[0].policy.planning=true;
+    mount(app,800,640);
+    check(has_chat_sweep("正在规划下一步") && !frame_contains("思考中"),"plan mode lost its initial status");
     app.messages.push(kwrok::ChatMsg {id:42,session_id:11,kar_turn:1,kind:kwrok::MsgKind.ReasoningFold,..});
     app.streams[0].think_id=42;
     app.streams[0].reasoning_since_ms=200;
+    mount(app,800,640);
+    check(has_chat_sweep("正在规划下一步") && !frame_contains("思考中"),"plan mode lost its live planning label");
+    app.streams[0].policy.planning=false;
     let original_dark=app.dark_mode;
     let original_time=app.motion.now_ms;
     app.dark_mode=true;
@@ -694,6 +735,35 @@ fn tool_card_control(op:kwrok::ChatOp) -> i64 {
     abort("missing or obscured tool artifact control");
 }
 
+fn exercise_command_creation(root:const u8[:]) {
+    let path=kwrok::literal_output_target("printf data > ./note.md");
+    check(path=="note.md","literal redirect path");
+    check(kwrok::literal_output_target("/bin/zsh -lc 'printf KWORK_OK > note.md'")=="note.md",
+        "quoted CLI command wrapper");
+    for command in ["echo hi >> note.md","echo hi > $target","echo hi > ../note.md","echo hi > a > b",
+                    "echo 'example > note.md'","cat old.md # > note.md","cd sub && echo x > note.md"] {
+        check(kwrok::literal_output_target(command).len==0,"ambiguous or unsafe output target");
+    }
+    let repo=str(root,"/command-creation");
+    var out:u8[>..]=[];
+    var err:u8[>..]=[];
+    check(make_dir(repo),"isolated command fixture");
+    defer { let _=kwrok::run_cmd_sync(["/bin/rm","-rf","--",repo],root,out,err); }
+    let old=str(repo,"/old.md");
+    check(kwrok::run_cmd_sync(["/usr/bin/git","init","-q","-b","main","--template="],repo,out,err)==0 &&
+        write_file(old,"existing\n"),"command fixture repository");
+    let before=kwrok::capture_worktree_tree_sha(repo,root);
+    check(write_file(old,"existing\nchanged\n") && write_file(str(repo,"/note.md"),"one\ntwo\n") &&
+        write_file(str(repo,"/other.md"),"unrelated\n"),"command fixture changes");
+    let after=kwrok::capture_worktree_tree_sha(repo,root);
+    let reply="已创建 `note.md`。";
+    check(kwrok::command_creation_confirmed(repo,before,after,path,reply)==2 &&
+        kwrok::command_creation_confirmed(repo,before,after,path,"[note.md](note.md)")==2,"new output and line count");
+    check(kwrok::command_creation_confirmed(repo,before,after,"other.md",reply)==0 &&
+        kwrok::command_creation_confirmed(repo,before,after,path,"`other/note.md`")==0 &&
+        kwrok::command_creation_confirmed(repo,before,after,"old.md","`old.md`")==0,"unrelated or pre-existing output");
+}
+
 fn exercise_tool_card(root:const u8[:]) {
     var app=kwrok::AppState {..};
     let dir=str(root,"/turn-card");
@@ -748,6 +818,16 @@ fn exercise_tool_card(root:const u8[:]) {
     check(app.apps_panel_open && app.apps_tab==kwrok::AppsTab.Files && kwrok::markdown_previewing(app) &&
         kwrok::apps_tab_title(app,2)=="Guide.md","generated link did not open Markdown preview");
     app.apps_panel_open=false;
+    app.messages.push(kwrok::ChatMsg {id:779,session_id:11,kar_turn:2,kind:kwrok::MsgKind.UserPrompt,
+        body:app.put_txt("继续补充"),tool_offset:0,..});
+    mount(app,922,760);
+    check(frame_contains("继续补充") && frame_contains("1 个文件已更改") &&
+        action(kwrok::ChatOp.ReviewFile,781)>0,"same-turn steer hid the file review card");
+    press(app,kwrok::ChatOp.OpenGenerated,781);
+    check(app.apps_panel_open && kwrok::markdown_previewing(app) && kwrok::apps_tab_title(app,2)=="Guide.md",
+        "same-turn steer hid the generated file link");
+    app.apps_panel_open=false;
+    let _=app.messages.pop();
     let saved_body=app.messages[1].body;
     let reply_texts=["文件\n- [Guide.md](Guide.md)","1. `Guide.md`","> [Guide.md](./Guide.md)",
                        "## [Guide.md](Guide.md)","| 文件 | 状态 |\n| --- | --- |\n| [Guide.md](Guide.md) | OK |"];
@@ -827,6 +907,9 @@ fn exercise_tool_card(root:const u8[:]) {
     // Kar restores tool rows after the answer. A read is not a write.
     var saved=kwrok::KarActivity {..};
     check(kwrok::activity_add(saved,"hello again","read_file","done","Guide.md","Guide.md",1,3,0),"saved read");
+    check(kwrok::activity_add(saved,"hello again","list_files","done","Kwork","",0,0,0) &&
+        !kwrok::activity_add(saved,"hello again","list_files","done","Kwork","Kwork",0,0,0),
+        "directory summary must retain only the basename and no clickable file");
     let current=kwrok::chat_owner(app,0,app.messages[app.messages.len-1],-1);
     kwrok::restore_turn_activity(app,11,3,dir,kwrok::ProviderKind.OpenAI,saved);
     check(kwrok::chat_review_files(app,current).count==0,"restored read claimed a dirty file");
@@ -1184,6 +1267,53 @@ fn exercise_rollback(app:kwrok::AppState&,chat_dir:const u8[:]) {
     kwrok::out_line("PASS isolated Kar rollback, cancellation, stale confirmation and other-session preservation");
 }
 
+fn exercise_mode_replay(root:const u8[:]) {
+    let preview="# **Review**\n\n1. Inspect **context** in `notes.txt`";
+    check(kwrok::plan_excerpt(preview,false)=="Review" &&
+        kwrok::plan_excerpt(preview,true)=="Inspect context in notes.txt","plan preview leaked Markdown");
+    let store=str(root,"/mode-replay");
+    var id:u8[>..]=[];
+    check(kwrok::kar_create_chat(store,"test","",root,"local",id),"mode history");
+    let dir=str(store,"/",id);
+    defer {
+        for file in ["0","1","2"] { let _=delete_file(str(dir,"/",file)); }
+        let _=delete_dir(dir);
+        let _=delete_file(str(store,"/latest"));
+        let _=delete_dir(store);
+    }
+    check(kwrok::kar_reserve_turn(store,id,"start","test","",root,"local","")==1,"reserve stopped turn");
+    var source=kwrok::AppState {..};
+    source.messages.push(kwrok::ChatMsg {id:10,session_id:12,kar_turn:1,kind:kwrok::MsgKind.AssistantText,..});
+    source.messages.push(kwrok::ChatMsg {id:11,session_id:12,kar_turn:1,kind:kwrok::MsgKind.UserPrompt,
+        body:source.put_txt("补充要求"),tool_offset:0,..});
+    var job=kwrok::LiveAiStream {backend:7,session_id:12,msg_id:10,kar_turn:1,..};
+    job.codex.active=true;
+    var activity=kwrok::KarActivity {..};
+    kwrok::capture_turn_activity(source,job,"",-1,activity);
+    check(activity.rows.len==1 && kwrok::kar_acknowledge_activity(store,id,1,activity),"save steer before assistant text");
+    let text="/diff explain";
+    var plan=kwrok::KarActivity {plan_prompt:true,..};
+    check(kwrok::kar_reserve_turn(store,id,text,"test","",root,"local","")==2 &&
+        kwrok::kar_complete_turn_activity(store,id,2,"test","",root,"local","",text,"Which file?","","",plan),
+        "save plan clarification");
+    var app=kwrok::AppState {reduced_motion:true,active_worktree_id:1,..};
+    app.kar_store_dir=app.put_txt(store);
+    app.worktrees.push(kwrok::WorktreeInfo {id:1,path:app.put_txt(root),..});
+    let sid=kwrok::load_kar_chats_for_worktree(app,1,root);
+    check(sid>0 && app.messages.len==4 && app.messages[1].kind==kwrok::MsgKind.UserPrompt &&
+        app.txt(app.messages[1].body)=="补充要求" && app.messages[1].tool_offset==0 &&
+        app.messages[2].plan_prompt && !app.messages[3].plan_result,"lost steer or plan marker on restore");
+    let _=kwrok::ensure_pane_tab(app,0,kwrok::PaneKind.Chat,"Replay",kwrok::ProviderKind.OpenAI,sid,-1);
+    kwrok::editor_set(kwrok::ED_COMPOSER,"");
+    mount(app,720,1100,false,sid);
+    let retry=click(kwrok::ChatOp.RetryTurn,app.messages[3].id);
+    check(copy_to_memory(app,retry) && kwrok::chat_retry_pending_send && kwrok::active_plan(app.sessions[0]) &&
+        kwrok::ed_composer.text=="/plan /diff explain","retry lost read-only policy or activated a slash command");
+    kwrok::chat_retry_pending_send=false;
+    kwrok::editor_set(kwrok::ED_COMPOSER,"");
+    write_stdout("PASS acknowledged steer without text and read-only retry of a restored Plan clarification\n");
+}
+
 fn exercise_attachment_replay(root:const u8[:]) {
     let store=str(root,"/retry-history");
     var id:u8[>..]=[];
@@ -1321,9 +1451,11 @@ fn main() {
     kwrok::load_system_fonts(kwrok::live_book);
     kwrok::live_font_scale=2;
     exercise_canvas();
+    exercise_mode_replay(root);
     exercise_attachment_replay(root);
     exercise_git_pill();
     exercise_chat_dock();
+    exercise_command_creation(root);
     exercise_tool_card(root);
     var app=kwrok::AppState {..};
     app.reduced_motion=true;

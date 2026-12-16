@@ -15,21 +15,25 @@ fn chat_reveal_cancel(app:AppState&,sid:i64) {
     if app.chat_reveal.session==sid { app.chat_reveal.session= -1; }
 }
 
-fn chat_reveal_batch(app:AppState&,sid:i64,msg:i64,turn:i64,raw:const u8[:],before:i64,now:i64) {
+fn chat_reveal_batch(app:AppState&,sid:i64,msg:i64,turn:i64,raw:const u8[:],before:i64,now:i64,after:i64=0) {
     // Large live replies already have a natural packet cadence. Avoid
     // rescanning the accumulated transcript on every token. Allow a larger
     // single, result-only packet, which will only be measured once.
-    let limit=if before==0 { 8192 } else { 1536 };
-    if raw.len>limit || raw.len<=before || app.reduced_motion || !app.window_focused ||
-       sid<0 || model_owner(app)!=sid || !kgpui::valid_utf8(raw) {
+    // Keep pre-tool progress and its markup intact. Only shape the fresh
+    // response after the last activity, using absolute offsets in the UI.
+    let limit=if before<=after { 8192 } else { 1536 };
+    if after<0 || after>=raw.len || raw.len-after>limit || raw.len<=before || app.reduced_motion || !app.window_focused ||
+       sid<0 || model_owner(app)!=sid || !kgpui::valid_utf8(raw[after..]) {
         chat_reveal_cancel(app,sid);
         return;
     }
-    chat_reveal_begin(app.chat_reveal,sid,msg,turn,raw,before,now);
+    var base=after;
+    while base>0 && base<raw.len && (raw[base]=='\n' || raw[base]=='\r') { base++; }
+    chat_reveal_begin(app.chat_reveal,sid,msg,turn,raw[base..],max(before,base),now,base);
 }
 
-fn chat_reveal_begin(r:ChatReveal&,sid:i64,msg:i64,turn:i64,raw:const u8[:],before:i64,now:i64) {
-    let continuing=r.session==sid && r.message==msg && r.turn==turn && r.count>0 && r.ends[r.count-1]==before;
+fn chat_reveal_begin(r:ChatReveal&,sid:i64,msg:i64,turn:i64,raw:const u8[:],before:i64,now:i64,base:i64=0) {
+    let continuing=before>base && r.session==sid && r.message==msg && r.turn==turn && r.count>0 && r.ends[r.count-1]==before;
     let shown=if continuing { r.ends[r.visible-1] } else { before };
     r.session= -1;
     // Structured Markdown, inline files, plans and code must be parsed whole.
@@ -48,17 +52,17 @@ fn chat_reveal_begin(r:ChatReveal&,sid:i64,msg:i64,turn:i64,raw:const u8[:],befo
         if count>=r.ends.len { return; }
         let next=kgpui::next_grapheme(raw,at);
         if next<=at { return; }
-        if count>0 && next<raw.len && next-r.ends[count-1]<stride {
+        if count>0 && next<raw.len && base+next-r.ends[count-1]<stride {
             at=next;
             continue;
         }
-        r.ends[count]=next;
+        r.ends[count]=base+next;
         count++;
         // If the new bytes extend an existing cluster, reveal it intact.
         if count==1 || r.ends[count-2]<shown { visible=count; }
         at=next;
     }
-    if !continuing && shown>0 { visible++; }
+    if !continuing && shown>base { visible++; }
     if visible>=count { return; }
     r.session=sid; r.message=msg; r.turn=turn;
     r.count=count; r.visible=visible;

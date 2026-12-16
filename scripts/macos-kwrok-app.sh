@@ -12,7 +12,7 @@ fi
 OUTPUT="${ROOT_DIR}/target/${APP_NAME}.app"
 BIN_SRC="${ROOT_DIR}/target/kwrok"
 ICON_SRC="${ROOT_DIR}/assets/icons/Kwork.icns"
-VERSION="0.3.1"
+VERSION="0.3.2"
 
 if [ ! -x "${BIN_SRC}" ]; then
   echo "error: ${BIN_SRC} not found. Run 'make build' first." >&2

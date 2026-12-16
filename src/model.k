@@ -131,6 +131,9 @@ struct ChatMsg {
     tool_line:i64=0, tool_last:i64=0, // Inclusive one-based lines, zero when unknown.
     tool_offset:i64= -1, // UTF-8 byte boundary within this CLI turn's combined answer.
     worked_ms:i64= -1, // Wall time for the completed turn, including tool continuations.
+    goal_prompt:bool=false, // The leading Goal token is presentation, never provider input.
+    plan_prompt:bool=false, // Preserve the read-only request even if the answer isn't a plan.
+    plan_result:bool=false, // A completed, reviewable plan. Partial replies remain ordinary text.
     approval_cmd: Span,
     approval_state: i64, // 0=pending, 1=approved, 2=rejected
     slash_approval_dir: Span = Span { 0, 0 }, // bound worktree; body holds the exact approved slash command
@@ -238,6 +241,7 @@ root struct AppState {
     hover_active: bool = false,
     motion: MotionState = MotionState { .. },
     provider_cfg: ProviderConfig = ProviderConfig { .. },
+    tuning:TuningStore=TuningStore {..},
     model_prefs:ModelPreferences=ModelPreferences {..},
     enabled_clis:i64=0,
     codex_models: CodexCatalog = CodexCatalog { .. },

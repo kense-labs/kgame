@@ -313,6 +313,7 @@ fn kar_stage_clone(store_base: const u8[:], src_chat_id: const u8[:], at_turn: i
         if ckpt_valid_sha(ta) { rec.append(",\"tree_after\":"); rec.append(kar_json_quote(ta)); }
         rec.append(",\"status\":"); rec.append(kar_json_quote(st));
         rec.append(",\"tools\":"); rec.append(kar_json_quote(tl));
+        rec.append(kar_turn_mode(timeline));
         if timeline.rows.len>0 && same_directory(source_root,cwd) {
             rec.append(activity_field(timeline,project_fork || same_directory(source_root,new_cwd)));
         }

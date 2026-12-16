@@ -45,6 +45,8 @@ let ACT_ASK_MODE:i64=4051;
 let ACT_DEBUG_MODE:i64=4052;
 let ACT_GOAL_MODE:i64=4053;
 let ACT_PAUSE_GOAL:i64=4054;
+let ACT_PLAN_DETAIL_BUILD:i64=4055;
+let ACT_PLAN_DETAIL_BACK:i64=4056;
 let ACT_SEND_CHAT: i64             = 220;
 let ACT_STOP_CHAT: i64             = 221;
 let ACT_TOGGLE_PERM_MENU: i64      = 224;
@@ -407,6 +409,7 @@ fn canvas_begin(app:AppState&,now:i64) -> bool {
     close_popovers(app);
     app.apps_fullscreen=false;
     app.sessions[si].canvas_pending=true;
+    if app.sessions[si].draft_mode==DraftMode.Goal { app.sessions[si].draft_mode=DraftMode.Normal; }
     app.pty_focused=false;
     app.active_editor_id=ED_COMPOSER;
     editor_set(ED_CANVAS,"");
@@ -434,6 +437,71 @@ fn select_chat_session(app:AppState&,sid:i64,now_ms:i64) -> bool {
         return true;
     }
     return false;
+}
+
+// A steer is an extra user message in the existing turn. Do not clear a
+// newer draft, or take focus back from another tab, on a late acknowledgement.
+fn accept_chat_steer(app:AppState&,job:LiveAiStream&,body:Span,now:i64) {
+    let sid=job.session_id;
+    let si=find_session_idx(app,sid);
+    if si<0 || body.len==0 { return; }
+    let text=app.txt(body);
+    if sid==app.composer_session {
+        if !ed_composer.composing && trim_slice(ed_composer.text)==text { editor_set(ED_COMPOSER,""); }
+    } else if trim_slice(app.txt(app.sessions[si].draft))==text {
+        app.sessions[si].draft=arena_empty();
+    }
+    let offset=max(job.tool_boundary,chat_live_prefix(job.answer.data[..job.answer.len]).len);
+    job.tool_boundary=offset;
+    app.messages.push(ChatMsg {id:alloc_id(app),session_id:sid,kar_turn:job.kar_turn,kind:MsgKind.UserPrompt,
+        sent_at_s:time_ns()/1000000000,provider:app.sessions[si].provider,title:app.put_txt("You"),
+        body:body,timestamp:app.put_txt("now"),expanded:true,tool_offset:offset,..});
+    if sid==app.composer_session { dock_composer(app,sid,now); }
+}
+
+fn can_steer(app:AppState&,sid:i64) -> bool {
+    if sid!=app.composer_session || ed_composer.composing || attachment_count(app,sid)>0 ||
+        !codex_steer_ready(app,sid) { return false; }
+    let text=trim_slice(ed_composer.text);
+    text.len>0 && text[0]!='/' && text.len<=8192
+}
+
+fn latest_plan(app:AppState&,sid:i64) -> i64 {
+    if sid<0 || session_running(app,sid) { return -1; }
+    var i=app.messages.len;
+    while i>0 {
+        i--;
+        let m=app.messages[i];
+        if m.session_id!=sid || m.kar_turn<=0 { continue; }
+        if m.kind==MsgKind.UserPrompt && m.tool_offset<0 { return -1; }
+        if m.kind==MsgKind.AssistantText { return if m.plan_result && m.body.len>0 { i } else { -1 }; }
+    }
+    -1
+}
+
+// The button approves exactly the plan that was displayed. Do not send an
+// unrelated composer draft, attachments or a plan from another worktree.
+fn build_local_plan(app:AppState&,mi:i64,now:i64) -> bool {
+    let si=task_owner(app);
+    if si<0 || !local_plan_available(app,mi) || ed_composer.composing ||
+       talk_input_locked() || app.top_view!=TopView.Workspace || file_sheet.panel!=0 { return false; }
+    let s=app.sessions[si];
+    let m=app.messages[mi];
+    if task_review_open(app,s.id) { return false; }
+    let request=tr(app.zh_locale,"在本地实施上面的计划并验证结果。","Implement the plan above locally and verify the result.");
+    let cwd=str(active_worktree_dir(app));
+    let mid=alloc_id(app);
+    app.messages.push(ChatMsg {id:mid,session_id:s.id,kind:MsgKind.UserPrompt,sent_at_s:time_ns()/1000000000,
+        provider:s.provider,title:app.put_txt("You"),body:app.put_txt(request),
+        timestamp:app.put_txt("now"),expanded:true,..});
+    app.sessions[si].planning=false;
+    if !run_turn_direct(app,s.id,request,cwd,now,mid,[],"",m.body) {
+        app.sessions[si].planning=s.planning;
+        return true;
+    }
+    app.active_editor_id=ED_COMPOSER;
+    app.pty_focused=false;
+    true
 }
 
 fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
@@ -574,7 +642,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         if app.top_view!=TopView.Settings || (app.settings_section!=SettingsSection.Chat && app.settings_section!=SettingsSection.Voice) { return false; }
         return chat_preference_action(app,act,now_ms);
     }
-    if act>=MODEL_ROW && act<=MODEL_CONFIG { return model_action(app,act,now_ms); }
+    if act>=MODEL_ROW && act<=MODEL_TUNE_END { return model_action(app,act,now_ms); }
     if act==ACT_FOCUS_ED_BASE+ED_MODEL_FILTER { return app.model_menu_open; }
     if act==ACT_CLOSE_MODALS && (app.model_menu_open || app.permission_menu_open) {
         close_popovers(app);
@@ -767,6 +835,13 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
     if act>=ADAPTER_INSTALL && act<ADAPTER_END { return adapter_action(app,act,now_ms); }
     if act>=CLI_LOGIN && act<CLI_ACTION_END { return provider_login_action(app,act,now_ms); }
     if act>=MODEL_SETTINGS_BASE && act<MODEL_SETTINGS_END { return settings_model_action(app,act,now_ms); }
+    if act==ACT_PLAN_DETAIL_BUILD || act==ACT_PLAN_DETAIL_BACK {
+        if app.top_view!=TopView.Workspace || !app.apps_panel_open || app.apps_tab!=AppsTab.Canvas { return false; }
+        let mi=canvas_plan_index(app);
+        if mi<0 { return false; }
+        if act==ACT_PLAN_DETAIL_BACK { app.canvas.plan_message= -1; return true; }
+        return build_local_plan(app,mi,now_ms);
+    }
     if act>=SET_GENERAL && act<SET_LIMIT { return settings_action(app,act,now_ms); }
     if act>=CHAT_CONTENT_BASE && act<CHAT_CONTENT_END {
         chat_retry_pending_send=false;
@@ -1101,6 +1176,9 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         // Consume the sheet's confirmation before the draft can be sent.
         if file_sheet.panel!=0 && file_sheet.sid==app.composer_session { return true; }
         if session_running(app,app.composer_session) {
+            if codex_steer_pending(app,app.composer_session) { return true; }
+            if can_steer(app,app.composer_session) &&
+               codex_steer(app,app.composer_session,trim_slice(ed_composer.text),now_ms) { return true; }
             show_toast(app,tr(app.zh_locale,"回复生成中，草稿已保留","A response is in progress. Your draft is still here."),false,now_ms);
             return true;
         }
@@ -1129,13 +1207,14 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         var request:u8[>..]=[];
         if canvas {
             request=canvas_request(subject,app.zh_locale);
-        } else if sidx>=0 && app.sessions[sidx].draft_mode==DraftMode.Goal && !command_token(subject,"/goal") {
+        } else if sidx>=0 && app.sessions[sidx].draft_mode==DraftMode.Goal &&
+                  !command_token(subject,"/goal") && !command_token(subject,"/plan") {
             request=str("/goal ",subject);
         }
         let clean=if request.len>0 { request[..] } else { subject };
         let cmd=turn_command(clean);
         let mode=cmd.kind==TurnPrefix.Goal || cmd.kind==TurnPrefix.Plan;
-        let body=if mode { clean[cmd.start..] } else { subject };
+        let body=if mode { clean[cmd.start..cmd.end] } else { subject };
         if cmd.kind==TurnPrefix.Plan && body.len==0 && sidx>=0 {
             if app.sessions[sidx].multitask { task_mode(app,sidx,false,now_ms); }
             app.sessions[sidx].planning=true;
@@ -1166,6 +1245,9 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         let mid=app.messages[app.messages.len-1].id;
         if run_attached_turn(app,sid,clean,dir,now_ms,mid,files,data) {
             if canvas { app.sessions[sidx].canvas_pending=false; }
+            if sidx>=0 && cmd.kind==TurnPrefix.GoalControl && app.sessions[sidx].draft_mode==DraftMode.Goal {
+                app.sessions[sidx].draft_mode=DraftMode.Normal;
+            }
             if first_turn && !app.sessions[sidx].custom_title && body.len>0 && body[0]!='/' {
                 let lim = utf8_limit(body, 38);
                 let title_sp = app.put_txt(body[..lim]);

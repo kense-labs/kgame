@@ -13,6 +13,79 @@ import kgpui;
 
 enum GoalStatus { None, Active, Paused, BudgetLimited, Complete }
 
+// A CLI may stream a short progress note before its planning tools, then
+// start the actual Markdown document in a new message with no separator.
+// Keep the note in history but leave it out of the plan title and preview.
+fn plan_document(answer:const u8[:]) -> const u8[:] {
+    let text=trim_slice(answer);
+    let end=min(text.len,4096);
+    var i=0;
+    while i+1<end {
+        if text[i]=='`' { break; }
+        if text[i]=='#' {
+            if text[i+1]=='#' { break; }
+            if text[i+1]==' ' && (i==0 || text[i-1]<=32 || text[i-1]=='.' || text[i-1]>=128) { return text[i..]; }
+        }
+        i++;
+    }
+    text
+}
+
+// A planning turn can legitimately ask a clarification question. Only
+// promote an actual Markdown proposal to an actionable plan.
+fn plan_ready(response:const u8[:]) -> bool {
+    let answer=plan_document(response);
+    var a=0;
+    var title=false;
+    var items=0;
+    while a<answer.len {
+        var b=a;
+        while b<answer.len && answer[b]!=10 && answer[b]!=13 { b++; }
+        let line=chat_block(answer,a,b);
+        if line.kind==ChatBlock.Fence { return false; }
+        if line.body.len>0 {
+            let text=trim_slice(answer[a..b]);
+            if text.len>0 && (text[text.len-1]=='?' || (text.len>=3 && text[text.len-3..]=="？")) { return false; }
+            if line.kind==ChatBlock.Item { items++; }
+            if items>=2 || (title && (line.kind==ChatBlock.Item || line.kind==ChatBlock.Heading)) { return true; }
+            if line.kind==ChatBlock.Heading { title=true; }
+        }
+        a=b+1;
+    }
+    false
+}
+
+// The card and the tab label have no rich-text renderer. Reuse the chat
+// parser so the compact preview displays the same text as the open plan.
+fn plan_line_label(text:const u8[:]) -> u8[>..] {
+    var runs:ChatRun[>..<]=[];
+    var budget=text.len*6+16;
+    chat_inline(text,0,text.len,0,arena_empty(),runs,budget);
+    var label:u8[>..]=[];
+    for run in runs { label.append(text[run.first..run.end]); }
+    label
+}
+fn plan_excerpt(answer:const u8[:],summary:bool) -> u8[>..] {
+    let text=plan_document(answer);
+    let first=canvas_line(text);
+    let heading=chat_block(first,0,first.len);
+    let title=heading.kind==ChatBlock.Heading;
+    if !summary {
+        if title || heading.kind==ChatBlock.Item {
+            return plan_line_label(first[heading.body.start..heading.body.start+heading.body.len]);
+        }
+        return plan_line_label(first);
+    }
+    var start=0;
+    while start<text.len && text[start]!=10 && text[start]!=13 { start++; }
+    let rest=trim_slice(text[start..]);
+    var end=0;
+    let limit=utf8_limit(rest,480);
+    while end<limit && rest[end]!=10 && rest[end]!=13 { end++; }
+    let line=chat_block(rest,0,end);
+    plan_line_label(rest[line.body.start..line.body.start+line.body.len])
+}
+
 struct ChatGoal {
     status: GoalStatus = GoalStatus.None,
     objective: Span,
@@ -249,6 +322,7 @@ enum TurnPrefix { None, Plan, Goal, GoalControl, InvalidGoal }
 struct TurnCommand {
     kind:TurnPrefix=TurnPrefix.None,
     start:i64=0,
+    end:i64=0,
     budget:i64=0,
 }
 fn command_token(text:const u8[:],token:const u8[:]) -> bool {
@@ -261,25 +335,37 @@ fn turn_command(text:const u8[:]) -> TurnCommand {
     let cmd=if plan { "/plan" } else { "/goal" };
     var rest=text;
     while command_token(rest,cmd) { rest=trim_slice(rest[cmd.len..]); }
-    if plan { return TurnCommand {kind:TurnPrefix.Plan,start:text.len-rest.len,..}; }
+    if plan { return TurnCommand {kind:TurnPrefix.Plan,start:text.len-rest.len,end:text.len,..}; }
     if rest.len==0 || rest=="status" || rest=="pause" || rest=="resume" || rest=="complete" || rest=="clear" {
-        return TurnCommand {kind:TurnPrefix.GoalControl,start:text.len-rest.len,..};
+        return TurnCommand {kind:TurnPrefix.GoalControl,start:text.len-rest.len,end:text.len,..};
     }
     if command_token(rest,"set") { rest=trim_slice(rest[3..]); }
     var budget=0;
-    if command_token(rest,"--budget") {
-        rest=trim_slice(rest[8..]);
+    // Accept both Kwork's historical leading option and Grok's trailing
+    // option. Neither belongs in the user bubble or the provider prompt.
+    if command_token(rest,"--budget") || str_starts_with(rest,"--budget=") {
+        let option=if rest.len>8 && rest[8]=='=' { 9 } else { 8 };
+        rest=trim_slice(rest[option..]);
         var i=0;
-        while i<rest.len && rest[i]>='0' && rest[i]<='9' {
-            if i>=18 { return TurnCommand {kind:TurnPrefix.InvalidGoal,..}; }
-            budget=budget*10+rest[i]-48;
-            i++;
-        }
-        if budget<=0 || i==rest.len || rest[i]>32 { return TurnCommand {kind:TurnPrefix.InvalidGoal,..}; }
+        while i<rest.len && rest[i]>32 { i++; }
+        budget=kar_parse_turn(rest[..i]);
+        if budget<=0 { return TurnCommand {kind:TurnPrefix.InvalidGoal,..}; }
         rest=trim_slice(rest[i..]);
     }
+    let start=text.len-rest.len;
+    for i in rest.len {
+        if rest[i]!='-' || (i>0 && rest[i-1]>32) { continue; }
+        let equals=str_starts_with(rest[i..],"--budget=");
+        if !equals && !command_token(rest[i..],"--budget") { continue; }
+        if budget>0 { return TurnCommand {kind:TurnPrefix.InvalidGoal,..}; }
+        let val=i+(if equals { 9 } else { 8 });
+        budget=kar_parse_turn(rest[val..]);
+        if budget<=0 { return TurnCommand {kind:TurnPrefix.InvalidGoal,..}; }
+        rest=trim_slice(rest[..i]);
+        break;
+    }
     if rest.len==0 { return TurnCommand {kind:TurnPrefix.InvalidGoal,..}; }
-    TurnCommand {kind:TurnPrefix.Goal,start:text.len-rest.len,budget:budget}
+    TurnCommand {kind:TurnPrefix.Goal,start:start,end:start+rest.len,budget:budget}
 }
 
 fn handle_goal_slash(app: AppState&, session_id: i64, arg_str: const u8[:], cwd_path: const u8[:], now_ms: i64) -> bool {
@@ -326,7 +412,7 @@ fn handle_goal_slash(app: AppState&, session_id: i64, arg_str: const u8[:], cwd_
         let text=str("/goal ",arg);
         let cmd=turn_command(text);
         if cmd.kind!=TurnPrefix.Goal { return false; }
-        app.sessions[si].goal=ChatGoal {status:GoalStatus.Active,objective:app.put_txt(text[cmd.start..]),token_budget:cmd.budget,..};
+        app.sessions[si].goal=ChatGoal {status:GoalStatus.Active,objective:app.put_txt(text[cmd.start..cmd.end]),token_budget:cmd.budget,..};
         reply.append(tr(zh,"目标已保存","Goal saved"));
     }
     if g.status!=app.sessions[si].goal.status || g.objective!=app.sessions[si].goal.objective {

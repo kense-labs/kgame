@@ -206,6 +206,16 @@ struct KarActivityRow {
 }
 root struct KarActivity {
     rows:KarActivityRow[>..<], bytes:u8[>..], worked_ms:i64= -1,
+    goal_prompt:bool=false, plan_prompt:bool=false, plan_result:bool=false,
+}
+// Presentation metadata is independent of tool events. A zero-tool reply
+// can still be a plan, and a plain follow-up must not inherit a Goal token.
+fn kar_turn_mode(log:KarActivity&) -> const u8[:] {
+    if log.goal_prompt && log.plan_prompt { return ",\"turn_mode\":\"goal\",\"read_only_plan\":true"; }
+    if log.goal_prompt { return ",\"turn_mode\":\"goal\""; }
+    if log.plan_result { return ",\"turn_mode\":\"plan\""; }
+    if log.plan_prompt { return ",\"read_only_plan\":true"; }
+    ""
 }
 fn activity_put(log:KarActivity&,value:const u8[:]) -> Span {
     let start=log.bytes.len;
@@ -214,6 +224,16 @@ fn activity_put(log:KarActivity&,value:const u8[:]) -> Span {
 }
 fn activity_get(log:KarActivity&,field:Span) -> const u8[:] {
     log.bytes[field.start..field.start+field.len]
+}
+
+// Acknowledged user input stays separate from file targets and tool data.
+fn activity_steer(log:KarActivity&,answer:const u8[:],text:const u8[:],offset:i64) -> bool {
+    if text.len==0 || text.len>8192 || log.rows.len>=128 || log.bytes.len+text.len+9>32768 ||
+       offset<0 || offset>answer.len || utf8_limit(answer,offset)!=offset ||
+       (log.rows.len>0 && log.rows[log.rows.len-1].offset>offset) { return false; }
+    log.rows.push(KarActivityRow {activity_put(log,"steer"),activity_put(log,"done"),activity_put(log,text),
+        arena_empty(),0,0,offset,0,0});
+    true
 }
 
 fn activity_add(log:KarActivity&,answer:const u8[:],kind:const u8[:],status:const u8[:],
@@ -227,7 +247,7 @@ fn activity_add(log:KarActivity&,answer:const u8[:],kind:const u8[:],status:cons
        (log.rows.len>0 && log.rows[log.rows.len-1].offset>offset) { return false; }
     if line<0 || line>2147483647 || last<0 || last>2147483647 ||
        (last>0 && (line==0 || last<line)) { return false; }
-    if kind!="read_file" && (line>0 || (!tool_change_title(kind) && (path.len>0 || subject.len>0))) { return false; }
+    if kind!="read_file" && (line>0 || (!tool_change_title(kind) && (path.len>0 || (subject.len>0 && kind!="list_files")))) { return false; }
     if add<0 || del<0 || add>2097152 || del>2097152 || (kind=="create_file" && del!=0) ||
        ((add>0 || del>0) && (!tool_change_title(kind) || status!="done" || subject.len==0)) { return false; }
     if subject.len>0 && tool_filename(subject)!=subject { return false; }
@@ -245,6 +265,12 @@ fn activity_field(log:KarActivity&,paths:bool=true) -> u8[>..] {
     for i in log.rows.len {
         if i>0 { data.push(','); }
         let row=log.rows[i];
+        if activity_get(log,row.kind)=="steer" {
+            data.append(str("{\"kind\":\"steer\",\"offset\":",row.offset,",\"text\":"));
+            json::format_string(data,activity_get(log,row.subject));
+            data.push('}');
+            continue;
+        }
         data.append("{\"kind\":"); json::format_string(data,activity_get(log,row.kind));
         data.append(",\"status\":"); json::format_string(data,activity_get(log,row.status));
         data.append(str(",\"offset\":",row.offset,",\"line\":",row.line,",\"last\":",row.last));
@@ -266,6 +292,12 @@ fn activity_decode(log:KarActivity&,node:json::Node?,answer:const u8[:]) -> bool
     var entry=items.first;
     while entry {
         let kind,k=json::as_string(json::member(entry,"kind"));
+        if k && kind=="steer" {
+            let at,valid=json::as_i64(json::member(entry,"offset"));
+            if !valid || !activity_steer(log,answer,kar_json_field(entry,"text"),at) { return false; }
+            entry .= entry.next;
+            continue;
+        }
         let status,s=json::as_string(json::member(entry,"status"));
         let file,f=json::as_string(json::member(entry,"file"));
         let path,p=json::as_string(json::member(entry,"path"));
@@ -325,6 +357,7 @@ fn kar_complete_turn_activity(store_base: const u8[:], chat_id: const u8[:], tur
         kar_tree_field("tree_after", tree_after),
         ",\"status\":\"completed\"",
         ",\"tools\":", kar_json_quote(tools_summary),
+        kar_turn_mode(log),
         activity_field(log),
         ",\"answer\":", kar_json_quote(answer), "}\n"
     );
@@ -334,6 +367,13 @@ fn kar_complete_turn_activity(store_base: const u8[:], chat_id: const u8[:], tur
 }
 
 fn kar_acknowledge_uncertain(store_base: const u8[:], chat_id: const u8[:], turn_num: i64) -> bool {
+    var log=KarActivity {..};
+    kar_acknowledge_activity(store_base,chat_id,turn_num,log)
+}
+
+// An interrupted turn has no final assistant answer. It can still have
+// user messages confirmed by the CLI before the first answer delta.
+fn kar_acknowledge_activity(store_base: const u8[:], chat_id: const u8[:], turn_num: i64, log:KarActivity&) -> bool {
     if store_base.len == 0 || !kar_valid_id(chat_id) { return false; }
     let chat_dir = str(store_base, "/", chat_id);
     let fd = kar_lock_reserved_turn(chat_dir);
@@ -361,6 +401,7 @@ fn kar_acknowledge_uncertain(store_base: const u8[:], chat_id: const u8[:], turn
         kar_attachment_field(kar_attachment_count(root)),
         ",\"thread\":", kar_json_quote(kar_json_field(root, "thread")),
         kar_tree_field("tree_before", kar_json_field(root, "tree_before")),
+        kar_turn_mode(log),activity_field(log),
         ",\"status\":\"acknowledged\"}\n"
     );
     write_file_atomic(str(chat_dir, "/", n), rec)
@@ -410,7 +451,15 @@ fn kar_read_turn_activity(chat_dir: const u8[:], turn_num: i64, out_prompt: u8[>
     out_runtime.clear(); out_runtime.append(kar_json_field(root, "runtime"));
     out_cwd.clear(); out_cwd.append(kar_json_field(root, "cwd"));
     out_tools.clear(); out_tools.append(kar_json_field(root, "tools"));
-    if with_activity && out_status=="completed" && out_answer.len>0 {
+    log.goal_prompt=false;
+    log.plan_prompt=false;
+    log.plan_result=false;
+    if with_activity && ((out_status=="completed" && out_answer.len>0) || (out_status=="acknowledged" && out_answer.len==0)) {
+        let mode=kar_json_field(root,"turn_mode");
+        let planning,known=json::as_bool(json::member(root,"read_only_plan"));
+        log.goal_prompt=mode=="goal";
+        log.plan_prompt=mode=="plan" || (known && planning);
+        log.plan_result=mode=="plan" && out_answer.len>0 && out_tools!="provider_error" && out_tools!="stopped_by_user";
         let extra=json::member(root,"activity_v1");
         if extra {
             let t,ok=json::as_i64(json::member(root,"turn"));

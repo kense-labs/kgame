@@ -888,7 +888,19 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
     if grok_pop_open() { return workspace_menu_events(app,tree,events,now_ms); }
     if app.file_view.open { return attachment_events(app,tree,events,now_ms); }
     if mention_menu.open { return mention_events(app,tree,events,now_ms); }
-    if slash_menu.open { return slash_events(app,tree,events,now_ms); }
+    if slash_menu.open {
+        // Tab/Return and the following text can arrive in the same AppKit
+        // batch. Forward only the suffix once the selector releases focus.
+        let used=slash_consume(app,tree,events,now_ms);
+        if used>=events.len || slash_menu.open { return events.len>0; }
+        let _=handle_workspace_events(app,host,tree,events[used..],had_action_click,now_ms);
+        return true;
+    }
+    handle_workspace_events(app,host,tree,events,had_action_click,now_ms)
+}
+
+fn handle_workspace_events(app:AppState&,host:desktop::Host&,tree:kgpui::Tree&,
+                           events:const gfx::Event[:],had_action_click:bool,now_ms:i64) -> bool {
     if composer_menu.open { return composer_menu_events(app,tree,events,now_ms); }
     if app.model_menu_open || app.permission_menu_open { return menu_events(app,tree,events,now_ms); }
     for e in events { if talk_key(app,e,now_ms) { return true; } }
@@ -1087,6 +1099,15 @@ fn handle_shortcuts_and_events(app: AppState&, host: desktop::Host&, tree: kgpui
 
             if !app.palette_open && !app.create_modal_open && !app.github_login_open && !app.floating_terminal_open && app.top_view==TopView.Workspace && !cmd && !ctrl && !alt {
                 let ti=find_tab_idx(app,active_tab_id_for_group(app,app.focused_group));
+                if ti>=0 && app.tabs[ti].kind==PaneKind.Chat && app.active_editor_id==ED_COMPOSER &&
+                   !ed_composer.composing && !e.repeat && ed_composer.text.len>0 && text_events.len==0 &&
+                   sc==gfx::scancode("Backspace") && ed_composer.selection.anchor==0 && ed_composer.selection.cursor==0 {
+                    let si=find_session_idx(app,app.composer_session);
+                    if si>=0 && app.sessions[si].draft_mode==DraftMode.Goal {
+                        if handle_action(app,ACT_GOAL_MODE,now_ms) { dirty=true; }
+                        continue;
+                    }
+                }
                 if ti>=0 && app.tabs[ti].kind==PaneKind.Chat && app.active_editor_id==ED_COMPOSER &&
                    !ed_composer.composing && !e.repeat && ed_composer.text.len==0 && text_events.len==0 &&
                    sc==gfx::scancode("Backspace") {

@@ -1,4 +1,4 @@
-# Kwork v0.3.1
+# Kwork v0.3.2
 
 Kwork 是用 [K 语言](https://kense.ai)、[KGPUI](vendor/kgpui) 和 Metal 实现的 macOS 工作台，集成了 Kar 对话、交互式 zsh 终端、Git 工作树、变更审查、文件编辑和工作树浏览器。
 
@@ -48,7 +48,11 @@ Kwork 是用 [K 语言](https://kense.ai)、[KGPUI](vendor/kgpui) 和 Metal 实�
 
 在「设置 → 模型」搜索、启用或隐藏已配置的模型，选择新会话或 Explore 智能体使用的默认模型。刷新操作会向已授权的 CLI 查询模型。自定义 API 需要填写正确的模型 ID 和服务地址。切换服务商浏览设置不会改变已有对话的模型。
 
-输入 `/goal 目标` 开始执行，后续消息会保留当前目标。`/plan 需求` 进入只读规划模式，先确认计划再执行修改。
+点击模型名后，菜单会按当前 CLI 和模型提供的能力显示 Effort、Context 或 Fast。选择会按服务商和模型分别保存，应用到下一次请求。Fast 可能使用额外的服务商配额。悬停只展开相应的选项，编辑模型 ID 需主动操作。
+
+输入 `/goal 目标 --budget 10000` 可在目标下累计 token 用量。预算可选，在每次模型请求结束后结算。用 `/goal status` 查看进度，`/goal pause` 暂停，`/goal resume` 恢复，`/goal complete` 完成。
+
+输入 `/plan 需求` 或按 Shift+Tab 开启只读规划。点击「查看计划」预览方案，确认后再在本地构建。构建遵循当前工作区写入权限。Codex 的当前轮次准备就绪后，输入纯文本并按回车可以在同一轮追加引导。收到确认后才会清空对应的草稿。
 
 「更多模型」打开模型设置。Kwork 不预装 CLI，首次启动也不会自动下载。Claude Code、Codex 和 Grok Build 可分别选择「安装并登录」，校验后安装在 `~/.kwrok`，不改动系统 PATH。「终端 CLI」可按需分别安装 Gemini、OpenCode、GitHub Copilot、Qwen Code、Pi 和 Kilo，首次安装会下载共享的私有 Node.js 运行时。Aider 和 Cursor Agent 提供安装指南。打开独立终端后在对应 CLI 中登录和选择模型，也可以配置后使用 `/adapter <标识> <提示词>`。聊天模型菜单只展示已配置的原生对话服务。下载时离开模型设置会跳过自动登录。已安装的 CLI 可在这里发起浏览器授权。在终端已登录时，点击「启用」即可选择模型。下次启动会重新验证登录状态。要更改默认模型，请选择服务商并保存。CLI 授权与 Kwork 的 GitHub 账号分开。模型的实际访问权限由服务商决定。
 

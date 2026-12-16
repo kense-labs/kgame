@@ -64,7 +64,160 @@ fn test_read_links(dir:const u8[:]) {
         app.txt(app.messages[0].tool_path)=="Guide.md","cancelled read retained a link or invalidated a previous turn");
 }
 
+fn test_model_tuning() {
+    var app=kwrok::AppState {..};
+    let catalog=str("{\"models\":[{\"slug\":\"ast\",\"visibility\":\"list\",\"context_window\":272000,",
+        "\"max_context_window\":872000,\"default_reasoning_level\":\"medium\",",
+        "\"supported_reasoning_levels\":[{\"effort\":\"medium\"},{\"effort\":\"ultra\"},{\"effort\":\"unknown\"}],",
+        "\"service_tiers\":[{\"id\":\"priority\",\"name\":\"Fast\"}]}]}");
+    require(kwrok::cli_catalog_response(app,7,catalog),"Codex capability discovery");
+    let caps=kwrok::model_caps(app,7,"ast");
+    let choice=kwrok::ModelTuning {effort:7,fast:1,context:872000};
+    let allowed=kwrok::validated_model_tuning(caps,choice);
+    require(kwrok::displayed_effort(7,caps,kwrok::ModelTuning {..})==0 && kwrok::displayed_effort(7,caps,allowed)==7,
+        "model catalogue suggestion shown as an effective Codex override");
+    require(caps.default_effort==3 && kwrok::effort_available(caps,3) && caps.context==272000 &&
+        allowed.effort==7 && allowed.fast==1 && allowed.context==872000,"discarded supported effort, fast or context");
+    let invalid=kwrok::validated_model_tuning(caps,kwrok::ModelTuning {effort:4,fast:2,context:999999});
+    require(invalid.effort==0 && invalid.fast== -1 && invalid.context==0,"invalid model tuning forwarded");
+    let revision=app.codex_models.revision;
+    require(!kwrok::cli_catalog_response(app,7,catalog) && app.codex_models.revision==revision,"same metadata invalidated caps");
+    require(kwrok::cli_catalog_response(app,7,"{\"models\":[{\"slug\":\"ast\",\"visibility\":\"list\"}]}") &&
+        app.codex_models.revision>revision,"same ID capability changes ignored");
+    let retired=kwrok::validated_model_tuning(kwrok::model_caps(app,7,"ast"),choice);
+    require(retired.effort==0 && retired.fast== -1 && retired.context==0,"retired settings leaked to new request");
+    for i in 0..3 {
+        let tmp=kwrok::turn_private_dir();
+        require(tmp.len>0,"tuning fixture directory");
+        var job=kwrok::LiveAiStream {backend:7,session_id:9,model_name:app.put_txt("ast"),turn_dir:app.put_txt(tmp),..};
+        defer kwrok::cleanup_stream(app,job);
+        if i<2 {
+            job.tuning=allowed;
+            if i==1 { job.thread_id=app.put_txt("thread"); job.tuning.fast=0; }
+        }
+        var argv:u8[>..]=[];
+        require(kwrok::codex_start(job,argv,tmp,"mock","hello",[],""),"Codex tuning RPC setup");
+        let _=kwrok::process_stream_lines(app,job,
+            "{\"id\":1,\"result\":{}}\n{\"id\":2,\"result\":{\"thread\":{\"id\":\"thread\"}}}\n",100);
+        let queue=job.codex.pending.data[..job.codex.pending.len];
+        require(job.codex.stage==2 && kwrok::str_contains_ci(queue,"turn/start") &&
+            kwrok::str_contains_ci(queue,if i==1 { "thread/resume" } else { "thread/start" }),"missing RPC messages");
+        require(kwrok::str_contains_ci(queue,"\"model_context_window\":872000")==(i<2) &&
+            kwrok::str_contains_ci(queue,"\"effort\":\"ultra\"")==(i<2) &&
+            kwrok::str_contains_ci(queue,"\"serviceTierForTurn\":\"priority\"")==(i==0) &&
+            kwrok::str_contains_ci(queue,"\"serviceTierForTurn\":\"default\"")==(i==1),"RPC fields lost or leaked across turns");
+    }
+    var grok=kwrok::GrokCatalog {count:1,present:true,..};
+    grok.entries[0].slug=app.put_txt("grok-test");
+    kwrok::grok_caps_json(app,grok,str("{\"models\":{\"grok-test\":{\"api_key\":\"private-fixture\",",
+        "\"info\":{\"id\":\"grok-test\",\"supports_reasoning_effort\":true,\"reasoning_efforts\":",
+        "[{\"id\":\"high\",\"default\":true},{\"id\":\"xhigh\"}]}}}}"));
+    app.grok_models=grok;
+    let gcaps=kwrok::model_caps(app,kwrok::GROK_BACKEND,"grok-test");
+    require(gcaps.default_effort==4 && kwrok::effort_available(gcaps,5) && !gcaps.fast &&
+        !kwrok::str_contains_ci(app.arena_bytes,"private-fixture"),"Grok cache metadata isolation or default effort failed");
+    let ccatalog=str("{\"type\":\"control_response\",\"response\":{\"request_id\":\"kwork\",",
+        "\"subtype\":\"success\",\"response\":{\"models\":[{\"value\":\"claude-test\",",
+        "\"supportsEffort\":true,\"supportedEffortLevels\":[\"medium\",\"xhigh\"]}]}}}");
+    require(kwrok::cli_catalog_response(app,6,ccatalog),"Claude capability discovery");
+    for b in [6,kwrok::GROK_BACKEND] {
+        let tmp=kwrok::turn_private_dir();
+        require(tmp.len>0,"effort fixture directory");
+        defer kwrok::turn_cleanup(tmp);
+        let id=if b==6 { "claude-test" } else { "grok-test" };
+        let cli=kwrok::validated_model_tuning(kwrok::model_caps(app,b,id),kwrok::ModelTuning {effort:5,..});
+        var args:u8[>..]=[];
+        require(kwrok::turn_cli_argv(args,tmp,b,"fixture",id,"thread","hello",[],"",kwrok::TurnPolicy {..},false,cli) &&
+            kwrok::str_contains_ci(args,if b==6 { "--effort\0xhigh\0" } else { "--reasoning-effort\0xhigh\0" }),
+            "native CLI effort on resumed turns");
+    }
+}
+
+// A local stdio server accepts two steers between successive deltas. RPC
+// errors, a turn mismatch, duplicate acknowledgements and EOF must not send
+// another turn, lose a draft, create a phantom prompt or stop generation.
+fn test_codex_steer(store:const u8[:]) {
+    let dir=str(store,"/codex-steer");
+    let bin=str(dir,"/codex");
+    let program=str("#!/bin/sh\nset -eu\n",
+        "read -r init\necho '{\"id\":1,\"result\":{}}'\nread -r ready\nread -r open\n",
+        "case \"$open\" in *read-only*approvalPolicy*never*) ;; *) exit 2 ;; esac\n",
+        "echo '{\"id\":2,\"result\":{\"thread\":{\"id\":\"home\"}}}'\n",
+        "read -r start\necho '{\"id\":3,\"result\":{\"turn\":{\"id\":\"live\"}}}'\n",
+        "echo '{\"method\":\"item/agentMessage/delta\",\"params\":{\"threadId\":\"home\",\"turnId\":\"live\",\"delta\":\"先读\"}}'\n",
+        "for n in 4 5 6 7 8; do\nread -r line\ncase \"$line\" in\n",
+        "  *sandbox*|*approvalPolicy*|*cwd*|*model*) exit 3 ;;\n",
+        "  *'\"id\":'$n,*turn/steer*'\"threadId\":\"home\"'*'\"expectedTurnId\":\"live\"'*'\"type\":\"text\"'*) ;;\n",
+        "  *) exit 4 ;; esac\ncase \"$n\" in\n",
+        "  4) echo '{\"id\":4,\"error\":{\"message\":\"private-rejection\"}}' ;;\n",
+        "  5) echo '{\"id\":5,\"result\":{\"turnId\":\"other\"}}' ;;\n",
+        "  6) echo '{\"id\":6,\"result\":{\"turnId\":\"live\"}}'\necho '{\"id\":6,\"result\":{\"turnId\":\"live\"}}' ;;\n",
+        "  7) echo '{\"id\":6,\"error\":{\"message\":\"stale\"}}'\necho '{\"id\":7,\"result\":{\"turnId\":\"live\"}}' ;;\n",
+        "esac\ndone\n",
+        "echo '{\"method\":\"item/agentMessage/delta\",\"params\":{\"threadId\":\"home\",\"turnId\":\"live\",\"delta\":\"再写\"}}'\n",
+        "echo '{\"method\":\"turn/completed\",\"params\":{\"threadId\":\"home\",\"turn\":{\"id\":\"live\",\"status\":\"completed\"}}}'\n",
+        "if read -r extra; then exit 5; fi\nexit 0\n");
+    require(make_dir(dir) && write_file(bin,program) && chmod(bin,448),"Codex steer fixture");
+    var app=kwrok::AppState {..};
+    app.kar_store_dir=app.put_txt(dir);
+    app.provider_cfg.models[7]=app.put_txt("gpt-test");
+    app.codex_models.count=1;
+    app.codex_models.entries[0].slug=app.provider_cfg.models[7];
+    app.runtimes.push(kwrok::DetectedRuntime {backend_id:7,available:true,bin_path:app.put_txt(bin),cli_status:kwrok::CliStatus.SignedIn,..});
+    app.sessions.push(kwrok::SessionInfo {id:12,worktree_id:3,provider:kwrok::ProviderKind.CodexCli,
+        model:app.provider_cfg.models[7],permission:kwrok::PermissionMode.AskBeforeEdits,..});
+    app.composer_session=99;
+    require(kwrok::run_assistant_turn(app,12,"original",dir,1) && !kwrok::codex_steer_ready(app,12),"steer before turn ID");
+    var sent=0;
+    let first="引导 \"A\"\n换行";
+    for tick in 0..500 {
+        let now=2+tick*10;
+        let _=kwrok::poll_ai_stream(app,now);
+        if app.streams.len==0 { break; }
+        if sent<5 && app.streams[0].answer.len>0 && kwrok::codex_steer_ready(app,12) {
+            if sent==0 {
+                require(!kwrok::codex_steer(app,99,"wrong chat",now) && !kwrok::codex_steer(app,12,"  /plan test",now) &&
+                    !kwrok::codex_steer(app,12,"  ",now),"foreign, empty or command steer");
+                app.attachments.push(kwrok::Attachment {sid:12,worktree:3,..});
+                require(!kwrok::codex_steer(app,12,"attachment",now),"steered with a draft attachment");
+                let _=app.attachments.pop();
+            } else if sent==1 || sent==2 {
+                require(app.messages.len==1 && app.txt(app.sessions[0].draft)=="rejected","failed steer cleared draft or created a bubble");
+            } else if sent==3 {
+                require(app.messages.len==2 && app.txt(app.sessions[0].draft)=="new draft" &&
+                    app.txt(app.messages[1].body)==first && app.messages[1].tool_offset==6 &&
+                    app.streams[0].tool_boundary==6,"duplicate ACK, overwritten draft or wrong offset");
+            } else {
+                require(app.messages.len==3 && app.sessions[0].draft.len==0,"accepted steer did not clear unchanged draft");
+            }
+            let text=if sent<2 { "rejected" } else if sent==2 { first } else if sent==3 { "second" } else { "unconfirmed" };
+            app.sessions[0].draft=app.put_txt(text);
+            require(kwrok::codex_steer(app,12,text,now) && kwrok::codex_steer_pending(app,12) &&
+                !kwrok::codex_steer(app,12,"duplicate",now),"missing steer or duplicate send while awaiting ACK");
+            if sent==2 { app.sessions[0].draft=app.put_txt("new draft"); }
+            sent++;
+        }
+        sleep_ms(10);
+    }
+    if app.streams.len>0 { kwrok::stop_live_ai_stream(app,12,5010); }
+    require(sent==5 && app.sessions[0].status==kwrok::AgentStatus.Ready && app.sessions[0].kar_turns==1 &&
+        app.txt(app.sessions[0].draft)=="unconfirmed" && !kwrok::codex_steer_pending(app,12) &&
+        app.messages.len==3 && app.txt(app.messages[0].body)=="先读再写","EOF lost draft or interrupted the original generation");
+    var raw:u8[>..]=[];
+    require(read_file(str(dir,"/",app.txt(app.sessions[0].kar_chat_id),"/1"),raw) &&
+        kwrok::str_contains_ci(raw,"activity_v1") && !kwrok::str_contains_ci(raw,"rejected") &&
+        !kwrok::str_contains_ci(raw,"unconfirmed") && !kwrok::str_contains_ci(raw,"private-rejection"),"persisted unconfirmed steer");
+    var restored=kwrok::AppState {..};
+    restored.kar_store_dir=restored.put_txt(dir);
+    let _=kwrok::load_kar_chats_for_worktree(restored,3,dir);
+    require(restored.messages.len==4 && restored.messages[2].kind==kwrok::MsgKind.UserPrompt &&
+        restored.messages[2].tool_offset==6 && restored.txt(restored.messages[2].body)==first &&
+        restored.messages[3].tool_offset==6 && restored.txt(restored.messages[3].body)=="second","steer activity round trip");
+}
+
 fn test_codex(store:const u8[:]) {
+    test_model_tuning();
+    test_codex_steer(store);
     test_legacy_tools();
     let dir=str(store,"/codex-stream");
     require(make_dir(dir),"Codex fixture directory");

@@ -11,7 +11,7 @@ fn chat_message_order(app:AppState&,sid:i64,order:i64[>..<]&) {
     for i in app.messages.len {
         let m=app.messages[i];
         if m.session_id!=sid { continue; }
-        if (m.kind==MsgKind.ReasoningFold || m.tool_item.len>0) && m.kar_turn>0 && order.len>0 {
+        if (m.kind==MsgKind.ReasoningFold || m.tool_item.len>0 || (m.kind==MsgKind.UserPrompt && m.tool_offset>=0)) && m.kar_turn>0 && order.len>0 {
             let prev=order[order.len-1];
             if app.messages[prev].kind==MsgKind.AssistantText && app.messages[prev].kar_turn==m.kar_turn {
                 order[order.len-1]=i;
@@ -137,22 +137,23 @@ fn chat_show_line(ui:kgpui::Elements&,parent:i64,th:Theme,o:ChatOwner,index:i64,
             }
             let code=(p.marks&CHAT_MONO)!=0;
             let link=p.link.len>0;
-            let generated=(p.marks&CHAT_GENERATED)!=0;
-            let color=if generated && th.dark { c_rgb(0x71aeff) } else if link { th.codex_accent } else { ink };
+            let file=(p.marks&(CHAT_GENERATED|CHAT_READ_LINK))!=0;
+            let accent=(p.marks&CHAT_GOAL)!=0 || file;
+            let color=if accent && th.dark { c_rgb(0x71aeff) } else if link || accent { th.codex_accent } else { ink };
             let h=if code { min(20.0,leading) } else { leading };
             let width=max(1.0,min(line.wrap-shift-p.x,p.width+(if link { 0.0 } else { 1.5 })));
             // Review notes reuse chat Markdown with message<0 so links stay
             // visible but inert: no URL load, path leak, or chat binding.
-            let act=if link && o.message>=0 { chat_bind(ChatCommand {owner:o,op:if generated { ChatOp.OpenGenerated } else { ChatOp.PreviewLink },span:Span {offset+p.link.start,p.link.len},..}) } else { 0 };
+            let act=if link && o.message>=0 { chat_bind(ChatCommand {owner:o,op:if file { ChatOp.OpenGenerated } else { ChatOp.PreviewLink },span:Span {offset+p.link.start,p.link.len},..}) } else { 0 };
             let id=if act>0 { CHAT_CONTROL+act } else { uid() };
             var run=kgpui::div(id).absolute().left(p.x+shift).top(p.row*leading+(leading-h)/2).w(width).h(h)
                 .text_left().text_color(color).text_size(chat_size(line.style,p.marks)).line_height(h)
                 .font_weight(if code { 400 } else { chat_weight(line.style,p.marks) });
-            if code && !generated { run=run.rounded(3).bg(th.bg_elevated); }
+            if code && !file { run=run.rounded(3).bg(th.bg_elevated); }
             if (p.marks&CHAT_STRIKE)!=0 { run=run.line_through(); }
             let first_link=link && last_link!=p.link.start;
             if act>0 {
-                if !generated { run=run.underline(); }
+                if !file { run=run.underline(); }
                 run=run.accessible(kgpui::Role.Link).hover(th.codex_accent_soft).pressed(th.bg_active)
                     .on_click(act,first_link).focus_ring(th.focus_ring.ink,1);
                 last_link=p.link.start;
@@ -160,7 +161,7 @@ fn chat_show_line(ui:kgpui::Elements&,parent:i64,th:Theme,o:ChatOwner,index:i64,
                 run=run.underline();
                 last_link=p.link.start;
             }
-            if generated && first_link {
+            if (p.marks&CHAT_GENERATED)!=0 && first_link {
                 let mark=uid();
                 let _=u.child(box,kgpui::div(mark).absolute().left(p.x+shift).top(p.row*leading+(leading-14)/2).w(14).h(14));
                 let dest=line.source[p.link.start..p.link.start+p.link.len];
@@ -188,13 +189,23 @@ fn chat_prose(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner,
     let _=chat_layout_line(o.group,body[span.start..span.start+span.len],max(8.0,w),ChatStyle {size:size,weight:weight,..},files);
     chat_show_line(ui,parent,th,o,index,span.start,leading,ink,role,align,0,level);
 }
-fn chat_literal_lines(group:i64,s:const u8[:],w:f32,style:ChatStyle) -> i64,f32 {
+fn chat_literal_lines(group:i64,s:const u8[:],w:f32,style:ChatStyle,goal:bool=false) -> i64,f32 {
     var count=0;
     var widest:f32=0;
     var at=0;
     while at<=s.len {
         let end,next=kgpui::label_row(s,at);
-        let line=chat_layout_line(group,s[at..end],w,style);
+        // Prefix only the displayed first line. Provider text, attachment
+        // offsets and the rest of the prompt remain literal.
+        var flow=style;
+        var prefixed:u8[>..<]=[];
+        if goal && at==0 {
+            prefixed.append("Goal ");
+            prefixed.append(s[..end]);
+            flow.flow=ChatFlow.Goal;
+        }
+        let raw=if prefixed.len>0 { prefixed[..] } else { s[at..end] };
+        let line=chat_layout_line(group,raw,w,flow);
         count+=line.rows;
         widest=max(widest,line.width);
         at=next;
@@ -213,12 +224,12 @@ let CHAT_PROMPT_TOOLS:i64=530000000;
 fn chat_prompt_control(id:i64,copy:i64,rollback:i64) -> bool {
     (copy>0 && id==CHAT_CONTROL+copy) || (rollback>0 && id==CHAT_CONTROL+rollback)
 }
-fn chat_prompt(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner,body:const u8[:],w:f32,si:i64,sent_at_s:i64=0,attachment_total:i64=0) {
+fn chat_prompt(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner,body:const u8[:],w:f32,si:i64,sent_at_s:i64=0,attachment_total:i64=0,goal:bool=false) {
     let zh=app.zh_locale;
     let max_width=min(w,min(560.0,max(164.0,w-82)));
     let first=chat_layouts[o.group].count;
     var notes:ChatNoteLine[>..<]=[];
-    let rows,widest=chat_prompt_layout(app,o,body,max(10.0,max_width-24),notes);
+    let rows,widest=chat_prompt_layout(app,o,body,max(10.0,max_width-24),notes,goal);
     let annotated=notes.len>0;
     let limit=8;
     let toggle=ChatCommand {owner:o,op:ChatOp.TogglePrompt,..};
@@ -313,7 +324,8 @@ fn chat_reply_control(o:ChatOwner,id:i64) -> bool {
 }
 // Keep the same text origin and typeface through preflight, reasoning and
 // completion. The native text painter suppresses the sweep when inactive.
-fn chat_pending_label(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,thinking:bool) {
+fn chat_pending_label(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,ji:i64) {
+    let thinking=ji<0 || !app.streams[ji].policy.planning;
     let label=if thinking { tr(app.zh_locale,"思考中","Thinking") }
         else { tr(app.zh_locale,"正在规划下一步","Planning next steps") };
     let animate= !app.reduced_motion && app.window_focused;
@@ -327,10 +339,10 @@ fn chat_pending_label(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,thin
         paint_reg_text_shimmer(id,label,15,base,peak,if thinking { 172 } else { 14 });
     }
 }
-fn chat_pending_row(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,inset:f32) {
+fn chat_pending_row(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,inset:f32,ji:i64= -1) {
     let _=ui.container(parent,kgpui::div(uid()).flex_row().w_full().px(inset).items_center().h(22)
         .min_w(0).overflow_hidden().flex_shrink_0().accessible(kgpui::Role.Status)) { u,status =>
-        chat_pending_label(u,status,app,th,false);
+        chat_pending_label(u,status,app,th,ji);
     };
 }
 fn chat_reply_age(at:i64,now:i64,zh:bool) -> u8[>..] {
@@ -368,7 +380,7 @@ fn chat_aux_actions(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:Chat
 }
 
 fn chat_answer(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner,body:const u8[:],stamp:const u8[:],width:f32,literal:bool,
-               can_retry:bool=false,sent_at_s:i64=0,feedback:i64=0,reaction:i64=0,begin:i64=0) {
+               can_retry:bool=false,sent_at_s:i64=0,feedback:i64=0,reaction:i64=0,begin:i64=0,plan_result:bool=false) {
     let reactions_open=grok_pop.kind==GROK_POP_REACTION && reaction_menu.owner==o;
     let zh=app.zh_locale;
     // Replies line up with the text inside the prompt, while the prompt
@@ -376,7 +388,7 @@ fn chat_answer(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner
     let inset=if width>=400 { 12.0 } else { 0.0 };
     let w=width-2*inset;
     if o.live && body.len==0 {
-        chat_pending_row(ui,parent,app,th,inset);
+        chat_pending_row(ui,parent,app,th,inset,stream_index(app,o.session));
         return;
     }
     let speaking=app.speaking_msg_id==o.message && o.message>=0 && voice_speaking();
@@ -389,14 +401,15 @@ fn chat_answer(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner
     let state=live_host.state;
     let hot=state.hover==node || chat_reply_control(o,state.hover) ||
         chat_reply_control(o,state.focus) || chat_reply_control(o,state.capture);
-    let end=if literal || begin>0 { body.len } else { chat_reveal_end(app,o.session,o.message,o.turn,body.len) };
+    let end=if literal { body.len } else { max(begin,chat_reveal_end(app,o.session,o.message,o.turn,body.len)) };
     let revealing=end<body.len;
     let reveal= (!o.live && !revealing) || hot;
     let final=body.len>0 && !o.live && !revealing && !literal && o.message>=0;
     let compact=w<225;
     let _=ui.container(parent,article,
         tr(zh,"助手回复","Assistant message")) { u,answer =>
-        if literal { chat_code_body(u,answer,th,o,body,w,Grammar.Plain); }
+        if plan_result && !o.live { chat_plan_body(u,answer,app,th,o,body); }
+        else if literal { chat_code_body(u,answer,th,o,body,w,Grammar.Plain); }
         else if body.len>0 { chat_markdown(u,answer,app,th,o,body[..end],w,begin); }
         // Reserve the final action strip to avoid a jump at completion. The
         // live copy target remains available to the keyboard and VoiceOver.
@@ -463,7 +476,7 @@ fn chat_work_plan(app:AppState&,order:const i64[:],pos:i64) -> ChatWork {
     var j=pos;
     while j<order.len {
         let m=app.messages[order[j]];
-        if m.kar_turn!=turn || m.kind==MsgKind.UserPrompt { break; }
+        if m.kar_turn!=turn || (m.kind==MsgKind.UserPrompt && m.tool_offset<0) { break; }
         if m.kind==MsgKind.AssistantText { plan.answer=j; }
         if m.kind==MsgKind.ToolRow { plan.tools=true; }
         j++;
@@ -505,7 +518,9 @@ fn chat_work_summary(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,group
     closed
 }
 fn chat_is_read(app:AppState&,m:ChatMsg) -> bool {
-    if m.kind!=MsgKind.ToolRow || app.txt(m.title)!="read_file" { return false; }
+    if m.kind!=MsgKind.ToolRow { return false; }
+    let title=app.txt(m.title);
+    if title!="read_file" && !(m.tool_item.len>0 && (title=="search" || title=="list_files")) { return false; }
     let state=app.txt(if m.tool_item.len>0 { m.timestamp } else { m.meta });
     state=="done" || state=="ok" || state=="running"
 }
@@ -514,14 +529,17 @@ fn chat_read_block(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,group:i
     let first=app.messages[order[pos]];
     var next=pos;
     var active=false;
+    var files=0;
+    var file=arena_empty();
     while next<end {
         let m=app.messages[order[next]];
         if !chat_is_read(app,m) || m.tool_offset!=first.tool_offset { break; }
         if app.txt(m.timestamp)=="running" { active=true; }
+        if app.txt(m.title)=="read_file" { files++; file=m.tool_subject; }
         next++;
     }
     if next-pos<2 { return pos; }
-    let count=next-pos;
+    let searches=next-pos-files;
     // A completed timing row immediately after the reads belongs to their
     // disclosure. Always expose an ongoing thought or an actual summary.
     if next<end {
@@ -532,9 +550,14 @@ fn chat_read_block(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,group:i
     let cmd=ChatCommand {owner:chat_owner(app,group,first,ji),op:ChatOp.ToggleReads,..};
     let expanded=chat_folded(cmd);
     let zh=app.zh_locale;
+    let read=if files==0 { str("") } else if files==1 && file.len>0 { str(app.txt(file)) }
+        else { str(files,if zh { " 个文件" } else if files==1 { " file" } else { " files" }) };
+    let detail=if searches==0 { str(read) } else {
+        str(read,if files>0 { ", " } else { "" },searches,if zh { " 次搜索" } else if searches==1 { " search" } else { " searches" })
+    };
     let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().min_w(0).gap(8).flex_shrink_0()) { u,list =>
         let title=if active { tr(zh,"正在探索","Exploring") } else { tr(zh,"已探索","Explored") };
-        chat_work_label(u,list,app,th,width,cmd,title,str(count,if zh { " 个文件" } else { " files" }),expanded,active);
+        chat_work_label(u,list,app,th,width,cmd,title,detail,expanded,active);
         if expanded {
             for i in pos..next {
                 let m=app.messages[order[i]];
@@ -561,7 +584,7 @@ fn tool_activity_label(zh:bool,title:const u8[:],status:const u8[:]) -> const u8
     if status=="error" { return tr(zh,"工具调用失败","Tool failed"); }
     if status=="stopped" { return tr(zh,"已中断","Interrupted"); }
     if title=="search" { return if active { tr(zh,"正在搜索","Searching") } else { tr(zh,"已搜索","Searched") }; }
-    if title=="list_files" { return if active { tr(zh,"正在查看目录","Listing files") } else { tr(zh,"已查看目录","Listed files") }; }
+    if title=="list_files" { return if active { tr(zh,"正在搜索文件","Searching files") } else { tr(zh,"已搜索文件","Searched files") }; }
     if title=="command" { return if active { tr(zh,"正在运行命令","Running command") } else { tr(zh,"已运行命令","Ran command") }; }
     if title=="edit_file" { return if active { tr(zh,"正在编辑文件","Editing files") } else { tr(zh,"已编辑文件","Edited files") }; }
     if title=="mcp" { return if active { tr(zh,"正在调用 MCP 工具","Calling MCP tool") } else { tr(zh,"已调用 MCP 工具","Called MCP tool") }; }
@@ -586,7 +609,7 @@ fn chat_detail(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner
         // The assistant placeholder is skipped while a reasoning row exists.
         if ji>=0 {
             let buf=app.streams[ji].answer;
-            if app.streams[ji].active_tools==0 && chat_live_prefix(buf.data[..buf.len]).len==0 { chat_pending_row(ui,parent,app,th,inset); }
+            if app.streams[ji].active_tools==0 && chat_live_prefix(buf.data[..buf.len]).len==0 { chat_pending_row(ui,parent,app,th,inset,ji); }
         }
         return;
     }
@@ -594,8 +617,9 @@ fn chat_detail(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner
     let caption=tool_activity_label(zh,title,state);
     let muted=if th.dark { c_rgb(0xa1a1a1) } else { th.ink_muted };
     let faint=if th.dark { c_rgb(0x676767) } else { th.ink_faint };
-    let subject=if m.tool_line<=0 { str(app.txt(m.tool_subject)) }
-        else if m.tool_last>m.tool_line { str(app.txt(m.tool_subject)," L",m.tool_line,"-",m.tool_last) }
+    let subject=if title=="list_files" && m.tool_subject.len>0 { str("* in ",app.txt(m.tool_subject)) }
+        else if m.tool_line<=0 || m.tool_subject.len==0 { str(app.txt(m.tool_subject)) }
+        else if m.tool_last>=m.tool_line { str(app.txt(m.tool_subject)," L",m.tool_line,"-",m.tool_last) }
         else { str(app.txt(m.tool_subject)," L",m.tool_line) };
     let name:u8[>..]=if activity { str(caption," ",subject) } else if tool { str("Tool: ",title) }
         else if expandable { str("Toggle Reasoning") } else { str("") };
@@ -636,7 +660,7 @@ fn chat_detail(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,o:ChatOwner
                         let _=a.child(hdr,kgpui::div(uid()).max_w(72).text_size(12).text_color(col).truncate(),meta);
                     }
                 } else if thinking {
-                    chat_pending_label(a,hdr,app,th,true);
+                    chat_pending_label(a,hdr,app,th,ji);
                 } else if duration>0 {
                     let amount=if duration<1000 { str(tr(zh,"片刻","a moment")) }
                         else { str(duration/1000,if zh { "秒" } else { "s" }) };

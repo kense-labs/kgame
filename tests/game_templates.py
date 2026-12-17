@@ -11,8 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from contextlib import redirect_stderr
-from io import StringIO
+import time
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -69,21 +68,36 @@ def frontier_checks(game):
     assert hold(game, 4, 70)[10] == 8, "the eastern landmark can be the first discovery"
 
 
-def check_retry(runtime):
+def check_crash(runtime):
     command = ["krun", "run", "--", "guest", "snapshot"]
     crash = subprocess.CompletedProcess(command, 139, b"", b"")
-    success = subprocess.CompletedProcess(command, 0, b"frame", b"")
-    with patch.object(subprocess, "run", side_effect=[crash, success]) as run, redirect_stderr(StringIO()) as log:
-        assert runtime.checked(command, snapshot=True) == b"frame"
-        assert run.call_count == 2 and run.call_args_list[0] == run.call_args_list[1]
-        assert "139" in log.getvalue()
-    with patch.object(subprocess, "run", return_value=crash) as run, redirect_stderr(StringIO()):
+    with patch.object(subprocess, "run", return_value=crash) as run:
         try:
-            runtime.checked(command, snapshot=True)
-            raise AssertionError("persistent KRun failure ignored")
+            runtime.checked(command)
+            raise AssertionError("KRun failure ignored")
         except RuntimeError as exc:
-            assert "139" in str(exc) and run.call_count == 2
-    print("PASS simulated empty snapshot failure retries only once")
+            assert "139" in str(exc) and run.call_count == 1
+    print("PASS silent guest crash surfaces on the first request")
+
+
+def stress_guest(runtime, krun, binary, launches):
+    # Repeated identical card-game starts reproduced an intermittent ARM64
+    # crash. Also compare bytes to catch register corruption without a crash.
+    mode = runtime.MODES.index("3d-card-game")
+    command = [krun, "run", "--", binary, f"{mode},2400,0,0"]
+    expected = runtime.checked(command, timeout=5)
+    assert json.loads(expected)["state"][0] == 0
+    for i in range(1, launches):
+        if sys.platform == "darwin" and i % 100 == 0:
+            deadline = time.monotonic() + 90
+            while subprocess.check_output(["/usr/sbin/sysctl", "-n", "kern.memorystatus_vm_pressure_level"]).strip() != b"1":
+                if time.monotonic() >= deadline:
+                    raise RuntimeError(f"Memory pressure persisted after {i} launches")
+                time.sleep(2)
+        result = runtime.checked(command, timeout=5)
+        if result != expected:
+            raise AssertionError(f"snapshot changed on KRun launch {i + 1}")
+    print(f"PASS {launches} serial KRun launches, byte-identical frames")
 
 
 def exercise(game, mode):
@@ -182,6 +196,8 @@ def http_test(project, game, mode):
 def main():
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("--prebuilt", type=Path)
+    args.add_argument("--stress", type=int, default=0, metavar="LAUNCHES",
+                      help="also repeat a single guest startup serially, e.g. 12500")
     opt = args.parse_args()
     os.environ.pop("KX_HOME", None)
     with tempfile.TemporaryDirectory(prefix="kgame templates ") as tmp:
@@ -189,13 +205,14 @@ def main():
         for name in ("game.k", "run.py", "index.html"):
             shutil.copyfile(ASSETS/name, project/name)
         shutil.copytree(ASSETS/"kx", project/"kx")
+        shutil.copytree(ASSETS/"genres", project/"genres")
         if opt.prebuilt:
             shutil.copytree(opt.prebuilt, project/"prebuilt")
         spec = importlib.util.spec_from_file_location("game_runtime", project/"run.py")
         runtime = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(runtime)
-        assert tuple(TRACES) == runtime.MODES
-        check_retry(runtime)
+        assert tuple(TRACES) == runtime.MODES[:5]
+        check_crash(runtime)
         krun = runtime.tool("krun")
         arch = runtime.host_arch()
         if opt.prebuilt:
@@ -207,6 +224,8 @@ def main():
                 assert runtime.binary_digest(path, architecture) == manifest["binaries"][architecture]
             print("PASS both prebuilt ELF architectures and source manifest")
         binary = runtime.guest(arch)
+        if opt.stress > 0:
+            stress_guest(runtime, krun, binary, opt.stress)
         for mode in TRACES:
             shutil.copyfile(ASSETS/f"{mode}.json", project/"game.json")
             game = runtime.Game(krun, binary, runtime.config(project/"game.json"))

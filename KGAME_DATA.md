@@ -2,7 +2,11 @@
 
 ## Game projects and voice commands
 
-Creating a game writes a new folder under the selected workspace. **Play** passes its path to the bundled `kgame-player` process. The player reads the configuration, game and KX sources and matching guest binary. It passes button input and game state to KRun on this Mac. Native play opens no network listener and sends no gameplay data to a model or game hosting service. Close the game window to stop.
+Creating a game writes a new folder under the selected workspace. **Play** passes its path to the bundled `kgame-player` process. The player reads the configuration, game and KX sources and matching guest binary. It passes button input and game state to KRun on this Mac. Solo play opens no network listener. Close the game window to stop.
+
+In the eight supported genres, choosing to host a two-player room starts a TCP listener on a local IPv4 address and a dynamically assigned port. The invitation includes that address, the port and a single-use key. Share it only with the intended guest. The listener closes on successful pairing, cancellation or timeout. An unused invitation expires after five minutes. Joining connects directly to the host. The two players exchange encrypted game fingerprints, inputs, timing and state digests. Each Mac runs its own game locally. Press Escape to leave.
+
+Solo play can record short input histories and issue markers for local replay. Studio keeps up to 16 markers per app session. Adding a replay to a repair draft includes the recorded inputs when you submit the task to the chosen model. Configuring an MCP client for the project lets that client request game inspection, audits and replay.
 
 The player uses a private temporary directory for the running guest. When the game needs rebuilding, K and Zig compile in temporary storage. Rebuilt binaries and their manifests can remain under `~/Library/Caches/ai.kense.kgame/guests/`. The project’s Python launcher can also store rebuilds under `build/` in the game directory. Review third-party code before running it.
 

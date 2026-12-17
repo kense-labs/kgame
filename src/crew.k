@@ -394,6 +394,14 @@ fn crew_rows(app:AppState&,out:CrewItem[>..<]&,project:i64,root:i64,studio:bool=
                 app.motion.now_ms-job.started } else { -1 },
             state:crew_checkout_state(job),title:job.prompt,model:job.model,branch:job.branch,provider:backend_to_provider(job.backend),..});
     }
+    // The production overview follows actual work, not every exchange. An
+    // explicit conversation scope still has its own full inspection history.
+    var production=app.game_project && app.active_project_id==project;
+    if !production {
+        for scene in app.studio_scenes {
+            if scene.mode>=0 && trees.get(scene.tree) { production=true; break; }
+        }
+    }
     for j in chats.len {
         let i=chats.len-1-j;
         let chat=chats[i];
@@ -404,10 +412,12 @@ fn crew_rows(app:AppState&,out:CrewItem[>..<]&,project:i64,root:i64,studio:bool=
            s.status!=AgentStatus.Error && s.status!=AgentStatus.NeedsYou;
         if empty && s.id!=root { continue; }
         let state=crew_chat_state(s,chat);
+        if production && root<=0 && !s.production_task && s.task_group<=0 &&
+           state==CrewState.Done && chat.tools==0 && s.goal.objective.len==0 { continue; }
         let detail=if state==CrewState.Done && chat.answer.len>0 { chat.answer } else { chat.tool };
         let owner=owners.get(s.task_group);
         var item=CrewItem {id:s.id,sid:s.id,tree:s.worktree_id,group:if s.task_group>0 { s.task_group } else { -1 },
-            project:project,owner:if owner && owner!=s.id { owner } else { -1 },agent:s.task_group>0,empty:empty,
+            project:project,owner:if owner && owner!=s.id { owner } else { -1 },agent:s.task_group>0 || s.production_task,empty:empty,
             state:state,title:s.title,model:s.model,objective:if s.goal.objective.len>0 { s.goal.objective } else { chat.prompt },
             detail:detail,branch:app.worktrees[chat.wi].branch,provider:s.provider,..};
         crew_metrics(item,s,chat,app.motion.now_ms);

@@ -1,0 +1,22 @@
+[
+{"title":"琉璃熔炉","controls":"← → 选牌，空格抽取三张再依次打出，金 → 火 → 砂 → 金连击两次。↓ 重组","en":"Pick with Left/Right and Space. Draft three, then play a Gold → Fire → Sand → Gold chain. Down redrafts.","target":2,"seconds":120},
+{"title":"雾海战团","controls":"← → 选位，↑ 招募或转职，↓ 与右邻换位。盾兵居首、同职相邻加成。空格开战赢三轮","en":"Pick a slot, Up recruits or promotes. Down swaps right. Front guards and matching neighbors boost power. Space fights.","target":3,"seconds":180},
+{"title":"双港竞渡","controls":"两人轮流，← → 选航道，空格走两格，↑ 设浮标使对手下次只走一格。先到港三艘胜","en":"Pass and play. Left/Right choose a lane. Space moves two, Up slows an opponent by one. Dock three first.","target":3,"seconds":240},
+{"title":"橙晶传送线","controls":"← 开关采集，→ 开关配送。加工自动进行，注意停采防堵。空格清空堵塞，交付十件","en":"Left toggles mining, Right toggles shipping. Space flushes a jam. Throttle the mine and ship ten crystals.","target":10,"seconds":120},
+{"title":"林湾新区","controls":"方向键选地，空格循环道路、住宅、诊所和空地。让十户住宅沿相邻道路接通诊所","en":"Arrows select a lot. Space cycles road, home, clinic and vacant. Connect ten homes to a clinic by road.","target":10,"seconds":240},
+{"title":"露水农场","controls":"← → 选田，↑ 换种，空格播种、浇水或收获，↓ 过夜。每天浇水，七天内交齐三单","en":"Left/Right pick a plot. Up changes seed. Space plants, waters or harvests. Down sleeps. Fill three orders in a week.","target":3,"seconds":240},
+{"title":"山间来信","controls":"← → 选择活动，空格执行。每日三次，一周内结交两位朋友，精力不能耗尽","en":"Choose with Left/Right, Space confirms. Plan three actions daily for a week, make two friends and retain energy.","target":2,"seconds":180},
+{"title":"青团日记","controls":"← 喂食，→ 陪玩，每次加四格。连续三天把饱腹和心情都保持在 2 至 12 格","en":"Left feeds, Right plays. Each raises a meter by four. Keep hunger and joy between 2 and 12 for three days.","target":3,"seconds":36},
+{"title":"环日工坊","controls":"空格采集，↑ 买工蜂，→ 翻倍产量，← 暂停或继续生产。攒够一千点能量","en":"Space collects, Up buys a bot, Right doubles output. Left pauses or resumes production. Bank 1,000 energy.","target":1000,"seconds":180},
+{"title":"落点实验室","controls":"← → 调水平速度，↑ ↓ 调重力，空格发射。三次反弹内依次落在两个标记上","en":"Left/Right set speed, Up/Down tune gravity, Space launches. Bounce on both targets in order within three impacts.","target":2,"seconds":90},
+{"title":"港口驾校","controls":"↑ 加速，↓ 刹车，← → 转向。按顺序穿过三道门，在终点车位内刹停","en":"Up accelerates, Down brakes, Left/Right steer. Clear three gates in order and stop in the marked bay.","target":4,"seconds":90},
+{"title":"银河返航","controls":"方向键控制推力，空格减速。燃料耗尽前按顺序穿过六个星环，再返回基地","en":"Arrows thrust, Space slows drift. Fly through six rings in order and return to base before fuel runs out.","target":7,"seconds":60},
+{"title":"霓虹脉冲","controls":"音符到判定线时按空格，三十二拍准确命中二十四拍。↑ 切换静音","en":"Press Space as notes cross the line. Land 24 of 32 beats. Up toggles mute.","target":24,"seconds":30},
+{"title":"拍档擂台","controls":"两人轮流，各十秒。光标进入目标时按空格，每两秒一次机会。五局比总分，平局加赛","en":"Two local players take ten seconds each. Space on target, one shot every two seconds. Most hits after five rounds wins.","target":5,"seconds":180},
+{"title":"晶簇瀑布","controls":"方向键移动，空格依次选相邻宝石交换。横竖三颗同色可消除，十步消除三十颗","en":"Arrows move, Space picks an adjacent pair to swap. Match lines of three or more. Clear thirty in ten moves.","target":30,"seconds":240},
+{"title":"星核演化","controls":"方向键滑动全部星核，相同等级碰撞合并。棋盘无路可走前合成六级星核","en":"Slide with arrows. Equal tiers merge on contact. Reach tier six before you run out of moves.","target":6,"seconds":180},
+{"title":"月港货栈","controls":"方向键逐格走动，每次只能推一个箱子。送到三个金色标记，空格逐步撤销","en":"Arrows move and push one crate at a time. Cover three gold targets. Space undoes one step.","target":3,"seconds":180},
+{"title":"雾墙密钥","controls":"方向键行走。拿到金钥匙，六十秒内进入绿色出口","en":"Navigate with arrows. Collect the gold key and reach the green exit within sixty seconds.","target":2,"seconds":60},
+{"title":"五字母电台","controls":"← → 选字母，空格加入，↓ 清除。每词不重复用字母，根据提示拼出五个四字母英文单词","en":"Left/Right select letters, Space appends, Down clears. Spell five distinct four-letter words. Use each tile once per word.","target":5,"seconds":90},
+{"title":"日落疾行","controls":"自动加速，空格或 ↑ 跳跃。跨过路障与裂口，一口气跑完五百米","en":"Space or Up jumps. Clear barriers and gaps as you accelerate. Complete a 500-metre run without crashing.","target":500,"seconds":45}
+]

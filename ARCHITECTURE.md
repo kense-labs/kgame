@@ -6,18 +6,19 @@ The desktop card and the CLI both use `src/game.k` to stage a new project in a s
 
 ### Native player
 
-In kgame 0.4.3, **Play** launches `Contents/Helpers/kgame-player` with the project directory as a single argument. The workspace recognizes a template by its `game.json`, `game.k` and `run.py` files. The player runs in its own macOS process. Launching the same active game brings its window forward. This path runs no project Python script and opens no terminal, browser or HTTP listener.
+In kgame 0.4.4, **Play current build** launches `Contents/Helpers/kgame-player` with the project directory. The workspace identifies a project by `game.json`, `game.k` and `run.py`. The native macOS player runs in its own process. Launching the same active game brings its window forward. Playing a game runs no project Python script and opens no terminal, browser or HTTP server.
 
-- `src/macos/PlayWindow.swift` owns the AppKit window, input, frame clock and controls. Losing focus pauses play. Pausing and restarting clear held buttons and invalidate outstanding frame results. Closing the window cancels the running request.
-- `src/macos/PlayRuntime.swift` reads `game.json` and resolves a Linux guest matching the architecture, KX and game sources, compiler flags and binary digest. It checks project binaries, bundled resources and the user cache. A cache miss requires K and Zig. The player uses the same private copy of the guest throughout the session. Close and reopen the player to load changes.
-- KRun executes the guest with knix. KX advances in 50 ms ticks. Each request carries the mode, time limit, five input bits, up to four ticks and the previous state. The player allows one request at a time, bounds its output and checks the snapshot fields `state`, `goal`, `objects` and `end`. Gameplay stops on a runtime error.
-- `Play2D.swift` draws Tide Courier, Orbit Collector, Sprout Steps and Pulse Duel with Core Graphics. `PlayFrontier.swift` renders Windward Isles in SceneKit. Both interpolate guest positions. Physics, scoring and victory conditions stay in `assets/game/game.k`.
+- `src/macos/PlayWindow.swift` owns the AppKit window, input, frame clock and controls. Switching windows pauses solo play. Press Command-R to reload from disk. `PlayHistory.swift` records confirmed frames for rewind and input replay.
+- `src/macos/PlayRuntime.swift` resolves a Linux guest by architecture, KX and game sources, compiler flags and binary digest. It checks the project, bundled resources and user cache. Rebuilding requires K and Zig. ARM64 builds reserve x18 for macOS. Packaging checks the compiled guest for use of that register.
+- KRun executes the guest with knix. KX advances in 50 ms ticks. The native player sends at most four ticks per request and validates the returned state, goal, objects and outcome before advancing. Gameplay stops on a runtime error.
+- `assets/game/genres/` defines rules for 60 genres, each playable in 2D and 3D. KX supplies spatial components and collision tests. `PlayWorld.swift` renders 3D scenes with SceneKit. Games with planar rules, such as card games, keep those rules in 3D. The five original projects still use `Play2D.swift` and `PlayFrontier.swift`.
+- `PlayNetworkPeer.swift` supports two players on a LAN for eight genres. The host combines both players’ five-bit inputs and sends the tick count. Each peer runs its own guest and checks the resulting state digest. A mismatch ends the session. Online play continues when a player switches windows.
 
 ### Packaging and portable checks
 
 `scripts/macos-kgame-app.sh` compiles the player for Apple silicon. `scripts/package-games.py` verifies and bundles the KRun distribution and both Linux guest architectures. `scripts/release-macos.sh` runs the native helper’s headless `--check` and the Python check for every starter. See the [project guide](assets/game/README.md) for requirements.
 
-The game CLI checks and local smoke and regression automations run the bundled launcher with Python in isolated mode. In a generated project, `python3 run.py --open` locates the installed macOS player. The optional `python3 run.py --port 0` command serves the legacy `index.html` export on an ephemeral loopback port. It shares the KRun snapshot protocol with the native player.
+The game CLI checks and local smoke and regression automations run the bundled launcher with Python in isolated mode. In a generated project, `python3 run.py --open` locates the installed macOS player. For the five original games, the optional `python3 run.py --port 0` command serves the legacy `index.html` export on an ephemeral loopback port. It shares the KRun snapshot protocol with the native player.
 
 ## Task board
 

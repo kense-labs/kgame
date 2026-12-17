@@ -1,0 +1,22 @@
+[
+  {"title":"落日弯道","controls":"← → 惯性转向，↑ 加速，↓ 减速。连续两圈穿过全部八道旗门","en":"Steer with Left/Right. Up accelerates, Down brakes. Pass all eight gates in two laps.","target":8,"seconds":45},
+  {"title":"潮汐球场","controls":"← → 跑位，空格发球或接球。早击向右，晚击向左。先得五分","en":"Move with Left/Right. Space serves or returns. Hit early to aim right or late to aim left. First to five.","target":5,"seconds":120},
+  {"title":"边线穿梭","controls":"方向键带球，越过虚线后空格传球。传两次再对准球门射门，避开门将","en":"Dribble with arrows. Cross each dotted line and press Space to pass twice, then shoot past the keeper.","target":3,"seconds":90},
+  {"title":"街角抛物线","controls":"按住空格蓄力，松开投篮。篮筐每球移动，五投三中","en":"Hold Space to charge, release to shoot. Score three in five attempts as the hoop shifts.","target":3,"seconds":60},
+  {"title":"末班渡船","controls":"← → 选择，空格确认。用三次抉择借助同伴或信号灯穿过海雾","en":"Left/Right chooses, Space confirms. Make three decisions to cross the mist with a keeper or lantern.","target":3,"seconds":180},
+  {"title":"等风的画师","controls":"← → 选择对话，空格回应。倾听画师的心愿，两次回应赢得信任","en":"Pick a response with Left/Right and reply with Space. Listen to the artist and gain trust twice.","target":2,"seconds":180},
+  {"title":"灯芯将熄","controls":"方向键探索四角，躲开巡影，带三张纸页回左下角。空格切换警报声","en":"Explore the corners with arrows. Dodge the shadow and return three pages to the lower left. Space toggles alerts.","target":3,"seconds":50},
+  {"title":"夜班疑案","controls":"← → 选证词，↑ ↓ 选证物，空格找两处矛盾后选择结论。可错两次","en":"Left/Right selects a claim, Up/Down selects evidence. Space links two contradictions, then submits a verdict.","target":2,"seconds":180},
+  {"title":"光谱靶场","controls":"← → 瞄准，↑ ↓ 切换光色，空格发射。三十秒内同色命中十次","en":"Aim with Left/Right, cycle colors with Up/Down, fire with Space. Match ten moving targets in 30 seconds.","target":10,"seconds":30},
+  {"title":"浮标旅人","controls":"← → 移动，↑ ↓ 调整高度。按数字顺序对准五个信标，空格点亮","en":"Move with Left/Right, aim vertically with Up/Down. Align and light five beacons in order with Space.","target":5,"seconds":60},
+  {"title":"群星雨幕","controls":"方向键移动，穿过三波弹幕的空隙。至少收集五颗星","en":"Move with the arrows through three waves of light. Stay in the gaps and catch at least five stars.","target":5,"seconds":25},
+  {"title":"双极脉冲","controls":"← → 滑行，↑ ↓ 独立朝向。移动时按住空格，依次激活八个信标","en":"Slide with Left/Right and aim independently with Up/Down. Hold Space while moving to light eight beacons.","target":8,"seconds":60},
+  {"title":"三线夺能","controls":"↑ ↓ 选路线，空格消耗半格能量增援。任一路推进至敌方基地，守住己方三路","en":"Up/Down selects a lane. Space spends half a charge to reinforce. Reach the opposing base and defend all lanes.","target":100,"seconds":120},
+  {"title":"收缩禁区","controls":"方向键移动，留在逐渐缩小的光圈中，避开红色障碍，坚持到最后一人","en":"Stay in the shrinking ring with arrows. Dodge the red sweeper and outlast five rivals.","target":5,"seconds":30},
+  {"title":"双人起重港","controls":"甲用 ← →，乙用 ↑ ↓。按提示先后对准开关并保持，一起运送三箱","en":"P1 uses Left/Right, P2 uses Up/Down. Align switches in the shown order and hold to deliver three crates.","target":3,"seconds":100},
+  {"title":"月塔回廊","controls":"← → 逐步穿过三室，空格取线索。最右端 ↑ ↓ 调数、空格输入，开锁后返回起点","en":"Step with Left/Right. Space takes clues. At the far lock use Up/Down and Space to enter each digit, then return home.","target":3,"seconds":120},
+  {"title":"果园分拣课","controls":"数出水果，← → 选对应数字，空格装箱。十次至少答对八次","en":"Count the fruit. Pick a number with Left/Right and pack with Space. Match at least eight out of ten.","target":8,"seconds":120},
+  {"title":"穹顶观测","controls":"桌面 VR 模拟｜方向键转动视线，对准目标停留至蓄满，空格依序确认五次","en":"Desktop VR simulation. Aim your gaze with arrows, dwell until charged and confirm each of five points with Space.","target":5,"seconds":90},
+  {"title":"折光标本","controls":"桌面 AR 模拟｜← → 环绕，空格标记再换角度收集三件。↑ 丢失跟踪，回零按 ↓ 恢复","en":"Desktop AR simulation. Orbit with Left/Right, Space marks then collects at the next angle. Up loses tracking, Down at 0 restores.","target":3,"seconds":90},
+  {"title":"海岛争夺","controls":"← → 选岛，在己方回合按空格占领。每岛每秒一分，两队先到三十分获胜","en":"Choose an island with Left/Right. Capture with Space on your turn. Each island earns one point per second. First to 30 wins.","target":30,"seconds":60}
+]

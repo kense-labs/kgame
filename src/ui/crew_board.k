@@ -44,11 +44,15 @@ fn crew_toolbar(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32,
     let narrow=width<540;
     let _=ui.container(parent,kgpui::div(uid()).flex_col().w_full().gap(14).flex_shrink_0()) { u,head =>
         let _=u.container(head,kgpui::div(uid()).flex_row().items_center().h(34).w_full().gap(10)) { v,row =>
-            let _=el_label_grow(v,row,tr(zh,"任务看板","Task board"),if narrow { 18 } else { 21 },th.ink_primary,580);
+            let _=el_label_grow(v,row,tr(zh,"游戏工作室","Game studio"),if narrow { 18 } else { 21 },th.ink_primary,580);
+            if app.crew_studio {
+                play_inbox_button(v,row,app,th,width>=470);
+                let start=tr(zh,"新建游戏","New game");
+                if width>=365 { let _=el_pill_btn(v,row,start,ICON_PLUS,th,SB_NEW_GAME,false,false,28,start); }
+                else { let _=el_icon_btn(v,row,ICON_PLUS,th,SB_NEW_GAME,false,27,15,start); }
+            }
             if !app.crew_studio {
                 let _=el_pill_btn(v,row,tr(zh,"分派任务","Delegate tasks"),ICON_PLUS,th,CREW_DELEGATE,true,false,30,"Delegate tasks",CREW_DELEGATE);
-            } else if app.projects.len==0 && app.worktrees.len==0 {
-                let _=el_pill_btn(v,row,tr(zh,"新建项目","New project"),ICON_PLUS,th,PROJECT_NEW,true,false,30,"New project",PROJECT_NEW);
             }
         };
         studio_toolbar(u,head,app,th,width,total,done);

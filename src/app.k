@@ -1972,7 +1972,10 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
     defer stop_review(live_app);
     defer talk_release();
     hydrate_real_workspace(live_app, 0, true);
-    if init_preset.len==0 { let _=load_automations(live_app,kgame_projects_path_sibling("automations.json")); }
+    if init_preset.len==0 {
+        let _=load_automations(live_app,kgame_projects_path_sibling("automations.json"));
+        game_launch_home(live_app,0);
+    }
     if init_preset.len > 0 {
         apply_scene_preset(live_app, init_preset, 0);
         macos_sync_appearance(live_app.dark_mode);
@@ -2231,6 +2234,9 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
         var lost_focus = false;
         for e in active_events { if e.kind == gfx::EVENT_FOCUS_LOST { lost_focus = true; } }
         if autosave_documents(live_app,now_ms,lost_focus) { need_rebuild = true; }
+        if studio_scene_tick(live_app,now_ms) { need_rebuild=true; }
+        if play_poll(live_app,now_ms) { need_rebuild=true; }
+        if audit_poll(live_app,now_ms) { need_rebuild=true; }
         if poll_github_login(live_app,now_ms) { need_rebuild=true; }
         if poll_project_dialog(live_app,now_ms) { need_rebuild=true; }
         let prior_clis=live_app.enabled_clis;
@@ -2380,6 +2386,8 @@ fn run_desktop_app(init_w: i64 = 1440, init_h: i64 = 900, init_preset: const u8[
     let _ = autosave_documents(live_app,live_app.motion.now_ms,true);
     while live_app.streams.len > 0 { stop_live_ai_stream(live_app,live_app.streams[0].session_id,(clock_ns()-live_t0)/1000000); }
     cancel_pending_agent_loops(live_app,(clock_ns()-live_t0)/1000000);
+    audit_reset();
+    for link in live_app.play_links { play_release(live_app,link); }
     stop_automations(live_app);
     if init_preset.len == 0 && !updates.restart { let _ = save_default_state(live_app); }
     if live_app.companion_running { companion_toggle(live_app, 0); }

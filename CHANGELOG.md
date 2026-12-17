@@ -1,5 +1,14 @@
 # kgame changelog
 
+## [0.4.4] - 2026-12-17
+
+- Start a playable 2D or 3D prototype in any of 60 genres from New game or the CLI. Custom concepts pair a prototype with goals in `GAME_BRIEF.md`. The standalone starters ZIP and web export cover the five original games.
+- Explore 3D scenes with KX spatial components and SceneKit camera controls. Eight genres support two players on the same LAN with matching game builds, modes and round times.
+- Open a game in Studio to tune round time, review the brief and track production tasks. During solo play, rewind up to 15 seconds, mark a problem and replay up to three seconds of inputs across changes.
+- Fix an intermittent ARM64 guest exit under KRun by reserving the macOS x18 register and rebuilding the game binaries.
+- Run local playtests and copy the project’s MCP configuration to inspect the game, audit gameplay or replay a marker.
+- Run two agents in parallel on separate Git branches with `--cli orch parallel` and collect their results together.
+
 ## [0.4.3] - 2026-12-16
 
 - Launch all five KX games in a standalone macOS window with the bundled KRun and knix runtime. Switch windows to pause, press R to restart and close the window to stop.

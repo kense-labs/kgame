@@ -446,7 +446,7 @@ fn save_chat_preferences(app:AppState&,si:i64) -> bool {
     defer kar_unlock_fd(lock);
     let mode=if s.permission==PermissionMode.PlanOnly { "plan" } else if s.permission==PermissionMode.AskBeforeEdits { "ask" } else { "full" };
     let title=if s.kar_turns==0 { app.txt(s.title) } else { "" };
-    let record=str("{\"permission\":",kar_json_quote(mode),",\"emptyTitle\":",kar_json_quote(title[..utf8_limit(title,128)]),"}\n");
+    let record=str("{\"production\":",if s.production_task { "true" } else { "false" },",\"permission\":",kar_json_quote(mode),",\"emptyTitle\":",kar_json_quote(title[..utf8_limit(title,128)]),"}\n");
     write_file_atomic(str(dir,"/preferences.json"),record)
 }
 
@@ -464,6 +464,8 @@ fn restore_chat_preferences(app:AppState&,si:i64,dir:const u8[:]) {
     let mode=kar_json_field(root,"permission");
     if str_eq(mode,"full") { app.sessions[si].permission=PermissionMode.FullAccess; }
     if str_eq(mode,"ask") { app.sessions[si].permission=PermissionMode.AskBeforeEdits; }
+    let production,valid=json::as_bool(json::member(root,"production"));
+    app.sessions[si].production_task=valid && production;
     let title=kar_json_field(root,"emptyTitle");
     if app.sessions[si].kar_turns==0 && title.len>0 { app.sessions[si].title=app.put_txt(title); }
 }

@@ -12,6 +12,7 @@ import std;
 //   kgame --cli worktree list|create <name> [prompt]|merge <name> [--squash|--cherry-pick] [--cleanup]
 //   kgame --cli chat list|search <query>|rollback <chat_id> <turn>|fork <chat_id> <turn>
 //   kgame --cli orch create <objective>|spawn <run_id> <role> <prompt> [--backend <id>] [--model <id>]
+//   kgame --cli orch parallel <run_id> <role> <prompt> [options] --and <role> <prompt> [options]
 //   kgame --cli orch status [run_id]|collect <run_id>|cancel <run_id>
 //   kgame --cli github issues|prs|pr-comments <pr_num>|pr-create <title> [base]
 //   kgame --cli linear issues
@@ -38,12 +39,85 @@ fn cli_worker_model(app:AppState&,options:const u8[:][:]) -> ModelRef {
     orch_worker_model(app,choice,app.provider_cfg.active_backend)
 }
 
+// Keep a single owner of the run file and the live pipes. Two independent
+// "spawn" processes could allocate the same branch and overwrite each other.
+// Validate the complete pair before starting any paid request.
+fn cli_orch_workers(app:AppState&,rid:i64,offset:i64,parallel:bool) -> i32 {
+    let argv=args();
+    let tasks=argv[offset..];
+    let count=if parallel { 2 } else { 1 };
+    var offsets=[0,0];
+    var choices=[ModelRef {..};2];
+    var ids=[-1,-1];
+    var start=0;
+    var valid=rid>0;
+    for i in count {
+        if !valid || start+2>tasks.len { valid=false; break; }
+        var end=start+2;
+        while end<tasks.len && tasks[end]!="--and" { end++; }
+        let choice=cli_worker_model(app,tasks[start+2..end]);
+        valid=choice.backend>=0 && trim_slice(tasks[start+1]).len>0 &&
+            (!parallel || (trim_slice(tasks[start]).len>0 && backend_is_ready(app,choice.backend))) &&
+            (if i+1==count { end==tasks.len } else { end<tasks.len });
+        choices[i]=choice;
+        offsets[i]=start;
+        start=end+1;
+    }
+    if parallel {
+        // Non-Git projects share a directory, so never start simultaneous
+        // writers there. A pair always gets two independent worktrees.
+        var isolated=false;
+        for r in app.orch_runs {
+            if r.id!=rid { continue; }
+            let pi=find_project_idx(app,r.project_id);
+            isolated=pi>=0 && app.projects[pi].is_git;
+        }
+        if !valid || !isolated {
+            out_line("{\"ok\":false,\"worker_ids\":[],\"error\":\"Expected a Git run and two enabled worker tasks separated by --and.\"}");
+            return 1;
+        }
+    } else if !valid {
+        out_line("{\"ok\":false,\"worker_id\":-1,\"error\":\"Expected a run ID, role and task followed by optional --backend and --model with enabled values.\"}");
+        return 1;
+    }
+    let first=app.orch_workers.len;
+    for i in count {
+        let at=offsets[i];
+        let choice=choices[i];
+        let model=str(app.txt(choice.id));
+        let role=str(tasks[at]);
+        let prompt=str(tasks[at+1]);
+        if !orch_spawn_worker(app,rid,role,prompt,choice.backend,model,time_ns()/1000000,ids[i]) { break; }
+        if app.orch_workers[first+i].phase!=OrchPhase.Running { break; }
+    }
+    // Drain even a partially launched pair. Persist a fast worker's result
+    // immediately, independently of its sibling's outcome and finish time.
+    while app.streams.len>0 {
+        let before=app.streams.len;
+        let _=poll_ai_stream(app,time_ns()/1000000);
+        if app.streams.len<before { let _=orch_sync_workers(app,time_ns()/1000000); }
+        if app.streams.len>0 { sleep_ms(12); }
+    }
+    var ok=app.orch_workers.len==first+count;
+    if app.orch_workers.len>first {
+        let _=orch_sync_workers(app,time_ns()/1000000);
+        for i in first..app.orch_workers.len {
+            if app.orch_workers[i].phase!=OrchPhase.Completed { ok=false; }
+        }
+        if !save_orchestrations(app) { ok=false; }
+    }
+    let result=if ok { "true" } else { "false" };
+    if parallel { out_line(str("{\"ok\":",result,",\"worker_ids\":[",ids[0],",",ids[1],"]}")); }
+    else { out_line(str("{\"ok\":",result,",\"worker_id\":",ids[0],"}")); }
+    if ok { 0 } else { 1 }
+}
+
 fn run_cli(start_idx: i64) -> i32 {
     let argv = args();
     if start_idx >= argv.len {
-        out_line("kgame v0.4.3 (Pure K Kar Engine + KGPUI v1.0.0)");
+        out_line("kgame v0.4.4 (Pure K Kar Engine + KGPUI v1.0.0)");
         out_line("Usage:");
-        out_line("  kgame --cli game list | game genres | game new <tide|orbit|sprout|duel|frontier|genre|3d-genre> [parent-directory]");
+        out_line("  kgame --cli game list | game genres | game new <tide|orbit|sprout|duel|frontier|genre|2d-genre|3d-genre> [parent-directory]");
         out_line("  kgame --cli status [--json]");
         out_line("  kgame --cli providers [--json]");
         out_line("  kgame --cli adapters");
@@ -53,6 +127,7 @@ fn run_cli(start_idx: i64) -> i32 {
         out_line("  kgame --cli chat list | search <query> | rollback <chat_id> <turn> | fork <chat_id> <turn>");
         out_line("  kgame --cli orch create <objective> | status [run_id] | collect <run_id> | cancel <run_id>");
         out_line("  kgame --cli orch spawn <run_id> <role> <prompt> [--backend <id|claude|codex|grok>] [--model <id>]");
+        out_line("  kgame --cli orch parallel <run_id> <role> <prompt> [--backend <id>] [--model <id>] --and <role> <prompt> [--backend <id>] [--model <id>]");
         out_line("  kgame --cli github issues | prs | pr-comments <num> | pr-create <title> [base]");
         out_line("  kgame --cli linear issues");
         out_line("  kgame --cli automation list | tick | install-launchd [secs] | uninstall-launchd");
@@ -103,7 +178,7 @@ fn run_cli(start_idx: i64) -> i32 {
 
     var app = AppState { .. };
     init_editors();
-    let check_models=cmd=="providers" || cmd=="agents" || (cmd=="orch" && arg1=="spawn");
+    let check_models=cmd=="providers" || cmd=="agents" || (cmd=="orch" && (arg1=="spawn" || arg1=="parallel"));
     // Resolve the same active project and disabled integrations as the desktop
     // before workspace hydration discovers skills or opens an MCP transport.
     let integrations=cmd=="skills" || cmd=="mcp" || cmd=="serve";
@@ -128,7 +203,7 @@ fn run_cli(start_idx: i64) -> i32 {
             write_stdout(js);
             return 0;
         }
-        out_line("kgame v0.4.3 — Pure K Kar Engine + KGPUI Native Metal");
+        out_line("kgame v0.4.4 — Pure K Kar Engine + KGPUI Native Metal");
         out_line(str("  Kar Store: ", app.txt(app.kar_store_dir), " (", app.kar_total_chats, " chats)"));
         out_line(str("  Projects:  ", app.projects.len));
         out_line(str("  Worktrees: ", app.worktrees.len));
@@ -285,30 +360,8 @@ fn run_cli(start_idx: i64) -> i32 {
             out_line(str("{\"run_id\":", rid, "}"));
             return if rid > 0 { 0 } else { 1 };
         }
-        if str_eq(sub, "spawn") && arg2.len > 0 && arg4.len > 0 {
-            let rid=kar_parse_turn(arg2);
-            let choice=cli_worker_model(app,argv[start_idx+5..]);
-            if rid<=0 || choice.backend<0 || trim_slice(arg4).len==0 {
-                out_line("{\"ok\":false,\"worker_id\":-1,\"error\":\"Expected a run ID, role and task followed by optional --backend and --model with enabled values.\"}");
-                return 1;
-            }
-            var wid: i64 = -1;
-            let model=str(app.txt(choice.id));
-            var ok=orch_spawn_worker(app,rid,arg3,arg4,choice.backend,model,now_ms,wid);
-            if ok {
-                // The child pipes belong to this process. Drain them and
-                // persist the report before another CLI process reads it.
-                let wi=app.orch_workers.len-1;
-                let sid=app.orch_workers[wi].session_id;
-                while stream_index(app,sid)>=0 {
-                    let _=poll_ai_stream(app,time_ns()/1000000);
-                    if stream_index(app,sid)>=0 { sleep_ms(12); }
-                }
-                let _=orch_sync_workers(app,time_ns()/1000000);
-                ok=app.orch_workers[wi].phase==OrchPhase.Completed && save_orchestrations(app);
-            }
-            out_line(str("{\"ok\":", if ok { "true" } else { "false" }, ",\"worker_id\":", wid, "}"));
-            return if ok { 0 } else { 1 };
+        if (sub=="spawn" || sub=="parallel") && arg2.len>0 {
+            return cli_orch_workers(app,kar_parse_turn(arg2),start_idx+3,sub=="parallel");
         }
         if str_eq(sub, "status") {
             let rid = if arg2.len > 0 { parse_i64_prefix(arg2) } else { -1 };

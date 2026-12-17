@@ -75,6 +75,57 @@ fn fixture_game_market(app:kgame::AppState&) {
     kgame::editor_set(kgame::ED_COMPOSER,"");
 }
 
+fn fixture_game_chooser(home:const u8[:]) {
+    let folder=str(home,"/games");
+    check(make_dir(folder) && kgame::config_dir_path()==str(home,"/.kwrok"),"isolated game creation");
+    kgame::init_editors();
+    var app=kgame::AppState {..};
+    app.run_shells=false;
+    app.viewport_w=1260;
+    app.viewport_h=900;
+    app.active_worktree_id=1;
+    app.worktrees.push(kgame::WorktreeInfo {id:1,path:app.put_txt(folder),..});
+    var els=kgpui::Elements {..};
+    var tree=kgpui::Tree {..};
+    var state=kgpui::State {..};
+    let confirm=kgame::GAME_MARKET_CONFIRM;
+    check(kgame::handle_action(app,kgame::ACT_NAV_CUSTOMIZE,60) &&
+        !kgame::handle_action(app,confirm,61),"no game creation before choosing a card");
+    for i in kgame::game_template_ids.len {
+        let act=kgame::GAME_MARKET_CREATE+i;
+        check(kgame::handle_action(app,act,62) && kgame::handle_action(app,act,63) &&
+            stat_kind(str(folder,"/",kgame::game_template_ids[i]),false)==0,"double click only previews");
+        mount(app,els,tree,state);
+        check(market_hit(els,tree,confirm) && market_hit(els,tree,kgame::GAME_MARKET_DISMISS) &&
+            kgame::str_contains_ci(els.bytes,str(kgame::game_base_seconds(i))) &&
+            kgame::str_contains_ci(els.bytes,kgame::tr(app.zh_locale,"空格","Space")),"preview shows controls and timer");
+    }
+    check(kgame::handle_action(app,kgame::ACT_CLOSE_MODALS,64) && !kgame::handle_action(app,confirm,65) &&
+        kgame::handle_action(app,kgame::GAME_GENRE_OPEN,66) &&
+        kgame::handle_action(app,kgame::GAME_GENRE_CREATE+2,67),"escape dismisses the preview");
+    mount(app,els,tree,state);
+    let g=kgame::game_genres[2];
+    check(market_hit(els,tree,confirm) && kgame::str_contains_ci(els.bytes,kgame::tr(app.zh_locale,g.design_zh,g.design_en)) &&
+        kgame::handle_action(app,kgame::GAME_GENRE_SPATIAL,68) &&
+        !kgame::handle_action(app,confirm,69),"changing dimensions drops the previewed goal");
+    kgame::editor_set(kgame::ED_SEARCH,"竞速");
+    mount(app,els,tree,state);
+    let custom=kgame::GAME_GENRE_CUSTOM+100;
+    check(kgame::handle_action(app,custom,70),"select a custom 3D idea");
+    kgame::editor_set(kgame::ED_SEARCH,"卡牌 + 竞速");
+    check(!kgame::handle_action(app,confirm,71),"unsynced search cannot confirm a stale brief");
+    app.viewport_w=470;
+    mount(app,els,tree,state);
+    check(!market_hit(els,tree,confirm) && kgame::handle_action(app,custom,72),"editing requires another preview");
+    mount(app,els,tree,state);
+    let dest=str(folder,"/custom-3d-card-game");
+    check(market_hit(els,tree,confirm) && stat_kind(dest,false)==0 && kgame::handle_action(app,confirm,73) &&
+        kgame::game_is_project(dest) && stat_kind(str(dest,"/GAME_BRIEF.md"),false)==1 &&
+        !kgame::handle_action(app,confirm,74) && app.messages.len==0 && app.streams.len==0 &&
+        app.top_view==kgame::TopView.Crew && app.crew_studio && app.active_editor_id==kgame::ED_NONE &&
+        kgame::ed_composer.text.len==0,"a brief opens in Studio without seeding or sending an invisible chat");
+}
+
 fn fixture_market_apply(app:kgame::AppState&,home:const u8[:]) {
     var hits:i64[>..<]=[];
     kgame::market_matches(0,"Datadog",hits);
@@ -383,6 +434,7 @@ fn fixture_switch() {
     live_market_package(app,home);
     fixture_rules(home);
     installed_management(str(home,"/manage"));
+    fixture_game_chooser(home);
 }
 
 fn installed_management(home:const u8[:]) {
@@ -390,16 +442,6 @@ fn installed_management(home:const u8[:]) {
     check(env("HOME",prev) && make_dir(home) && setenv("HOME",home),"private installed list");
     defer { let _=setenv("HOME",prev); }
     kgame::init_editors();
-    var initial=kgame::AppState {..};
-    initial.active_worktree_id=10;
-    initial.composer_session=100;
-    initial.sessions.push(kgame::SessionInfo {id:100,worktree_id:10,..});
-    let draft=kgame::game_genre_draft(-1,true,"卡牌 + 竞速",true);
-    check(kgame::game_seed_draft(initial,draft) && kgame::ed_composer.text==draft &&
-          kgame::str_contains_ci(draft,"AGENTS.md") && kgame::str_contains_ci(draft,"卡牌 + 竞速") &&
-          !kgame::game_seed_draft(initial,"replacement") && kgame::ed_composer.text==draft &&
-          initial.messages.len==0 && initial.streams.len==0,"editable genre draft never submits or replaces existing text");
-    kgame::editor_set(kgame::ED_COMPOSER,"");
     let left=str(home,"/left");
     let right=str(home,"/right");
     fixture_tools(left,"left-only");
@@ -742,7 +784,7 @@ fn main() {
     kgame::editor_set(kgame::ED_SEARCH,"模拟经营");
     mount(app,els,tree,state);
     check(market_hit(els,tree,kgame::GAME_GENRE_CREATE+102) &&
-          kgame::str_contains_ci(els.bytes,kgame::game_template_name(4,app.zh_locale)) &&
+          kgame::str_contains_ci(els.bytes,kgame::game_template_name(kgame::game_genre_mode(2,true,""),app.zh_locale)) &&
           !kgame::handle_action(app,kgame::GAME_GENRE_CREATE+2,10),"3D source shown and stale 2D action ignored");
     kgame::editor_set(kgame::ED_SEARCH,"卡牌 + 竞速");
     mount(app,els,tree,state);
@@ -999,7 +1041,8 @@ fn fixture_game_files() {
     check(make_dir(root),"game project fixture");
     var dest:u8[>..]=[];
     check(kgame::game_template_ids.len==5 && kgame::game_modes.len==5 &&
-          !kgame::game_scaffold(root,-1,dest) && !kgame::game_scaffold(root,kgame::game_modes.len,dest),"invalid template");
+          !kgame::game_scaffold(root,-1,dest) && !kgame::game_scaffold(root,kgame::game_mode_count(),dest) &&
+          !kgame::game_scaffold(root,4,dest,"wrong genre",3),"invalid template");
     for i in kgame::game_template_ids.len {
         let name=kgame::game_template_ids[i];
         let existing=str(root,"/",name);
@@ -1017,18 +1060,41 @@ fn fixture_game_files() {
         let _=delete_file(existing);
         let _=delete_dir(dest);
     }
-    check(kgame::game_genres.len>=60 && kgame::game_genres.len<=99,"searchable genres fit the action range");
+    check(kgame::game_genres.len==60 && kgame::game_mode_count()==125 && kgame::genre_load(),"all genre controls and prototypes are bundled");
+    let catalog_bytes=kgame::genre_catalog.bytes.len;
     for i in kgame::game_genres.len {
+        for dim in 2 {
+            let mode=kgame::game_genre_mode(i,dim==1,"");
+            let id=kgame::game_mode_id(mode);
+            check(mode==5+2*i+dim && kgame::game_mode_genre(mode)==i && kgame::game_mode_three(mode)==(dim==1) &&
+                kgame::play_mode(id)==mode && kgame::str_starts_with(id,if dim==1 { "3d-" } else { "2d-" }),
+                "every genre and dimension has its own stable runtime ID");
+            for zh in [true,false] {
+                let cfg=kgame::game_mode_config(mode,zh);
+                let spec=kgame::game_mode_spec(mode);
+                kgame::studio_tune_close();
+                check(kgame::studio_tune_parse(cfg) && kgame::studio_tune.mode==id && kgame::studio_tune.saved==spec.seconds &&
+                    kgame::studio_tune.title==kgame::game_template_name(mode,zh) &&
+                    kgame::studio_tune.goal==kgame::game_template_description(mode,zh) && spec.target>0 &&
+                    kgame::str_contains_ci(cfg,str("\"target\": ",spec.target)),"controls and goals match the actual game");
+            }
+        }
         let g=kgame::game_genres[i];
-        check(g.base>=0 && g.base<4 && kgame::game_genre_match(i,g.en) && kgame::game_genre_match(i,g.zh) &&
-              kgame::game_genre_base(i,true,"")==4 && kgame::game_genre_base(i,false,"")==g.base &&
+        check(kgame::game_genre_match(i,g.en) && kgame::game_genre_match(i,g.zh) &&
               kgame::str_contains_ci(kgame::game_genre_brief(i,false,"",false),g.design_en) &&
               kgame::str_contains_ci(kgame::game_genre_brief(i,true,"",true),g.design_zh),"each genre has a local design goal in both dimensions");
     }
+    kgame::studio_tune_close();
+    check(kgame::genre_catalog.bytes.len==catalog_bytes && kgame::play_mode("3d-not-a-game")== -1 &&
+        kgame::game_genre_mode(-1,true,"ARPG")==26 && kgame::game_genre_mode(-1,false,"卡牌构筑")==45 &&
+        kgame::game_genre_mode(-1,true,"VR")==120 && kgame::game_genre_mode(-1,false,"card-game")==11 &&
+        kgame::game_genre_mode(-1,false,"卡牌")==11 && kgame::game_mode_id(11)=="2d-card-game" &&
+        kgame::game_mode_id(12)=="3d-card-game" && kgame::game_mode_id(kgame::game_genre_mode(-1,false,"解谜冒险"))=="2d-puzzle-adventure",
+        "catalog is loaded once and specific concepts retain the selected rules");
     let brief=kgame::game_genre_brief(-1,true,"卡牌 + 竞速",true);
     check(kgame::str_contains_ci(brief,kgame::game_genres[3].design_zh) &&
           kgame::str_contains_ci(brief,kgame::game_genres[40].design_zh) &&
-          kgame::game_scaffold(root,4,dest,brief),"combine matching mechanics in a playable starting project");
+          kgame::game_scaffold(root,12,dest,brief),"combine matching mechanics in a playable starting project");
     var bytes:u8[>..]=[];
     check(read_file(str(dest,"/GAME_BRIEF.md"),bytes) && bytes==brief &&
           delete_file(str(dest,"/GAME_BRIEF.md")),"saved design and verification brief");
@@ -1036,7 +1102,7 @@ fn fixture_game_files() {
         bytes.clear();
         check(read_file(str(dest,"/",file),bytes) && bytes.len>0,"complete custom game project");
         if file=="AGENTS.md" { check(kgame::str_contains_ci(bytes,"GAME_BRIEF.md"),"agent reads the design brief"); }
-        if file=="game.json" { check(bytes==kgame::game_modes[4],"custom 3D mode uses the disclosed prototype"); }
+        if file=="game.json" { check(bytes==kgame::game_mode_config(12,true),"a custom card concept starts as playable cards"); }
         let _=delete_file(str(dest,"/",file));
     }
     for j in kgame::game_dirs.len { let _=delete_dir(str(dest,"/",kgame::game_dirs[kgame::game_dirs.len-1-j])); }

@@ -15,13 +15,21 @@ struct PlayFrame: Decodable, Sendable {
     let end: Int
 
     fileprivate func validate(mode: String, limit: Int) throws {
-        let length = mode == "duel" ? 13 : mode == "frontier" ? 11 : 9
+        let catalog = PlayRuntime.genreID(mode) != nil
+        let length = catalog ? 20 : mode == "duel" ? 13 : mode == "frontier" ? 11 : 9
         let bounds = -32_768...32_768
         guard state.count == length, state.allSatisfy(bounds.contains),
-              (0...limit).contains(state[0]), (0...100).contains(state[5]), (0...100).contains(state[6]),
+              (0...limit).contains(state[0]), state[5] >= 0,
+              catalog ? (state[18] == end && PlayRuntime.validInput(state[19], mode: mode)) :
+                  (state[5] <= 100 && (0...100).contains(state[6])),
               (0...2).contains(end), end != 0 || state[0] < limit,
               goal.count == 2, goal.allSatisfy(bounds.contains),
               objects.count <= 512, objects.allSatisfy({ item in
+                  if catalog && mode.hasPrefix("3d-") {
+                      return item.count == 10 && item.allSatisfy(bounds.contains) &&
+                          (0...16).contains(item[0]) && (0...15).contains(item[1]) &&
+                          item[5...7].allSatisfy { (1...8192).contains($0) }
+                  }
                   guard item.count == 5, item.allSatisfy(bounds.contains), item[3] > 0 else { return false }
                   if item[0] == 2 { return mode == "frontier" && (0...1).contains(item[4]) }
                   return (0...1).contains(item[0]) && item[4] > 0
@@ -36,15 +44,52 @@ struct PlayFrame: Decodable, Sendable {
 }
 
 final class PlayRuntime: Sendable {
+    // Fixed ABI: index = 5 + 2 * genre + perspective. Never sort by localized title.
+    static let genres = """
+    fighting open-world management-sim card-game strategy
+    role-playing casual puzzle action-adventure platformer
+    action-rpg massively-multiplayer sandbox survival roguelike
+    stealth grand-strategy real-time-strategy tactical-rpg tower-defense
+    deck-builder auto-battler board-game logistics city-builder
+    farming life-sim pet-care idle physics-sim
+    driving-sim flight-sim rhythm party match-three
+    merge box-puzzle maze word-game endless-runner
+    racing sports football basketball interactive-fiction
+    visual-novel horror mystery first-person-shooter third-person-shooter
+    bullet-hell twin-stick-shooter battle-arena battle-royale co-op
+    puzzle-adventure educational virtual-reality augmented-reality team-challenge
+    """.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+    static let modes = ["tide", "orbit", "sprout", "duel", "frontier"]
+        + genres.flatMap { ["2d-" + $0, "3d-" + $0] }
+    static func genreID(_ mode: String) -> Int? {
+        guard let i = modes.firstIndex(of: mode), i >= 5 else { return nil }
+        return (i - 5) / 2
+    }
+    static func supportsLAN(_ genre: Int?) -> Bool {
+        guard let genre else { return false }
+        return [11,22,33,41,52,53,54,59].contains(genre)
+    }
+    static func validInput(_ mask: Int, mode: String) -> Bool {
+        if (0..<32).contains(mask) { return true }
+        return (1024...2047).contains(mask) && supportsLAN(genreID(mode))
+    }
+    private static let probes = [
+        10, 4, 4, 16, 16, 16, 16, 16, 2, 18, 16, 16, 16, 2, 16, 8, 4, 4, 2, 4,
+        16, 4, 16, 1, 16, 16, 16, 1, 16, 2, 5, 6, 4, 16, 2, 4, 4, 2, 16, 16,
+        2, 2, 2, 16, 16, 2, 4, 4, 8, 1, 1, 21, 16, 2, 1, 2, 2, 1, 16, 16
+    ]
+    let genre: Int?
+    let target: Int
+    var firstInput: Int { genre.map { Self.probes[$0] } ?? (mode == "frontier" ? 4 : 2) }
     let mode: String
     let title: String
     let tagline: String
     let seconds: Int
     let initial: PlayFrame
     private let guest: PlayGuest
+    var guestFingerprint: Data { guest.fingerprint }
 
-    init(project: URL, cancellation: Cancellation = Cancellation()) throws {
-        let modes = ["tide", "orbit", "sprout", "duel", "frontier"]
+    static func settings(project: URL) throws -> (mode: String, index: Int, title: String, tagline: String, seconds: Int, target: Int) {
         let data = try readGameFile(project.appendingPathComponent("game.json"), limit: 65_536)
         guard let settings = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let mode = settings["mode"] as? String, let index = modes.firstIndex(of: mode),
@@ -54,6 +99,15 @@ final class PlayRuntime: Sendable {
               let title = settings["title"] as? String, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               let tagline = settings["tagline"] as? String, !tagline.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else { throw PlayError("Check game.json mode, title, tagline and integer seconds (10–600).") }
+        let target = settings["target"] as? Int ?? 5
+        guard (1...32767).contains(target) else { throw PlayError("Invalid target.") }
+        return (mode, index, title, tagline, seconds, target)
+    }
+
+    init(project: URL, cancellation: Cancellation = Cancellation()) throws {
+        let (mode, index, title, tagline, seconds, target) = try Self.settings(project: project)
+        self.genre = Self.genreID(mode)
+        self.target = target
         self.mode = mode
         self.title = title
         self.tagline = tagline
@@ -64,7 +118,7 @@ final class PlayRuntime: Sendable {
 
     func step(frame: PlayFrame, mask: Int, steps: Int) throws -> PlayFrame {
         try guest.token.check()
-        guard (0..<32).contains(mask), (0...4).contains(steps) else { throw PlayError("Invalid game input.") }
+        guard Self.validInput(mask, mode: mode), (0...4).contains(steps) else { throw PlayError("Invalid game input.") }
         if steps == 0 { return initial }
         try frame.validate(mode: mode, limit: guest.limit)
         if frame.end != 0 { return frame }
@@ -160,17 +214,12 @@ final class PlayRuntime: Sendable {
             try check()
             let code = child.terminationStatus + (child.terminationReason == .uncaughtSignal ? 128 : 0)
             guard code == 0 else {
-                if knix != nil && code == 139 && output.allSatisfy(\.isEmpty) { throw SilentExit() }
                 let detail = String(decoding: (output[1].isEmpty ? output[0] : output[1]).prefix(1500), as: UTF8.self)
                 throw PlayError("\(tool.lastPathComponent) exited with \(code). \(detail)")
             }
             return output[0]
         }
     }
-}
-
-private struct SilentExit: LocalizedError {
-    var errorDescription: String? { "KRun exited with 139 without returning a frame." }
 }
 
 // Reject device files, FIFOs and oversized inputs before reading project data.
@@ -188,6 +237,7 @@ private func readGameFile(_ file: URL, limit: Int = 8_388_608) throws -> Data {
 }
 
 private final class PlayGuest: Sendable {
+    let fingerprint: Data
     let token: PlayRuntime.Cancellation
     let limit: Int
     private let mode: String
@@ -212,6 +262,7 @@ private final class PlayGuest: Sendable {
         }
         let resources = helpers.deletingLastPathComponent().appendingPathComponent("Resources")
         let image = try GuestBuild.resolve(project: project, resources: resources, token: token)
+        fingerprint = Data(SHA256.hash(data: image))
         // Pin the verified bytes for the whole session, even when the project is edited mid-game.
         directory = fs.temporaryDirectory.appendingPathComponent("kgame-play-\(UUID().uuidString)")
         binary = directory.appendingPathComponent(GuestBuild.name)
@@ -224,12 +275,7 @@ private final class PlayGuest: Sendable {
 
     func snapshot(previous: [Int], mask: Int, steps: Int) throws -> PlayFrame {
         let payload = ([index, limit, mask, steps] + previous).map(String.init).joined(separator: ",")
-        func request() throws -> Data {
-            try token.run(krun, ["run", "--", binary.path, payload], in: directory, timeout: 5, knix: knix)
-        }
-        let data: Data
-        do { data = try request() }
-        catch is SilentExit { data = try request() } // KRun 2.2 on ARM64, retry the identical snapshot once.
+        let data = try token.run(krun, ["run", "--", binary.path, payload], in: directory, timeout: 5, knix: knix)
         guard let frame = try? JSONDecoder().decode(PlayFrame.self, from: data) else {
             throw PlayError("KRun returned an unreadable game snapshot.")
         }
@@ -251,7 +297,17 @@ private enum GuestBuild {
     static let name = "game-\(arch)"
     // Keep these flags, filenames and their digest encoding in sync with assets/game/run.py.
     static let flags = ["-static", "-fPIE", "-O2", "-s", "-DK_STACK_RESERVE=1048576", "-DK_STACK_GAP=65536"]
+    // knix executes the ARM guest on XNU, where x18 is reserved by the OS.
+    static let armFlags = ["-mcpu=generic+reserve_x18"]
     static let modules = ["src/application/app.k", "src/domain/ecs.k", "src/domain/spatial.k"]
+    // Exact source sets of the stock 0.4.2 and two pre-3D catalog templates.
+    // Hash sorted (path + NUL + SHA256(contents)) without build flags. Never
+    // trust a project's own manifest to claim compatibility with new gameplay.
+    static let legacyTemplates: Set<String> = [
+        "285fd7c4fa40deb15e35ca74d6a1fdd4f293aaad37a11950f3abfbe9e3485be8",
+        "d60eb7c8a5827ea2907be32adfef00461493691f905526555b028ec7c237c382",
+        "e55dce26f3d63acc6e06e4bc74e066d374bed9e38fb0b8ec3bdaa80c1931e0c4",
+    ]
     struct Manifest: Codable {
         let sources: String
         let binaries: [String: String]
@@ -280,20 +336,39 @@ private enum GuestBuild {
             modules.allSatisfy { fs.fileExists(atPath: root.appendingPathComponent($0).path) }
         }) else { throw PlayError("Missing KX sources. Check kx/ or KX_HOME.") }
         var files = ["game.k": try readGameFile(project.appendingPathComponent("game.k"))]
-        for key in modules { files[key] = try readGameFile(kx.appendingPathComponent(key)) }
-        var sourceHash = SHA256()
-        for flag in flags { sourceHash.update(data: Data((flag + "\0").utf8)) }
-        for (key, data) in files.sorted(by: { $0.key < $1.key }) {
-            sourceHash.update(data: Data((key + "\0").utf8))
-            sourceHash.update(data: Data(SHA256.hash(data: data)))
+        if fs.fileExists(atPath: project.appendingPathComponent("genres").path) {
+            for key in ["genres/first.k", "genres/middle.k", "genres/last.k"] {
+                files[key] = try readGameFile(project.appendingPathComponent(key))
+            }
         }
+        if fs.fileExists(atPath: project.appendingPathComponent("genres/world.k").path) {
+            files["genres/world.k"] = try readGameFile(project.appendingPathComponent("genres/world.k"))
+            let key = "src/domain/spatial3d.k"
+            let local = project.appendingPathComponent("kx").appendingPathComponent(key)
+            let shared = project.deletingLastPathComponent().appendingPathComponent("kx").appendingPathComponent(key)
+            files[key] = try readGameFile(fs.fileExists(atPath: local.path) ? local : shared)
+        }
+        for key in modules { files[key] = try readGameFile(kx.appendingPathComponent(key)) }
+        var sources = Data()
+        for (key, data) in files.sorted(by: { $0.key < $1.key }) {
+            sources.append(Data((key + "\0").utf8))
+            sources.append(Data(SHA256.hash(data: data)))
+        }
+        let legacy = legacyTemplates.contains(hex(SHA256.hash(data: sources)))
+        var sourceHash = SHA256()
+        for flag in flags + armFlags { sourceHash.update(data: Data((flag + "\0").utf8)) }
+        sourceHash.update(data: sources)
         let signature = hex(sourceHash.finalize())
         let cache = URL.cachesDirectory.appendingPathComponent("ai.kense.kgame/guests/\(signature)/\(arch)")
-        for folder in [project.appendingPathComponent("prebuilt"), project.appendingPathComponent("build/\(arch)"),
-                       resources.appendingPathComponent("prebuilt"), cache] {
+        let bundled = resources.appendingPathComponent("prebuilt")
+        // A legacy project's own ELF may use x18. Leave it untouched and
+        // only accept a replacement from the application bundle.
+        let candidates = legacy ? [bundled] : [project.appendingPathComponent("prebuilt"),
+                                               project.appendingPathComponent("build/\(arch)"), bundled, cache]
+        for folder in candidates {
             guard let data = try? readGameFile(folder.appendingPathComponent("manifest.json"), limit: 65_536),
                   let manifest = try? JSONDecoder().decode(Manifest.self, from: data),
-                  manifest.sources == signature, let expected = manifest.binaries[arch],
+                  legacy || manifest.sources == signature, let expected = manifest.binaries[arch],
                   let image = try? readGameFile(folder.appendingPathComponent(name)),
                   (try? digest(image)) == expected else { continue }
             return image
@@ -310,7 +385,8 @@ private enum GuestBuild {
             try data.write(to: file)
         }
         try token.run(compiler, ["--standalone", "-O2", "-o", "game.c", "game.k"], in: stage, timeout: 120)
-        try token.run(zig, ["cc", "-target", "\(arch)-linux-musl"] + flags +
+        let buildFlags = flags + (arch == "aarch64" ? armFlags : [])
+        try token.run(zig, ["cc", "-target", "\(arch)-linux-musl"] + buildFlags +
                       ["-ffile-prefix-map=\(stage.path)=.", "game.c", "-o", name], in: stage, timeout: 300)
         let image = try readGameFile(stage.appendingPathComponent(name))
         let manifest = Manifest(sources: signature, binaries: [arch: try digest(image)])

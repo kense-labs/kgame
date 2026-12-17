@@ -1,0 +1,22 @@
+[
+{"title":"回风拳馆","controls":"← → 进退，靠近后按住 ↓ 格挡红光，绿光时空格反击。三次得一局，赢两局","en":"Move close, hold Down to block red strikes, Space on green to counter. Land three per round, win twice.","target":2,"seconds":90},
+{"title":"群岛归途","controls":"方向键自由探索。点亮任意三处灯塔，回到中央营地","en":"Roam with the arrows. Light any three beacons and return to base.","target":3,"seconds":120},
+{"title":"海港小铺","controls":"↑ 每份花 2 进货，← → 定价，空格开店。五天交付十单且不亏本","en":"Up buys stock for 2. Set price with Left/Right. Space opens the shop. Sell ten in five days without a loss.","target":10,"seconds":120},
+{"title":"日月潮汐","controls":"← → 选牌，空格打出，↓ 换手。日 → 月 → 潮 → 日相连加分，六轮内集满 10 分","en":"Left/Right select, Space plays, Down draws again. Chain Sun, Moon, Tide, Sun. Score 10 in six rounds.","target":10,"seconds":180},
+{"title":"双线边境","controls":"↑ ↓ 换线，← → 选据点，空格派兵。每回合两次，六回合结束时占领三处","en":"Up/Down switch lanes, Left/Right select, Space reinforces. Hold three forts after six rounds of two orders.","target":3,"seconds":180},
+{"title":"风印旅人","controls":"← → 选委托，空格完成。升级后 ↑ 习风或 ↓ 习火，到三级再施法开门","en":"Left/Right choose a quest, Space completes. Learn wind (Up) or fire (Down), cast at level three to pass.","target":3,"seconds":100},
+{"title":"流星弹珠","controls":"空格转向，接住五颗星获得一枚徽章，收集两枚。撞墙会断连","en":"Space reverses the ball. Chain five stars twice. Walls reset your streak.","target":2,"seconds":60},
+{"title":"极光回路","controls":"← → 选灯，空格切换相邻三盏，↓ 撤销，↑ 复原。八步内点亮全排","en":"Select with Left/Right. Space flips a lamp and neighbors. Down undoes, Up resets. Light all in eight moves.","target":7,"seconds":120},
+{"title":"遗迹飞渡","controls":"→ 前进，↑ 跳过裂隙，↓ 闪避，空格启动机关。拿齐钥匙到达门口","en":"Right advances, Up jumps, Down dodges, Space switches. Take both keys to the gate.","target":2,"seconds":100},
+{"title":"浮空信标","controls":"← → 移动，长按空格跳得更高，落到第五个平台的旗帜旁","en":"Move with Left/Right and hold Space for a higher jump. Reach the flag on platform five.","target":5,"seconds":60},
+{"title":"刃火试炼","controls":"空格释放技能，红圈时 ↓ 闪避。每轮过后 ← 强化攻击或 → 缩短冷却，打赢三轮","en":"Space strikes, dodge red rings with Down. Left adds power or Right cuts cooldown between three waves.","target":3,"seconds":100},
+{"title":"星港共建","controls":"三名本地模拟队友各有分工。← → 选取自己的三个货箱，空格交付，共建星港","en":"Three local bots contribute. Select your three crates with Left/Right and deposit with Space to reach twelve.","target":12,"seconds":90},
+{"title":"造桥工坊","controls":"方向键移格，空格铺设或旋转桥板。按住 ↓ 加空格拆除。连通左右两岸","en":"Move on the grid. Space places or rotates a plank, Down + Space removes it. Connect the banks.","target":7,"seconds":180},
+{"title":"第三夜","controls":"← 摘果，→ 砍柴，↑ 用三木建营，空格进食。守住三个昼夜","en":"Left gathers fruit, Right chops wood, Up builds camp for three wood. Space eats. Survive three nights.","target":3,"seconds":65},
+{"title":"雾塔五层","controls":"空格攻克房间，方向键三选一强化，空格确认。保持体力穿过五层","en":"Space enters a room. Pick one of three buffs with Left/Right, confirm with Space. Clear five floors.","target":5,"seconds":150},
+{"title":"熄灯潜入","controls":"方向键绕开两束巡逻灯，取到右侧密钥后原路撤退。警觉满格会失败","en":"Use arrows to sneak past two patrols, take the key on the right and return before the alarm fills.","target":2,"seconds":120},
+{"title":"山河领主","controls":"← → 选地，↑ 建仓，空格向相邻区域扩张。十回合内连成五块领地","en":"Left/Right pick a region. Up builds a depot, Space annexes adjacent land. Link five regions in ten turns.","target":5,"seconds":180},
+{"title":"双轨采矿","controls":"← → 切换产线，↑ 排队招募工人，空格消耗两种矿石建设站点，建成三座","en":"Select a line with Left/Right. Up queues a worker. Space spends both ores on a station. Build three.","target":3,"seconds":120},
+{"title":"雪线小队","controls":"方向键走格，雪地耗两点。空格切换队员，五回合内三人抵达最右列","en":"Arrows move. Snow costs two points. Space passes to the next unit. Get all three across in five rounds.","target":3,"seconds":180},
+{"title":"曲径哨塔","controls":"← → 选塔位，↑ 架炮或升级，↓ 建减速塔，空格出怪。守住五波","en":"Select pads with Left/Right. Up builds or upgrades cannons, Down builds frost. Space starts each wave. Survive five.","target":5,"seconds":180}
+]

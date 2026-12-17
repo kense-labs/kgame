@@ -19,6 +19,10 @@ kense-labs/KUI revision 4fabf56, under registry/components/
 - project_flow.k
 - agent_orchestration.k
 - run_inspector.k
+- mission_timeline.k
+- number_field.k
+- segmented_control.k
+- radio_cards.k
 https://github.com/kense-labs/KUI/tree/4fabf56/registry/components
 
 KUI is copyright 2026 Kense. Its MIT license follows.

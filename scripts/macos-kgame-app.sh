@@ -18,7 +18,7 @@ fi
 OUTPUT="${ROOT_DIR}/target/${APP_NAME}.app"
 BIN_SRC="${ROOT_DIR}/target/kgame"
 ICON_SRC="${ROOT_DIR}/assets/icons/Kgame.icns"
-VERSION="0.4.3"
+VERSION="0.4.4"
 
 if [ ! -x "${BIN_SRC}" ]; then
   echo "error: ${BIN_SRC} not found. Run 'make build' first." >&2
@@ -142,6 +142,8 @@ cat > "${APP_DIR}/Contents/Info.plist" <<EOF
   <string>${VERSION}</string>
   <key>LSMinimumSystemVersion</key>
   <string>13.0</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>你选择创建或加入房间时，用于在局域网内同步双方的游戏操作。</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>kgame uses the microphone for dictation and voice chat when you start them. Audio is processed on this Mac.</string>
   <key>NSSpeechRecognitionUsageDescription</key>

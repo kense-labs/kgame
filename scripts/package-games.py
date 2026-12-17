@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -16,6 +17,18 @@ HASHES = {
     'krun': 'dbc6a566b20ba6194618e2e1ed62e34d4bc099d4dbcb0eb1fe5909dddfd050c6',
     'krun-vm': '29f5a76fe5f18bee774c431b92a59eec5b898eccb5c5f7bafecb68e82684ff6d',
 }
+
+
+def verify_arm_guest(path):
+    # Check the linked ELF as a whole. A single object file built without
+    # reserve_x18 (including libc) can still crash under knix on macOS.
+    asm = subprocess.check_output(
+        ['/usr/bin/xcrun', 'llvm-objdump', '-d', '--no-show-raw-insn', path],
+        timeout=30)
+    if not re.search(rb'^\s*[0-9a-f]+:\s+\w+', asm, re.MULTILINE):
+        raise SystemExit(f'Could not inspect ARM instructions in {path}')
+    if re.search(rb'^\s*[0-9a-f]+:.*\b[xw]18\b', asm, re.MULTILINE):
+        raise SystemExit(f'{path} uses the macOS reserved register x18. Rebuild with -mcpu=generic+reserve_x18.')
 
 
 def stage(contents):
@@ -53,6 +66,8 @@ def stage(contents):
         path = folder / ('game-' + arch)
         if data['binaries'][arch] != template.binary_digest(path, arch):
             raise SystemExit(f'Invalid KX guest for {arch}')
+        if arch == 'aarch64':
+            verify_arm_guest(path)
         path.chmod(0o644)
 
 

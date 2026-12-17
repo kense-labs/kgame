@@ -652,7 +652,7 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                     let _=u2.container(lower,kgpui::div(uid()).flex_row().pt(12).max_w(608).w_full().gap(8).min_w(0).overflow_hidden()) { v,row =>
                         let plan=sidx>=0 && active_plan(app.sessions[sidx]);
                         if !plan {
-                            let label=tr(zh,"规划新想法","Plan an idea");
+                            let label=if app.game_project { tr(zh,"规划玩法","Plan gameplay") } else { tr(zh,"规划新想法","Plan an idea") };
                             let _=v.container(row,kgpui::div(uid()).flex_row().items_center().h(28).gap(4).pl(10).pr(if compact { 10.0 } else if zh { 7.5 } else { 8.0 }).rounded_full().border_1().border_color(th.border)
                                 .hover(th.bg_hover).pressed(th.bg_active).on_click(ACT_PLAN_MODE),label) { a,chip =>
                                 let _=el_nowrap(a,chip,label,14,th.ink_secondary,418);
@@ -664,7 +664,7 @@ fn build_chat_pane(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme,
                             let _=v.container(row,kgpui::div(9620).flex_row().items_center().h(28).pl(inset+2).pr(inset-1).rounded_full()
                                 .border_1().border_color(th.border).hover(th.bg_hover).pressed(th.bg_active)
                                 .on_click(ACT_MULTITASK),"Multitask") { a,chip =>
-                                let _=el_nowrap(a,chip,tr(zh,"多任务","Multitask"),14,th.ink_secondary,418);
+                                let _=el_nowrap(a,chip,if app.game_project { tr(zh,"并行制作","Parallel tasks") } else { tr(zh,"多任务","Multitask") },14,th.ink_secondary,418);
                             };
                         }
                     };

@@ -206,7 +206,7 @@ fn checkout_next_setup(app:AppState&,i:i64,now:i64) {
         return;
     }
     checkout_clear_setup(app,i);
-    let p=TaskPreview {owner:job.parent,worktree:job.target,backend:job.backend,model:job.model,endpoint:job.endpoint,permission:job.permission,..};
+    let p=TaskPreview {owner:job.parent,worktree:job.target,backend:job.backend,model:job.model,endpoint:job.endpoint,permission:job.permission,studio:job.project_owned,..};
     let prompt=str(app.txt(job.prompt));
     if !launch_task(app,p,job.group,prompt,dir,now) {
         checkout_failed(app,i,tr(zh,"工作树已保留，任务未启动","Checkout kept. Task not started."));

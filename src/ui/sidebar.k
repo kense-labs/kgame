@@ -4,13 +4,8 @@ import std;
 import os;
 import math;
 
-// Pure Grok (Molten / Glass) Left Sidebar (`248px` default, `210..400px`):
-// Pixel-matched to local Grok (`grok-local.png`):
-//   - 44px Header: Traffic lights inset | [Hide Sidebar] [Search] | spacer | [Back] [Forward]
-//   - Primary Nav: New Chat / Task board / Automations (robot) / Customize (extensions)
-//   - Projects: `项目` header + `+ 新建项目` + clean project/worktree rows (ZERO Orca 3-icon toolbar!)
-//   - Chats: `聊天` header + single right `[folder-plus]` Open Workspace button + clean chat rows
-//   - 52px Footer: [Avatar + Account Name] left | ONLY [funnel-simple] Customize Sidebar right (ZERO Tasks/Crosshair!)
+// Navigation is scoped to a game. A studio opens the project, while each
+// conversation keeps the worktree on which its creator started it.
 
 let SIDEBAR_WORKTREE_NODE: i64 = 76000000;
 let SIDEBAR_TOOLS: i64 = 88000100;
@@ -31,24 +26,30 @@ fn sidebar_row(id: i64, th: Theme, selected: bool = false) -> kgpui::Element {
 }
 
 fn sidebar_project(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, proj: ProjectInfo) {
-    var single = -1;
-    var count = 0;
+    var primary= -1;
+    var count=0;
     for wi in app.worktrees.len {
-        if app.worktrees[wi].project_id == proj.id { single = wi; count++; }
+        let w=app.worktrees[wi];
+        if w.project_id!=proj.id { continue; }
+        if primary<0 || w.is_primary { primary=wi; }
+        count++;
     }
-    let merged = count == 1;
-    let id = if merged { SIDEBAR_WORKTREE_NODE + app.worktrees[single].id } else { SIDEBAR_PROJECT_NODE + proj.id };
-    let action = if merged { ACT_SELECT_WT_BASE + app.worktrees[single].id } else { ACT_TOGGLE_PROJ_BASE + proj.id };
-    let name = app.txt(proj.name);
-    let selected = merged && app.worktrees[single].id == app.active_worktree_id && app.top_view == TopView.Workspace &&
-        model_owner(app) < 0 && !app.palette_open && !app.create_modal_open && !app.floating_terminal_open;
-    let _ = ui.container(parent, sidebar_row(id, th, selected).on_click(action), str("Project: ", name)) { u, row =>
-        sidebar_icon(u, row, ICON_FOLDER, if selected { th.ink_primary } else { th.ink_muted }, 14);
-        let _ = el_label_grow(u, row, name, 14, if selected { th.ink_primary } else { th.ink_secondary }, 418);
-        if !merged {
-            let _ = el_icon(u, row, if proj.collapsed { ICON_CHEVRON_RIGHT } else { ICON_CHEVRON_DOWN }, 12, th.ink_muted);
-        } else if app.worktrees[single].branch.len > 0 {
-            let _ = u.aria_description(row, app.txt(app.worktrees[single].branch));
+    let merged=count==1;
+    let tree=if primary>=0 { app.worktrees[primary].id } else { -1 };
+    let id=if merged { SIDEBAR_WORKTREE_NODE+tree } else { SIDEBAR_PROJECT_NODE+proj.id };
+    let action=if tree>0 { SB_OPEN_GAME+tree } else { ACT_TOGGLE_PROJ_BASE+proj.id };
+    let name=app.txt(proj.name);
+    let selected=app.active_project_id==proj.id;
+    let game=selected && app.game_project;
+    let _=ui.container(parent,sidebar_row(id,th,selected).on_click(action).aria_selected(selected),str("Project: ",name)) { u,row =>
+        sidebar_icon(u,row,if game { ICON_MODEL_CUBE } else { ICON_FOLDER },if selected { th.ink_primary } else { th.ink_muted },14);
+        let _=el_label_grow(u,row,name,14,if selected { th.ink_primary } else { th.ink_secondary },if selected { 535 } else { 418 });
+        if count>1 {
+            let label=if proj.collapsed { tr(app.zh_locale,"展开分支","Show branches") } else { tr(app.zh_locale,"收起分支","Hide branches") };
+            let _=el_icon_btn(u,row,if proj.collapsed { ICON_CHEVRON_RIGHT } else { ICON_CHEVRON_DOWN },th,
+                ACT_TOGGLE_PROJ_BASE+proj.id,false,22,12,str(label," · ",name));
+        } else if merged && app.worktrees[primary].branch.len>0 {
+            let _=u.aria_description(row,app.txt(app.worktrees[primary].branch));
         }
     };
     if merged || proj.collapsed { return; }
@@ -154,7 +155,7 @@ fn sidebar_matches(app:AppState&,s:SessionInfo,wi:i64) -> bool {
 }
 // Selection affects the highlight only. An existing empty chat must keep
 // its place when opened, including before its first prompt is sent.
-fn sidebar_entries(app:AppState&,current:i64,rows:SidebarEntry[>..<]&) -> bool {
+fn sidebar_entries(app:AppState&,current:i64,rows:SidebarEntry[>..<]&,project:i64= -1) -> bool {
     rows.clear();
     var current_listed=false;
     let grouping=app.sidebar_group;
@@ -166,9 +167,13 @@ fn sidebar_entries(app:AppState&,current:i64,rows:SidebarEntry[>..<]&) -> bool {
     for i in app.sessions.len {
         let s=app.sessions[i];
         let wi=find_worktree_idx(app,s.worktree_id);
-        if wi<0 || !sidebar_matches(app,s,wi) { continue; }
+        if wi<0 || (project>0 && app.worktrees[wi].project_id!=project) || !sidebar_matches(app,s,wi) { continue; }
+        // Production tasks are inspected in Studio. Explicit history, pinned
+        // entries and a deliberately opened transcript remain accessible.
+        if project>0 && app.game_project && !sidebar_filtered(app) && !s.pinned &&
+            (s.production_task || s.task_group>0) && !(s.id==current && app.top_view==TopView.Workspace) { continue; }
         // A fresh workspace creates a single starter session automatically.
-        if app.sessions.len==1 && app.messages.len==0 && s.kar_turns==0 && s.listing_revision==0 &&
+        if ((app.sessions.len==1 && app.messages.len==0) || (project>0 && app.game_project && sidebar_blank_available(app,s))) && s.kar_turns==0 && s.listing_revision==0 &&
            !s.custom_title && !s.pinned && !s.archived && !s.unread && s.status==AgentStatus.Ready &&
            jump_chat_badge(app,s)!=JumpBadge.Busy && attachment_count(app,s.id)==0 &&
            app.txt(s.title)==str(path_basename(app.txt(app.worktrees[wi].path)), " session") {
@@ -252,7 +257,11 @@ fn sidebar_chat_details(app:AppState&,s:SessionInfo,wt:WorktreeInfo) -> u8[>..] 
     var out:u8[>..]=[];
     // A lone local checkout is implicit. Distinguish additional environments
     // without repeating the same label on every row of a new workspace.
-    if (enabled & SB_DETAIL_ENV)!=0 && (!wt.is_primary || app.worktrees.len>1) {
+    if app.game_project && app.sidebar_all_games && (enabled & SB_DETAIL_WORKSPACE)==0 {
+        let pi=find_project_idx(app,wt.project_id);
+        if pi>=0 { sidebar_detail(out,app.txt(app.projects[pi].name)); }
+    }
+    if (enabled & SB_DETAIL_ENV)!=0 && (!wt.is_primary || (!app.game_project && app.worktrees.len>1)) {
         sidebar_detail(out,sidebar_env_label(zh,if wt.is_primary { 2 } else { 3 }));
     }
     if (enabled & SB_DETAIL_PR)!=0 && sidebar_local_pr(branch) {
@@ -274,7 +283,10 @@ fn sidebar_chat(ui: kgpui::Elements&, parent: i64, app: AppState&, th: Theme, s:
     let draft = if s.id == app.composer_session { ed_composer.text.len > 0 } else { s.draft.len > 0 };
     let generated = !s.custom_title && s.kar_turns == 0 && (name.len == 0 || str_starts_with(name,"Chat #") || name == str(app.txt(wt.name), " session") ||
         name == str(path_basename(app.txt(wt.path)), " session"));
-    let title = if generated { tr(app.zh_locale, "新聊天", "New chat") } else { name };
+    let text=if s.id==app.composer_session { ed_composer.text[..] } else { app.txt(s.draft) };
+    let preview=trim_slice(text);
+    let title=if generated && preview.len>0 { preview[..utf8_limit(preview,112)] }
+        else if generated { tr(app.zh_locale,"新聊天","New chat") } else { name };
     let menu = (grok_pop.kind == GROK_POP_CHAT || grok_pop.kind == GROK_POP_RENAME) && grok_pop.owner == s.id;
     let details=sidebar_chat_details(app,s,wt);
     let _ = ui.container(parent, sidebar_row(SIDEBAR_SESSION_NODE + s.id, th, active || menu).h(if details.len>0 { 46 } else { 32 })
@@ -385,90 +397,186 @@ fn build_left_sidebar(ui: kgpui::Elements&, parent: i64, app: AppState&, th: The
         };
 
         // Keep each row bound to its original node id across sidebar changes.
-        let current = chat_session_for_group(app, app.focused_group);
+        let current=model_owner(app);
         let empty = is_home_empty(app,current);
         var rows:SidebarEntry[>..<]=[];
-        let listed = sidebar_entries(app,current,rows);
+        let game=app.game_project && app.active_project_id>0;
+        let scoped=game && !app.sidebar_all_games;
+        let secondary=game || (app.top_view==TopView.Customize && market.creating);
+        let show_history=!secondary || app.sidebar_history;
+        let listed=show_history && sidebar_entries(app,current,rows,if scoped { app.active_project_id } else { -1 });
+        let ci=find_session_idx(app,current);
+        let show_current=ci>=0 && current==app.sidebar_peek && !listed && sidebar_filtered(app) && !app.sessions[ci].archived &&
+            app.sessions[ci].worktree_id==app.active_worktree_id;
         let _ = u.container(sb, kgpui::div(uid()).flex_col().w_full().px(8).pt(8).pb(11).gap(1).flex_shrink_0()) { v, nav =>
-            let titles = [tr(app.zh_locale, "新建聊天", "New Chat"), tr(app.zh_locale,"任务看板","Task board"), tr(app.zh_locale, "自动化", "Automations"), tr(app.zh_locale, "自定义", "Customize")];
-            let labels = ["New chat", "Task board", "Automations", "Customize"];
-            let actions = [ACT_NEW_KAR_SESSION, ACT_NAV_CREW, ACT_NAV_AUTOMATIONS, ACT_NAV_CUSTOMIZE];
-            let icons = [ICON_NEW_CHAT, ICON_KANBAN, ICON_AGENT_TASK, ICON_CUSTOMIZE];
-            let ids = [SIDEBAR_TOOLS+5,CREW_NAV_NODE,SIDEBAR_TOOLS+6,SIDEBAR_TOOLS+7];
+            let titles = [tr(app.zh_locale,"新建游戏","New game"), tr(app.zh_locale,"工作室","Studio"), tr(app.zh_locale, "自动化", "Automations"), tr(app.zh_locale,"技能与工具","Skills & tools")];
+            let labels = ["New game", "Task board", "Automations", "Customize"];
+            let actions = [SB_NEW_GAME, ACT_NAV_CREW, ACT_NAV_AUTOMATIONS, SB_SKILLS];
+            let icons = [ICON_PLUS, ICON_KANBAN, ICON_AGENT_TASK, ICON_CUSTOMIZE];
+            let ids = [SIDEBAR_TOOLS+16,CREW_NAV_NODE,SIDEBAR_TOOLS+6,SIDEBAR_TOOLS+7];
             for i in 0..4 {
-                let on = if i == 0 { app.top_view==TopView.Workspace && empty && !listed } else if i==1 { app.top_view==TopView.Crew } else if i == 2 { app.top_view == TopView.Automations } else { app.top_view == TopView.Customize };
+                let on = if i == 0 { app.top_view==TopView.Customize && market.creating } else if i==1 { app.top_view==TopView.Crew } else if i == 2 { app.top_view == TopView.Automations } else { app.top_view==TopView.Customize && !market.creating };
                 let ic_col = if on { th.ink_secondary } else { th.ink_muted };
                 let _ = v.container(nav, sidebar_row(ids[i], th, on).on_click(actions[i]), labels[i]) { a, row =>
                     sidebar_icon(a, row, icons[i], ic_col, 16);
                     let _ = el_label_grow(a, row, titles[i], 14, if on { th.ink_primary } else { th.ink_secondary }, 418);
+                    if i==1 && app.play_marks.len>0 { let _=el_badge(a,row,str(app.play_marks.len),th.bg_active,th.needs_you); }
                 };
             }
         };
 
-        // Scrollable Projects + Chats lists
+        // Project navigation and task inspection come before optional history.
         let _ = u.container(sb, kgpui::div(9001).track_scroll(app.sidebar_scroll)
             .flex_col().flex_1().min_h(0).w_full().px(8).pb(12).overflow_hidden()) { v, sc =>
             let _ = v.container(sc, kgpui::div(SIDEBAR_TOOLS+9).flex_row().items_center().w_full().h(32).pl(10).pr(8).flex_shrink_0()
                 .rounded(8).hover(th.bg_hover).aria_expanded(app.sidebar_show_projects).on_click(ACT_GROK_TOGGLE_PROJECTS),
                 "Sidebar Toggle Projects") { a, head =>
-                let _ = el_label_grow(a, head, tr(app.zh_locale, "项目", "Projects"), 13, th.ink_muted, 418);
+                let _ = el_label_grow(a, head, tr(app.zh_locale,"项目","Projects"), 13, th.ink_muted, 418);
+                let _=el_icon_btn(a,head,ICON_FOLDER_PLUS,th,ACT_OPEN_FOLDER,false,24,14,"Open Workspace",SIDEBAR_TOOLS+15);
+                let _=el_icon_btn(a,head,ICON_FORK,th,PROJECT_NEW,false,24,14,tr(app.zh_locale,"创建项目组","New project group"),SIDEBAR_TOOLS+8);
                 if !app.sidebar_show_projects { let _=el_icon(a,head,ICON_CHEVRON_RIGHT,12,th.ink_muted); }
             };
             if app.sidebar_show_projects {
                 let _ = v.container(sc, kgpui::div(uid()).flex_col().gap(1).w_full().flex_shrink_0()) { a, projects =>
-                    let _ = a.container(projects, sidebar_row(SIDEBAR_TOOLS + 8, th).on_click(PROJECT_NEW), "New project") { b, row =>
-                        sidebar_icon(b, row, ICON_PLUS, th.ink_muted, 16);
-                        let _ = el_label_grow(b, row, tr(app.zh_locale, "新建项目", "New Project"), 14, th.ink_muted, 418);
-                    };
                     sidebar_project_sets(a,projects,app,th);
                     for proj in app.projects { if !proj.member_only { sidebar_project(a, projects, app, th, proj); } }
                 };
             }
 
             let now=time_ns()/1000000000;
-            let heading=if rows.len>0 { sidebar_section(app,rows[0],app.zh_locale) } else { tr(app.zh_locale,"聊天","Chats") };
-            let _ = v.container(sc, kgpui::div(uid()).flex_row().items_center().w_full().h(32).mt(if app.sidebar_show_projects { 12 } else { 0 }).pl(10).pr(4).gap(4).flex_shrink_0()) { a, head =>
-                let _ = el_label_grow(a, head, heading, 13, th.ink_muted, 418);
-                if sidebar_filtered(app) {
-                    let flbl = if app.sidebar_pull_filter!=0 || app.sidebar_source!=0 || app.sidebar_environment!=0 { tr(app.zh_locale,"已筛选","Filtered") }
-                        else if app.sidebar_chat_filter == 1 { tr(app.zh_locale, "当前", "Local") }
-                        else if app.sidebar_chat_filter == 3 { tr(app.zh_locale, "已归档", "Archived") }
-                        else if app.sidebar_chat_filter==4 { tr(app.zh_locale,"未读","Unread") }
-                        else if app.sidebar_chat_filter==2 { tr(app.zh_locale,"活跃","Active") }
-                        else { tr(app.zh_locale,"已筛选","Filtered") };
-                    let _ = a.container(head, kgpui::div(uid()).flex_row().items_center().h(20).px(6).gap(3).rounded_full()
-                        .bg(th.codex_accent_soft).hover(lerp_rgba(th.codex_accent_soft, th.codex_accent, 0.18))
-                        .pressed(lerp_rgba(th.codex_accent_soft, th.codex_accent, 0.28)).on_click(ACT_GROK_FILTER_ALL), "Clear chat filter") { b, pill =>
-                        let _ = el_nowrap(b, pill, flbl, 11, th.codex_accent, 500);
-                        let _ = el_icon(b, pill, ICON_CLOSE, 9, th.codex_accent);
-                    };
-                }
-                let _ = el_icon_btn(a, head, ICON_FOLDER_PLUS, th, ACT_OPEN_FOLDER, false, 24, 14, "Open Workspace", SIDEBAR_TOOLS + 15);
-            };
-            let _ = v.container(sc, kgpui::div(uid()).flex_col().gap(1).w_full().min_w(0).flex_shrink_0()) { a, chats =>
-                for i in rows.len {
-                    if i>0 && (rows[i].bucket!=rows[i-1].bucket || rows[i].group_id!=rows[i-1].group_id) {
-                        let title=sidebar_section(app,rows[i],app.zh_locale);
-                        let _=a.container(chats,kgpui::div(uid()).flex_row().items_center().w_full().pl(10).h(32).mt(10).flex_shrink_0()) { b,section =>
-                            let _=el_label_grow(b,section,title,13,th.ink_muted,418);
+            let zh=app.zh_locale;
+            if game && !(app.top_view==TopView.Customize && market.creating) { sidebar_production(v,sc,app,th); }
+            if secondary {
+                let title=tr(zh,"讨论记录","Discussions");
+                let _=v.container(sc,sidebar_row(SIDEBAR_TOOLS+20,th).mt(12).aria_expanded(show_history)
+                    .on_click(SB_HISTORY),title) { a,head =>
+                    sidebar_icon(a,head,ICON_CHAT,th.ink_muted,14);
+                    let _=el_label_grow(a,head,title,14,th.ink_secondary,418);
+                    let _=el_icon(a,head,if show_history { ICON_CHEVRON_DOWN } else { ICON_CHEVRON_RIGHT },12,th.ink_muted);
+                };
+            }
+            if show_history {
+                let heading=if scoped { tr(zh,"当前游戏","This game") } else { tr(zh,"全部对话","All chats") };
+                let _ = v.container(sc, kgpui::div(uid()).flex_row().items_center().w_full().h(32).mt(if app.sidebar_show_projects { 12 } else { 0 }).pl(10).pr(4).gap(4).flex_shrink_0()) { a, head =>
+                    let _ = el_label_grow(a, head, heading, 13, th.ink_muted, 418);
+                    if sidebar_filtered(app) {
+                        let flbl = if app.sidebar_pull_filter!=0 || app.sidebar_source!=0 || app.sidebar_environment!=0 { tr(app.zh_locale,"已筛选","Filtered") }
+                            else if app.sidebar_chat_filter == 1 { tr(app.zh_locale, "当前", "Local") }
+                            else if app.sidebar_chat_filter == 3 { tr(app.zh_locale, "已归档", "Archived") }
+                            else if app.sidebar_chat_filter==4 { tr(app.zh_locale,"未读","Unread") }
+                            else if app.sidebar_chat_filter==2 { tr(app.zh_locale,"活跃","Active") }
+                            else { tr(app.zh_locale,"已筛选","Filtered") };
+                        let _ = a.container(head, kgpui::div(uid()).flex_row().items_center().h(20).px(6).gap(3).rounded_full()
+                            .bg(th.codex_accent_soft).hover(lerp_rgba(th.codex_accent_soft, th.codex_accent, 0.18))
+                            .pressed(lerp_rgba(th.codex_accent_soft, th.codex_accent, 0.28)).on_click(ACT_GROK_FILTER_ALL), "Clear chat filter") { b, pill =>
+                            let _ = el_nowrap(b, pill, flbl, 11, th.codex_accent, 500);
+                            let _ = el_icon(b, pill, ICON_CLOSE, 9, th.codex_accent);
                         };
                     }
-                    sidebar_chat(a,chats,app,th,app.sessions[rows[i].index],current,empty,now);
-                }
-                if rows.len == 0 && sidebar_filtered(app) {
-                    let _ = a.container(chats, kgpui::div(uid()).flex_row().items_center().w_full().h(30).pl(11).pr(8)) { b, row =>
-                        let _ = el_nowrap(b, row,
-                            if app.sidebar_chat_filter==3 && app.sidebar_statuses==63 && app.sidebar_environment==0 &&
-                                app.sidebar_pull_filter==0 && app.sidebar_source==0 {
-                                tr(app.zh_locale, "暂无已归档对话", "No archived chats")
-                            }
-                            else { tr(app.zh_locale, "没有匹配的对话", "No matching chats") },
-                            12, th.ink_faint, 400);
+                    if game {
+                        let label=if scoped { tr(zh,"全部","All") } else { tr(zh,"当前游戏","This game") };
+                        let _=a.container(head,kgpui::div(SIDEBAR_TOOLS+17).flex_row().items_center().gap(3).rounded(6).h(24).px(6)
+                            .hover(th.bg_hover).pressed(th.bg_active).on_click(SB_SCOPE),label) { b,swap =>
+                            let _=el_nowrap(b,swap,label,12,th.ink_secondary);
+                        };
+                    }
+                };
+                let _ = v.container(sc, kgpui::div(uid()).flex_col().gap(1).w_full().min_w(0).flex_shrink_0()) { a, chats =>
+                    let _=a.container(chats,sidebar_row(SIDEBAR_TOOLS+5,th,empty && !listed && !show_current)
+                        .on_click(ACT_NEW_KAR_SESSION),"New chat") { b,row =>
+                        sidebar_icon(b,row,ICON_NEW_CHAT,th.ink_secondary,15);
+                        let _=el_label_grow(b,row,tr(zh,"新建对话","New chat"),14,th.ink_secondary,450);
+                        if game { let _=el_nowrap(b,row,"⌘N",12,th.ink_muted); }
                     };
-                }
-            };
+                    if show_current {
+                        let _=el_nowrap(a,chats,tr(zh,"当前对话 · 筛选外","Current · outside filter"),12,th.ink_muted);
+                        sidebar_chat(a,chats,app,th,app.sessions[ci],current,empty,now);
+                    }
+                    for i in rows.len {
+                        if i==0 || (rows[i].bucket!=rows[i-1].bucket || rows[i].group_id!=rows[i-1].group_id) {
+                            let title=sidebar_section(app,rows[i],app.zh_locale);
+                            let _=a.container(chats,kgpui::div(uid()).flex_row().items_center().w_full().pl(10).h(32).mt(10).flex_shrink_0()) { b,section =>
+                                let _=el_label_grow(b,section,title,13,th.ink_muted,418);
+                            };
+                        }
+                        sidebar_chat(a,chats,app,th,app.sessions[rows[i].index],current,empty,now);
+                    }
+                    if rows.len == 0 && sidebar_filtered(app) {
+                        let _ = a.container(chats, kgpui::div(uid()).flex_row().items_center().w_full().h(30).pl(11).pr(8)) { b, row =>
+                            let _ = el_nowrap(b, row,
+                                if app.sidebar_chat_filter==3 && app.sidebar_statuses==63 && app.sidebar_environment==0 &&
+                                    app.sidebar_pull_filter==0 && app.sidebar_source==0 {
+                                    tr(app.zh_locale, "暂无已归档对话", "No archived chats")
+                                }
+                                else { tr(app.zh_locale, "没有匹配的对话", "No matching chats") },
+                                12, th.ink_faint, 400);
+                        };
+                    }
+                };
+            }
         };
 
         sidebar_footer(u, sb, app, th);
+    };
+}
+
+// Prioritize decisions and active work over completed agent runs. Reuse the
+// inspector's projection so worktree jobs and approvals have a single status.
+fn sidebar_production(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme) {
+    let zh=app.zh_locale;
+    let scope=CrewScope {project:app.active_project_id,..};
+    let primary=studio_tree(app,scope)==app.active_worktree_id;
+    var items:CrewItem[>..<]=[];
+    if primary { crew_collect_panel(app,items,scope); }
+    var open=0;
+    for item in items { if item.lane!=2 { open++; } }
+    let title=tr(zh,"制作任务","Production");
+    let _=ui.container(parent,kgpui::div(uid()).flex_row().h(32).w_full().mt(12).pl(10).pr(8).gap(5).items_center().flex_shrink_0()) { u,row =>
+        let _=el_label_grow(u,row,title,13,th.ink_muted,418);
+        if open>0 { let _=el_nowrap(u,row,str(open),12,th.ink_secondary); }
+        if primary {
+            let _=el_icon_btn(u,row,ICON_PLUS,th,SB_ASSIGN,false,24,14,tr(zh,"新建制作任务","New production task"),SIDEBAR_TOOLS+21);
+        }
+    };
+    app.sidebar_jobs=[StudioTarget {..};4];
+    var count=0;
+    for lane in [0,1,2] {
+        if lane==2 && open>0 { break; }
+        for item in items {
+            if count>=4 { break; }
+            if item.lane!=lane || item.empty || crew_item_key(item)<=0 { continue; }
+            if lane==2 && !item.agent && !item.checkout { continue; }
+            let action=SB_JOB+count;
+            let key=crew_item_key(item);
+            app.sidebar_jobs[count]=StudioTarget {action,scope.project,item.sid,key};
+            let text=if item.title.len>0 { app.txt(item.title) } else { app.txt(item.objective) };
+            let label=if text.len>0 { text } else { tr(zh,"制作任务","Task") };
+            let tone=crew_card_tone(item,th);
+            var selected=false;
+            if app.top_view==TopView.Crew && app.crew_studio {
+                for i in app.crew_split {
+                    if app.studio_project[i]==scope.project && app.studio_selected[i]==key { selected=true; }
+                }
+            }
+            let _=ui.container(parent,sidebar_row(SIDEBAR_TOOLS+24+count,th,selected).aria_selected(selected)
+                .on_click(action),str(title," · ",label)) { u,row =>
+                sidebar_icon(u,row,if lane==2 { ICON_CHECK } else { ICON_AGENT_TASK },tone,14);
+                let _=el_label_grow(u,row,label,13,th.ink_secondary,450);
+                let _=el_nowrap(u,row,studio_node_status(item,zh,true),11,tone);
+            };
+            count++;
+        }
+    }
+    if primary && count==0 {
+        let label=tr(zh,"分派第一项任务","Delegate first task");
+        let _=ui.container(parent,sidebar_row(SIDEBAR_TOOLS+28,th).on_click(SB_ASSIGN),label) { u,row =>
+            sidebar_icon(u,row,ICON_AGENT_TASK,th.ink_muted);
+            let _=el_label_grow(u,row,label,14,th.ink_secondary,418);
+        };
+    }
+    let label=tr(zh,"试玩当前版本","Play current build");
+    let _=ui.container(parent,sidebar_row(SIDEBAR_TOOLS+29,th).on_click(SB_PLAY),label) { u,row =>
+        sidebar_icon(u,row,ICON_PLAY,th.ink_muted);
+        let _=el_label_grow(u,row,label,14,th.ink_secondary,418);
     };
 }

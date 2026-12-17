@@ -155,10 +155,22 @@ fn grok_pop_tick(app: AppState&, now: i64) -> bool {
 }
 
 fn sync_grok_pop_anchor(app: AppState&, tree: kgpui::Tree&) -> bool {
-    let reset=app.sidebar_scroll_reset && app.sidebar_scroll.scroll_node(tree)>=0;
+    var reset=app.sidebar_scroll_reset && app.sidebar_scroll.scroll_node(tree)>=0;
     if reset {
         app.sidebar_scroll_reset=false;
         let _=app.sidebar_scroll.scroll_to_top(tree);
+    }
+    if app.sidebar_reveal>0 && app.sidebar_scroll.scroll_node(tree)>=0 {
+        let row=element_rect(tree,SIDEBAR_SESSION_NODE+app.sidebar_reveal);
+        let view=element_rect(tree,9001);
+        let target=if row.h>0 { row } else { element_rect(tree,SIDEBAR_TOOLS+5) };
+        let delta=if target.y<view.y { view.y-target.y }
+            else if target.y+target.h>view.y+view.h { view.y+view.h-target.y-target.h } else { 0 };
+        if target.h>0 && abs(delta)>0.5 {
+            let _=app.sidebar_scroll.set_offset(tree,kgpui::Point {0,app.sidebar_scroll.offset(tree).y+delta});
+            reset=true;
+        }
+        app.sidebar_reveal= -1;
     }
     let k = grok_pop.kind;
     if k == GROK_POP_NONE || k==GROK_POP_PROMPT { return reset; }

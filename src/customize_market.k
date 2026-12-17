@@ -65,7 +65,9 @@ root struct CustomizeMarket {
     query:u8[>..],
     restore_query:bool=false,
     managing:bool=false,
+    creating:bool=false,
     expanded:i64=0,
+    game_preview:GamePreview=GamePreview {..},
     filter:i64=0,
     detail:i64= -1,
     from_listing:i64= -1,
@@ -523,6 +525,7 @@ fn market_offline() -> bool {
     env("KGAME_MARKET_OFFLINE",value) && str_eq(value,"1")
 }
 fn stop_customize_market() {
+    market.game_preview=GamePreview {..};
     if market.pid>=0 {
         let _=proc_kill(market.pid,9);
         let _=proc_wait(market.pid);
@@ -845,6 +848,8 @@ fn market_open(app:AppState&,manage:bool) {
     market.save_list=false;
     market.restore_list=false;
     market.managing=manage;
+    market.creating=false;
+    market.game_preview=GamePreview {..};
     market.panel=InstalledPanel {..};
     market.adding=false;
     market.forget= -1;
@@ -861,6 +866,9 @@ fn market_open(app:AppState&,manage:bool) {
 // The command palette also owns ED_SEARCH while open. Retain the market
 // filter separately so a private palette query never becomes a plugin query.
 fn market_sync_search(app:AppState&) {
+    if market.game_preview.choice!=0 && market.game_preview.worktree!=app.active_worktree_id {
+        market.game_preview=GamePreview {..};
+    }
     if shared_search_busy(app) { market.restore_query=true; return; }
     if market.restore_query {
         editor_set(ED_SEARCH,market.query);
@@ -869,6 +877,7 @@ fn market_sync_search(app:AppState&) {
         market.query.clear();
         market.query.append(ed_search.text);
         market.expanded=0;
+        market.game_preview=GamePreview {..};
         market.restore_list=false;
         app.reset_changes_scroll=true;
     }
@@ -883,6 +892,10 @@ fn market_before_layout(app:AppState&,tree:kgpui::Tree&) {
     }
 }
 fn market_after_layout(app:AppState&,tree:kgpui::Tree&) {
+    if app.top_view==TopView.Customize && market.game_preview.reveal {
+        market.game_preview.reveal=false;
+        tree.reveal(GAME_PREVIEW_NODE);
+    }
     if installed_active(app) {
         market.panel.anchor=element_rect(tree,INSTALLED_SCOPE);
         if market.panel.reveal>=0 {
@@ -899,6 +912,7 @@ fn market_after_layout(app:AppState&,tree:kgpui::Tree&) {
 fn market_action(app:AppState&,act:i64,now:i64) -> bool {
     if app.top_view!=TopView.Customize || shared_search_busy(app) || app.github_login_open || app.create_modal_open { return false; }
     if act>=INSTALLED_SCOPE && act<INSTALLED_CONFIRM+SKILL_MAX_COUNT { return installed_action(app,act,now); }
+    if act==MARKET_ADD { market.game_preview=GamePreview {..}; }
     if market.adding || act==MARKET_ADD { return market_sources_action(app,act,now); }
     if act==MARKET_MANAGE || act==MARKET_BROWSE {
         market_open(app,act==MARKET_MANAGE);
@@ -908,6 +922,7 @@ fn market_action(app:AppState&,act:i64,now:i64) -> bool {
         editor_set(ED_SEARCH,"");
         market.query.clear();
         market.expanded=0;
+        market.game_preview=GamePreview {..};
         app.active_editor_id=ED_SEARCH;
         app.reset_changes_scroll=true;
         return true;
@@ -983,10 +998,13 @@ fn market_action(app:AppState&,act:i64,now:i64) -> bool {
         if act==MARKET_APPLY { return market_apply_installed(app,item,now); }
         return false;
     }
-    if act>=GAME_MARKET_FILTER && act<MARKET_MORE { return game_market_action(app,act,now); }
+    if (act>=GAME_MARKET_FILTER && act<MARKET_MORE) || (act>=GAME_GENRE_CREATE && act<GAME_GENRE_END) {
+        return game_market_action(app,act,now);
+    }
     if act>=MARKET_FILTER && act<MARKET_FILTER+3+market.libraries.len {
         market.filter=act-MARKET_FILTER;
         market.expanded=0;
+        market.game_preview=GamePreview {..};
         app.reset_changes_scroll=true;
         return true;
     }
@@ -1035,7 +1053,8 @@ fn market_toolbar(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,manage:b
             let _=el_icon(v,box,ICON_SEARCH,14,th.ink_muted);
             let _=v.container(box,kgpui::div(uid()).flex_1().min_w(0).overflow_hidden()) { w,input =>
                 if !shared_search_busy(app) {
-                    let hint=if !manage && game_genre_library() { tr(zh,"搜索类型，或输入自定义玩法…","Search genres or describe your own game…") }
+                    let hint=if market.creating { tr(zh,"搜索游戏类型，或描述你想做的游戏…","Search genres or describe your idea…") }
+                        else if !manage && game_genre_library() { tr(zh,"搜索类型，或输入自定义玩法…","Search genres or describe your own game…") }
                         else if !manage && market.filter==GAME_MARKET_ONLY { tr(zh,"搜索游戏模板、类型和制作技能…","Search game templates, genres and skills…") }
                         else if !manage && market.filter==0 { tr(zh,"搜索游戏开发工具、测试和美术资源…","Search game development, testing and art tools…") }
                         else { tr(zh,"搜索插件、技能、MCP…","Search plugins, skills, MCP…") };
@@ -1046,9 +1065,9 @@ fn market_toolbar(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,manage:b
                 let _=el_icon_btn(v,box,ICON_CLOSE,th,MARKET_CLEAR,false,20,12,"Clear marketplace search");
             }
         };
-        market_button(u,row,th,MARKET_MANAGE_NODE,if manage { MARKET_BROWSE } else { MARKET_MANAGE },
+        if !market.creating { market_button(u,row,th,MARKET_MANAGE_NODE,if manage { MARKET_BROWSE } else { MARKET_MANAGE },
             if manage { tr(zh,"浏览市场","Browse marketplace") } else { tr(zh,"管理","Manage") },
-            if manage { "Browse marketplace" } else { "Manage Plugins" });
+            if manage { "Browse marketplace" } else { "Manage Plugins" }); }
     };
 }
 

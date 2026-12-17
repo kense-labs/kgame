@@ -230,7 +230,7 @@ fn sidebar_apply(app:AppState&,act:i64,now:i64) -> i64 {
         sidebar_set_status(app,if app.sidebar_chat_filter==1 { 0 } else { app.sidebar_chat_filter },env);
     } else if act>=ACT_SB_FROM && act<=ACT_SB_FROM+3 { app.sidebar_source=act-ACT_SB_FROM; }
     else { return -1; }
-    if act!=ACT_GROK_TOGGLE_PROJECTS && !show { app.sidebar_scroll_reset=true; }
+    if act!=ACT_GROK_TOGGLE_PROJECTS && !show { app.sidebar_scroll_reset=true; app.sidebar_peek= -1; app.sidebar_history=true; }
     let _=save_default_state(app);
     if grok_pop.kind==GROK_POP_SIDEBAR && (act==ACT_GROK_ARCHIVED || act==ACT_SB_CLEAR) {
         // Inserting or removing Clear changes the keyboard row indices.

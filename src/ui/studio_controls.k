@@ -7,7 +7,7 @@ import std;
 fn studio_game_button(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,act:i64,tree:i64,wide:bool) {
     if !studio_playable(app,tree) { return; }
     let label=tr(app.zh_locale,"试玩","Play");
-    if wide { let _=el_pill_btn(ui,parent,label,ICON_PLAY,th,act,false,false,28,label,act); }
+    if wide { let _=el_pill_btn(ui,parent,label,ICON_PLAY,th,act,true,false,28,label,act); }
     else { let _=el_icon_btn(ui,parent,ICON_PLAY,th,act,false,27,15,label,act); }
 }
 fn studio_inline_editor(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32) {
@@ -15,7 +15,8 @@ fn studio_inline_editor(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,wi
     let p=ed.draft;
     let zh=app.zh_locale;
     let batch=ed.key<0;
-    let label=if ed.review { tr(zh,"确认分派","Review assignments") }
+    let label=if ed.mark>0 && !ed.review { tr(zh,"试玩反馈","Playtest feedback") }
+        else if ed.review { tr(zh,"确认分派","Review assignments") }
         else if batch { tr(zh,"分派任务","Delegate") } else { tr(zh,"调试与反馈","Debug and guide") };
     let _=ui.container(parent,kgpui::div(uid()).flex_col().gap(9).w_full().min_w(0).px(12).py(10)
         .rounded(12).bg(th.bg_surface).border_1().border_color(th.border).flex_shrink_0().overflow_hidden(),label) { u,box =>
@@ -74,14 +75,14 @@ fn studio_inline_editor(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,wi
                 let shared=tr(zh,"共享当前目录","Shared directory");
                 let scope=if p.isolated { tr(zh,"每个任务独立工作树","Separate worktrees") } else { shared };
                 let pi=find_project_idx(app,ed.project);
-                if pi>=0 && app.projects[pi].is_git {
+                if !ed.local_only && ed.mark<=0 && pi>=0 && app.projects[pi].is_git {
                     let _=el_pill_btn(u,box,scope,ICON_BRANCH,th,STUDIO_ISOLATE,false,p.isolated,26,scope,STUDIO_ISOLATE);
                 } else { let _=el_text(u,box,scope,12,th.ink_muted); }
                 if !p.isolated && p.count>1 {
                     let _=el_text(u,box,tr(zh,"任务共用文件，请避免同时修改同一文件。","Avoid concurrent edits to the same file."),12,th.needs_you,400,false);
                 }
             } else {
-                let hint=if batch { tr(zh,"每行一个任务，最多 8 个。例：检查角色落地时的镜头抖动","One task per line, up to eight. Try checking the landing camera.") }
+                let hint=if ed.mark>0 { tr(zh,"补充刚才发生了什么…","Describe what happened…") } else if batch { tr(zh,"每行一个任务，最多 8 个。例：检查角色落地时的镜头抖动","One task per line, up to eight. Try checking the landing camera.") }
                     else { tr(zh,"描述实际表现、复现步骤或期望的手感…","Describe what happened or how it should feel…") };
                 let _=el_editor_box(u,box,ED_STUDIO,app,th,hint,if batch { 122 } else { 93 },14,th.bg_composer,true);
             }
@@ -90,6 +91,16 @@ fn studio_inline_editor(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,wi
             let _=u.container(box,kgpui::div(uid()).flex_row().items_center().w_full().min_w(0).gap(6).h(28)) { v,row =>
                 if ed.review {
                     let _=el_pill_btn(v,row,tr(zh,"编辑","Edit"),ICON_EDIT,th,STUDIO_BACK,false,false,28,"Edit",STUDIO_BACK);
+                } else if ed.mark>0 {
+                    let mi=play_mark_idx(app,ed.mark);
+                    if mi>=0 && app.play_marks[mi].raw.len>0 {
+                        if str_contains_ci(ed_studio.text,app.txt(app.play_marks[mi].raw)) {
+                            let _=el_nowrap(v,row,tr(zh,"已附回放","Replay included"),12,th.ink_secondary);
+                        } else {
+                            let attach=tr(zh,"附上回放","Add replay");
+                            let _=el_pill_btn(v,row,attach,0,th,STUDIO_ATTACH_REPLAY,false,false,27,attach,STUDIO_ATTACH_REPLAY);
+                        }
+                    }
                 } else if !batch && ed_studio.text.len==0 {
                     let fix=tr(zh,"复现并修复","Reproduce and fix");
                     let _=el_pill_btn(v,row,fix,0,th,STUDIO_FIX,false,false,28,fix,STUDIO_FIX);

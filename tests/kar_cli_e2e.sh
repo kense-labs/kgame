@@ -311,6 +311,7 @@ set -eu
 if [ "$1 $2" = 'login status' ]; then test ! -f "$HOME/.signed-out";exit;fi
 test "$1" = exec
 case "$*" in *KW_ORCH_ONLY*) ;; *) exit 21;; esac
+case "$*" in *PAIRED*) "$HOME/meet" codex grok;; esac
 printf '%s\n' '{"type":"thread.started","thread_id":"test-worker"}'
 sleep 0.1
 printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"KW_ORCH_DONE"}}'
@@ -352,6 +353,7 @@ test "$1" = --model && test "$2" = second || exit 22
 case "$*" in *"--permission-mode plan"*) ;; *) exit 23;; esac
 while [ "$1" != --prompt-file ]; do shift; done
 grep -F KW_REVIEW_ONLY "$2" >/dev/null
+if grep -F PAIRED "$2" >/dev/null; then "$HOME/meet" grok codex; fi
 echo '{"type":"assistant","session_id":"test-reviewer","message":{"content":[{"type":"text","text":"KW_VERIFIED"}]}}'
 echo '{"type":"result","result":"KW_VERIFIED","is_error":false}'
 STUB
@@ -402,6 +404,43 @@ for worker in run['workers']:
     assert all(worker[key] in report for key in ('provider','model','summary'))
 PY
 echo 'PASS separate worker providers and models, unchanged defaults, disabled and invalid selections refused'
+
+# Both child processes must rendezvous before either can return. Two
+# sequential spawns or a dropped peer must fail this offline regression.
+cat > "$HOME/meet" <<'STUB'
+#!/bin/sh
+set -eu
+touch "$HOME/$1.ready"
+for n in $(seq 1 100); do
+    test ! -f "$HOME/$2.ready" || exit 0
+    sleep 0.05
+done
+exit 23
+STUB
+chmod 700 "$HOME/meet"
+pair=$(run_kar_cli orch create 'parallel workers' | fixture_exec python3 -I -c 'import sys,json;print(json.load(sys.stdin)["run_id"])')
+before_count=$(git worktree list --porcelain | grep -c '^worktree ')
+pair_args=(orch parallel "$pair" writer 'KW_ORCH_ONLY PAIRED' --backend codex --model fixture --and explore 'KW_REVIEW_ONLY PAIRED' --backend grok)
+if run_kar_cli "${pair_args[@]}" --model missing > "$sandbox/rejected.json"; then exit 1; else [[ $? -eq 1 ]]; fi
+grep -F '"worker_ids":[]' "$sandbox/rejected.json" >/dev/null
+[[ ! -e "$HOME/codex.ready" && ! -e "$HOME/grok.ready" ]]
+[[ $(git worktree list --porcelain | grep -c '^worktree ') = "$before_count" ]]
+run_kar_cli "${pair_args[@]}" --model second > "$sandbox/spawn.json"
+run_kar_cli orch status "$pair" > "$sandbox/result.json"
+fixture_exec python3 -I - "$sandbox" <<'PY'
+import json, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+reply = json.loads((root/"spawn.json").read_text())
+run, = json.loads((root/"result.json").read_text())["runs"]
+workers = run["workers"]
+assert reply["ok"] and run["completed"] and len(workers) == 2
+assert [w["id"] for w in workers] == reply["worker_ids"]
+assert all(w["phase"] == "completed" for w in workers)
+assert [(w["model"], w["summary"]) for w in workers] == [("fixture", "KW_ORCH_DONE"), ("second", "KW_VERIFIED")]
+assert all(len({w[k] for w in workers}) == 2 for k in ["id", "backend", "kar_chat_id", "branch", "worktree_path"])
+PY
+echo 'PASS parallel pair crosses a two-way barrier and invalid second requests never launch the first'
 
 touch "$HOME/.signed-out"
 before_count=$(git worktree list --porcelain | grep -c '^worktree ')

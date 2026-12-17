@@ -179,7 +179,7 @@ fn launch_task(app:AppState&,p:TaskPreview,group:i64,prompt:const u8[:],dir:cons
     app.sessions.push(SessionInfo {
         id:sid,worktree_id:p.worktree,kar_chat_id:app.put_txt(cid),provider:prov,model:p.model,
         title:app.put_txt(tr(app.zh_locale,"任务","Task")),age:app.put_txt("new"),
-        permission:p.permission,task_group:group,..
+        permission:p.permission,production_task:p.studio,task_group:group,..
     });
     let ci=app.sessions.len-1;
     let before=app.messages.len;

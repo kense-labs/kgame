@@ -725,6 +725,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
        !app.floating_terminal_open && !app.file_view.open && !shared_search_busy(app) {
         if market.adding && !market.managing { return market_action(app,MARKET_BACK,now_ms); }
         if market.detail>=0 { return market_action(app,if market.skill>=0 { MARKET_CANCEL } else { MARKET_BACK },now_ms); }
+        if market.game_preview.choice!=0 && !ed_search.composing { return market_action(app,GAME_MARKET_DISMISS,now_ms); }
         if app.active_editor_id==ED_SEARCH && !ed_search.composing {
             if ed_search.text.len>0 { return market_action(app,MARKET_CLEAR,now_ms); }
             app.active_editor_id=ED_NONE;
@@ -956,7 +957,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         return shell_command(app,act,now_ms);
     }
     if act == ACT_GAME_PLAY { return game_play(app,now_ms); }
-    if act>=GAME_GENRE_CREATE && act<GAME_GENRE_END { return game_genre_action(app,act,now_ms); }
+    if act>=GAME_GENRE_CREATE && act<GAME_GENRE_END { return market_action(app,act,now_ms); }
     if act == ACT_NEW_TERMINAL {
         if app.create_modal_open { return false; }
         app.top_view = TopView.Workspace;
@@ -978,6 +979,14 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         return true;
     }
     if act == ACT_NAV_CREW {
+        // A single studio follows the game the creator is editing. An explicit
+        // split or a pending task remains exactly where it was left.
+        if app.game_project && app.crew_split==1 && app.studio_edit.slot<0 && studio_tune.slot<0 &&
+            app.crew_projects[0]!=app.active_project_id {
+            let _=play_default_scope(app,app.active_project_id);
+        }
+        if app.play_inbox && app.play_marks.len>0 { app.crew_studio=true; }
+        app.scene_refresh=0;
         app.top_view=TopView.Crew;
         app.crew_limit=18;
         app.studio_menu= -1;
@@ -1000,7 +1009,10 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         return true;
     }
     if act == ACT_WT_BACK || act == ACT_WT_FORWARD {
-        return step_worktree_history(app,act==ACT_WT_FORWARD,now_ms);
+        if !sidebar_studio_ready(app,now_ms) { return true; }
+        if !step_worktree_history(app,act==ACT_WT_FORWARD,now_ms) { return false; }
+        if app.game_project { return sidebar_open_game(app,app.active_worktree_id,now_ms); }
+        return true;
     }
 
     // Shell toggles
@@ -1022,6 +1034,7 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
 
     // Native macOS NSOpenPanel (`⌘O`)
     if act == ACT_OPEN_FOLDER {
+        if !app.create_modal_open && !sidebar_studio_ready(app,now_ms) { return true; }
         var picked: u8[>..] = [];
         if macos_open_folder_panel(picked) && picked.len > 0 {
             let pid = add_or_activate_project(app, picked, now_ms, true);
@@ -1032,6 +1045,8 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
                     app.create_base.clear();
                     tree_load_refs(app);
                     app.active_editor_id = ED_CREATE_NAME;
+                } else if app.game_project {
+                    return sidebar_open_game(app,app.active_worktree_id,now_ms);
                 }
                 app.top_view = TopView.Workspace;
             }
@@ -1039,30 +1054,9 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         return true;
     }
 
-    if act == ACT_NEW_KAR_SESSION {
-        if app.top_view == TopView.Workspace {
-            let tid = active_tab_id_for_group(app, app.focused_group);
-            let ti = find_tab_idx(app, tid);
-            if ti >= 0 && app.tabs[ti].kind == PaneKind.Chat {
-                let sid = app.tabs[ti].session_id;
-                let si = find_session_idx(app, sid);
-                if si >= 0 {
-                    let s = app.sessions[si];
-                    var has_msgs = false;
-                    for m in app.messages { if m.session_id == sid { has_msgs = true; break; } }
-                    let draft_len = if sid == app.composer_session { ed_composer.text.len } else { s.draft.len };
-                    if !has_msgs && draft_len == 0 && attachment_count(app, sid) == 0 && !s.planning && !s.multitask && s.draft_mode==DraftMode.Normal {
-                        close_popovers(app);
-                        bind_composer(app, sid);
-                        app.apps_fullscreen = false;
-                        app.active_editor_id = ED_COMPOSER;
-                        app.pty_focused = false;
-                        return true;
-                    }
-                }
-            }
-        }
-        return new_chat(app, now_ms);
+    if act == ACT_NEW_KAR_SESSION { return sidebar_new_chat(app,now_ms); }
+    if (act>=SB_NEW_GAME && act<=SB_JOB_END) || (act>=SB_OPEN_GAME && act<SB_OPEN_END) {
+        return sidebar_game_action(app,act,now_ms);
     }
 
     // Overlays & modals
@@ -1083,6 +1077,8 @@ fn handle_action(app: AppState&, raw_act: i64, now_ms: i64) -> bool {
         if !had && app.top_view==TopView.Crew {
             if app.studio_menu>=0 { app.studio_menu= -1; return true; }
             if app.studio_edit.slot>=0 { return studio_dismiss(app); }
+            if app.play_inbox && app.play_marks.len>0 { app.play_inbox=false; return true; }
+            if app.crew_studio && studio_tune.slot>=0 { studio_tune_close(); return true; }
             app.top_view=TopView.Workspace;
             close_popovers(app);
             let _=select_tab(app,active_tab_id_for_group(app,app.focused_group),now_ms);

@@ -35,10 +35,9 @@ fn studio_still_bound(app:AppState&,target:StudioTarget) -> bool {
     app.top_view==TopView.Crew && current.act>0 && current.project==target.project &&
         current.sid==target.sid && current.key==target.key
 }
-fn studio_play(app:AppState&,tree:i64,now:i64) -> bool {
+fn studio_play(app:AppState&,tree:i64,now:i64,sid:i64= -1,reload:bool=false) -> bool {
     if !app.run_shells || !studio_playable(app,tree) { return false; }
-    let dir=str(app.txt(app.worktrees[find_worktree_idx(app,tree)].path));
-    if !game_launch_native(dir,game_player_path(provider_cli_bundle())) {
+    if !game_launch_native(app,tree,sid,game_player_path(provider_cli_bundle()),reload) {
         show_toast(app,tr(app.zh_locale,"无法打开试玩窗口","Could not open the player"),true,now);
     }
     true
@@ -46,6 +45,7 @@ fn studio_play(app:AppState&,tree:i64,now:i64) -> bool {
 
 fn studio_action(app:AppState&,act:i64,now:i64) -> bool {
     if app.top_view!=TopView.Crew || app.palette_open || app.create_modal_open { return false; }
+    if act>=MARK_TOGGLE && act<MARK_END { return mark_action(app,act,now); }
     if !app.crew_studio && act>=STUDIO_CARD && act<STUDIO_END {
         let target=studio_target(app,act);
         if target.act!=act || target.project!=crew_active_project(app) { return false; }
@@ -73,8 +73,20 @@ fn studio_action(app:AppState&,act:i64,now:i64) -> bool {
             return true;
         }
     }
+    if act>=STUDIO_TUNE_CLOSE && act<STUDIO_TUNE_CLOSE+100 {
+        var shown:CrewScope[>..<]=[];
+        crew_panels(app,shown);
+        let slot=studio_tune.slot;
+        if slot<0 || slot>=shown.len || app.studio_edit.slot>=0 || app.studio_menu==slot ||
+           studio_tree(app,shown[slot])!=studio_tune.tree || shown[slot].project!=studio_tune.project ||
+           shown[slot].sid!=studio_tune.sid || studio_target(app,act).key!=studio_tune.tree { return false; }
+        let handled=studio_tune_action(app,act,now);
+        if handled { app.scene_refresh=0; }
+        return handled;
+    }
     if act==STUDIO_BASE || (act>=STUDIO_SPLIT && act<STUDIO_SPLIT+3) {
         if act!=STUDIO_BASE { app.crew_split=1<<(act-STUDIO_SPLIT); }
+        app.scene_refresh=0;
         app.studio_menu= -1;
         app.crew_studio=true;
         app.reset_changes_scroll=true;
@@ -85,6 +97,28 @@ fn studio_action(app:AppState&,act:i64,now:i64) -> bool {
     crew_panels(app,panels);
     for slot in panels.len {
         let scope=panels[slot];
+        if act==AUDIT_PLAY+slot || act==AUDIT_REPAIR+slot || act==AUDIT_MCP+slot || act==AUDIT_HIDE+slot {
+            return audit_action(app,slot,scope,act,now);
+        }
+        if act>=STUDIO_RECIPE+3*slot && act<STUDIO_RECIPE+3*(slot+1) {
+            return studio_recipe_open(app,slot,scope,act);
+        }
+        if act==STUDIO_TUNE+slot {
+            let target=studio_target(app,act);
+            if target.act!=act || scope.project!=target.project || scope.sid!=target.sid ||
+               target.key!=studio_tree(app,scope) { return false; }
+            if studio_tune_visible(slot,target.key) { studio_tune_close(); return true; }
+            if studio_tune.slot>=0 && studio_tune.saved!=studio_tune.draft {
+                studio_reveal(app,studio_tune.slot);
+                show_toast(app,tr(app.zh_locale,"请先保存或关闭正在调整的参数","Save or close the open settings first."),true,now);
+                return true;
+            }
+            studio_tune_close();
+            if !studio_tune_open(app,slot,target.key) {
+                show_toast(app,tr(app.zh_locale,"请检查 game.json 的模式、标题、目标和时长（10–600 秒）","Check the mode, title, goal and duration (10–600s) in game.json."),true,now);
+            }
+            return true;
+        }
         if act==STUDIO_CLOSE+slot {
             app.studio_selected[slot]= -1;
             return true;
@@ -103,7 +137,7 @@ fn studio_action(app:AppState&,act:i64,now:i64) -> bool {
             let target=studio_target(app,act);
             if target.act!=act || scope.project!=target.project || scope.sid!=target.sid ||
                target.key!=studio_tree(app,scope) { return false; }
-            if act==STUDIO_PLAY+slot { return studio_play(app,target.key,now); }
+            if act==STUDIO_PLAY+slot { return studio_play(app,target.key,now,scope.sid); }
             return studio_open(app,slot,scope,target.key,CrewItem {..},false);
         }
         if act==STUDIO_APPROVE+slot || act==STUDIO_DENY+slot {
@@ -134,7 +168,7 @@ fn studio_action(app:AppState&,act:i64,now:i64) -> bool {
                     app.studio_detail[slot]=if app.studio_detail[slot]==target.key { -1 } else { target.key };
                     return true;
                 }
-                if act==STUDIO_TRY_BUILD+slot { return studio_play(app,item.tree,now); }
+                if act==STUDIO_TRY_BUILD+slot { return studio_play(app,item.tree,now,item.sid); }
                 if item.sid<1 { return false; }
                 if act==STUDIO_STOP+slot { return studio_stop(app,item.sid,now); }
                 if item.state==CrewState.Approval || (session_running(app,item.sid) && !codex_steer_ready(app,item.sid)) { return false; }
@@ -182,6 +216,7 @@ fn studio_action(app:AppState&,act:i64,now:i64) -> bool {
             if target.act!=act { continue; }
             let scope=CrewScope {project:target.project,sid:target.sid,..};
             if !crew_select(app,slot,scope) { return false; }
+            app.scene_refresh=0;
             app.studio_selected[slot]= -1;
             app.studio_limits[slot]=6;
             app.studio_detail[slot]= -1;
@@ -326,7 +361,10 @@ fn studio_panel(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,scope:Crew
     let assign=STUDIO_ASSIGN+slot;
     let editing=app.studio_edit.slot==slot;
     let tree=studio_tree(app,scope);
+    let playable=studio_playable(app,tree);
+    let tuning=studio_tune_visible(slot,tree);
     if tree>0 {
+        if playable { app.studio_targets.push(StudioTarget {STUDIO_TUNE+slot,scope.project,scope.sid,tree}); }
         app.studio_targets.push(StudioTarget {assign,scope.project,scope.sid,tree});
         app.studio_targets.push(StudioTarget {STUDIO_PLAY+slot,scope.project,scope.sid,tree});
     }
@@ -359,10 +397,22 @@ fn studio_panel(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,scope:Crew
                 let _=el_icon(w,trigger,if menu { ICON_CHEVRON_UP } else { ICON_CHEVRON_DOWN },13,th.ink_muted);
             };
             if tree>0 {
-                studio_game_button(v,row,app,th,STUDIO_PLAY+slot,tree,inner>=465);
+                if playable && app.studio_edit.slot<0 {
+                    let test=AUDIT_PLAY+slot;
+                    app.studio_targets.push(StudioTarget {test,scope.project,scope.sid,tree});
+                    let test_label=tr(zh,"自动试玩","Playtest");
+                    if inner>=635 { let _=el_pill_btn(v,row,test_label,ICON_CHECKS,th,test,false,false,28,test_label,test); }
+                    else { let _=el_icon_btn(v,row,ICON_CHECKS,th,test,false,27,15,test_label,test); }
+                    let tune=STUDIO_TUNE+slot;
+                    let name=tr(zh,"调整参数","Tune");
+                    if inner>=580 { let _=el_pill_btn(v,row,name,ICON_SLIDERS,th,tune,false,tuning,28,name,tune); }
+                    else { let _=el_icon_btn(v,row,ICON_SLIDERS,th,tune,tuning,27,15,name,tune); }
+                }
+                studio_game_button(v,row,app,th,STUDIO_PLAY+slot,tree,inner>=440);
                 if app.studio_edit.slot<0 {
                     let label=tr(zh,"分派任务","Delegate");
-                    let _=el_pill_btn(v,row,label,if inner>=345 { ICON_PLUS } else { 0 },th,assign,app.crew_split==1,false,28,label,assign);
+                    if inner<396 { let _=el_icon_btn(v,row,ICON_PLUS,th,assign,false,27,15,label,assign); }
+                    else { let _=el_pill_btn(v,row,label,ICON_PLUS,th,assign,app.crew_split==1 && !playable,false,28,label,assign); }
                 }
             }
         };
@@ -370,32 +420,43 @@ fn studio_panel(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,scope:Crew
         let pane=u.child(panel,if height>0 { content.flex_1().min_h(0).track_scroll().overflow_hidden() } else { content.flex_shrink_0() });
         if editing { studio_inline_editor(u,pane,app,th,inner); }
         else if menu { studio_choices(u,pane,app,th,scope); }
-        else if items.len==0 {
-            let _=u.container(pane,kgpui::div(uid()).flex_col().items_center().justify_center().gap(9).h(145).w_full().px(10)) { v,empty =>
-                let _=el_icon(v,empty,if scope.project<0 { ICON_SPLIT_V } else { ICON_FORK },23,th.ink_muted);
-                let hint=if scope.project<0 { tr(zh,"项目或会话可以在这里并排显示","Choose a project or chat to monitor here") }
-                    else { tr(zh,"分派第一组任务","Delegate your first tasks") };
-                let _=el_nowrap(v,empty,hint,14,th.ink_primary,520);
-                if scope.project>0 {
-                    let _=el_text(v,empty,tr(zh,"每行一个任务，确认后并行执行。","Enter one task per line and review before running."),13,th.ink_muted);
-                }
-            };
-        } else {
-            studio_summary(u,pane,app,th,items,inner);
-            let side=inner>=900 && selected>=0;
-            let flow_w=if side { inner-352 } else { inner };
-            let layout=kgpui::div(uid()).w_full().flex_shrink_0().gap(14).min_w(0);
-            let area=u.child(pane,if side { layout.flex_row().items_start() } else { layout.flex_col() });
-            if selected>=0 && !side { studio_inspector(u,area,app,th,items[selected],inner,slot); }
-            let graph=u.child(area,kgpui::div(uid()).w(flow_w).min_w(0).flex_col().gap(12).flex_shrink_0());
-            let hidden=studio_flow(u,graph,app,th,items,flow_w,slot,selected,limit);
-            if hidden>0 && limit<STUDIO_STRIDE {
-                let next=STUDIO_MORE+slot;
-                let _=el_pill_btn(u,graph,str(tr(zh,"显示更多","Show more")," · ",hidden),0,th,next,false,false,28,"Show more",next);
+        else if tuning {
+            studio_tune_build(u,pane,app,th,inner);
+            studio_audit_card(u,pane,app,th,slot,scope,tree,inner);
+        }
+        else {
+            if playable { studio_audit_card(u,pane,app,th,slot,scope,tree,inner); }
+            let show_game=playable && app.studio_scenes[slot].tree==tree && app.studio_scenes[slot].mode>=0;
+            if show_game && (items.len==0 || (selected<0 && app.crew_split<=2)) {
+                studio_scene_card(u,pane,app,th,slot,scope,inner,items.len==0);
             }
-            if side {
-                let detail=u.child(area,kgpui::div(uid()).w(338).min_w(0).flex_col().flex_shrink_0());
-                if detail>=0 { studio_inspector(u,detail,app,th,items[selected],338,slot); }
+            if items.len==0 && !show_game {
+                let _=u.container(pane,kgpui::div(uid()).flex_col().items_center().justify_center().gap(9).h(145).w_full().px(10)) { v,empty =>
+                    let _=el_icon(v,empty,if scope.project<0 { ICON_SPLIT_V } else { ICON_FORK },23,th.ink_muted);
+                    let hint=if scope.project<0 { tr(zh,"项目或会话可以在这里并排显示","Choose a project or chat to monitor here") }
+                        else { tr(zh,"分派第一组任务","Delegate your first tasks") };
+                    let _=el_nowrap(v,empty,hint,14,th.ink_primary,520);
+                    if scope.project>0 {
+                        let _=el_text(v,empty,tr(zh,"每行一个任务，确认后并行执行。","Enter one task per line and review before running."),13,th.ink_muted);
+                    }
+                };
+            } else if items.len>0 {
+                studio_summary(u,pane,app,th,items,inner);
+                let side=inner>=900 && selected>=0;
+                let flow_w=if side { inner-352 } else { inner };
+                let layout=kgpui::div(uid()).w_full().flex_shrink_0().gap(14).min_w(0);
+                let area=u.child(pane,if side { layout.flex_row().items_start() } else { layout.flex_col() });
+                if selected>=0 && !side { studio_inspector(u,area,app,th,items[selected],inner,slot); }
+                let graph=u.child(area,kgpui::div(uid()).w(flow_w).min_w(0).flex_col().gap(12).flex_shrink_0());
+                let hidden=studio_flow(u,graph,app,th,items,flow_w,slot,selected,limit);
+                if hidden>0 && limit<STUDIO_STRIDE {
+                    let next=STUDIO_MORE+slot;
+                    let _=el_pill_btn(u,graph,str(tr(zh,"显示更多","Show more")," · ",hidden),0,th,next,false,false,28,"Show more",next);
+                }
+                if side {
+                    let detail=u.child(area,kgpui::div(uid()).w(338).min_w(0).flex_col().flex_shrink_0());
+                    if detail>=0 { studio_inspector(u,detail,app,th,items[selected],338,slot); }
+                }
             }
         }
     };
@@ -403,6 +464,7 @@ fn studio_panel(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,scope:Crew
 
 fn studio_grid(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,width:f32) {
     app.studio_targets.clear();
+    play_inbox(ui,parent,app,th,width);
     var panels:CrewScope[>..<]=[];
     crew_panels(app,panels);
     let columns=if panels.len>1 && width>=744 { 2 } else { 1 };

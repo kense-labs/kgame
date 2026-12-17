@@ -52,13 +52,16 @@ jobs:
           codesign --verify --deep --strict target/Kgame.app
           bash tests/adapter_install.sh
           bash tests/updates.sh
-      - name: Play the five templates with the bundled KRun
+      - name: Play through all genres and legacy games with the bundled KRun
         run: |
           set -euo pipefail
           contents="$PWD/target/Kgame.app/Contents"
           KRUN="$contents/Helpers/krun" KRUN_KNIX_BIN="$contents/Helpers/knix" \
             /usr/bin/python3 -IB tests/game_templates.py --prebuilt "$contents/Resources/prebuilt"
           /usr/bin/python3 -IB tests/game_catalog.py target/Kgame.app
+          KRUN="$contents/Helpers/krun" KRUN_KNIX_BIN="$contents/Helpers/knix" \
+            /usr/bin/python3 -IB tests/genre_playthrough.py "$contents/Resources/prebuilt/game-aarch64" --both
+          bash tests/play_network.sh target/Kgame.app
       - name: Test the packaged Kar CLI
         run: bash tests/kar_cli_e2e.sh target/Kgame.app/Contents/MacOS/Kgame
       - name: Package the five starter projects from this build

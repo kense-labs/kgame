@@ -780,12 +780,21 @@ fn build_customize_page(ui:kgpui::Elements&,parent:i64,app:AppState&,th:Theme,ef
                 } else if !manage && market.detail>=0 && market.detail<market.items.len {
                     build_market_detail(w,wrap,app,th);
                 } else {
+                    if market.creating && !manage {
+                        let zh=app.zh_locale;
+                        let _=w.container(wrap,kgpui::div(uid()).h(36).w_full().min_w(0).flex_row().items_center().gap(8)) { x,row =>
+                            let _=el_label_grow(x,row,tr(zh,"新建游戏","New game"),23,th.ink_primary,580);
+                            let open=tr(zh,"打开已有项目","Open a project");
+                            let _=el_pill_btn(x,row,open,ICON_FOLDER,th,ACT_OPEN_FOLDER,false,false,28,open);
+                        };
+                    }
                     market_toolbar(w,wrap,app,th,manage);
                     if manage { build_customize_tabs(w,wrap,app,th,compact); }
-                    else { market_filters(w,wrap,app,th); }
+                    else if !market.creating { market_filters(w,wrap,app,th); }
                     let _=w.container(wrap,kgpui::div(uid()).flex_col().w_full().min_w(0).pt(if manage { 16 } else { 15 })
                         .gap(if app.customize_tab==0 { 6 } else { 14 }).flex_shrink_0()) { x,body =>
-                        if !manage { build_market_entries(x,body,app,th,width); }
+                        if market.creating && !manage { let _=build_game_market(x,body,app,th,width,trim_slice(market.query)); }
+                        else if !manage { build_market_entries(x,body,app,th,width); }
                         else if app.customize_tab==0 { build_customize_plugins(x,body,app,th); }
                         else if app.customize_tab==1 { build_customize_mcps(x,body,app,th); }
                         else if app.customize_tab==2 { build_customize_skills(x,body,app,th,compact,false); }

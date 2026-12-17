@@ -55,8 +55,11 @@ jobs:
           make -j1 check app smoke
           contents="$PWD/target/Kgame.app/Contents"
           KRUN="$contents/Helpers/krun" KRUN_KNIX_BIN="$contents/Helpers/knix" \
-            /usr/bin/python3 -IB tests/game_templates.py --prebuilt "$contents/Resources/prebuilt"
+            /usr/bin/python3 -IB tests/game_templates.py --prebuilt "$contents/Resources/prebuilt" --stress 3000
           /usr/bin/python3 -IB tests/game_catalog.py target/Kgame.app
+          KRUN="$contents/Helpers/krun" KRUN_KNIX_BIN="$contents/Helpers/knix" \
+            /usr/bin/python3 -IB tests/genre_playthrough.py "$contents/Resources/prebuilt/game-aarch64" --both
+          bash tests/play_network.sh target/Kgame.app
           bash tests/kar_cli_e2e.sh target/Kgame.app/Contents/MacOS/Kgame
           bash tests/updates.sh
           bash tests/adapter_install.sh

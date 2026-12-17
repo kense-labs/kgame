@@ -1,6 +1,10 @@
 // One invocation advances a compact KX snapshot by up to four 50 ms ticks.
 // Coordinates are 960 x 540 pixels in 2D, or integer world units in 3D.
-// The browser renders the scene and supplies five held-button bits.
+// The native player renders each snapshot and supplies five held-button bits.
+import genres.world;
+import genres.first;
+import genres.middle;
+import genres.last;
 import os;
 import std;
 import src.application.app;
@@ -369,7 +373,7 @@ fn output(w:const ecs::World&,mode:i64,limit:i64) {
 }
 
 fn decode(s:const u8[:],values:i64[>..]&) {
-    assert(s.len<160);
+    assert(s.len<256);
     var n=0;
     var sign=1;
     var digits=0;
@@ -390,6 +394,79 @@ fn decode(s:const u8[:],values:i64[>..]&) {
     }
 }
 
+// Catalog snapshots store 10 pairs on the KX world resource entity.
+// All simulations advance in fixed 50 ms steps, including replay and audits.
+fn catalog_install(a:app::App&) { app::add(a,app::FIXED_UPDATE,STEER); }
+fn catalog_state(w:const ecs::World&,s:i64[20]&) {
+    for i in 10 {
+        let pair=ecs::get(w,0,10+i);
+        s[i*2]=pair.x; s[i*2+1]=pair.y;
+    }
+}
+fn store_catalog(w:ecs::World&,s:const i64[20]&) {
+    for i in 10 { ecs::put(w,0,10+i,s[i*2],s[i*2+1]); }
+}
+fn catalog_tick(key:i64,w:ecs::World&,view:ecs::World&) {
+    var s:i64[20]=[0;20];
+    catalog_state(w,s);
+    let input=ecs::get(w,0,INPUT);
+    let g=input.x;
+    let h=input.y;
+    let tap=h&(2047^s[19]);
+    s[0]++;
+    if ecs::get(w,0,TIMER).y==1 && world::simulate(g,s,h,tap) {}
+    else if g<20 { first::tick(g,s,h,tap); }
+    else if g<40 { middle::tick(g,s,h,tap); }
+    else { last::tick(g,s,h,tap); }
+    s[19]=h;
+    if s[18]==0 && s[0]>=ecs::get(w,0,TIMER).x { s[18]=2; }
+    store_catalog(w,s);
+}
+fn catalog(data:const i64[:]) {
+    assert(data[0]<125 && data[1]>0 && data[1]<=12000);
+    let g=(data[0]-5)/2;
+    let depth=(data[0]-5)%2;
+    let multi=g==11 || g==22 || g==33 || g==41 || g==52 || g==53 || g==54 || g==59;
+    let buttons=data[2];
+    assert((buttons>=0 && buttons<32) || (multi && buttons>=1024 && buttons<2048));
+    assert(data[3]>=0 && data[3]<=4);
+    assert(data.len==4 || data.len==24);
+    var s:i64[20]=[0;20];
+    var w=ecs::World {..};
+    var view=ecs::World {..};
+    var schedule=app::App {fixed_ms:50,..};
+    assert(app::plugin(schedule,1,catalog_install) && app::compile_schedule(schedule));
+    if data.len==4 {
+        s[0]= -1; s[6]=3;
+        ecs::put(w,0,TIMER,data[1],depth);
+        ecs::put(w,0,INPUT,g,0);
+        store_catalog(w,s);
+        catalog_tick(STEER,w,view);
+    } else {
+        for i in 20 { s[i]=data[4+i]; }
+        store_catalog(w,s);
+        w.tick=s[0];
+    }
+    ecs::put(w,0,TIMER,data[1],depth);
+    ecs::put(w,0,INPUT,g,data[2]);
+    app::frame(schedule,w,view,0,catalog_tick);
+    for i in data[3] {
+        if ecs::get(w,0,19).x!=0 { break; }
+        app::frame(schedule,w,view,50,catalog_tick);
+    }
+    catalog_state(w,s);
+    var out:u8[>..]=[];
+    out.append("{\"state\":[");
+    for i in 20 {
+        if i>0 { out.push(','); }
+        format(out,s[i]);
+    }
+    format(out,"],\"end\":",s[18],",\"goal\":[0,0],\"objects\":[");
+    if depth==1 { world::extract(view,g,s,out); }
+    out.append("]}\n");
+    write_stdout(out);
+}
+
 fn main() {
     let argv=args();
     assert(argv.len==2);
@@ -398,6 +475,7 @@ fn main() {
     // mode, time limit, input mask, steps, optional prior state
     assert(data.len>=4);
     let mode=data[0];
+    if mode>=5 { catalog(data); return; }
     let limit=data[1];
     let fields=if mode==DUEL { 17 } else if mode==FRONTIER { 15 } else { 13 };
     assert(data.len==4 || data.len==fields);

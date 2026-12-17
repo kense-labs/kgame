@@ -164,6 +164,14 @@ fn main() {
     choose(app);
     check(kgame::str_eq(kgame::ed_composer.text, "Review @\"nested/deep/中文/hello world.k\" "), "mention insertion");
     check(kgame::ed_composer.undo() && kgame::str_eq(kgame::ed_composer.text,"Review "), "mention undo");
+    let similar = str(deep,"/game_hello world.k");
+    check(write_file(similar,"other file"), "write similar name");
+    pick(app,kgame::Picker.Files,"nested/deep/中文/hello world.k:9000:2");
+    check(app.pick_rows.len == 2 && app.pick_rows[0].score > app.pick_rows[1].score &&
+        kgame::str_eq(kgame::picker_text(app,app.pick_rows[0].label),"hello world.k"), "exact path must outrank suffix");
+    choose(app);
+    check(kgame::ed_code.selection.cursor == 8999*9+1, "exact path with line and column");
+    let _ = delete_file(similar);
     pick(app,kgame::Picker.Files,"hello:9000:2");
     choose(app);
     check(app.apps_panel_open && app.apps_tab == kgame::AppsTab.Files, "files opened in Apps Panel");

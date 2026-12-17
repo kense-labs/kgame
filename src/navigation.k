@@ -426,7 +426,11 @@ fn picker_refresh(app: AppState&, keep: bool = false) {
             let path = index_path(app,app.index_files[i]);
             let file = path_basename(path);
             let parent = path_dirname(path);
-            offer_pick(app, name, file, parent, ICON_FILE, ACT_INDEX_FILE+i, if str_eq(path,app.txt(app.editor_file_path)) { 4 } else { 0 });
+            // A full relative path must beat a fuzzy match on its segments,
+            // even when the other file is already open.
+            let bonus = if str_eq(path,name) { 80 }
+                else if str_eq(path,app.txt(app.editor_file_path)) { 4 } else { 0 };
+            offer_pick(app, name, file, parent, ICON_FILE, ACT_INDEX_FILE+i, bonus);
         }
     }
     rank_picks(app);
